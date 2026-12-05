@@ -164,7 +164,7 @@ internal sealed partial class LibraryStore
 
     public CatalogPage<CatalogSeries> ReadSeries(Guid? id, int offset, int limit, SeriesFilters filters, string? sort = null,
         string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null, Guid? owner = null,
-        bool includeReading = false, bool includeCoverRevision = false)
+        bool includeReading = false, bool includeCoverRevision = false, YomiCatalogFilters? readerFilters = null)
     {
         using var database = view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
         RegisterTitleSearch(database);
@@ -196,7 +196,9 @@ internal sealed partial class LibraryStore
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
         var includeMatches = IsIntakeView(view);
-        var query = SeriesQuery(view, review: includeMatches, sort: sort) + SeriesCoverageFilter(advanced);
+        filter += BindYomiCatalogFilters(command, readerFilters);
+        var query = SeriesQuery(view, review: includeMatches,
+            sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort) + SeriesCoverageFilter(advanced);
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
         command.Parameters.AddWithValue("$seriesKey", (object?)seriesKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$search", filters.Search);

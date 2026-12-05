@@ -37,6 +37,11 @@ internal static class YomiReadingEndpoints
 
         reading.MapGet("/series", (int? offset, int? limit, string? search, LibraryStore store) =>
             ReadSeries(store, offset, limit, SeriesFilters.FromInput(search, false, [], [])));
+        reading.MapGet("/series/filter", (int? offset, int? limit, string? search, HttpContext context, LibraryStore store) =>
+        {
+            if (YomiCatalogFilters.Parse(context.Request.Query, search) is not { } filters) return Results.BadRequest();
+            return ReadSeries(store, offset, limit, filters.Series, filters.Sort, filters);
+        });
         reading.MapGet("/series/latest", (int? offset, int? limit, LibraryStore store) =>
             ReadSeries(store, offset, limit, SeriesFilters.Empty, sort: "added"));
 
@@ -82,10 +87,10 @@ internal static class YomiReadingEndpoints
         header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) && header.Parameter is { } token &&
         context.RequestServices.GetRequiredService<LibraryStore>().IsYomiReaderToken(token);
 
-    private static IResult ReadSeries(LibraryStore store, int? offset, int? limit, SeriesFilters? filters, string? sort = null)
+    private static IResult ReadSeries(LibraryStore store, int? offset, int? limit, SeriesFilters? filters, string? sort = null, YomiCatalogFilters? readerFilters = null)
     {
         if (filters is null || !LibraryEndpoints.IsValidPage(offset, limit)) return Results.BadRequest();
-        var page = store.ReadSeries(null, offset ?? 0, limit ?? 50, filters, sort, view: "library", includeCoverRevision: true);
+        var page = store.ReadSeries(null, offset ?? 0, limit ?? 50, filters, sort, view: "library", includeCoverRevision: true, readerFilters: readerFilters);
         return Results.Ok(new { page.Total, Items = page.Items.Select(item => new
         {
             item.RootId, item.Key, item.Title, item.HasCover, item.CoverRevision,
