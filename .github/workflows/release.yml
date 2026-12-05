@@ -110,7 +110,7 @@ jobs:
           cp docs/INSTALL.md release-payload/INSTALL.md
           python packaging/portable-manifest.py release-payload
           mkdir -p release-out release-check
-      - name: Package and smoke-test Windows ZIP and installer
+      - name: Package and smoke-test Windows ZIP
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -123,6 +123,11 @@ jobs:
             throw 'The Windows portable archive is missing its update manifest.'
           }
           python tests/foundation_smoke.py --app release-check/MangaOrganizer.Server.exe
+      - name: Package and smoke-test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           ./packaging/windows/package.ps1 -Version ($env:TAG.TrimStart('v')) -Payload release-payload -OutputDir release-out
       - name: Package and smoke-test Linux archive
         if: runner.os == 'Linux'

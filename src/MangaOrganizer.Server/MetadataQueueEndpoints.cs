@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataQueueRefresh(MetadataQueueLocation[]? Items);
-internal sealed record MetadataSuggestionConfirmation(string? Revision, int ProviderId, SeriesFileReview[]? ReviewFiles = null, ReviewedCoverChoice? Cover = null);
+internal sealed record MetadataSuggestionConfirmation(string? Revision, int ProviderId, SeriesFileReview[]? ReviewFiles = null, ReviewedCoverChoice? Cover = null, long? ImportRevision = null, string? DraftRevision = null);
 
 internal static class MetadataQueueEndpoints
 {
@@ -45,7 +45,7 @@ internal static class MetadataQueueEndpoints
                     if (preparation.Error is { } error) return error;
                     cover = preparation.Cover;
                 }
-                var saved = store.ConfirmMetadataSuggestion(root, key, reviewedRevision, input.ProviderId, input.ReviewFiles, cover);
+                var saved = store.ConfirmMetadataSuggestion(root, key, reviewedRevision, input.ProviderId, input.ReviewFiles, cover, input.ImportRevision, input.DraftRevision);
                 return saved is not null ? Results.Ok(saved) :
                     Results.Conflict(new { message = "This match or series changed. Refresh the list and review the current suggestion." });
             }

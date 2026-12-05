@@ -96,6 +96,8 @@ internal sealed partial class LibraryStore
         foreach (var root in plan.Groups.Select(group => group.Root).Distinct())
             RefreshManagedArchiveCover(database, transaction, root, plan.Preview.SeriesKey);
 
+        using var reviewed = GroupCommand(database, transaction, scope.Root, plan.Preview.SeriesKey);
+        PublishImportDecisions(reviewed, scope.FileId);
         RecordLibraryAdditions(command, "f.content_id = $content");
         RecordChapterIdentities(database, command, "SELECT DISTINCT work_key FROM chapter_location_work WHERE content_id = $content");
         transaction.Commit();

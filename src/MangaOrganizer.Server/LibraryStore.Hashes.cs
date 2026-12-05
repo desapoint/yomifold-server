@@ -39,11 +39,14 @@ internal sealed partial class LibraryStore
         query.Transaction = transaction;
         query.CommandText = """
             SELECT f.relative_path, f.size, f.modified_at, f.extension, f.volume_hint, f.chapter_hint,
-                saved.scan_stamp, saved.sha256, saved.scan_chapters, saved.scan_chapter_source
+                saved.scan_stamp, saved.sha256, saved.scan_chapters, saved.scan_chapter_source,
+                COALESCE(previous.refresh_import_evidence, 0)
             FROM scan_file f
             LEFT JOIN scan_cached_hash saved ON saved.relative_path = f.relative_path
+            LEFT JOIN library_file previous ON previous.root_id = $root AND previous.relative_path = f.relative_path
             ORDER BY f.relative_path;
             """;
+        query.Parameters.AddWithValue("$root", root.Id);
         using var insert = database.CreateCommand();
         insert.Transaction = transaction;
         insert.CommandText = "INSERT INTO scan_hash VALUES ($path, $sha256, $chapters, $source, $stamp);";
@@ -68,7 +71,7 @@ internal sealed partial class LibraryStore
                 var cached = rows.IsDBNull(7) ? null : new IndexedDigest(rows.GetFieldValue<byte[]>(7), rows.GetString(6),
                     ReadText(rows, 8), ReadText(rows, 9));
                 var result = file is null ? null : LibraryFileHasher.ReadForIndex(file, rows.GetInt64(1), rows.GetDateTimeOffset(2).UtcDateTime,
-                    buffer, cancellationToken, scan.ReadBytes, volumePath, cached);
+                    buffer, cancellationToken, scan.ReadBytes, volumePath, cached, rows.GetBoolean(10));
                 path.Value = relativePath;
                 sha256.Value = (object?)result?.Digest ?? DBNull.Value;
                 chapters.Value = (object?)result?.Chapters ?? DBNull.Value;

@@ -96,7 +96,8 @@ builder.Services.AddSingleton<LibraryScanQueue>();
 builder.Services.AddSingleton<BookReader>();
 builder.Services.AddSingleton<ReaderProfileDetector>();
 builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(), dataDirectory));
-builder.Services.AddSingleton(_ => new MetadataAgent(builder.Configuration["MANGA_ORGANIZER_METADATA_SERVICE_URL"]));
+builder.Services.AddSingleton(services => new MetadataAgent(builder.Configuration["MANGA_ORGANIZER_METADATA_SERVICE_URL"],
+    services.GetRequiredService<ILogger<MetadataAgent>>()));
 builder.Services.AddSingleton<ILibraryMetadataSource, LibraryAniListMetadata>();
 builder.Services.AddSingleton<ILibraryMetadataSource, LibraryComicInfoMetadata>();
 builder.Services.AddSingleton<LibraryMetadataRefresh>();

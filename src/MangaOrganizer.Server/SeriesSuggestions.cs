@@ -229,7 +229,7 @@ internal static partial class SeriesSuggestions
         return title;
     }
 
-    private static string Normalize(string title) => WordSeparator().Replace(title.Normalize(NormalizationForm.FormKC), " ")
+    internal static string Normalize(string title) => WordSeparator().Replace(title.Normalize(NormalizationForm.FormKC), " ")
         .Trim().ToLowerInvariant();
 
     [GeneratedRegex(@"(?:^|[\s._-]+)" + MarkedNumber + "$", MatchOptions)]

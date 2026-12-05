@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record ImportEvidenceReset(Guid[]? RootIds);
 internal sealed record MaintenanceScans(bool AllLibraries, Guid[]? RootIds, bool Full = false);
 internal sealed record MaintenanceScanResult(Guid RootId, string State);
 internal sealed record ResetPreviewRequest(string? Level, Guid[]? RootIds);
@@ -37,6 +38,30 @@ internal static class MaintenanceEndpoints
             }
             return Results.Accepted(value: results);
         }).WithMetadata(new RequestSizeLimitAttribute(24 * 1024));
+
+        maintenance.MapPost("/import-evidence/reset", async (ImportEvidenceReset request, LibraryStore store,
+            LibraryScanQueue scans, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || request.RootIds is not { Length: > 0 and <= 200 } selected ||
+                selected.Contains(Guid.Empty)) return Results.BadRequest();
+            var ids = selected.Distinct().ToArray();
+            try
+            {
+                store.ResetImportEvidence(ids);
+                var results = new List<MaintenanceScanResult>(ids.Length);
+                foreach (var id in ids)
+                {
+                    var state = store.TryGetRoot(id, out var root) && scans.Queue(root!) is not null ? "queued" : "busy";
+                    results.Add(new(id, state));
+                }
+                return Results.Accepted(value: results);
+            }
+            catch (MaintenanceResetException error)
+            {
+                return Results.Conflict(new { message = error.Message });
+            }
+        }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
 
         maintenance.MapPost("/artwork-cache/clear", async (LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
         {

@@ -25,11 +25,12 @@ internal sealed record ReviewedCoverChoice(string? Kind, string? CandidateId = n
             return (null, Results.Conflict(new { message = "The AniList cover changed. Review the match again." }));
 
         var large = MetadataAgent.CoverUrl(details?.CoverLargeUrl);
-        var cover = await agent.DownloadCover(large, thumbnail, cancellationToken);
+        var intermediate = MetadataAgent.CoverUrl(details?.CoverIntermediateUrl);
+        var cover = await agent.DownloadCover(large, thumbnail, cancellationToken, intermediate);
         if (cover is null)
             return (null, Results.Json(new { message = "Could not save a local copy of the AniList cover. Try again." }, statusCode: 502));
 
-        return (new(null, new(cover.Encoded, null, "AniList cover", cover.SourceSha256), ProviderId, thumbnail, large), null);
+        return (new(null, new(cover.Encoded, null, "AniList cover", cover.SourceSha256), ProviderId, thumbnail, large, intermediate), null);
     }
 }
 
@@ -65,7 +66,7 @@ internal static class SeriesCoverEndpoints
                 if (store.ReadProviderCoverSource(root, key, published == true) is not { } source) return Results.NotFound();
                 if (change.ProviderId is { } providerId && providerId != source.ProviderId)
                     return Results.Conflict(new { message = "The AniList link changed. Reopen the cover options." });
-                var cover = await agent.DownloadCover(source.Large, source.Thumbnail, cancellationToken);
+                var cover = await agent.DownloadCover(source.Large, source.Thumbnail, cancellationToken, source.Intermediate);
                 if (cover is null)
                     return Results.Json(new { message = "Could not save a local copy of the AniList cover. Try again." }, statusCode: 502);
 

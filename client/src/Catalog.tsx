@@ -184,7 +184,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
               onSignedOut={onSignedOut} onChanged={() => setRefresh(value => value + 1)} />
             <ActionLink variant="secondary" href={organizeToolsHref(selected.id)} className="justify-self-start">Organize intake in Tools</ActionLink>
           </>}
-          <CatalogInventory key={`${view}:${selected.id}:${intakeSeries?.seriesKey ?? ''}`} rootId={selected.id}
+          <CatalogInventory key={`${view}:${selected.id}:${intakeSeries?.seriesKey ?? ''}:${selected.importRevision ?? 0}`} rootId={selected.id} importRevision={selected.importRevision}
             focusSeriesKey={intakeSeries?.seriesKey} version={`${inventoryVersion}:${refresh}`}
             onSignedOut={onSignedOut} scanComplete={selected.lastScannedAt !== null} intake={view === 'import'} rootPath={selected.path}
             hasCovers={selected.hasCovers} coverVersion={`${selected.lastScannedAt ?? ''}:${refresh}`} allowDeletion={selected.allowDeletion}

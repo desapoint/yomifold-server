@@ -48,7 +48,8 @@ internal static class MetadataRefreshPlan
         new("credits", "Other credits", m => Credits(m, StaffGroup.Other), (m, _) => m),
         new("cover", "Cover image", m => MetadataAgent.CoverUrl(m.ProviderDetails?.CoverUrl) is { } thumbnail
             ? new MetadataArtwork(thumbnail, MetadataAgent.CoverUrl(m.ProviderDetails?.CoverLargeUrl)) : null,
-            (m, p) => Details(m, d => d with { CoverUrl = p.ProviderDetails?.CoverUrl, CoverLargeUrl = p.ProviderDetails?.CoverLargeUrl })),
+            (m, p) => Details(m, d => d with { CoverUrl = p.ProviderDetails?.CoverUrl, CoverLargeUrl = p.ProviderDetails?.CoverLargeUrl,
+                CoverIntermediateUrl = p.ProviderDetails?.CoverIntermediateUrl })),
     ];
 
     public static Dictionary<string, MetadataFieldOrigin> TrackWrite(SeriesMetadata? before, SeriesMetadata after,

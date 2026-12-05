@@ -10,10 +10,19 @@ internal sealed partial class LibraryStore
         """;
 
     // A title guess or another file's metadata does not confirm this file's association.
-    private static string ConfirmedSeries => """
+    private static string ConfirmedSeries => ConfirmedSeriesFor("f");
+
+    private static string ConfirmedSeriesFor(string file) => $$"""
         EXISTS (SELECT 1 FROM content_metadata link JOIN series_metadata metadata ON metadata.id = link.metadata_id
-            WHERE link.content_id = f.content_id AND
-        """ + " " + LinkedSeriesScope("f", "metadata") + " AND " + ReviewedLocation("f", "link") + ")";
+            WHERE link.content_id = {{file}}.content_id AND {{LinkedSeriesScope(file, "metadata")}}
+                AND {{ReviewedLocation(file, "link")}})
+        """;
+
+    private static string HasPublishedExactCopy => $$"""
+        EXISTS (SELECT 1 FROM library_file peer JOIN library_folder role ON role.root_id = peer.root_id
+            WHERE peer.content_id = f.content_id AND peer.id <> f.id AND role.kind IN ('library', 'both')
+                AND {{ConfirmedSeriesFor("peer")}})
+        """;
 
     private static string ReviewedLocation(string file, string link) => $$"""
         ({{link}}.reviewed_locations_only = 0 OR EXISTS (
@@ -65,7 +74,8 @@ internal sealed partial class LibraryStore
         "metadata" => " AND (" + MissingMetadata + ")",
         "cover" => " AND (" + MissingCover + ")",
         "close" => " AND (" + CanConfirmIntakeProposal + ") AND (" + CloseAniListProposal + ")",
-        "pending" => " AND NOT (1" + LibraryVisibility + " AND COALESCE(" + IntakeDestination + " = f.root_id, 1))",
+        "pending" => " AND NOT (1" + LibraryVisibility + " AND COALESCE(" + IntakeDestination + " = f.root_id, 1))"
+            + " AND NOT (" + ConfirmedSeries + " AND " + HasPublishedExactCopy + ")",
         "ready" => " AND " + ReadyIntakeTransfer,
         "transfer-blocked" => " AND NOT " + ReadyIntakeTransfer + " AND COALESCE(" + IntakeDestination + " <> f.root_id, 1)",
         _ => "",

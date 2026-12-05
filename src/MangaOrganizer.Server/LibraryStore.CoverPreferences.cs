@@ -7,9 +7,9 @@ internal sealed record SeriesCoverChoices(long Total, IReadOnlyList<SeriesCoverC
     string? PreferredCandidateId, bool HasCachedAniListCover, bool HasLocalCover, bool HasMetadata,
     int? AniListProviderId, string? AniListCoverUrl, string? AniListCoverLargeUrl, SeriesCoverCandidate? GuessedCover, SeriesCoverCandidate? ReleaseCover);
 internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null, byte[]? SourceSha256 = null);
-internal sealed record ProviderCoverSource(string SeriesId, int ProviderId, string Thumbnail, string? Large);
+internal sealed record ProviderCoverSource(string SeriesId, int ProviderId, string Thumbnail, string? Large, string? Intermediate);
 internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPicture? Picture, int? ProviderId = null,
-    string? Thumbnail = null, string? Large = null);
+    string? Thumbnail = null, string? Large = null, string? Intermediate = null);
 
 internal sealed partial class LibraryStore
 {
@@ -161,7 +161,8 @@ internal sealed partial class LibraryStore
         var metadata = ReadMetadata(command);
         var details = metadata?.ProviderDetails;
         return metadata?.ProviderId is { } id && MetadataAgent.CoverUrl(details?.CoverUrl) is { } thumbnail
-            ? new(seriesId, id, thumbnail, MetadataAgent.CoverUrl(details?.CoverLargeUrl)) : null;
+            ? new(seriesId, id, thumbnail, MetadataAgent.CoverUrl(details?.CoverLargeUrl),
+                MetadataAgent.CoverUrl(details?.CoverIntermediateUrl)) : null;
     }
 
     public bool SetSeriesCover(Guid root, string seriesKey, bool published, string? candidate = null, byte[]? upload = null,
@@ -203,12 +204,13 @@ internal sealed partial class LibraryStore
     }
 
     private static bool WriteReviewedCover(SqliteCommand command, Guid root, PreparedSeriesCover? choice,
-        SeriesCoverPicture? picture, SeriesMetadata saved)
+        SeriesCoverPicture? picture, SeriesMetadata saved, bool verifiedSource = false)
     {
         if (choice is null) return true;
         if (choice.ProviderId is { } provider && (saved.ProviderId != provider ||
-            MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverUrl) != choice.Thumbnail ||
-            MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverLargeUrl) != choice.Large))
+            !verifiedSource && (MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverUrl) != choice.Thumbnail ||
+            MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverLargeUrl) != choice.Large ||
+            MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverIntermediateUrl) != choice.Intermediate)))
             return false;
 
         WriteCoverPreference(command, (string)command.Parameters["$id"].Value!, picture,

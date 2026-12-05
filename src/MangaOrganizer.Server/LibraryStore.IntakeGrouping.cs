@@ -68,7 +68,7 @@ internal sealed partial class LibraryStore
                     AND (cover.archive_entry IS NULL OR cover.relative_path = f.relative_path));
             """;
         command.ExecuteNonQuery();
-        if (group.Numbering is { Length: > 0 } chosen) WriteIntakeNumbering(database, transaction, chosen, byFile);
+        if (group.Numbering is { Length: > 0 } chosen) WriteIntakeNumbering(database, transaction, root, chosen, byFile);
         foreach (var source in files.Select(file => file.SeriesKey).Append(groupKey).Distinct())
             RefreshManagedArchiveCover(database, transaction, root, source);
 
@@ -94,6 +94,26 @@ internal sealed partial class LibraryStore
             command.ExecuteNonQuery();
         }
 
+        if (group.Confirm)
+        {
+            PublishImportDecisions(command);
+            ClearImportDraft(command);
+        }
+        else
+        {
+            // An explicit target keeps its existing draft. Carry a unique source draft into a newly named group.
+            command.CommandText = """
+                UPDATE import_series_draft SET series_key = $series, revision = lower(hex(randomblob(16)))
+                WHERE root_id = $root AND series_key IN (SELECT value FROM json_each($sources))
+                    AND NOT EXISTS (SELECT 1 FROM import_series_draft destination
+                        WHERE destination.root_id = $root AND destination.series_key = $series)
+                    AND 1 = (SELECT COUNT(*) FROM import_series_draft source WHERE source.root_id = $root
+                        AND source.series_key IN (SELECT value FROM json_each($sources)))
+                    AND NOT EXISTS (SELECT 1 FROM library_file remaining WHERE remaining.root_id = $root
+                        AND remaining.series_key = import_series_draft.series_key);
+                """;
+            command.ExecuteNonQuery();
+        }
         if (existing is not null) RecordGroupAdditions(command);
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);

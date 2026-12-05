@@ -11,7 +11,7 @@ import { Button, Modal, ModalFooter } from './ui';
 export type CoverChoice = { kind: 'automatic' } | { kind: 'local'; candidateId: string } | { kind: 'anilist'; providerId: number };
 export type CoverDraftProps = {
   coverDraft?: CoverChoice;
-  onCoverDraftChange?: (choice: CoverChoice | undefined) => void;
+  onCoverDraftChange?: (choice: CoverChoice | undefined) => void | Promise<boolean>;
 };
 
 type Candidate = { id: string; label: string };
@@ -179,16 +179,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     setError('');
     try {
       if (staging && onCoverDraftChange) {
-        if (selection.kind === 'automatic') {
-          const response = await fetch(url + '/refresh-automatic-cover' + scope, {
-            method: 'POST', headers: { 'X-CSRF-Token': await getCsrfToken() },
-          });
-          if (response.status === 401) return onSignedOut();
-          if (!response.ok) throw new Error('Could not refresh the automatic series cover.');
-          setVersion(value => value + 1);
-          onSaved();
-        }
-        onCoverDraftChange(selection);
+        if (await onCoverDraftChange(selection) === false) return;
         setSelection(undefined);
         onSelectionChange?.(undefined);
         notify('info', 'Cover choice saved to this review.');

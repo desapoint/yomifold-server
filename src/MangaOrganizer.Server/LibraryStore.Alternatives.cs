@@ -17,7 +17,8 @@ internal sealed partial class LibraryStore
         """;
     private const string AlternativeEvidence = """
         json_array(f.volume_hint, f.chapter_hint,
-            (SELECT revision FROM release_tag WHERE content_id = f.content_id), (
+            COALESCE((SELECT tags ->> '$.Revision' FROM import_release_draft WHERE file_id = f.id AND content_id = f.content_id),
+                (SELECT revision FROM release_tag WHERE content_id = f.content_id)), (
                 SELECT json_group_array(json_array(volume, chapter) ORDER BY volume, chapter)
                 FROM chapter_labels WHERE id = f.id))
         """;

@@ -348,12 +348,12 @@ internal sealed partial class LibraryStore
 
     public SeriesMetadata? SaveMetadata(Guid root, string seriesKey, SeriesMetadata metadata, bool published, bool useProviderTags, bool linkOnly,
         bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover,
-        SeriesMetadata? providerReference)
+        SeriesMetadata? providerReference, long? importRevision = null, string? draftRevision = null, DateTimeOffset? providerObservedAt = null)
     {
-        using var database = cover is null ? OpenDatabase() : OpenCoverDatabase();
+        using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
-        if (!GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;
+        if (!MatchesImportRevision(command, importRevision) || !MatchesDraftRevision(command, draftRevision) || !GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;
         if (!published && !BindReviewedFiles(command, reviewFiles)) return null;
 
         if (removeAniListLink && ReadMetadata(command)?.ProviderId != expectedAniListId) return null;
@@ -363,8 +363,14 @@ internal sealed partial class LibraryStore
             return null;
 
         var saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags, linkOnly: linkOnly,
-            removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null, providerReference: providerReference);
-        if (!WriteReviewedCover(command, root, cover, picture, saved)) return null;
+            removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null, providerReference: providerReference,
+            providerObservedAt: providerObservedAt, editLinkedProvider: !published && importRevision is not null && !linkOnly);
+        if (!WriteReviewedCover(command, root, cover, picture, saved, providerReference is not null)) return null;
+        if (!published)
+        {
+            PublishImportDecisions(command);
+            ClearImportDraft(command);
+        }
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
@@ -373,7 +379,7 @@ internal sealed partial class LibraryStore
 
     public bool ConfirmFileAssociation(Guid root, string seriesKey, string fileId, string contentId)
     {
-        using var database = OpenDatabase();
+        using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey);
         command.Parameters.AddWithValue("$file", fileId);
@@ -404,6 +410,7 @@ internal sealed partial class LibraryStore
         if (linked) RecordLibraryAdditions(command, "f.content_id = $content");
         if (linked)
         {
+            PublishImportDecisions(command, fileId);
             AddWorkKey(command, root);
             RecordChapterIdentities(database, command, GroupWorkKeys);
         }
@@ -413,13 +420,13 @@ internal sealed partial class LibraryStore
 
     private static SeriesMetadata WriteMetadata(SqliteCommand command, SeriesMetadata metadata, bool attachFiles = true, bool useProviderTags = false,
         bool linkOnly = false, bool removeAniListLink = false, bool scoped = false, SeriesMetadata? providerReference = null,
-        DateTimeOffset? providerObservedAt = null)
+        DateTimeOffset? providerObservedAt = null, bool editLinkedProvider = false)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var previousId = command.ExecuteScalar() as string;
         var existing = ReadMetadata(command);
         var existingProviderId = metadata.ProviderId is { } provider ? FindProviderSeriesId(command, provider) : null;
-        if (existingProviderId is { } linkedId && (linkOnly || linkedId != previousId))
+        if (existingProviderId is { } linkedId && (linkOnly || linkedId != previousId && !editLinkedProvider))
         {
             command.Parameters.AddWithValue("$id", linkedId);
             var linked = ReadMetadataById(command, "$id")!;
@@ -427,6 +434,11 @@ internal sealed partial class LibraryStore
             return linked;
         }
 
+        if (editLinkedProvider && existingProviderId is { } target && target != previousId)
+        {
+            command.Parameters.AddWithValue("$linkedMetadata", target);
+            existing = ReadMetadataById(command, "$linkedMetadata");
+        }
         if (!removeAniListLink && metadata.ProviderId is null && existing is not null)
         {
             metadata = metadata with { ProviderId = existing.ProviderId, ProviderDetails = metadata.ProviderDetails ?? existing.ProviderDetails };
@@ -448,7 +460,7 @@ internal sealed partial class LibraryStore
             providerReference ?? (linkOnly ? metadata : null), providerObservedAt ?? (providerReference is not null ? now : null)) };
         if (metadata.SavedStaff is null && metadata.ProviderId is not null && (providerReference is not null || linkOnly))
             metadata = metadata with { SavedStaff = metadata.Staff };
-        var id = previousId ?? Guid.NewGuid().ToString("N");
+        var id = editLinkedProvider && existingProviderId is not null ? existingProviderId : previousId ?? Guid.NewGuid().ToString("N");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$title", metadata.Title);
         command.Parameters.AddWithValue("$kind", metadata.Kind);
@@ -617,6 +629,11 @@ internal sealed partial class LibraryStore
             """;
         if (command.ExecuteScalar() is not null) return false;
 
+        if (!published && StageImportCoverage(command, null, volume, chapters, wholeVolume))
+        {
+            transaction.Commit();
+            return true;
+        }
         WriteCoverage(command, volume, chapters, wholeVolume);
         RefreshCoversForCoverage(database, transaction, [contentId]);
         AddWorkKey(command, root);
@@ -652,12 +669,31 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$content", contentId);
         if (!ContentInGroup(command, published)) return null;
 
+        var clearDraft = false;
+        if (!published)
+        {
+            command.CommandText = """
+                SELECT draft.chapters, draft.whole_volume FROM import_file_coverage draft JOIN library_file f ON f.id = draft.file_id
+                WHERE f.root_id = $root AND f.series_key = $series AND f.content_id = $content
+                    AND f.content_id = draft.content_id ORDER BY f.id LIMIT 1;
+                """;
+            using var draft = command.ExecuteReader();
+            if (draft.Read())
+            {
+                var chapters = JsonSerializer.Deserialize<SeriesChapter[]>(draft.GetString(0)) ?? [];
+                if (chapters.Length != 0 || draft.GetBoolean(1))
+                    return chapters.OrderBy(chapter => Numeric(chapter.Chapter)).ToArray();
+                clearDraft = true;
+            }
+        }
+
+        command.Parameters.AddWithValue("$clearDraft", clearDraft);
         command.CommandText = """
-            SELECT volume, chapter, NULL FROM content_chapter WHERE content_id = $content
+            SELECT volume, chapter, NULL FROM content_chapter WHERE content_id = $content AND NOT $clearDraft
             UNION ALL
             SELECT inferred.volume, chapter.value, inferred.source
             FROM active_inferred_volume_chapters inferred, json_each(inferred.chapters) chapter
-            WHERE inferred.content_id = $content AND NOT EXISTS (SELECT 1 FROM content_chapter c WHERE c.content_id = $content);
+            WHERE inferred.content_id = $content AND ($clearDraft OR NOT EXISTS (SELECT 1 FROM content_chapter c WHERE c.content_id = $content));
             """;
         var result = new List<SeriesChapter>();
         using var rows = command.ExecuteReader();

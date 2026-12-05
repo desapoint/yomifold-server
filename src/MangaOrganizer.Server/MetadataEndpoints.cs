@@ -7,7 +7,7 @@ internal sealed record MetadataChange(int? ProviderId, string? Title, string? Ki
     string? Status, int? TotalChapters, int? TotalVolumes, bool UseEditedFields = false, SeriesTag?[]? Tags = null, bool UseProviderTags = false,
     bool RemoveAniListLink = false, int? ExpectedAniListId = null, SeriesFileReview[]? ReviewFiles = null, string?[]? AlternateTitles = null,
     string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null,
-    StaffCreditChange?[]? Staff = null);
+    StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null);
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
@@ -146,11 +146,12 @@ internal static class MetadataEndpoints
 
             SeriesMetadata metadata;
             SeriesMetadata? providerReference = null;
+            DateTimeOffset? providerObservedAt = null;
             var linkOnly = change.ProviderId is not null && !change.UseEditedFields;
             if (change.ProviderId is { } providerId)
             {
                 if (providerId <= 0) return Results.BadRequest();
-                var linked = linkOnly ? store.ReadLinkedProviderMetadata(providerId) : null;
+                var linked = linkOnly && change.Cover?.Kind != "anilist" ? store.ReadLinkedProviderMetadata(providerId) : null;
                 if (linked is not null)
                 {
                     metadata = linked;
@@ -159,7 +160,10 @@ internal static class MetadataEndpoints
                 {
                     var match = await agent.Read(providerId, cancellationToken);
                     if (match is null) return Results.NotFound();
-                    providerReference = match.ToMetadata();
+                    var snapshot = change.UseEditedFields && published != true ?
+                        store.ReadImportProviderSnapshots(root, seriesKey.ToLowerInvariant(), change.DraftRevision).GetValueOrDefault(providerId) : null;
+                    providerReference = snapshot?.Match.ToMetadata() ?? match.ToMetadata();
+                    providerObservedAt = snapshot?.ObservedAt;
                     metadata = edited is null ? match.ToMetadata(change.Kind)
                         : edited with { ProviderId = match.ProviderId, ProviderDetails = match.ProviderDetails };
                 }
@@ -187,8 +191,10 @@ internal static class MetadataEndpoints
 
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
-                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference) is { } saved
-                ? Results.Ok(saved) : cover is not null
+                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, providerObservedAt) is { } saved
+                ? Results.Ok(saved) : change.ImportRevision is not null
+                    ? Results.Conflict(new { message = "Import or the reviewed files changed. Refresh Import and review the draft again." })
+                    : cover is not null
                     ? Results.Conflict(new { message = "The reviewed files or cover changed. Refresh the inventory and review again." })
                     : change.RemoveAniListLink
                     ? Results.Conflict(new { message = "The series or its AniList link changed. Reopen the editor to review the current link." })

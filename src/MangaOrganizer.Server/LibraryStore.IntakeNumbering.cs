@@ -17,8 +17,9 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$files", JsonSerializer.Serialize(fileIds));
         command.CommandText = $$"""
             SELECT f.id, f.relative_path, f.content_id, f.volume_hint, f.chapter_hint, {{FinishedOneShot}},
-                {{InferredFileVolume}}, {{AssignedFileChapters}}, c.manual_volume, {{InferredFileChapters}}
+                {{InferredFileVolume}}, {{AssignedFileChapters}}, c.manual_volume, {{InferredFileChapters}}, {{DraftCoverageColumns}}
             FROM library_file_numbered f JOIN library_content c ON c.id = f.content_id
+            {{DraftCoverageJoin}}
             WHERE f.root_id = $root AND f.id IN (SELECT value FROM json_each($files))
             ORDER BY f.relative_path, f.id;
             """;
@@ -29,7 +30,8 @@ internal sealed partial class LibraryStore
         using (var rows = command.ExecuteReader())
             while (rows.Read())
             {
-                var coverage = FileCoverage(ReadText(rows, 3), ReadText(rows, 4), rows.GetBoolean(5), ReadText(rows, 6),
+                var coverage = DraftCoverage(rows, 10, () => FileCoverage(ReadText(rows, 3), ReadText(rows, 4),
+                    rows.GetBoolean(5), ReadText(rows, 6), [], null, ReadText(rows, 9))) ?? FileCoverage(ReadText(rows, 3), ReadText(rows, 4), rows.GetBoolean(5), ReadText(rows, 6),
                     JsonSerializer.Deserialize<string[][]>(rows.GetString(7)) ?? [], ReadText(rows, 8), ReadText(rows, 9));
                 if (coverage.Volume is not null || coverage.Chapters.Length > 0 || coverage.MultipleVolumes)
                 {
@@ -79,7 +81,7 @@ internal sealed partial class LibraryStore
             .Where(row => row.Chapter is not null).ToDictionary(row => row.FileId, row => row.Chapter!, StringComparer.Ordinal);
     }
 
-    private static void WriteIntakeNumbering(SqliteConnection database, SqliteTransaction transaction, IntakeNumberingEdit[] edits,
+    private static void WriteIntakeNumbering(SqliteConnection database, SqliteTransaction transaction, Guid root, IntakeNumberingEdit[] edits,
         IReadOnlyDictionary<string, IntakeFileSnapshot> files)
     {
         using var command = database.CreateCommand();
@@ -89,8 +91,8 @@ internal sealed partial class LibraryStore
             command.Parameters.Clear();
             command.Parameters.AddWithValue("$content", files[edit.FileId].ContentId!);
             var chapters = edit.Chapter is { } chapter ? new[] { new SeriesChapter(edit.Volume, chapter) } : [];
-            WriteCoverage(command, edit.Volume ?? "", chapters, edit.Chapter is null);
+            command.Parameters.AddWithValue("$root", root);
+            StageImportCoverage(command, edit.FileId, edit.Volume ?? "", chapters, edit.Chapter is null);
         }
-        RefreshCoversForCoverage(database, transaction, edits.Select(edit => files[edit.FileId].ContentId!));
     }
 }

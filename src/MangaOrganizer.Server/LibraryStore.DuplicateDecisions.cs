@@ -29,12 +29,15 @@ internal sealed partial class LibraryStore
                             FROM library_file peer JOIN library_folder folder ON folder.root_id = peer.root_id
                             JOIN library_root peer_root ON peer_root.id = peer.root_id
                             WHERE peer.content_id = f.content_id AND peer.id <> f.id
-                        ) ELSE json_array(f.volume_hint, f.chapter_hint, tag.revision, (
-                            SELECT json_group_array(json_array(label.volume, label.chapter) ORDER BY label.volume, label.chapter)
-                            FROM chapter_labels label WHERE label.id = f.id
-                        )) END) ORDER BY f.id)
+                        ) ELSE json_array(COALESCE(coverage.volume, f.volume_hint), f.chapter_hint,
+                            COALESCE(draft.tags ->> '$.Revision', tag.revision), json(COALESCE(coverage.chapters, (
+                                SELECT json_group_array(json_array(label.volume, label.chapter) ORDER BY label.volume, label.chapter)
+                                FROM chapter_labels label WHERE label.id = f.id
+                            )))) END) ORDER BY f.id)
                     FROM reasons r JOIN scoped f ON f.id = r.id JOIN library_root root ON root.id = f.root_id
                     LEFT JOIN release_tag tag ON tag.content_id = f.content_id
+                    LEFT JOIN import_release_draft draft ON draft.file_id = f.id AND draft.content_id = f.content_id
+                    LEFT JOIN import_file_coverage coverage ON coverage.file_id = f.id AND coverage.content_id = f.content_id
                     WHERE f.root_id = g.root_id AND f.series_key = g.series_key AND r.reason = g.reason
                 )) END AS fingerprint
             FROM review_groups g LEFT JOIN duplicate_review_decision d ON d.id = g.latest

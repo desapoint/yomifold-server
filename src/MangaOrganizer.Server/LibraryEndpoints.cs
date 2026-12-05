@@ -19,6 +19,7 @@ internal static class LibraryEndpoints
         library.MapSeriesMetadata();
         library.MapMetadataRefresh();
         library.MapFileCoverage();
+        library.MapImportDrafts();
         library.MapIntakeNaming();
         library.MapSeriesCovers();
         library.MapSeriesReaderProfiles();

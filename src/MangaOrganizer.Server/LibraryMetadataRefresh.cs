@@ -305,7 +305,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         var candidate = store.ReadCachedAniListArtwork(original.Id, providerId, fetchedAt);
         if (candidate is null)
         {
-            var downloaded = await agent.DownloadCover(details.CoverLargeUrl, thumbnail, cancellationToken);
+            var downloaded = await agent.DownloadCover(details.CoverLargeUrl, thumbnail, cancellationToken, details.CoverIntermediateUrl);
             if (downloaded is null || CoverCache.Fingerprint(downloaded.Encoded) is not { } fingerprint)
                 return (null, "Could not compare the AniList cover.");
             candidate = new(Convert.ToHexStringLower(downloaded.SourceSha256), fingerprint);
@@ -316,8 +316,9 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         if (current.Image is null && current.ProviderUrl is { } providerUrl)
         {
             var savedLarge = original.Metadata.ProviderDetails?.CoverLargeUrl;
-            if (thumbnail == providerUrl && details.CoverLargeUrl == savedLarge) return (null, null);
-            var saved = CoverCache.Fingerprint((await agent.DownloadCover(savedLarge, providerUrl, cancellationToken))?.Encoded);
+            var savedIntermediate = original.Metadata.ProviderDetails?.CoverIntermediateUrl;
+            if (thumbnail == providerUrl && details.CoverLargeUrl == savedLarge && details.CoverIntermediateUrl == savedIntermediate) return (null, null);
+            var saved = CoverCache.Fingerprint((await agent.DownloadCover(savedLarge, providerUrl, cancellationToken, savedIntermediate))?.Encoded);
             if (saved?.Sha256 == proposed.Sha256) return (null, null);
         }
         return (proposed, null);
@@ -361,7 +362,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                 if (choices.TryGetValue("cover", out var cover))
                 {
                     var details = cover.Metadata.ProviderDetails!;
-                    var image = await agent.DownloadCover(details.CoverLargeUrl, details.CoverUrl!, cancellationToken);
+                    var image = await agent.DownloadCover(details.CoverLargeUrl, details.CoverUrl!, cancellationToken, details.CoverIntermediateUrl);
                     if (image is null) throw new MetadataLookupException("Could not save the selected cover. Try again.");
                     if (CoverCache.Fingerprint(image.Encoded)?.Sha256 != proposal.Artwork?.Sha256)
                         throw new MetadataLookupException("The provider cover changed after the scan. Run the update again to review it.");

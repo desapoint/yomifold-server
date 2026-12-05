@@ -59,7 +59,7 @@ internal static class AniListCoverRefreshEndpoints
                 MetadataAgent.CoverUrl(match.ProviderDetails.CoverUrl) is not { } thumbnail)
                 return (null, Results.NotFound(new { message = "AniList did not provide a cover for this series." }));
             var fetchedAt = store.CacheAniListMetadata(original.Id, match, DateTimeOffset.UtcNow);
-            var download = await agent.DownloadCover(match.ProviderDetails.CoverLargeUrl, thumbnail, cancellationToken);
+            var download = await agent.DownloadCover(match.ProviderDetails.CoverLargeUrl, thumbnail, cancellationToken, match.ProviderDetails.CoverIntermediateUrl);
             if (download is null || CoverCache.Fingerprint(download.Encoded) is not { } fingerprint)
                 return (null, ProviderError("Could not download the latest AniList cover."));
             store.CacheAniListArtwork(original.Id, providerId, fetchedAt, new(Convert.ToHexStringLower(download.SourceSha256), fingerprint));

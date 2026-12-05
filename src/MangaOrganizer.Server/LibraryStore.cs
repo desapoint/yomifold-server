@@ -9,7 +9,7 @@ internal sealed record LibraryRootStatus(Guid Id, string Path, string State, lon
     DateTimeOffset? LastAttemptAt, DateTimeOffset? LastScannedAt, long SkippedLinks, string? Name, string Kind, bool HasCovers,
     bool Managed, bool AllowDeletion, ScanSnapshot? ScanProgress = null, Guid? IntakeTargetId = null, ScanSnapshot? LastScan = null,
     ScanLookupProgress? MetadataProgress = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntakeRuleCount = 0);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntakeRuleCount = 0, long ImportRevision = 0);
 internal sealed record ScanLookupProgress(long Total, long Completed);
 internal sealed record CatalogEntry(string Id, string RelativePath, string Extension, long Size, DateTimeOffset ModifiedAt,
     string? ContentId, string? Sha256, long? IndexedLocations, string? Volume, string? Chapter, bool HasCover,
@@ -90,7 +90,7 @@ internal sealed partial class LibraryStore
                                 AND binding.series_key = jobs.series_key)
                         GROUP BY candidate.series_key HAVING COUNT(DISTINCT (
                             SELECT link.metadata_id FROM content_metadata link WHERE link.content_id = candidate.content_id)) = 0))),
-                (SELECT COUNT(*) FROM library_intake_rule rules WHERE rules.root_id = r.id), f.allow_deletion
+                (SELECT COUNT(*) FROM library_intake_rule rules WHERE rules.root_id = r.id), f.allow_deletion, f.import_revision
             FROM library_folder f JOIN library_root r ON r.id = f.root_id
             LEFT JOIN library_intake_target route ON route.source_root = f.root_id
             LEFT JOIN library_scan_checkpoint checkpoint ON checkpoint.root_id = r.id AND r.state IN ('paused', 'stopped')
@@ -107,7 +107,7 @@ internal sealed partial class LibraryStore
                 ScanProgress: row.IsDBNull(13) ? null : JsonSerializer.Deserialize<ScanSnapshot>(row.GetString(13)),
                 IntakeTargetId: row.IsDBNull(11) ? null : row.GetGuid(11),
                 LastScan: row.IsDBNull(12) ? null : JsonSerializer.Deserialize<ScanSnapshot>(row.GetString(12)),
-                MetadataProgress: row.GetInt64(14) == 0 ? null : new(row.GetInt64(14), row.GetInt64(15)), IntakeRuleCount: row.GetInt32(16)));
+                MetadataProgress: row.GetInt64(14) == 0 ? null : new(row.GetInt64(14), row.GetInt64(15)), IntakeRuleCount: row.GetInt32(16), ImportRevision: row.GetInt64(18)));
         }
         return result;
     }
@@ -212,7 +212,8 @@ internal sealed partial class LibraryStore
                 (SELECT json_array(tag.language, tag.color, tag.censorship, tag.edition_name, tag.group_name)
                     FROM release_tag tag WHERE tag.content_id = f.content_id) AS intake_release_tags,
                 """ + IntakeDestination + " AS intake_destination")
-            + ", c.archive_page_count AS archive_page_count " + sources + scope + " ORDER BY " + ordering + ", f.id LIMIT $limit OFFSET $offset;";
+            + ", c.archive_page_count AS archive_page_count, draft.volume AS draft_volume, draft.chapters, draft.whole_volume "
+            + sources + " " + DraftCoverageJoin + scope + " ORDER BY " + ordering + ", f.id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var groupedChapters = suggestCoverage && view != "library" && seriesKey is not null
@@ -221,6 +222,7 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         var releaseTagsColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_release_tags");
         var destinationColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_destination");
+        var draftColumn = rows.GetOrdinal("draft_volume");
         var pageCountColumn = rows.GetOrdinal("archive_page_count");
         while (rows.Read())
         {
@@ -233,6 +235,13 @@ internal sealed partial class LibraryStore
             var chapterHint = ReadText(rows, 9);
             var coverage = includeCoverage && verified ? FileCoverage(volumeHint, chapterHint, rows.GetBoolean(18), ReadText(rows, 20),
                 assigned, ReadText(rows, 22), ReadText(rows, 23)) : null;
+            if (view != "library" && DraftCoverage(rows, draftColumn, () => FileCoverage(volumeHint, chapterHint, rows.GetBoolean(18),
+                ReadText(rows, 20), [], null, includeCoverage ? ReadText(rows, 23) : null)) is { } draftCoverage)
+            {
+                if (includeCoverage) coverage = draftCoverage;
+                volumeHint = draftCoverage.Volume;
+                chapterHint = draftCoverage.Chapters is [var label] ? label : null;
+            }
             if (suggestCoverage && coverage is not null && assigned.Length == 0 && rows.IsDBNull(22))
             {
                 coverage = coverage with { Suggestion = SuggestFileCoverage(path, coverage,
@@ -351,12 +360,12 @@ internal sealed partial class LibraryStore
         {
             scan.StartPhase("discovering");
             var plan = resume ? ReadScanPlan(database, root.Id) : null;
-            var (count, skippedLinks) = StageFiles(database, root.Path, scan, plan, cancellationToken);
+            var (count, skippedLinks) = StageFiles(database, root, scan, plan, cancellationToken);
             completedDiscovery = skippedLinks;
             if (count > 0)
             {
                 StageHashes(database, root, scan, resume, cancellationToken);
-                StageReviewedFirstChapters(database);
+                StageReviewedFirstChapters(database, root.Id);
                 StageKnownSeries(database, root.Id);
                 StageIntakeSplits(database, root.Id);
             }
@@ -435,9 +444,10 @@ internal sealed partial class LibraryStore
                         content_id = excluded.content_id, series_key = excluded.series_key, series_title = excluded.series_title,
                         volume_hint = excluded.volume_hint, chapter_hint = excluded.chapter_hint, scan_stamp = excluded.scan_stamp,
                         scan_chapters = excluded.scan_chapters, scan_chapter_source = excluded.scan_chapter_source,
+                        refresh_import_evidence = 0,
                         indexed_at = CASE WHEN library_file.content_id <> excluded.content_id
                             THEN excluded.indexed_at ELSE library_file.indexed_at END
-                    WHERE (library_file.extension, library_file.size, library_file.modified_at, library_file.content_id,
+                    WHERE library_file.refresh_import_evidence = 1 OR (library_file.extension, library_file.size, library_file.modified_at, library_file.content_id,
                            library_file.series_key, library_file.series_title, library_file.volume_hint, library_file.chapter_hint,
                            library_file.scan_stamp, library_file.scan_chapters, library_file.scan_chapter_source)
                         IS NOT (excluded.extension, excluded.size, excluded.modified_at, excluded.content_id, excluded.series_key,
@@ -500,6 +510,7 @@ internal sealed partial class LibraryStore
             command.Parameters.AddWithValue("$skipped", skippedLinks);
             command.Parameters.AddWithValue("$scan", JsonSerializer.Serialize(scan.Snapshot() with { Phase = "complete" }));
             command.ExecuteNonQuery();
+            ConfirmPublishedDuplicates(command);
             if (intakeReviews) CompleteIntakeReviews(database, transaction, rootId, cancellationToken);
             RecordLibraryAdditions(command, "f.root_id = $id");
             RecordChapterIdentities(database, command, """
@@ -514,9 +525,31 @@ internal sealed partial class LibraryStore
         return true;
     }
 
-    private static (long Count, long SkippedLinks) StageFiles(SqliteConnection database, string path, ScanProgress scan,
+    private static void ConfirmPublishedDuplicates(SqliteCommand command)
+    {
+        command.CommandText = """
+            CREATE TEMP TABLE scan_published_duplicates AS
+            SELECT f.id AS file_id, f.content_id FROM library_file f
+            JOIN library_folder folder ON folder.root_id = f.root_id
+            JOIN content_metadata link ON link.content_id = f.content_id
+            JOIN series_metadata metadata ON metadata.id = link.metadata_id
+            WHERE f.root_id = $id AND folder.kind IN ('import', 'both')
+                AND NOT EXISTS (SELECT 1 FROM file_association_review proof WHERE proof.file_id = f.id AND proof.content_id = f.content_id)
+                AND
+            """ + " " + LinkedSeriesScope("f", "metadata") + " AND " + HasPublishedExactCopy + """
+            ;
+            INSERT OR IGNORE INTO file_association_review(file_id, content_id)
+            SELECT file_id, content_id FROM scan_published_duplicates;
+            DELETE FROM import_file_coverage WHERE file_id IN (SELECT file_id FROM scan_published_duplicates);
+            DELETE FROM import_release_draft WHERE file_id IN (SELECT file_id FROM scan_published_duplicates);
+            """;
+        command.ExecuteNonQuery();
+    }
+
+    private static (long Count, long SkippedLinks) StageFiles(SqliteConnection database, LibraryRoot root, ScanProgress scan,
         (long SkippedLinks, LibraryFileFact[] Files)? savedPlan, CancellationToken cancellationToken)
     {
+        var path = root.Path;
         // Build the inventory in a temporary table without holding the published catalog's write lock.
         using var transaction = database.BeginTransaction(deferred: true);
         using var insert = database.CreateCommand();
@@ -597,7 +630,7 @@ internal sealed partial class LibraryStore
             FROM numbered WHERE f.creator_series_key = numbered.creator_series_key;
             """;
         insert.ExecuteNonQuery();
-        StageFolderChapters(database, transaction);
+        StageFolderChapters(database, transaction, root.Id);
         transaction.Commit();
         return (count, skippedLinks);
     }

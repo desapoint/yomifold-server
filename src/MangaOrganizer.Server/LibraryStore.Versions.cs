@@ -43,26 +43,33 @@ internal sealed partial class LibraryStore
             LEFT JOIN same_span matched ON matched.root_id = f.root_id AND matched.series_key = f.series_key AND matched.span = s.span
             LEFT JOIN same_volume volume ON volume.root_id = f.root_id AND volume.series_key = f.series_key AND volume.volume_hint = f.volume_hint
             WHERE matched.span IS NOT NULL OR volume.volume_hint IS NOT NULL AND f.chapter_hint IS NULL
-        ), matched AS (
+        ), tagged AS (
             SELECT f.*, COALESCE(m.title, f.series_title, f.relative_path) AS title,
-        """ + " " + ReleaseTagColumns + """
-
+                CASE WHEN draft.file_id IS NULL THEN tag.language ELSE draft.tags ->> '$.Language' END AS language,
+                COALESCE(draft.tags ->> '$.Color', tag.color, 'unknown') AS color,
+                COALESCE(draft.tags ->> '$.Censorship', tag.censorship, 'unknown') AS censorship,
+                CASE WHEN draft.file_id IS NULL THEN tag.edition_name ELSE draft.tags ->> '$.Edition' END AS edition_name,
+                CASE WHEN draft.file_id IS NULL THEN tag.group_name ELSE draft.tags ->> '$.Group' END AS group_name,
+                COALESCE(draft.tags ->> '$.Revision', tag.revision, 0) AS revision,
+                COALESCE(draft.tags ->> '$.SourceType', tag.source_type, 'unknown') AS source_type
             FROM candidates f
             LEFT JOIN release_tag tag ON tag.content_id = f.content_id
+            LEFT JOIN import_release_draft draft ON draft.file_id = f.id AND draft.content_id = f.content_id
             LEFT JOIN series_metadata_binding binding ON binding.root_id = f.root_id AND binding.series_key = f.series_key
             LEFT JOIN content_metadata link ON link.content_id = f.content_id
             LEFT JOIN series_metadata m ON m.id = COALESCE(binding.metadata_id, link.metadata_id)
             WHERE f.representative = 1
-                AND ($search = '' OR title_contains(COALESCE(m.title, f.series_title, f.relative_path), $search)
-                    OR title_contains(f.relative_path, $search))
-                AND ($language IS NULL OR tag.language = $language)
-                AND ($color IS NULL OR COALESCE(tag.color, 'unknown') = $color)
-                AND ($censorship IS NULL OR COALESCE(tag.censorship, 'unknown') = $censorship
-                    OR ($censorship = 'uncensored' AND tag.censorship = 'decensored'))
-                AND ($sourceType IS NULL OR COALESCE(tag.source_type, 'unknown') = $sourceType)
-                AND ($edition IS NULL OR title_contains(COALESCE(tag.edition_name, ''), $edition))
-                AND ($group IS NULL OR title_contains(COALESCE(tag.group_name, ''), $group))
-                AND ($reviewed IS NULL OR (tag.revision IS NOT NULL) = $reviewed)
+        ), matched AS (
+            SELECT * FROM tagged
+            WHERE ($search = '' OR title_contains(title, $search) OR title_contains(relative_path, $search))
+                AND ($language IS NULL OR language = $language)
+                AND ($color IS NULL OR color = $color)
+                AND ($censorship IS NULL OR censorship = $censorship
+                    OR ($censorship = 'uncensored' AND censorship = 'decensored'))
+                AND ($sourceType IS NULL OR source_type = $sourceType)
+                AND ($edition IS NULL OR title_contains(COALESCE(edition_name, ''), $edition))
+                AND ($group IS NULL OR title_contains(COALESCE(group_name, ''), $group))
+                AND ($reviewed IS NULL OR (revision > 0) = $reviewed)
         )
         """;
 
@@ -126,16 +133,25 @@ internal sealed partial class LibraryStore
         if (ReadStoredRelease(command) is not { } current || current.ContentId != contentId || current.Tags.Revision != tags.Revision)
             return false;
 
-        WriteReleaseTags(database, transaction, contentId, tags with { SourceType = sourceType ?? current.Tags.SourceType }, evidence);
+        var updated = tags with { SourceType = sourceType ?? current.Tags.SourceType };
+        if (!StageReleaseTags(command, contentId, updated, evidence ?? current.SourceEvidence))
+            WriteReleaseTags(database, transaction, contentId, updated, evidence);
         transaction.Commit();
         return true;
     }
 
-    public bool IsReviewedReleaseGroup(string name)
+    public bool IsReviewedReleaseGroup(Guid root, string name)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
-        command.CommandText = "SELECT EXISTS(SELECT 1 FROM release_tag WHERE group_name = $name COLLATE NOCASE);";
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM release_tag WHERE group_name = $name COLLATE NOCASE)
+                OR EXISTS (
+                    SELECT 1 FROM import_release_draft draft JOIN library_file f ON f.id = draft.file_id AND f.content_id = draft.content_id
+                    WHERE f.root_id = $root AND (draft.tags ->> '$.Group') = $name COLLATE NOCASE
+                );
+            """;
+        command.Parameters.AddWithValue("$root", root);
         command.Parameters.AddWithValue("$name", name);
         return (long)command.ExecuteScalar()! != 0;
     }
@@ -198,18 +214,20 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         BindReleaseLocation(command, root, "");
-        var releasesByContent = new Dictionary<string, StoredRelease>();
+        var releases = new List<(string FileId, StoredRelease Release)>(targets.Count);
         foreach (var target in targets)
         {
             command.Parameters["$file"].Value = target.FileId;
             if (ReadStoredRelease(command) is not { } current || current.ContentId != target.ContentId || current.RelativePath != target.RelativePath
                 || current.Tags.Revision != target.Revision)
                 return false;
-            releasesByContent.TryAdd(current.ContentId, current);
+            releases.Add((target.FileId, current));
         }
 
-        foreach (var (contentId, release) in releasesByContent)
+        var committed = new HashSet<string>();
+        foreach (var (fileId, release) in releases)
         {
+            var contentId = release.ContentId;
             var updated = release.Tags;
             foreach (var (field, value) in changes)
             {
@@ -225,8 +243,11 @@ internal sealed partial class LibraryStore
                 };
             }
             var observed = evidence?.GetValueOrDefault(contentId);
-            WriteReleaseTags(database, transaction, contentId, updated, observed is { Length: > 0 }
-                ? observed.Concat(release.SourceEvidence ?? []).Distinct().Take(180).ToArray() : null);
+            var reviewed = observed is { Length: > 0 }
+                ? observed.Concat(release.SourceEvidence ?? []).Distinct().Take(180).ToArray() : null;
+            command.Parameters["$file"].Value = fileId;
+            if (!StageReleaseTags(command, contentId, updated, reviewed ?? release.SourceEvidence) && committed.Add(contentId))
+                WriteReleaseTags(database, transaction, contentId, updated, reviewed);
         }
         transaction.Commit();
         return true;
@@ -255,15 +276,42 @@ internal sealed partial class LibraryStore
     private static StoredRelease? ReadStoredRelease(SqliteCommand command)
     {
         command.CommandText = "SELECT f.content_id, f.relative_path, " + ReleaseTagColumns + """
-            , tag.source_evidence
-
+            , tag.source_evidence, draft.tags, draft.evidence
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
             LEFT JOIN release_tag tag ON tag.content_id = f.content_id
+            LEFT JOIN import_release_draft draft ON draft.file_id = f.id AND draft.content_id = f.content_id AND NOT (
+            """ + ConfirmedSeries + """
+            )
             WHERE f.root_id = $root AND f.id = $file AND f.content_id IS NOT NULL;
             """;
         using var rows = command.ExecuteReader();
-        return rows.Read() ? new(rows.GetString(0), rows.GetString(1), ReadTags(rows, 2),
-            ReadText(rows, 9) is { } evidence ? JsonSerializer.Deserialize<ReleaseObservation[]>(evidence) : null) : null;
+        if (!rows.Read()) return null;
+        var draft = ReadText(rows, 10);
+        return new(rows.GetString(0), rows.GetString(1), draft is null ? ReadTags(rows, 2) : JsonSerializer.Deserialize<ReleaseTags>(draft)!,
+            ReadText(rows, draft is null ? 9 : 11) is { } evidence ? JsonSerializer.Deserialize<ReleaseObservation[]>(evidence) : null);
+    }
+
+    private static bool StageReleaseTags(SqliteCommand location, string content, ReleaseTags tags, ReleaseObservation[]? evidence)
+    {
+        using var command = location.Connection!.CreateCommand();
+        command.Transaction = location.Transaction;
+        command.Parameters.AddWithValue("$root", location.Parameters["$root"].Value);
+        command.Parameters.AddWithValue("$file", location.Parameters["$file"].Value);
+        command.Parameters.AddWithValue("$content", content);
+        command.Parameters.AddWithValue("$tags", JsonSerializer.Serialize(tags with { Revision = tags.Revision + 1 }));
+        command.Parameters.AddWithValue("$evidence", evidence is null ? DBNull.Value : JsonSerializer.Serialize(evidence));
+        command.CommandText = $$"""
+            INSERT INTO import_release_draft(file_id, content_id, tags, evidence)
+            SELECT f.id, f.content_id, $tags, $evidence FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
+            WHERE f.root_id = $root AND f.content_id = $content AND folder.kind IN ('import', 'both')
+                AND EXISTS (
+                    SELECT 1 FROM library_file picked WHERE picked.root_id = $root AND picked.id = $file
+                        AND picked.content_id = $content AND NOT ({{ConfirmedSeriesFor("picked")}})
+                )
+                AND NOT ({{ConfirmedSeries}})
+            ON CONFLICT(file_id, content_id) DO UPDATE SET tags = excluded.tags, evidence = excluded.evidence;
+            """;
+        return command.ExecuteNonQuery() > 0;
     }
 
     private static void BindReleaseLocation(SqliteCommand command, Guid root, string fileId)

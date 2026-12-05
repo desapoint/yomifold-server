@@ -61,6 +61,7 @@ export type LibraryRoot = {
   metadataProgress?: { total: number; completed: number } | null;
   intakeTargetId: string | null;
   intakeRuleCount?: number;
+  importRevision?: number;
 };
 
 export function intakeTargetFor(source: LibraryRoot, folders: LibraryRoot[]) {

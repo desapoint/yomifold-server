@@ -111,11 +111,12 @@ internal static class YomiReadingEndpoints
                 var volume = file.Coverage?.Volume ?? file.Volume;
                 var name = Path.GetFileNameWithoutExtension(file.RelativePath);
                 var title = file.Coverage?.MultipleVolumes == true ? name
+                    : file.Coverage?.WholeVolume == true && volume is not null ? $"Volume {volume}"
                     : chapters is [var chapter] ? volume is null ? $"Chapter {chapter}" : $"Vol. {volume}, Chapter {chapter}"
                     : volume is not null ? $"Volume {volume}"
                     : chapters.Length != 0 ? $"Chapters {string.Join(", ", chapters)}" : name;
                 items.TryAdd(file.ContentId, new(file.ContentId, title == name ? name : $"{title} · {name}", volume,
-                    chapters is [var single] ? single : null,
+                    volume is null && file.Coverage?.MultipleVolumes != true && chapters is [var single] ? single : null,
                     chapters.OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).FirstOrDefault()));
             }
             if (page.Items.Count < pageSize || offset + page.Items.Count >= page.Total) break;

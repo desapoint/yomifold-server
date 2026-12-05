@@ -23,7 +23,8 @@ internal sealed record MetadataMatch(int ProviderId, string Title, string? Alter
 
 internal sealed record AniListDetails(string? CoverUrl, string? Format, string? CountryOfOrigin, int? StartYear, int? EndYear,
     string[] Genres, SeriesTag[] Tags, AniListCredit[] Credits,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverLargeUrl = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverLargeUrl = null,
+    string? CoverIntermediateUrl = null);
 internal sealed record AniListCredit(string Name, string? Role);
 internal sealed record AniListReleaseProgress(int ProviderId, string? Status, int? TotalChapters, int? TotalVolumes);
 
@@ -42,6 +43,7 @@ internal sealed partial class MetadataAgent : IDisposable
         """;
     private const string SearchQuery = "query($title:String!){Page(page:1,perPage:8){media(search:$title,type:MANGA){" + MediaFields + "}}}";
     private readonly HttpClient client;
+    private readonly ILogger<MetadataAgent> logger;
     private readonly Uri endpoint;
     private static readonly TimeSpan MinimumRequestSpacing = TimeSpan.FromSeconds(3);
     private readonly SemaphoreSlim requestGate = new(1);
@@ -49,8 +51,9 @@ internal sealed partial class MetadataAgent : IDisposable
     private DateTimeOffset rateLimitUntil;
     private DateTimeOffset nextRequestAt;
 
-    public MetadataAgent(string? localEndpoint)
+    public MetadataAgent(string? localEndpoint, ILogger<MetadataAgent> logger)
     {
+        this.logger = logger;
         endpoint = new Uri("https://graphql.anilist.co");
         if (!string.IsNullOrEmpty(localEndpoint))
         {
@@ -200,11 +203,13 @@ internal sealed partial class MetadataAgent : IDisposable
         var genres = (media.Genres ?? []).Select(name => Truncate(name, 100)).OfType<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToArray();
         var country = media.CountryOfOrigin is { Length: 2 } code && code.All(char.IsAsciiLetter) ? code.ToUpperInvariant() : null;
-        var largerCover = CoverUrl(media.CoverImage?.ExtraLarge) ?? CoverUrl(media.CoverImage?.Large);
-        var thumbnail = CoverUrl(media.CoverImage?.Medium) ?? largerCover;
+        var intermediate = CoverUrl(media.CoverImage?.Large);
+        var largerCover = CoverUrl(media.CoverImage?.ExtraLarge) ?? intermediate;
+        var thumbnail = CoverUrl(media.CoverImage?.Medium) ?? intermediate ?? largerCover;
         var details = new AniListDetails(thumbnail, Truncate(media.Format, 40), country,
             ValidYear(media.StartDate), ValidYear(media.EndDate), genres, tags, credits,
-            largerCover != thumbnail ? largerCover : null);
+            largerCover != thumbnail ? largerCover : null,
+            intermediate != largerCover && intermediate != thumbnail ? intermediate : null);
         var alternates = titles.Skip(1).Concat((media.Synonyms ?? []).Take(24).Select(value => Truncate(value, 300)).OfType<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase).Where(value => !string.Equals(value, titles[0], StringComparison.OrdinalIgnoreCase)).ToArray();
         return new MetadataMatch(media.Id, titles[0], alternates.FirstOrDefault(), doujin ? "doujin" : "manga",

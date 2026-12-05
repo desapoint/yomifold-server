@@ -1,4 +1,4 @@
-import { Image, ScanSearch } from 'lucide-react';
+import { Image, RotateCcw, ScanSearch } from 'lucide-react';
 import { useToast } from './Toast';
 import { useState } from 'react';
 import { getCsrfToken } from './api';
@@ -7,7 +7,7 @@ import type { LibraryRoot } from './library';
 import { MaintenanceResets } from './MaintenanceResets';
 import { ScanStatus } from './ScanStatus';
 import { Select } from './Select';
-import { Button, SectionHeader } from './ui';
+import { Button, Modal, ModalFooter, SectionHeader } from './ui';
 
 type ScanResult = { rootId: string; state: 'queued' | 'busy' | 'missing' };
 const requestLabels = { queued: 'Scan requested', busy: 'Already scanning or in use', missing: 'Library unavailable' };
@@ -18,9 +18,14 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
   const [mode, setMode] = useState<'quick' | 'full'>('quick');
   const [selection, setSelection] = useState<string[]>([]);
   const [results, setResults] = useState<ScanResult[]>([]);
-  const [pending, setPending] = useState<'scan' | 'artwork' | null>(null);
+  const [pending, setPending] = useState<'scan' | 'artwork' | 'import' | null>(null);
+  const [importSelection, setImportSelection] = useState<string[]>([]);
+  const [confirmImportReset, setConfirmImportReset] = useState(false);
   const notify = useToast();
   const libraries = roots?.filter(root => root.kind !== 'import') ?? [];
+  const importFolders = roots?.filter(root => root.kind === 'import' || root.kind === 'both') ?? [];
+  const importRoots = importSelection.filter(id => importFolders.some(root =>
+    root.id === id && !scanIsActive(root) && root.state !== 'paused' && root.state !== 'unavailable'));
   const selected = selection.filter(id => libraries.some(root => root.id === id));
   const scanReady = libraries.some(root => !scanIsActive(root) && root.state !== 'paused');
   const scanActive = roots?.some(scanIsActive);
@@ -72,6 +77,24 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
     }
   }
 
+  async function resetImport() {
+    setPending('import');
+    try {
+      const outcome = await request<ScanResult[]>('import-evidence/reset', { rootIds: importRoots });
+      if (outcome) {
+        const queued = outcome.filter(result => result.state === 'queued').length;
+        notify('success', `Reset Import evidence for ${outcome.length} ${outcome.length === 1 ? 'folder' : 'folders'}. ${queued} scans queued.`);
+        setConfirmImportReset(false);
+        setImportSelection([]);
+        onChanged();
+      }
+    } catch (reason) {
+      notify('error', reason instanceof Error ? reason.message : 'Could not reset Import evidence.');
+    } finally {
+      setPending(null);
+    }
+  }
+
   return <>
     <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-scans">
       <SectionHeader id="maintenance-scans" title="Library scans" />
@@ -109,6 +132,34 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
       <Button icon={Image} variant="secondary" className="justify-self-start" disabled={!roots || pending !== null || scanActive}
         onClick={() => void clearArtwork()}>Clear artwork cache</Button>
     </section>
+    <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-import">
+      <SectionHeader id="maintenance-import" title="Import evidence" />
+      <p className="m-0 text-sm text-muted">Clear pending AniList suggestions, cover choices and metadata drafts. A quick scan reuses verified hashes and rebuilds Import evidence. Confirmed Library entries and reading progress are kept.</p>
+      {roots && !importFolders.length && <p className="m-0">No Import folders configured.</p>}
+      {importFolders.length > 0 && <>
+        <ul aria-label="Import folders" role="list" className="m-0 list-none divide-y divide-line p-0">
+          {importFolders.map(root => <li key={root.id}>
+            <label className="flex min-h-11 items-center gap-3">
+              <input type="checkbox" checked={importSelection.includes(root.id)}
+                disabled={scanIsActive(root) || root.state === 'paused' || root.state === 'unavailable'}
+                onChange={event => setImportSelection(current => event.target.checked ? [...current, root.id] : current.filter(id => id !== root.id))} />
+              <span>{root.name || root.path}</span>
+            </label>
+          </li>)}
+        </ul>
+        <Button variant="secondary" icon={RotateCcw} className="justify-self-start" disabled={!importRoots.length || pending !== null}
+          onClick={() => setConfirmImportReset(true)}>Reset Import evidence</Button>
+      </>}
+    </section>
+    {confirmImportReset && <Modal title="Reset Import evidence" onClose={() => { if (pending !== 'import') setConfirmImportReset(false); }}>
+      <p>Clear drafts and pending review work in {importRoots.length} selected {importRoots.length === 1 ? 'folder' : 'folders'} and request a fresh scan?</p>
+      <ModalFooter>
+        <Button variant="secondary" disabled={pending === 'import'} onClick={() => setConfirmImportReset(false)}>Cancel</Button>
+        <Button icon={RotateCcw} disabled={!importRoots.length || pending !== null} onClick={() => void resetImport()}>
+          {pending === 'import' ? 'Resetting…' : 'Reset Import evidence'}
+        </Button>
+      </ModalFooter>
+    </Modal>}
     <MaintenanceResets roots={roots} onSignedOut={onSignedOut} onChanged={onChanged} />
   </>;
 }

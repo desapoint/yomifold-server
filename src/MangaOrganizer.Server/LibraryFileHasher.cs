@@ -13,13 +13,14 @@ internal static class LibraryFileHasher
         RegularFile.Read(file, size, modifiedAt, handle => ReadDigest(handle, size, buffer, cancellationToken, onBytesRead));
 
     public static IndexedDigest? ReadForIndex(FileInfo file, long size, DateTime modifiedAt, byte[] buffer,
-        CancellationToken cancellationToken, Action<int> onBytesRead, string? volumePath, IndexedDigest? cached) =>
+        CancellationToken cancellationToken, Action<int> onBytesRead, string? volumePath, IndexedDigest? cached, bool refreshEvidence) =>
         RegularFile.Read(file, size, modifiedAt, handle =>
         {
             var stamp = RegularFile.ScanStamp(handle);
-            if (stamp is not null && cached?.Stamp == stamp) return cached with { Reused = true };
+            var reuse = stamp is not null && cached?.Stamp == stamp;
+            if (reuse && !refreshEvidence) return cached! with { Reused = true };
 
-            var digest = ReadDigest(handle, size, buffer, cancellationToken, onBytesRead);
+            var digest = reuse ? cached!.Digest : ReadDigest(handle, size, buffer, cancellationToken, onBytesRead);
             if (digest is null) return null;
             DetectedVolumeChapters? coverage = null;
             if (volumePath is not null)
@@ -34,7 +35,7 @@ internal static class LibraryFileHasher
                     // The digest remains valid when chapter detection cannot open the archive.
                 }
             }
-            return new IndexedDigest(digest, stamp, coverage is null ? null : JsonSerializer.Serialize(coverage.Chapters), coverage?.Source);
+            return new IndexedDigest(digest, stamp, coverage is null ? null : JsonSerializer.Serialize(coverage.Chapters), coverage?.Source, reuse);
         });
 
     private static byte[]? ReadDigest(SafeFileHandle handle, long size, byte[] buffer, CancellationToken cancellationToken, Action<int>? onBytesRead)

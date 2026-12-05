@@ -74,6 +74,8 @@ Expanded Import file lists put per-file controls in the **Actions** column. Hove
 
 **Settings → Lists → Items per page** saves a shared page size of 50, 100, 200, or 500 for inventory lists and other paginated views. Paging through the files in an expanded Import series scrolls to the first file in the new page.
 
+In Import, **Select for later** saves a draft for the series. Continue reviewing its files and cover, or switch between **Local metadata** and available AniList candidates. **Confirm match** applies the reviewed metadata and cover. With no AniList result, use **Assign manual metadata** to open the same editor and confirm a local series with a title and publication type. Confirmed local series are eligible for the normal Library transfer. When an AniList listing is already linked, explicitly confirming editor changes updates the shared metadata record.
+
 ## Duplicate and version workbench
 
 - **Duplicates** lists candidate groups by series across authorized libraries. Filters apply before pagination and counts. Include library, match class, review status, and file scope. Show exact copies and aliases separately. Attach affected files and the reason each candidate was detected. Preserve navigation back to the series summary and its filters.
@@ -86,9 +88,13 @@ Expanded Import file lists put per-file controls in the **Actions** column. Hove
 
 Versions groups distinct byte identities by indexed chapter span and shows same-numbered volumes with incomplete coverage as review candidates. The file editor is shared by Versions, duplicate comparison, Import and Organize. It records explicit owner tags on the content identity and detects stale file identities or tag revisions at save time. Exact-copy findings retain their existing evidence and workflow.
 
+The same-folder chapter-release grouping compares normalized titles across creator aliases. The additional grouping does not assign a chapter number to an unnumbered file. Cover downloads try AniList’s extra-large, large and medium variants in order. Enable Debug logging for `MangaOrganizer.Server.MetadataAgent` to see attempted variants, failures and stored dimensions.
+
 ## Intake issues and destination
 
 The scanner still owns discovered file rows and content identity. Library reads the last published scan state. A failed or unavailable scan preserves its previous inventory. Import exposes unresolved files even when they are filtered out of Library. Surface nonexclusive issue fields for missing or unconfirmed association, no linked series, missing required metadata and missing cover art. Issue filter selections and counts use the same server query. For a dual-purpose root, use one inventory entry and present the view states separately.
+
+An exact hash match to a confirmed Library location inherits that association during the scan. The extra location appears in Duplicate review and skips pending Import and transfer. Unconfirmed hashes go through ordinary Import review.
 
 Library shows scanned files even in dual-purpose folders only after a series is confirmed and it has either AniList-linked or owner-entered metadata. A missing cover is an Import attention issue and the item can still appear in Library. Track ComicInfo and file or folder artwork as evidence. A future automatic metadata agent can fill evidence through the same path after its own approval and tests. Use the same confirmed series and metadata check before publishing an intake transfer. Manual metadata is a full route when AniList has no suitable match.
 
@@ -96,7 +102,7 @@ Numbered filenames with a shared creator and title can form one suggested series
 
 Use the round checkboxes in the Import series list or choose **Select suggestions** to toggle the entries with an AniList suggestion on the current page. The action bar stays visible while scrolling on both the Series and Files tabs. Choose **Use AniList cover** or **Use local cover** to apply one cover source across the series selection. **Use local cover** selects the exact local thumbnail beside the series title. Cover choices for unlinked series are kept for review and applied when metadata is saved. Cover choices keep the selection checked.
 
-Choose **Link selected to AniList** to confirm the displayed suggestions. Entries without a suggestion are skipped. In an Import suggestion’s details or comparison, **Select for later** sets the match shown on the row. The selection stays in the current browser tab while the suggestion is current. **Confirm match** applies the association immediately.
+Choose **Link selected to AniList** to confirm the displayed AniList choices. Entries with Local metadata selected are skipped. **Select for later** keeps the draft on the server and displays it on the Import row when you return. **Confirm match** applies the association immediately.
 
 Choose **Group selected** with two or more entries, then enter a shared title or choose a destination that already has a selected match. A single saved series in the selection remains the destination when present. Grouping into an unconfirmed destination keeps its AniList selection for review on the Import row, where confirmation includes the newly grouped files. Grouping preserves media paths and file identities. Correct conflicting saved associations in Tools before grouping those files. Linking and grouping clear the checked rows.
 
@@ -149,6 +155,8 @@ In Library’s **Files** tab, use **Assign volume or chapters** to correct the c
 Provide separate reset levels for catalog, progress and configuration. The preview lists affected records, retained data and consequences for a fresh scan or reconfiguration. A catalog reset clears and rebuilds the selected inventory and associations while preserving identity references needed by retained progress and recovery records. Progress reset explicitly targets reading state. Configuration reset targets selected editable settings, preserves server identity and credentials, and keeps root references required for recovery even if active settings are reset. Implement from an allowlisted record inventory under a verified backup and exclusive maintenance fence. Refuse or defer while affected operations are active, require dedicated confirmation and make interruption recoverable. Every level preserves media bytes, trash and recovery files and the records needed to restore them. [Backup and recovery](UPGRADE-RECOVERY.md) · [Managed trash](DUPLICATE-AND-TRASH.md)
 
 In **Maintenance → Data resets**, select the level and, for catalog or configuration, the affected folders. Type the phrase shown in the preview to apply. The catalog reset removes selected file inventory, series bindings and associations exclusive to those files. The configuration reset clears the selected folders’ display names, intake targets and managed permissions, and assigns the Library role. The progress reset clears saved positions and read status for the signed-in account. Backups and completed resets appear in **Recent resets**. Folder scans and file operations must be idle before the reset can commit.
+
+**Tools → Maintenance → Reset Import evidence** clears server-side metadata and cover drafts, pending review work, unconfirmed group overrides, pending chapter and release tags, and AniList proposals for selected Import folders. The quick scan reuses verified hashes and rebuilds evidence from the files. Confirmed metadata, chapter assignments, media files and reading progress are retained. AniList proposals are shared by unresolved groups with the same series key, so a reset can refresh the same proposal in another Import folder.
 
 ## Confirmed workflow decisions
 

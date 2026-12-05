@@ -174,10 +174,8 @@ internal sealed partial class ManagedFileOperations(LibraryStore store, string d
 
         CopyCovers(operation);
 
-        VerifyQuarantine(operation);
         var parked = ParkPath(original, operation.Id, "original");
-        LibraryScanner.RequireRoot(original.DirectoryName!);
-        File.Move(original.FullName, parked.FullName, overwrite: false);
+        ParkOriginal(operation, original, parked);
         if (!Matches(parked, operation))
         {
             if (!PathExists(original.FullName)) File.Move(parked.FullName, original.FullName, overwrite: false);
@@ -192,6 +190,28 @@ internal sealed partial class ManagedFileOperations(LibraryStore store, string d
         }
 
         Finish(operation, target, restore: false, retainTarget: false);
+    }
+
+    private void ParkOriginal(FileOperation operation, FileInfo original, FileInfo parked)
+    {
+        const int sharingViolation = unchecked((int)0x80070020);
+        // On Windows, a short-lived archive reader can hold the source without sharing delete access.
+        for (var delay = 50; ; delay *= 2)
+        {
+            VerifyQuarantine(operation);
+            LibraryScanner.RequireRoot(original.DirectoryName!);
+            try
+            {
+                File.Move(original.FullName, parked.FullName, overwrite: false);
+                return;
+            }
+            catch (IOException error) when (OperatingSystem.IsWindows() && error.HResult == sharingViolation)
+            {
+                if (delay > 400)
+                    throw new FileOperationException("The source is still open in another reader. Close it and try again.");
+                Thread.Sleep(delay);
+            }
+        }
     }
 
     private void Restore(FileOperation operation)

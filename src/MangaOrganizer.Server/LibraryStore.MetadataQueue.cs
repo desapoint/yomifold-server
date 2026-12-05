@@ -46,15 +46,26 @@ internal sealed partial class LibraryStore
             LEFT JOIN content_metadata cm ON cm.content_id = content.id
             WHERE s.series_title IS NOT NULL AND h.sha256 IS NOT NULL
                 AND (NOT EXISTS (SELECT 1 FROM library_file old WHERE old.root_id = $id AND old.series_key = s.series_key
-                    AND old.content_id IS NOT NULL) OR previous.title <> metadata_lookup_title(previous.title))
+                    AND old.content_id IS NOT NULL) OR previous.title <> metadata_lookup_title(previous.title)
+                    OR EXISTS (
+                        SELECT 1 FROM json_each(previous.candidates) proposal
+                        WHERE json_type(proposal.value, '$.Match.ProviderDetails.CoverIntermediateUrl') IS NULL
+                            AND json_type(proposal.value, '$.Match.ProviderDetails.CoverUrl') = 'text'
+                    ))
                 AND NOT EXISTS (SELECT 1 FROM series_metadata_binding binding WHERE binding.root_id = $id AND binding.series_key = s.series_key)
             GROUP BY s.series_key
             HAVING COUNT(DISTINCT cm.metadata_id) = 0
             ON CONFLICT(series_key) DO UPDATE SET title = excluded.title, revision = excluded.revision, queued = 1,
-                requested_at = excluded.requested_at, retry_at = NULL, message = NULL
-            WHERE metadata_suggestion.queued = 0 AND COALESCE(metadata_suggestion.candidates, '[]') = '[]'
-                AND metadata_suggestion.title <> excluded.title
-                AND metadata_lookup_title(metadata_suggestion.title) = excluded.title
+                requested_at = excluded.requested_at, retry_at = NULL, message = NULL, candidates = NULL
+            WHERE metadata_suggestion.queued = 0 AND (
+                (COALESCE(metadata_suggestion.candidates, '[]') = '[]' AND metadata_suggestion.title <> excluded.title
+                    AND metadata_lookup_title(metadata_suggestion.title) = excluded.title)
+                OR EXISTS (
+                    SELECT 1 FROM json_each(metadata_suggestion.candidates) proposal
+                    WHERE json_type(proposal.value, '$.Match.ProviderDetails.CoverIntermediateUrl') IS NULL
+                        AND json_type(proposal.value, '$.Match.ProviderDetails.CoverUrl') = 'text'
+                )
+            )
             RETURNING series_key;
             """;
         var queued = new List<string>();
@@ -200,13 +211,13 @@ internal sealed partial class LibraryStore
     }
 
     public SeriesMetadata? ConfirmMetadataSuggestion(Guid root, string series, string revision, int providerId,
-        SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover)
+        SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover, long? importRevision = null, string? draftRevision = null)
     {
-        using var database = cover is null ? OpenDatabase() : OpenCoverDatabase();
+        using var database = OpenCoverDatabase();
         database.DefaultTimeout = 2;
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series);
-        if (!GroupExists(command) || GroupHasActiveIntakeTransfer(command) || ReadMetadata(command) is not null
+        if (!MatchesImportRevision(command, importRevision) || !MatchesDraftRevision(command, draftRevision) || !GroupExists(command) || GroupHasActiveIntakeTransfer(command) || ReadMetadata(command) is not null
             || !BindReviewedFiles(command, reviewFiles)) return null;
         command.CommandText = """
             SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
@@ -220,7 +231,9 @@ internal sealed partial class LibraryStore
 
         var saved = WriteMetadata(command, proposal.Match.ToMetadata(), linkOnly: true, scoped: reviewFiles is not null,
             providerObservedAt: proposal.FetchedAt);
-        if (!WriteReviewedCover(command, root, cover, picture, saved)) return null;
+        if (!WriteReviewedCover(command, root, cover, picture, saved, verifiedSource: true)) return null;
+        PublishImportDecisions(command);
+        ClearImportDraft(command);
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();

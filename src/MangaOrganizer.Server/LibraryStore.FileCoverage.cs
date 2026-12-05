@@ -7,7 +7,11 @@ namespace MangaOrganizer.Server;
 
 internal sealed record FileCoverageSuggestion(string? Volume, string[] Chapters);
 internal sealed record FileCoverageState(string? Volume, string[] Chapters, bool MultipleVolumes, string Revision,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileCoverageSuggestion? Suggestion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileCoverageSuggestion? Suggestion = null)
+{
+    [JsonIgnore]
+    public bool WholeVolume { get; init; }
+}
 internal sealed record FileCoverageEdit(string FileId, string ContentId, string SeriesKey, string Revision,
     string Volume, SeriesChapter[] Chapters);
 
@@ -34,18 +38,19 @@ internal sealed partial class LibraryStore
         {
             volumeHint, chapterHint, oneShot, inferredVolume, assigned, manualVolume, inferredChapters,
         })));
+        var wholeVolume = manualVolume is not null || inferredVolume is not null || volumeHint is not null && chapterHint is null;
         if (assigned.Length > 0)
         {
             var volumes = assigned.Select(pair => pair[0]).Distinct(StringComparer.Ordinal).ToArray();
             var volume = volumes is [var single] && single.Length > 0 ? single : null;
             return new(volume, assigned.Select(pair => volumes.Length > 1 && pair[0].Length > 0 ? pair[0] + ":" + pair[1] : pair[1]).ToArray(),
-                volumes.Length > 1, revision);
+                volumes.Length > 1, revision) { WholeVolume = wholeVolume };
         }
-        if (manualVolume is not null) return new(manualVolume, [], false, revision);
+        if (manualVolume is not null) return new(manualVolume, [], false, revision) { WholeVolume = true };
         if (inferredChapters is not null)
-            return new(inferredVolume, JsonSerializer.Deserialize<string[]>(inferredChapters) ?? [], false, revision);
+            return new(inferredVolume, JsonSerializer.Deserialize<string[]>(inferredChapters) ?? [], false, revision) { WholeVolume = wholeVolume };
         var chapter = chapterHint ?? (oneShot ? "1" : null);
-        return new(volumeHint, chapter is null ? [] : [chapter], false, revision);
+        return new(volumeHint, chapter is null ? [] : [chapter], false, revision) { WholeVolume = wholeVolume };
     }
 
     private static FileCoverageSuggestion? SuggestFileCoverage(string path, FileCoverageState current,
@@ -72,8 +77,9 @@ internal sealed partial class LibraryStore
         var series = check.Parameters.Add("$series", SqliteType.Text);
         check.CommandText = $"""
             SELECT f.volume_hint, f.chapter_hint, {FinishedOneShot}, {InferredFileVolume}, {AssignedFileChapters},
-                c.manual_volume, {InferredFileChapters}
+                c.manual_volume, {InferredFileChapters}, {DraftCoverageColumns}
             FROM library_file_numbered f JOIN library_content c ON c.id = f.content_id
+            {DraftCoverageJoin}
             WHERE f.root_id = $root AND f.id = $file AND f.content_id = $content AND f.series_key = $series
             AND NOT EXISTS (SELECT 1 FROM file_operation WHERE content_id = $content AND state IN ('applying', 'restoring'))
             {SeriesVisibility(published)};
@@ -87,19 +93,26 @@ internal sealed partial class LibraryStore
             if (!rows.Read()) return false;
             var current = FileCoverage(ReadText(rows, 0), ReadText(rows, 1), rows.GetBoolean(2), ReadText(rows, 3),
                 JsonSerializer.Deserialize<string[][]>(rows.GetString(4)) ?? [], ReadText(rows, 5), ReadText(rows, 6));
+            if (!published && DraftCoverage(rows, 7, () => FileCoverage(ReadText(rows, 0), ReadText(rows, 1),
+                rows.GetBoolean(2), ReadText(rows, 3), [], null, ReadText(rows, 6))) is { } draft) current = draft;
             if (current.Revision != edit.Revision) return false;
         }
 
         using var write = database.CreateCommand();
         write.Transaction = transaction;
+        var committed = new List<string>();
         foreach (var edit in edits)
         {
             write.Parameters.Clear();
+            write.Parameters.AddWithValue("$root", root);
             write.Parameters.AddWithValue("$content", edit.ContentId);
-            WriteCoverage(write, edit.Volume, edit.Chapters, edit.Volume.Length > 0 && edit.Chapters.Length == 0);
+            var whole = edit.Volume.Length > 0 && edit.Chapters.Length == 0;
+            if (!published && StageImportCoverage(write, edit.FileId, edit.Volume, edit.Chapters, whole)) continue;
+            WriteCoverage(write, edit.Volume, edit.Chapters, whole);
+            committed.Add(edit.ContentId);
         }
-        RefreshCoversForCoverage(database, transaction, edits.Select(edit => edit.ContentId));
-        write.Parameters.AddWithValue("$coverageContents", JsonSerializer.Serialize(edits.Select(edit => edit.ContentId)));
+        RefreshCoversForCoverage(database, transaction, committed);
+        write.Parameters.AddWithValue("$coverageContents", JsonSerializer.Serialize(committed));
         RecordChapterIdentities(database, write, """
             SELECT DISTINCT work_key FROM chapter_location_work
             WHERE content_id IN (SELECT value FROM json_each($coverageContents))

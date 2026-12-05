@@ -36,7 +36,7 @@ internal static partial class VersionEndpoints
             ManagedFileOperations manager) =>
             IsFileId(fileId) && store.ReadStoredRelease(root, fileId.ToLowerInvariant()) is { } release
                 ? Results.Ok(ReleaseEvidence.Read(release.RelativePath, manager.ReviewArchive(root, fileId.ToLowerInvariant()),
-                    store.IsReviewedReleaseGroup))
+                    name => store.IsReviewedReleaseGroup(root, name)))
                 : Results.NotFound());
         versions.MapPut("/{root:guid}/files/{fileId}", async (Guid root, string fileId, ReleaseTagChange input, LibraryStore store, ManagedFileOperations manager,
             HttpContext context, IAntiforgery antiforgery) =>
@@ -51,7 +51,7 @@ internal static partial class VersionEndpoints
             var location = fileId.ToLowerInvariant();
             var content = input.ContentId!.ToLowerInvariant();
             var evidence = input.RecordEvidence && store.ReadStoredRelease(root, location) is { } release && release.ContentId == content
-                ? ReleaseEvidence.Read(release.RelativePath, manager.ReviewArchive(root, location), store.IsReviewedReleaseGroup)
+                ? ReleaseEvidence.Read(release.RelativePath, manager.ReviewArchive(root, location), name => store.IsReviewedReleaseGroup(root, name))
                     .Concat(release.SourceEvidence ?? []).Distinct().Take(180).ToArray() : null;
             return store.SaveReleaseTags(root, location, content, tags, input.SourceType, evidence)
                 ? Results.NoContent()
@@ -108,7 +108,7 @@ internal static partial class VersionEndpoints
         bool IsReviewedGroup(string name)
         {
             if (!groups.TryGetValue(name, out var reviewed))
-                groups.Add(name, reviewed = store.IsReviewedReleaseGroup(name));
+                groups.Add(name, reviewed = store.IsReviewedReleaseGroup(root, name));
             return reviewed;
         }
 
