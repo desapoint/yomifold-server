@@ -85,17 +85,31 @@ class YomiServer : HttpSource(), ConfigurableSource {
 
     override suspend fun getLatestUpdates(page: Int) = catalog(page, "series/latest")
 
-    override suspend fun getSearchManga(page: Int, query: String, filters: FilterList) = catalog(page, "series", query)
+    override fun getFilterList() = YomiCatalogFilters.list()
 
-    private suspend fun catalog(page: Int, endpoint: String, search: String = ""): MangasPage {
+    override suspend fun getSearchManga(page: Int, query: String, filters: FilterList) = catalog(page, "series", query, filters)
+
+    private suspend fun catalog(
+        page: Int,
+        endpoint: String,
+        search: String = "",
+        filters: FilterList = FilterList(),
+    ): MangasPage {
         val server = connect()
-        val offset = (page - 1L) * PAGE_SIZE
-        val url = server.url(endpoint).newBuilder()
+        val offset = YomiCatalogFilters.offset(page, PAGE_SIZE, filters)
+        val catalogEndpoint = if (YomiCatalogFilters.active(filters)) "series/filter" else endpoint
+        val url = server.url(catalogEndpoint).newBuilder()
             .addQueryParameter("offset", offset.toString())
             .addQueryParameter("limit", PAGE_SIZE.toString())
             .addQueryParameter("search", search.trim().take(160))
+            .also { YomiCatalogFilters.apply(it, filters) }
             .build()
-        val result = fetch(url)
+        val result = try {
+            fetch(url)
+        } catch (e: HttpException) {
+            if (e.code != 404 || catalogEndpoint == endpoint) throw e
+            throw IOException("Update Yomifold Server to filter the catalog.", e)
+        }
         val rows = result.getJSONArray("items")
         val items = List(rows.length()) { index ->
             val row = rows.getJSONObject(index)

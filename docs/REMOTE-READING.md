@@ -43,6 +43,12 @@ Reflowable EPUB and text annotations are deferred. The format stages are impleme
 
 Files in the library and import intake are eligible for reading when their format is supported. An unmatched file can open by its catalog identity while its metadata association is pending. [Import intake and association](FILE-ORGANIZATION.md#import-intake-and-association)
 
+## Catalog filters
+
+In the Yomifold Android and Mihon Yomi Server sources, open the filter sheet from Browse. Enter comma-separated values and prefix a value with `-` to exclude it. Categories match the publication type, AniList format or genres. Groups use saved release tags, artists use saved art credits, and Parodies and Characters match series tags such as `Parody: Original title` and `Character: Character name`. All included values must match.
+
+Added to Library measures the age of the newest published release. Use comparisons such as `>20d` with `h`, `d`, `w`, `m` (30 days) or `y` (365 days). Pages compares the sum of indexed pages across distinct releases in the series. Sort by title, date added or release count. Offset skips whole pages of results. **Server favorites only** uses a manual collection named **Favorites** on Yomifold Server. Filtered requests require a server with the reader filter API.
+
 ## Standalone Mihon extension
 
 The beta extension uses the same published Library catalog, search, Latest, covers, and archive page endpoints as Yomifold Android. In Yomifold Server, use **Settings → Mihon reading access** to create or revoke the read-only token. Enter the server address and token in Mihon’s source settings. The extension keeps series and archive identities distinct per server. Yomifold Android uses its built-in source even if the extension APK is installed. [Build and test the extension](../extensions/mihon/README.md)

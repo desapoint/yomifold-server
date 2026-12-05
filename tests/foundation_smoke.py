@@ -2111,7 +2111,28 @@ def verify_yomi_reading(owner, root_id, path):
     url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
     owner.request(f"{url}/metadata", 200, method="PUT", token=owner.csrf(),
                   body={"title": reader_name, "kind": "manga", "author": "Fixture Writer", "artist": "Fixture Artist",
-                        "summary": "Native reader metadata fixture."})
+                        "summary": "Native reader metadata fixture.", "tags": [
+                            {"name": "Adventure"}, {"name": "Parody: Fixture World"}, {"name": "Character: Test Pilot"},
+                        ]})
+    version = f"/api/versions/{root_id}/files/{archive['id']}"
+    owner.request(version, 204, method="PUT", token=owner.csrf(),
+                  body={"contentId": archive["contentId"], "revision": 0, "group": "Fixture Group"})
+    endpoint = f"{api}/series/filter"
+    def filtered(**filters):
+        return json.loads(owner.request(endpoint + "?" + urlencode({"search": reader_name, **filters}), 200))["total"]
+    assert filtered(tags="Adventure,-Horror", categories="Manga", groups="Fixture Group", artists="Fixture Artist",
+                    parodies="Fixture World", characters="Test Pilot", added="<1d", pages=">5", sort="added") == 1
+    for criteria in ({"tags": "-Adventure"}, {"categories": "-Manga"}, {"groups": "-Fixture Group"},
+                  {"artists": "Missing"}, {"parodies": "-Fixture World"}, {"characters": "Missing"},
+                  {"pages": ">6"}, {"added": ">1d"}, {"favorites": "true"}):
+        assert filtered(**criteria) == 0, criteria
+    for invalid_query in ("pages=ten", "added=1", "sort=popular", "favorites=maybe", "tags=Adventure,-Adventure"):
+        owner.request(endpoint + "?" + invalid_query, 400)
+    favorites = json.loads(owner.request("/api/library/collections", 200, method="POST", token=owner.csrf(), body={"name": "Favorites"}))
+    owner.request(f"/api/library/collections/{favorites['id']}/membership", 204, method="PUT", token=owner.csrf(),
+                  body={"rootId": root_id, "seriesKey": series["key"], "included": True})
+    assert filtered(favorites="true") == 1
+    owner.request(f"/api/library/collections/{favorites['id']}", 204, method="DELETE", token=owner.csrf())
     owner.request(f"{url}/coverage", 204, method="PUT", token=owner.csrf(),
                   body={"contentId": archive["contentId"], "volume": "1", "chapters": ["1", "2"]})
     listing = json.loads(owner.request(f"{api}/series{query}", 200))

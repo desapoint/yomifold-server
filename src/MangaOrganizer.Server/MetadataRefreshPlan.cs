@@ -66,6 +66,8 @@ internal static class MetadataRefreshPlan
                 origins[field.Key] = Manual;
                 continue;
             }
+            if (before is not null && origins.GetValueOrDefault(field.Key)?.Source == Manual.Source
+                && Same(field.Read(before), value) && !HasManualOverride(before, field.Key)) continue;
             if (value is not null && provider?.ProviderId is { } id && Same(value, field.Read(provider)))
             {
                 origins[field.Key] = AniList(id, observedAt);

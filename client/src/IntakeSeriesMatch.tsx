@@ -1,4 +1,4 @@
-import { Check, ImageIcon, Link2 } from 'lucide-react';
+import { Check, ImageIcon, Link2, Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { AniListCandidateReview } from './AniListCandidateReview';
 import type { CandidateReview } from './AniListCandidateReview';
@@ -9,7 +9,7 @@ import { linkedSeriesAction } from './library';
 import { ProviderCoverPreview, SeriesCoverPreview } from './SeriesCover';
 import { coverForMatch, saveSeriesCoverPreference, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
-import { AniListSearchAction, MetadataDraftDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
+import { AniListMatchEditor, AniListSearchAction, MetadataDraftDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata } from './SeriesInfo';
 import { useToast } from './Toast';
 import { Button, Modal } from './ui';
@@ -73,6 +73,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     providerUrl: null, providerDetails: null, tags: [] };
   const options = [...matches, local];
   const [preview, setPreview] = useState<CandidateReview | null>(null);
+  const [candidateEditor, setCandidateEditor] = useState<Metadata | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [assigning, setAssigning] = useState(false);
@@ -126,6 +127,9 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
               {provider?.providerDetails?.format?.toUpperCase() === 'NOVEL' && ` · ${publicationType(provider)}`}</span>
           </span>
         </button>
+        {provider && !series.hasMetadata && <Button variant="ghost" icon={Pencil} size="icon" className="shrink-0"
+          title="Review in editor" aria-label="Review in editor" disabled={saving || disabled}
+          onClick={() => setCandidateEditor(provider)} />}
         {!!matches.length && !series.hasMetadata && <AniListSuggestionMenu matches={options} selected={provider ? 0 : matches.length}
           disabled={saving || disabled} localCover={series.hasLocalCover ? `${seriesCoverUrl(series.rootId, series.key)}/cover?localOnly=true` : undefined}
           onSelect={select} onReview={setPreview} />}
@@ -143,6 +147,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       <AniListSearchAction {...context} {...draft} onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} iconOnly
         disabled={saving || disabled} onAssigningChange={setAssigning} />
     </div>
+    {candidateEditor && <AniListMatchEditor {...context} {...draft} candidate={candidateEditor}
+      onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} onClose={() => setCandidateEditor(null)} />}
     {editorOpen && <LocalIntakeEditor {...context} {...draft} version={coverVersion} metadata={null} intakeDraft={readIntakeDraft?.(null)}
       onIntakeDraft={onIntakeDraft} onClose={() => setEditorOpen(false)} />}
     {preview && <AniListCandidateReview {...context} {...draft} review={preview} matches={matches}

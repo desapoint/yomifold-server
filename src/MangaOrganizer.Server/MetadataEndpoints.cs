@@ -59,6 +59,12 @@ internal static class MetadataEndpoints
                 return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
         });
+        series.MapGet("/metadata/anilist/{id:int:min(1)}/saved", (Guid root, string seriesKey, int id, LibraryStore store) =>
+        {
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
+            var metadata = store.ReadLinkedProviderMetadata(id);
+            return metadata is null ? Results.NoContent() : Results.Ok(new { metadata, origins = metadata.FieldOrigins });
+        });
         series.MapGet("/metadata/anilist/{id:int:min(1)}", async (Guid root, string seriesKey, int id, LibraryStore store,
             MetadataAgent agent, CancellationToken cancellationToken) =>
         {

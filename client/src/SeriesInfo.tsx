@@ -193,6 +193,41 @@ export type IntakeDraftProps = {
   readIntakeDraft?: (providerId: number | null) => IntakeMetadataDraft | undefined;
 };
 
+type ReviewOrigins = Record<string, { source: string }>;
+
+function AniListFieldReview({ saved, candidate, fields, origins }: {
+  saved: Metadata | null; candidate: Metadata; fields: ReturnType<typeof metadataFields>; origins?: ReviewOrigins;
+}) {
+  const baseline = saved ? metadataFields(saved, '') : undefined;
+  const proposed = metadataFields(candidate, '');
+  const entries = [
+    ['title', 'Title', 'title'], ['kind', 'Type', 'kind'], ['alternateTitles', 'Alternate titles', 'alternateTitles'],
+    ['summary', 'Synopsis', 'summary'], ['status', 'Status', 'status'], ['totalChapters', 'Chapters', 'chapters'],
+    ['totalVolumes', 'Volumes', 'volumes'],
+  ] as const;
+  const display = (value: string | string[] | undefined) => (Array.isArray(value) ? value.join(', ') : value) || '—';
+  return <details className="rounded-lg border border-line p-3">
+    <summary className="cursor-pointer font-semibold">{saved ? 'Compare saved metadata with AniList' : 'Review metadata sources'}</summary>
+    <div className="overflow-x-auto">
+      <table className="mt-2 w-full text-start text-sm">
+        <thead><tr><th className="text-start">Field</th>{saved && <th className="text-start">Saved value</th>}
+          <th className="text-start">AniList value</th><th className="text-start">Draft source</th></tr></thead>
+        <tbody>{entries.map(([key, label, origin]) => {
+          const chosen = display(fields[key]);
+          const existing = display(baseline?.[key]);
+          const upstream = display(proposed[key]);
+          const source = chosen === '—' ? '—' : saved && chosen === existing ?
+            origins?.[origin]?.source === 'anilist' ? 'AniList' : origins?.[origin]?.source === 'manual' ? 'Manual' : 'Saved' :
+            chosen === upstream ? 'AniList' : 'Manual';
+          return <tr key={key} className="border-t border-line align-top"><th scope="row" className="pe-3 text-start">{label}</th>
+            {saved && <td className="max-w-56 whitespace-pre-wrap pe-3">{existing}</td>}
+            <td className="max-w-56 whitespace-pre-wrap pe-3">{upstream}</td><td>{source}</td></tr>;
+        })}</tbody>
+      </table>
+    </div>
+  </details>;
+}
+
 function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loadProvider, save }: {
   context: AniListSearchProps; metadata: Metadata | null; suggestion?: Metadata; linkSuggestion?: boolean;
   loadProvider: (id: number) => Promise<Metadata>;
@@ -202,20 +237,21 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
   const titleId = useId();
   const formId = useId();
   const snapshot = context.intakeDraft?.snapshot;
-  const [fields, setFields] = useState(() => snapshot?.fields ?? metadataFields(metadata, title));
+  const initial = metadata ?? (linkSuggestion ? suggestion ?? null : null);
+  const [fields, setFields] = useState(() => snapshot?.fields ?? metadataFields(initial, title));
   const nextStaffId = useRef(Math.min(0, ...(snapshot?.staff ?? []).map(row => row.id)));
   const [staff, setStaff] = useState<StaffDraft[]>(() => snapshot?.staff ?? staffCredits(metadata ?? (linkSuggestion ? suggestion ?? null : null))
     .map((credit, id) => ({ ...credit, id, fromAniList: !metadata && credit.origin.source === 'anilist' })));
   const [staffEdited, setStaffEdited] = useState(snapshot?.staffEdited ?? false);
-  const [hasKind, setHasKind] = useState(snapshot?.hasKind ?? (metadata !== null));
+  const [hasKind, setHasKind] = useState(snapshot?.hasKind ?? (initial !== null));
   const [draftLink, setDraftLink] = useState<Metadata | undefined>(() => snapshot ? snapshot.draftLink : linkSuggestion ? suggestion : undefined);
   const [removeMatch, setRemoveMatch] = useState(snapshot?.removeMatch ?? false);
   const [searchTitle, setSearchTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [coversOpen, setCoversOpen] = useState(false);
   const notify = useToast();
-  const [tagDraft, setTagDraft] = useState(() => snapshot?.tagDraft ?? draftForTags(metadata?.tags ?? []));
-  const [tagMode, setTagMode] = useState<'preserve' | 'manual' | 'provider'>(snapshot?.tagMode ?? 'preserve');
+  const [tagDraft, setTagDraft] = useState(() => snapshot?.tagDraft ?? draftForTags(initial?.tags ?? []));
+  const [tagMode, setTagMode] = useState<'preserve' | 'manual' | 'provider'>(snapshot?.tagMode ?? (!metadata && linkSuggestion && suggestion ? 'provider' : 'preserve'));
 
   const linked = metadata?.providerId ? metadata : undefined;
   const match = removeMatch ? undefined : draftLink ?? linked ?? suggestion;
@@ -391,14 +427,16 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
       </div>
       <Select label="Publication status" value={fields.status || unsetStatus} options={statuses}
         onChange={value => update('status', value === unsetStatus ? '' : value)} />
+      {linkSuggestion && suggestion && <AniListFieldReview saved={metadata} candidate={suggestion}
+        fields={fields} origins={context.reviewOrigins} />}
       <SummaryEditor summary={fields.summary} markup={fields.summaryMarkup} disabled={busy}
         onChange={(summary, summaryMarkup) => setFields(current => ({ ...current, summary, summaryMarkup }))} />
       <SeriesTagFields draft={tagDraft} onChange={updateTags} disabled={busy} />
       <details className="border-t border-line" onToggle={event => setCoversOpen(event.currentTarget.open)}>
         <summary className="min-h-11 cursor-pointer py-3 font-semibold">Series cover</summary>
         {coversOpen && <SeriesCoverEditor key={match?.providerId ?? 'local'} {...context} url={metadataUrl(context)}
-          title={fields.title} candidate={match} stage={removeMatch || !metadata} hideProvider={removeMatch}
-          allowUpload={!!metadata && !removeMatch && (!match || match.providerId === linked?.providerId)}
+          title={fields.title} candidate={match} stage={!!context.intake || removeMatch || !metadata} hideProvider={removeMatch}
+          allowUpload={!context.intake && !!metadata && !removeMatch && (!match || match.providerId === linked?.providerId)}
           onSaved={context.onCoverSaved ?? context.onChange} />}
       </details>
       <ModalFooter>
@@ -457,6 +495,7 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
 }
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & IntakeDraftProps & {
+  reviewOrigins?: ReviewOrigins;
   metadata: Metadata | null; onChange: () => void; published?: boolean; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
   localFile?: ComparisonFile; intake?: boolean; onCoverSaved?: () => void;
 };
@@ -527,6 +566,38 @@ export function AniListSearchAction({ iconOnly, compact, disabled, onAssigningCh
   </>;
 }
 
+export function AniListMatchEditor({ candidate, onClose, ...props }: AniListSearchProps & { candidate: Metadata; onClose: () => void }) {
+  const url = metadataUrl(props);
+  const [baseline, setBaseline] = useState<{ metadata: Metadata | null; origins?: ReviewOrigins }>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const request = new AbortController();
+    async function load() {
+      const saved = await fetch(`${url}/metadata/anilist/${candidate.providerId}/saved`, { signal: request.signal });
+      if (saved.status === 401) return props.onSignedOut();
+      if (saved.status !== 204) {
+        if (!saved.ok) throw new Error('Could not load the saved AniList series.');
+        setBaseline(await saved.json());
+        return;
+      }
+      const details = await fetch(url + '/details', { signal: request.signal });
+      if (details.status === 401) return props.onSignedOut();
+      if (!details.ok) throw new Error('Could not load the current series details.');
+      const current = await details.json() as Details;
+      setBaseline({ metadata: current.metadata });
+    }
+    void load().catch(reason => { if (!request.signal.aborted) setError(String(reason.message)); });
+    return () => request.abort();
+  }, [url, candidate.providerId, props.onSignedOut]);
+
+  if (!baseline) return <Modal title="Review AniList match" onClose={onClose}>
+    {error ? <p role="alert">{error}</p> : <p role="status">Loading metadata…</p>}
+  </Modal>;
+  const draft = props.readIntakeDraft?.(candidate.providerId);
+  return <MetadataDraftDialog {...props} metadata={baseline.metadata} reviewOrigins={baseline.origins} intakeDraft={draft}
+    suggestion={candidate} linkSuggestion coverDraft={draft?.cover ?? props.coverDraft} onClose={onClose} />;
+}
+
 export function AniListSearchDialog({ onClose, onAssigningChange, ...props }: AniListSearchProps & {
   onClose: () => void; onAssigningChange?: (assigning: boolean) => void;
 }) {
@@ -535,6 +606,7 @@ export function AniListSearchDialog({ onClose, onAssigningChange, ...props }: An
   const [draft, setDraft] = useState<{ metadata: Metadata | null; suggestion?: Metadata } | null>(null);
 
   if (draft) {
+    if (props.intake && draft.suggestion) return <AniListMatchEditor {...props} {...cover} candidate={draft.suggestion} onClose={onClose} />;
     const savedDraft = props.readIntakeDraft?.(draft.suggestion?.providerId ?? null);
     return <MetadataDraftDialog {...props} {...draft} {...cover} intakeDraft={savedDraft}
       coverDraft={savedDraft?.cover ?? cover.coverDraft} linkSuggestion onClose={onClose} />;
@@ -645,6 +717,10 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
 
   async function review(candidate?: Metadata) {
     if (!onReview || saving) return;
+    if (props.intake && candidate) {
+      onReview(null, candidate);
+      return;
+    }
     setSaving({ id: candidate?.providerId ?? 0, action: 'review' });
     try {
       const response = await fetch(url + '/details' + (props.published ? '?published=true' : ''));
