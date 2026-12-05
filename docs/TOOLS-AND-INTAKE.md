@@ -158,6 +158,10 @@ In **Maintenance → Data resets**, select the level and, for catalog or configu
 
 **Tools → Maintenance → Reset Import evidence** clears server-side metadata and cover drafts, pending review work, unconfirmed group overrides, pending chapter and release tags, and AniList proposals for selected Import folders. The quick scan reuses verified hashes and rebuilds evidence from the files. Confirmed metadata, chapter assignments, media files and reading progress are retained. AniList proposals are shared by unresolved groups with the same series key, so a reset can refresh the same proposal in another Import folder.
 
+## Review an AniList match
+
+Use **Review in editor** from a suggested match or search result. A new series starts with the AniList fields. An existing matching Library entry starts with its saved fields and keeps manual values unless you change them. Open the comparison to see the proposed AniList values and the draft field sources. Review the cover in the same form, then use **Select for later** to save the server draft or **Confirm match** to apply it.
+
 ## Confirmed workflow decisions
 
 | Decision | Status |
