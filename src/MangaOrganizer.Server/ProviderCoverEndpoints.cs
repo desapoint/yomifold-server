@@ -23,7 +23,7 @@ internal sealed record ReviewedProviderCover(string Provider, string Id, string 
 
     internal async Task<(PreparedSeriesCover? Cover, IResult? Error)> Prepare(MetadataAgent agent, CancellationToken cancellationToken)
     {
-        var image = await agent.DownloadCover(Large, Thumbnail, cancellationToken, Intermediate, Provider);
+        var image = await agent.DownloadCover(Large, Thumbnail, cancellationToken, Intermediate, Provider, retryUnavailable: true);
         return image is null ? (null, Results.Json(new { message = "Could not save the reviewed provider cover. Try again." }, statusCode: 502)) :
             (new(null, new(image.Encoded, null, Label + " cover", image.SourceSha256), Origin: Origin), null);
     }

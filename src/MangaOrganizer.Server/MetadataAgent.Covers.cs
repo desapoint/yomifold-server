@@ -12,7 +12,7 @@ internal sealed partial class MetadataAgent
     private readonly SemaphoreSlim artworkRequests = new(1);
 
     public async Task<ProviderCoverDownload?> DownloadCover(string? large, string thumbnail, CancellationToken cancellationToken,
-        string? intermediate, string provider, bool refresh = false)
+        string? intermediate, string provider, bool refresh = false, bool retryUnavailable = false)
     {
         var variants = new[] { (Name: "largest", Url: large), (Name: "intermediate", Url: intermediate), (Name: "thumbnail", Url: thumbnail) }
             .Select(item => (item.Name, Url: ReviewedArtworkUrl(provider, item.Url))).Where(item => item.Url is not null)
@@ -23,7 +23,8 @@ internal sealed partial class MetadataAgent
             // A cached rendition should be served even if another cover is downloading.
             foreach (var (_, address) in variants)
             {
-                if (!providerArtwork.TryGetValue<ProviderCoverDownload>((provider, address!), out var image)) break;
+                if (!providerArtwork.TryGetValue<ProviderCoverDownload>((provider, address!), out var image) ||
+                    retryUnavailable && image is null) break;
                 if (image is not null) return image;
             }
         }
@@ -36,7 +37,8 @@ internal sealed partial class MetadataAgent
             foreach (var (name, address) in variants)
             {
                 var key = (provider, address!);
-                if (!providerArtwork.TryGetValue<ProviderCoverDownload>(key, out var image))
+                if (!providerArtwork.TryGetValue<ProviderCoverDownload>(key, out var image) ||
+                    retryUnavailable && image is null)
                 {
                     image = await DownloadRendition(provider, name, address!, cancellationToken);
                     providerArtwork.Set(key, image, new MemoryCacheEntryOptions
