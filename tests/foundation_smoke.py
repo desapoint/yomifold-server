@@ -5543,8 +5543,9 @@ def verify_metadata_providers(executable, fixture):
           "authors": [{"name": "Fixture Artist", "type": "Artist"}],
           "image": {"url": {"thumb": "https://example.test/thumbnail.jpg", "original": "https://example.test/full.jpg"}}}
     baka = {"id": 23, "title": "Another Title", "titles": [{"title": "Fixture Match", "is_primary": True}],
-            "total_chapters": 12, "final_volume": 2, "status": "completed", "cover": {"x250": "https://example.test/baka.jpg"},
-            "source": {"anilist": {"id": 42, "url": "https://anilist.co/manga/42"}}}
+            "total_chapters": "12", "final_volume": "2", "status": "completed", "canonical_url": "https://mangabaka.org/manga/23/Another-Title",
+            "cover": {"x250": {"x1": "https://example.test/baka.jpg"}, "raw": {"url": "https://example.test/baka-full.jpg"}},
+            "tags_v2": [{"name": "Fantasy", "is_genre": True}], "source": {"anilist": {"id": 42, "url": "https://anilist.co/manga/42"}}}
     calls = []
 
     class ProviderFixture(BaseHTTPRequestHandler):
@@ -5568,7 +5569,8 @@ def verify_metadata_providers(executable, fixture):
             elif self.path == "/v1/series/search":
                 calls.append("mangaupdates")
                 assert body == {"search": "Fixture Match", "perpage": 8}, body
-                self.respond({"results": [{"record": {**mu, "series_id": 5, "title": "Related Title"}}, {"record": mu}]})
+                self.respond({"results": [{"record": {**mu, "series_id": 5, "title": "Related Title"},
+                                                   "hit_title": "Fixture Match"}, {"record": mu}]})
             else:
                 self.respond({}, 404)
 
@@ -5624,7 +5626,10 @@ def verify_metadata_providers(executable, fixture):
                 assert local["metadata"]["author"] == "Local Writer" and local["origin"]["source"] == "comicinfo"
                 assert manga_baka["upstream"]["anilist"]["id"] == "42" and manga_baka["metadata"]["totalChapters"] == 12
                 assert manga_updates["metadata"]["artist"] == "Fixture Artist" and manga_updates["metadata"]["status"] == "FINISHED"
-                assert related["metadata"]["title"] == "Related Title"
+                assert related["metadata"]["title"] == "Related Title" and "Fixture Match" in related["metadata"]["alternateTitles"]
+                assert manga_baka["url"] == baka["canonical_url"]
+                assert manga_baka["metadata"]["providerDetails"]["coverLargeUrl"] == "https://example.test/baka-full.jpg"
+                assert manga_baka["metadata"]["providerDetails"]["genres"] == ["Fantasy"]
                 assert sorted(calls) == ["mangabaka", "mangaupdates"], calls
                 owner.request(search + "?" + query, 200)
                 assert len(calls) == 2, calls

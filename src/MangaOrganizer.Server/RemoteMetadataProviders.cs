@@ -128,7 +128,8 @@ internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
         var response = await Request("v1/series/search", cancellationToken, title)
             ?? throw new MetadataLookupException("MangaUpdates search is unavailable.");
         return response.Json.RequiredArray("results", Id).EnumerateArray().Take(8)
-            .Select(result => Map(result.Get("record"), response.ObservedAt)).OfType<CatalogMetadataMatch>().ToArray();
+            .Select(result => Map(result.Get("record"), response.ObservedAt, result.Text("hit_title", 300)))
+            .OfType<CatalogMetadataMatch>().ToArray();
     }
 
     public override async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
@@ -140,10 +141,10 @@ internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
         return result?.Id == id ? result : throw new MetadataLookupException("MangaUpdates did not return the requested series.");
     }
 
-    private CatalogMetadataMatch? Map(JsonElement series, DateTimeOffset observedAt)
+    private CatalogMetadataMatch? Map(JsonElement series, DateTimeOffset observedAt, string? hitTitle = null)
     {
         if (series.Identifier("series_id") is not { } id || series.Text("title", 300) is not { } title) return null;
-        var aliases = series.Items("associated").Select(value => value.Text("title", 300)).Names(title);
+        var aliases = series.Items("associated").Select(value => value.Text("title", 300)).Append(hitTitle).Names(title);
         var image = series.Get("image").Get("url");
         var genres = series.Items("genres").Select(genre => genre.Text("genre", 100)).Names();
         var tags = series.Items("categories").Select(tag => tag.Text("category", 100)).Names().Select(name => new SeriesTag(name, false)).ToArray();
@@ -185,12 +186,13 @@ internal sealed class MangaBakaMetadataProvider(string? localEndpoint) :
     {
         var titles = series.Items("titles").ToArray();
         var title = series.Text("title", 300)
-            ?? titles.FirstOrDefault(value => value.Get("is_primary").ValueKind == JsonValueKind.True).Text("title", 300);
+            ?? titles.FirstOrDefault(value => value.Get("is_primary").ValueKind == JsonValueKind.True).Text("title", 300)
+            ?? titles.Select(value => value.Text("title", 300)).OfType<string>().FirstOrDefault();
         if (series.Identifier("id") is not { } id || title is null || series.Text("state", 20) is "merged" or "deleted") return null;
         var aliases = titles.Select(value => value.Text("title", 300))
             .Concat([series.Text("native_title", 300), series.Text("romanized_title", 300)]).Names(title);
         var cover = series.Get("cover");
-        var tags = series.Items("tags").ToArray();
+        var tags = series.Items(series.Get("tags_v2").ValueKind == JsonValueKind.Array ? "tags_v2" : "tags").ToArray();
         var genres = tags.Where(tag => tag.Get("is_genre").ValueKind == JsonValueKind.True)
             .Select(tag => tag.Text("name", 100)).Names();
         var categories = tags.Where(tag => tag.Get("is_genre").ValueKind != JsonValueKind.True)
@@ -206,10 +208,12 @@ internal sealed class MangaBakaMetadataProvider(string? localEndpoint) :
         var date = series.Get("published").Text("start_date", 30);
         int? year = date is { Length: >= 4 } && int.TryParse(date.AsSpan(0, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
             && parsed is >= 1000 and <= 4000 ? parsed : null;
-        return Candidate(id, $"https://mangabaka.org/manga/{id}", observedAt, title, aliases, series.Text("type", 50),
-            series.Text("description", 6000), status, series.Number("total_chapters"), series.Number("final_volume"),
-            year, cover.Link("x250") ?? cover.Link("x350") ?? cover.Link("raw"), cover.Link("raw") ?? cover.Link("x350"),
-            genres, categories, credits, Upstream(series.Get("source")));
+        var raw = cover.Get("raw").Link("url") ?? cover.Link("raw");
+        var large = cover.Get("x350").Link("x2") ?? cover.Get("x350").Link("x1") ?? cover.Link("x350");
+        var thumbnail = cover.Get("x250").Link("x1") ?? cover.Link("x250") ?? large ?? raw;
+        return Candidate(id, series.Link("canonical_url") ?? $"https://mangabaka.org/{id}", observedAt, title, aliases,
+            series.Text("type", 50), series.Text("description", 6000), status, series.Number("total_chapters"),
+            series.Number("final_volume"), year, thumbnail, raw ?? large, genres, categories, credits, Upstream(series.Get("source")));
     }
 
     private static Dictionary<string, MetadataSourceIdentity> Upstream(JsonElement source)
