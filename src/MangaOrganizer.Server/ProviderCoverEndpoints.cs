@@ -36,7 +36,7 @@ internal static class ProviderCoverEndpoints
         {
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || store.ReadSeriesProviderLinks(root, seriesKey.ToLowerInvariant()) is not { } work)
                 return Results.NotFound();
-            var providers = store.ReadMetadataProviderPreferences().Where(item => item.Enabled);
+            var providers = store.ReadMetadataProviderPreferences().Where(item => item.AllowsManual);
             var covers = await Task.WhenAll(providers.Select(async provider =>
             {
                 var identity = work.Links.FirstOrDefault(link => link.Provider == provider.Id);

@@ -197,6 +197,10 @@ internal sealed partial class LibraryStore
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
         var includeMatches = IsIntakeView(view);
+        var preferences = includeMatches ? ReadMetadataProviderConfiguration(database, transaction).Providers : [];
+        var aniList = preferences.FirstOrDefault(preference => preference.Id == "anilist");
+        var showAniListSuggestions = aniList?.AllowsManual == true;
+        if (view == "close") command.Parameters.AddWithValue("$allowAniList", showAniListSuggestions);
         filter += BindYomiCatalogFilters(command, readerFilters);
         var query = SeriesQuery(view, review: includeMatches,
             sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort) + SeriesCoverageFilter(advanced);
@@ -213,7 +217,7 @@ internal sealed partial class LibraryStore
         command.CommandText = query + " SELECT COUNT(*)" + filter;
         var total = (long)command.ExecuteScalar()!;
         var lookupQueued = false;
-        if (view == "close")
+        if (view == "close" && showAniListSuggestions)
         {
             command.CommandText = """
                 SELECT EXISTS (SELECT 1 FROM metadata_suggestion s JOIN library_file f ON f.series_key = s.series_key
@@ -254,15 +258,13 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogSeries>(limit);
-        var preferences = includeMatches ? ReadMetadataProviderPreferences() : [];
-        var showAniListSuggestions = preferences.Any(preference => preference.Id == "anilist" && preference.Enabled);
         var missingProgress = new List<(int Index, CoverReadingGroup Group)>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
             var title = rows.GetString(2);
             var proposals = includeMatches && rows.GetBoolean(18) ? ReadMetadataProposals(ReadText(rows, 16)) : null;
-            var matched = includeMatches ? ReadCatalogAniList(rows, title, showAniListSuggestions ? proposals : null) : null;
+            var matched = includeMatches ? ReadCatalogAniList(rows, title, showAniListSuggestions ? proposals : null, aniList?.AllowsAutomatic == true) : null;
             var suggested = rows.GetBoolean(4);
             var hasMetadata = rows.GetBoolean(6);
             string? lookupTitle = null;
@@ -291,11 +293,13 @@ internal sealed partial class LibraryStore
         return new(total, items, lookupQueued);
     }
 
-    private static CatalogAniList? ReadCatalogAniList(SqliteDataReader rows, string title, MetadataProposal[]? proposals)
+    private static CatalogAniList? ReadCatalogAniList(SqliteDataReader rows, string title, MetadataProposal[]? proposals, bool automaticCover)
     {
         if (ReadInt(rows, 13) is { } provider)
         {
             var details = ReadText(rows, 14) is { } json ? JsonSerializer.Deserialize<AniListDetails>(json) : null;
+            if (!automaticCover && details is not null)
+                details = details with { CoverUrl = null, CoverLargeUrl = null, CoverIntermediateUrl = null };
             return new(new(title, rows.GetString(8), ReadText(rows, 7), MetadataAgent.PlainDescription(ReadText(rows, 9)),
                 ReadText(rows, 10), ReadInt(rows, 11), ReadInt(rows, 12), provider, details, ReadManualTags(rows, 19))
                 { AlternateTitles = ReadAlternateTitles(rows, 21), SummaryMarkup = ReadText(rows, 22) }, null, false);

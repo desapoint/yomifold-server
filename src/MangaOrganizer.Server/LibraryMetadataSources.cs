@@ -117,7 +117,7 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
         var configuration = store.ReadMetadataProviderConfiguration();
         var sources = new List<MetadataSourceReading>();
         MetadataLookupException? failure = null;
-        foreach (var preference in configuration.Providers.Where(item => item.Enabled).OrderByDescending(item => item.Id == lead))
+        foreach (var preference in configuration.Providers.Where(item => item.AllowsManual).OrderByDescending(item => item.Id == lead))
         {
             if (preference.Id == "comicinfo")
             {

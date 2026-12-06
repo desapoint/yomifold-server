@@ -33,6 +33,7 @@ internal static class MetadataQueueEndpoints
                 input.Revision is not { Length: 32 } revision || !revision.All(char.IsAsciiHexDigit) || input.ProviderId <= 0 || !SeriesFileReview.IsValid(input.ReviewFiles) ||
                 input.Cover is { } invalidChoice && !invalidChoice.IsValid(input.ProviderId))
                 return Results.BadRequest(new { message = "Could not verify this confirmation. Refresh the page and try again." });
+            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
             try
             {
                 var key = series.ToLowerInvariant();

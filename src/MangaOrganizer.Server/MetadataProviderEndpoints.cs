@@ -16,7 +16,8 @@ internal static class MetadataProviderEndpoints
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !MetadataProviderSettings.IsValid(change.Providers) || change.Mode is not (null or "single" or "combined"))
                 return Results.BadRequest();
-            var preferences = change.Providers!.OfType<MetadataProviderPreference>().ToArray();
+            var preferences = change.Providers!.OfType<MetadataProviderPreference>()
+                .Select(entry => entry with { Usage = entry.EffectiveUsage, Enabled = entry.AllowsManual }).ToArray();
             var current = store.ReadMetadataProviderConfiguration();
             var configuration = new MetadataProviderConfiguration(preferences, change.Mode ?? current.Mode, change.CombineLists ?? current.CombineLists);
             store.SaveMetadataProviderConfiguration(configuration);
@@ -39,7 +40,7 @@ internal static class MetadataProviderEndpoints
             if (root is { } rootId && seriesKey is not null)
             {
                 var evidence = store.ReadProviderArchives(rootId, seriesKey.ToLowerInvariant(), published == true,
-                    preferences.Any(provider => provider.Id == "comicinfo" && provider.Enabled));
+                    preferences.Any(provider => provider.Id == "comicinfo" && provider.AllowsManual));
                 if (evidence is null) return Results.NotFound();
                 archives = evidence;
             }
@@ -106,19 +107,19 @@ internal static class MetadataProviderEndpoints
     {
         configuration.Mode,
         configuration.CombineLists,
-        MainProvider = configuration.Providers.FirstOrDefault(preference => preference.Enabled &&
+        MainProvider = configuration.Providers.FirstOrDefault(preference => preference.AllowsManual &&
             MetadataProviderSettings.Providers.Any(provider => provider.Id == preference.Id && !provider.LinkOnly))?.Id,
         Providers = configuration.Providers.Select(preference =>
         {
             var provider = MetadataProviderSettings.Providers.Single(provider => provider.Id == preference.Id);
-                        string[] links = provider.Id switch
+            string[] links = provider.Id switch
             {
                 "anilist" => ["myanimelist"],
                 "mangabaka" => ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "shikimori"],
                 "mangadex" => ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "bookwalker"],
                 _ => [],
             };
-            return new { provider.Id, provider.Label, preference.Enabled, provider.Website, provider.Terms, provider.LinkOnly, Links = links };
+            return new { provider.Id, provider.Label, Enabled = preference.AllowsManual, Usage = preference.EffectiveUsage, provider.Website, provider.Terms, provider.LinkOnly, Links = links };
         }),
     });
 }

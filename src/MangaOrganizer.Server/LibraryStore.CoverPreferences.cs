@@ -120,11 +120,12 @@ internal sealed partial class LibraryStore
         var items = new List<SeriesCoverCandidate>(limit);
         using var rows = command.ExecuteReader();
         while (rows.Read()) items.Add(new(rows.GetString(0), rows.GetString(1)));
-        var thumbnail = MetadataAgent.CoverUrl(provider?.CoverUrl);
-        var hasCachedAniListCover = thumbnail is not null && preferred is { Data: not null, Label: "AniList cover" };
+        var allowAniList = MetadataProviderSettings.IsEnabled(this, "anilist");
+        var thumbnail = allowAniList ? MetadataAgent.CoverUrl(provider?.CoverUrl) : null;
+        var hasCachedAniListCover = preferred is { Data: not null, Label: "AniList cover" };
         return new(total, items, preferred?.Label, preferredCandidateId, hasCachedAniListCover,
-            hasLocalCover, metadata is not null, metadata?.ProviderId, thumbnail,
-            MetadataAgent.CoverUrl(provider?.CoverLargeUrl), guessedCover, releaseCover);
+            hasLocalCover, metadata is not null, allowAniList ? metadata?.ProviderId : null, thumbnail,
+            allowAniList ? MetadataAgent.CoverUrl(provider?.CoverLargeUrl) : null, guessedCover, releaseCover);
     }
 
     private static SeriesCoverPicture? ReadCoverCandidate(SqliteCommand command, string id, bool published)

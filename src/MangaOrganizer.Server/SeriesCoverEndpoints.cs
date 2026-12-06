@@ -83,6 +83,7 @@ internal static class SeriesCoverEndpoints
             var key = seriesKey.ToLowerInvariant();
             if (change.UseProvider)
             {
+                if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
                 if (store.ReadProviderCoverSource(root, key, published == true) is not { } source) return Results.NotFound();
                 if (change.ProviderId is { } providerId && providerId != source.ProviderId)
                     return Results.Conflict(new { message = "The AniList link changed. Reopen the cover options." });

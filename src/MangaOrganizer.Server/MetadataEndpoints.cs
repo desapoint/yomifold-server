@@ -54,6 +54,7 @@ internal static class MetadataEndpoints
             MetadataAgent agent, CancellationToken cancellationToken) =>
         {
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
+            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
             if (string.IsNullOrWhiteSpace(title) || title.Length > 300) return Results.BadRequest();
             try
             {
@@ -74,6 +75,7 @@ internal static class MetadataEndpoints
             MetadataAgent agent, CancellationToken cancellationToken) =>
         {
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
+            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
             try
             {
                 var match = await agent.Read(id, cancellationToken);
@@ -85,10 +87,11 @@ internal static class MetadataEndpoints
             }
         });
         series.MapPost("/metadata/anilist/refresh-progress", async (Guid root, string seriesKey, bool? published,
-            AniListProgressSync sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+            AniListProgressSync sync, LibraryStore store, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
+            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
             try
             {
                 var result = await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken);
@@ -169,6 +172,9 @@ internal static class MetadataEndpoints
                     var reviewed = JsonSerializer.Deserialize<MetadataReviewDocument>(MetadataCompositionEndpoints.Protector(protection).Unprotect(review));
                     if (reviewed is null || reviewed.Root != root || reviewed.Key != seriesKey.ToLowerInvariant())
                         return Results.BadRequest();
+                    var preferences = store.ReadMetadataProviderPreferences();
+                    if (!MetadataProviderSettings.AllowsSources(preferences, reviewed.Origins.Values.Concat(reviewed.Staff.Select(credit => credit.Origin))))
+                        return Results.Conflict(new { message = "A provider in this draft is disabled. Review metadata again to choose active sources." });
                     metadata = MetadataRefreshPlan.EditComposition(reviewed.Restore(), edited, tags);
                     reviewedCovers = reviewed.Covers;
                     if (published == true && store.ReadSeriesProviderLinks(root, seriesKey.ToLowerInvariant()) is { } work &&
@@ -185,6 +191,7 @@ internal static class MetadataEndpoints
             else if (change.ProviderId is { } providerId)
             {
                 if (providerId <= 0) return Results.BadRequest();
+                if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
                 var linked = linkOnly && change.Cover?.Kind != "anilist" ? store.ReadLinkedProviderMetadata(providerId) : null;
                 if (linked is not null)
                 {
@@ -218,6 +225,13 @@ internal static class MetadataEndpoints
             PreparedSeriesCover? cover = null;
             if (change.Cover is { } selection)
             {
+                var coverSource = selection.Kind switch
+                {
+                    "anilist" => "anilist",
+                    "provider" => selection.Source ?? metadata.FieldOrigins?.GetValueOrDefault("cover")?.Source,
+                    _ => null,
+                };
+                if (coverSource is not null && !MetadataProviderSettings.IsEnabled(store, coverSource)) return Results.NotFound();
                 var preparation = await selection.Prepare(metadata, agent, cancellationToken, reviewedCovers);
                 if (preparation.Error is { } error) return error;
                 cover = preparation.Cover;

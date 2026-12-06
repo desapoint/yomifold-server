@@ -22,7 +22,7 @@ internal static class MetadataCompositionEndpoints
                 request.Mode is not (null or "single" or "combined")) return Results.BadRequest();
             var configuration = store.ReadMetadataProviderConfiguration();
             var mode = request.Mode ?? configuration.Mode;
-            var preferences = configuration.Providers.Where(preference => preference.Enabled).ToArray();
+            var preferences = configuration.Providers.Where(preference => preference.AllowsManual).ToArray();
             var requested = candidates.Prepend(lead).OfType<MetadataCandidateRef>().Distinct().ToArray();
             if (requested.Any(reference => reference.Provider is not { Length: > 0 and <= 32 } ||
                 !preferences.Any(preference => preference.Id == reference.Provider) ||

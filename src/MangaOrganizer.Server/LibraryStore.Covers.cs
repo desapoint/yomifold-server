@@ -45,8 +45,10 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Parameters.AddWithValue("$root", rootId);
         command.Parameters.AddWithValue("$series", seriesKey);
-        if (!localOnly && GroupExists(command) && ReadPreferredCover(command) is { } preferred)
+        if (!localOnly && GroupExists(command) && ReadPreferredCover(command) is { } preferred &&
+            (preferred.ProviderUrl is null || preferred.Data is not null || MetadataProviderSettings.AllowsAutomatic(this, "anilist")))
         {
+            if (preferred.Data is not null) return preferred with { ProviderUrl = null };
             return highResolution && preferred.ProviderUrl is not null &&
                 MetadataAgent.CoverUrl(ReadMetadata(command)?.ProviderDetails?.CoverLargeUrl) is { } larger
                 ? preferred with { ProviderUrl = larger } : preferred;
