@@ -5613,7 +5613,7 @@ def verify_metadata_providers(executable, fixture):
                 assert saved["mainProvider"] == "comicinfo"
                 assert [entry["id"] for entry in saved["providers"]] == ids
 
-                root = next(root for root in owner.roots() if Path(root["path"]) == primary)
+                root = next(root for root in owner.roots() if Path(root["path"]).name == primary.name)
                 root_id = root["id"]
                 owner.scan(root_id)
                 series, = owner.series(root_id, "?view=all")["items"]
