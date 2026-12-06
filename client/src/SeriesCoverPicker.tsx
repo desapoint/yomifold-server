@@ -22,7 +22,8 @@ type Options = {
   hasCachedAniListCover: boolean; hasLocalCover: boolean; hasMetadata: boolean; aniListProviderId: number | null;
   aniListCoverUrl: string | null; aniListCoverLargeUrl: string | null; guessedCover: Candidate | null; releaseCover: Candidate | null;
 };
-type LatestCover = { src: string; revision: string; digest: string; width: string | null; height: string | null; matches: boolean };
+type LatestCover = { src: string; revision: string; digest: string; width: string | null; height: string | null; matches: boolean;
+  provider: string; id: string; label: string };
 
 export type CoverPickerProps = CoverDraftProps & {
   url: string; title?: string; candidate?: Metadata; published?: boolean; fileId?: string; stage?: boolean; hideProvider?: boolean;
@@ -109,12 +110,12 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const coverRequest = useRef<AbortController>(null);
-  const [latestCover, setLatestCover] = useState<LatestCover>();
+  const [checkedCover, setLatestCover] = useState<LatestCover>();
   const notify = useToast();
   const [error, setError] = useState('');
   const scope = '?published=' + Boolean(published);
   const query = scope + '&offset=' + offset + '&limit=' + pageSize + (fileId ? '&fileId=' + encodeURIComponent(fileId) : '');
-  useEffect(() => () => { if (latestCover) URL.revokeObjectURL(latestCover.src); }, [latestCover]);
+  useEffect(() => () => { if (checkedCover) URL.revokeObjectURL(checkedCover.src); }, [checkedCover]);
   useEffect(() => () => coverRequest.current?.abort(), []);
 
   useEffect(() => {
@@ -156,14 +157,15 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const remoteKey = selected?.kind === 'provider' || selected?.kind === 'remote' ? selected.source : remoteCovers[0]?.provider ?? candidate?.coverSource;
   const remote = remoteCovers.find(cover => cover.provider === (remotePreview ?? remoteKey)) ??
     (selected?.kind === 'provider' && !remotePreview ? selected.preview : undefined) ?? remoteCovers[0];
+  const latestCover = checkedCover && remote?.provider === checkedCover.provider && remote.id === checkedCover.id ? checkedCover : undefined;
   const providerSrc = hideProvider ? undefined : latestCover?.src ?? remote?.thumbnail ?? cachedProvider ??
     (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);
   const providerLarge = latestCover?.src ?? (remote ? remote.large ?? remote.thumbnail :
     cachedProvider ?? (candidate ? candidate.providerDetails?.coverLargeUrl : options?.aniListCoverLargeUrl));
-  const sourceLabel = latestCover ? 'AniList' : remote?.label ?? (candidate?.coverSource ? providerNames[candidate.coverSource] ?? candidate.coverSource : 'AniList');
+  const sourceLabel = latestCover?.label ?? remote?.label ?? (candidate?.coverSource ? providerNames[candidate.coverSource] ?? candidate.coverSource : 'AniList');
 
   function remoteChoice(cover: RemoteCoverOption): CoverChoice {
-    return candidate?.sourceKey ? { kind: 'provider', sourceKey: candidate.sourceKey, source: cover.provider, id: cover.id, preview: cover } :
+    return staging && candidate?.sourceKey ? { kind: 'provider', sourceKey: candidate.sourceKey, source: cover.provider, id: cover.id, preview: cover } :
       { kind: 'remote', source: cover.provider, id: cover.id };
   }
 
@@ -172,7 +174,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     providerId && providerSrc ? { kind: 'anilist', providerId } : undefined;
   const canLoadRemote = !!published && !staging && !candidate?.sourceKey && !hideProvider;
   useEffect(() => {
-    if (!browseRemote || !canLoadRemote) return;
+    if (!canLoadRemote) return;
     const request = new AbortController();
     setLinkedCovers(undefined);
     setRemoteError(false);
@@ -184,7 +186,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       if (!request.signal.aborted) setLinkedCovers(covers);
     }).catch(() => { if (!request.signal.aborted) setRemoteError(true); });
     return () => request.abort();
-  }, [browseRemote, canLoadRemote, onSignedOut, url]);
+  }, [canLoadRemote, onSignedOut, url, revision]);
 
   const automaticCandidate = options?.guessedCover ?? (!options?.hasLocalCover ? options?.items[0] : undefined);
   const previewAutomatic = selection?.kind === 'automatic' || !selection && draft?.kind === 'automatic';
@@ -194,10 +196,11 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const localChoice: CoverChoice = localCandidate ? { kind: 'local', candidateId: localCandidate.id } : automatic;
   const localSrc = localCandidate ? url + '/cover-options/' + localCandidate.id + scope
     : options?.hasLocalCover ? url + '/cover?localOnly=true&revision=' + version : undefined;
+  const reviewedRemote = selection?.kind === 'remote' && latestCover && selection.source === latestCover.provider && selection.id === latestCover.id ? latestCover : undefined;
   const canSave = !!options && (staging || options.hasMetadata) && !!selection &&
-    (selection.kind === 'automatic' || selection.kind === 'anilist' && !!latestCover && !latestCover.matches ||
+    (selection.kind === 'automatic' || !!reviewedRemote && !reviewedRemote.matches ||
       !sameChoice(selection, staging ? draft : saved));
-  const refreshUrl = url + '/cover-preference/anilist';
+  const refreshUrl = (provider: string, id: string) => url + '/provider-covers/' + encodeURIComponent(provider) + '/' + encodeURIComponent(id) + '/refresh';
 
   function select(choice: CoverChoice) {
     if (choice.kind === 'automatic') setLocal(undefined);
@@ -207,28 +210,30 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   }
 
   async function checkLatest() {
-    if (!providerId || checking || busy) return;
+    if (!remote || !canLoadRemote || checking || busy) return;
+    const checked = remote;
     const request = new AbortController();
     coverRequest.current = request;
     setChecking(true);
     try {
-      const response = await fetch(refreshUrl, {method: 'POST', headers: {'X-CSRF-Token': await getCsrfToken()}, signal: request.signal});
+      const response = await fetch(refreshUrl(checked.provider, checked.id), {method: 'POST', headers: {'X-CSRF-Token': await getCsrfToken()}, signal: request.signal});
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;
-        throw new Error(failure?.message ?? 'Could not check the AniList cover.');
+        throw new Error(failure?.message ?? 'Could not check the provider cover.');
       }
       const digest = response.headers.get('X-Cover-Digest');
       const revision = response.headers.get('X-Cover-Revision');
-      if (!digest || !revision) throw new Error('Could not verify the AniList cover.');
+      if (!digest || !revision) throw new Error('Could not verify the provider cover.');
       const matches = response.headers.get('X-Cover-Matches') === 'true';
       const blob = await response.blob();
       if (request.signal.aborted) return;
       setLatestCover({src: URL.createObjectURL(blob), digest, revision, matches,
+        provider: checked.provider, id: checked.id, label: checked.label,
         width: response.headers.get('X-Cover-Width'), height: response.headers.get('X-Cover-Height')});
-      if (!matches) select({kind: 'anilist', providerId});
+      if (!matches) select({kind: 'remote', source: checked.provider, id: checked.id});
     } catch (reason) {
-      if (!request.signal.aborted) notify('error', reason instanceof Error ? reason.message : 'Could not check the AniList cover.');
+      if (!request.signal.aborted) notify('error', reason instanceof Error ? reason.message : 'Could not check the provider cover.');
     } finally {
       if (!request.signal.aborted) setChecking(false);
       coverRequest.current = null;
@@ -248,9 +253,9 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         return;
       }
       const token = await getCsrfToken();
-      const response = selection.kind === 'anilist' && latestCover && !latestCover.matches
-        ? await fetch(refreshUrl, { method: 'PUT', headers: {'X-CSRF-Token': token, 'Content-Type': 'application/json'},
-          body: JSON.stringify({revision: latestCover.revision, digest: latestCover.digest}) })
+      const response = reviewedRemote && !reviewedRemote.matches
+        ? await fetch(refreshUrl(reviewedRemote.provider, reviewedRemote.id), { method: 'PUT', headers: {'X-CSRF-Token': token, 'Content-Type': 'application/json'},
+          body: JSON.stringify({revision: reviewedRemote.revision, digest: reviewedRemote.digest}) })
         : await saveSeriesCoverPreference(url, selection, token, published);
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
@@ -279,7 +284,8 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
 
   function choiceStatus(choice: CoverChoice) {
     if (sameChoice(choice, draft)) return 'Selected for this review';
-    if (choice.kind === 'anilist' && latestCover && !latestCover.matches) return 'Latest AniList cover';
+    if (choice.kind === 'remote' && latestCover && choice.source === latestCover.provider && choice.id === latestCover.id && !latestCover.matches)
+      return 'Updated ' + latestCover.label + ' cover';
     if (options?.hasMetadata && (sameChoice(choice, saved) ||
       saved?.kind === 'automatic' && choice.kind === 'local' && choice.candidateId === options.guessedCover?.id))
       return 'Current series cover';
@@ -325,9 +331,9 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
           className="max-w-full whitespace-normal" aria-expanded={browseRemote} onClick={() => setBrowseRemote(value => !value)}>
           {browseRemote ? 'Hide remote covers' : 'Browse remote covers'}
         </Button>}
-        {published && !hideProvider && !staging && !candidate && options?.aniListProviderId &&
+        {canLoadRemote && remote &&
           <Button variant="ghost" size="compact" icon={RefreshCw} className="max-w-full whitespace-normal" disabled={busy || checking}
-            onClick={() => void checkLatest()}>{checking ? 'Checking AniList…' : 'Check for updated cover'}</Button>}
+            onClick={() => void checkLatest()}>{checking ? 'Checking provider…' : 'Check for updated cover'}</Button>}
         {provider && choiceStatus(provider) && <span className="text-xs font-medium text-accent-readable">{choiceStatus(provider)}</span>}
       </section>
     </div>

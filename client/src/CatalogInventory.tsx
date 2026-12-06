@@ -810,17 +810,17 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   async function refreshProgress() {
     setRefreshingProgress(true);
     try {
-      const response = await fetch(seriesUrl + '/metadata/anilist/refresh-progress?published=' + published,
+      const response = await fetch(seriesUrl + '/metadata/refresh-progress?published=' + published,
         { method: 'POST', headers: { 'X-CSRF-Token': await getCsrfToken() } });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;
-        throw new Error(failure?.message ?? 'Could not refresh release progress from AniList.');
+        throw new Error(failure?.message ?? 'Could not refresh release progress from linked providers.');
       }
       onDataChanged();
-      notify('success', 'Release totals and status refreshed from AniList.');
+      notify('success', 'Release totals and status refreshed from linked providers.');
     } catch (error) {
-      notify('error', error instanceof Error ? error.message : 'Could not refresh release progress from AniList.');
+      notify('error', error instanceof Error ? error.message : 'Could not refresh release progress from linked providers.');
     } finally {
       setRefreshingProgress(false);
     }
@@ -879,9 +879,9 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
           <CollectionTotal label="Indexed chapters · released" value={details.availableChapters} total={metadata?.totalChapters ?? null} />
           <CollectionTotal label="Indexed volumes · released" value={details.indexedVolumes} total={metadata?.totalVolumes ?? null} />
         </div>
-        {metadata?.providerId && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
+        {!!details.providerLinks?.some(link => ['anilist', 'mangabaka', 'mangaupdates', 'mangadex'].includes(link.provider)) && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
           className={`size-11 shrink-0 px-0 py-0 ${refreshingProgress ? '[&>svg]:motion-safe:animate-spin' : ''}`}
-          aria-label="Refresh release totals and status from AniList" title="Refresh release totals and status from AniList"
+          aria-label="Refresh release totals and status from linked providers" title="Refresh release totals and status from linked providers"
           aria-busy={refreshingProgress} onClick={() => void refreshProgress()} />}
       </section>}
       {series && <EditionCoverage {...seriesTools} editable={false}

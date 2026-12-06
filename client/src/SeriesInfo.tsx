@@ -64,6 +64,7 @@ type AniListDetails = {
 export type Details = {
   defaultInventoryView?: 'chapters' | 'volumes' | 'files';
   metadata: Metadata | null;
+  providerLinks?: ProviderIdentity[];
   availableChapters: number;
   readChapters: number;
   readCatalogChapters: number;

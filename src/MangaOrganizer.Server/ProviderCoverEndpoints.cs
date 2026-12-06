@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 
@@ -29,8 +31,42 @@ internal sealed record ReviewedProviderCover(string Provider, string Id, string 
 
 internal static class ProviderCoverEndpoints
 {
+    private sealed record ReviewedArtwork(string? Revision, string? Digest);
+    private sealed record CoverReview(LinkedMetadata Work, ProviderIdentity Identity, string Revision,
+        ReviewedProviderCover Cover, ProviderCoverDownload Download, EncodedCoverFingerprint Fingerprint);
+
     internal static void MapProviderCovers(this RouteGroupBuilder series)
     {
+        var refresh = series.MapGroup("/provider-covers/{provider}/{id}/refresh");
+        refresh.MapPost("", async (Guid root, string seriesKey, string provider, string id, LibraryStore store,
+            RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
+            var (review, error) = await ReadLatest(root, seriesKey.ToLowerInvariant(), provider, id, store, catalog, agent, cancellationToken);
+            if (review is null) return error!;
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers["X-Cover-Revision"] = review.Revision;
+            context.Response.Headers["X-Cover-Digest"] = review.Fingerprint.Sha256;
+            context.Response.Headers["X-Cover-Width"] = review.Fingerprint.Width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            context.Response.Headers["X-Cover-Height"] = review.Fingerprint.Height.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            context.Response.Headers["X-Cover-Matches"] = review.Work.Cover?.Matches(review.Download, review.Fingerprint) == true ? "true" : "false";
+            return Results.Bytes(review.Download.Encoded, CoverCache.MediaType(review.Download.Encoded));
+        });
+        refresh.MapPut("", async (Guid root, string seriesKey, string provider, string id, ReviewedArtwork reviewed,
+            LibraryStore store, RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
+                reviewed.Revision is null || !LibraryEndpoints.IsSeriesKey(reviewed.Revision) ||
+                reviewed.Digest is null || !LibraryEndpoints.IsSeriesKey(reviewed.Digest)) return Results.BadRequest();
+            var key = seriesKey.ToLowerInvariant();
+            var (review, error) = await ReadLatest(root, key, provider, id, store, catalog, agent, cancellationToken, reviewed.Revision);
+            if (review is null) return error!;
+            if (review.Fingerprint.Sha256 != reviewed.Digest) return Changed();
+            var picture = new SeriesCoverPicture(review.Download.Encoded, null, review.Cover.Label + " cover", review.Download.SourceSha256);
+            return store.ApplyReviewedProviderCover(root, key, review.Work, review.Identity, picture, review.Cover.Origin)
+                ? Results.NoContent() : Changed();
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
         series.MapGet("/provider-covers", async (Guid root, string seriesKey, LibraryStore store, RankedMetadataCatalog catalog,
             CancellationToken cancellationToken) =>
         {
@@ -67,6 +103,31 @@ internal static class ProviderCoverEndpoints
             }
             catch (MetadataLookupException error) { return MetadataProviderEndpoints.LookupFailure(error); }
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
+    }
+
+    private static IResult Changed() => Results.Conflict(new { message = "The cover, provider link or series changed. Check for updated artwork again." });
+
+    private static async Task<(CoverReview? Review, IResult? Error)> ReadLatest(Guid root, string key, string provider, string id,
+        LibraryStore store, RankedMetadataCatalog catalog, MetadataAgent agent, CancellationToken cancellationToken, string? expectedRevision = null)
+    {
+        if (provider.Length > 32 || id.Length > 64 || ProviderIdentities.Normalize(provider, id) is not { } identity ||
+            !MetadataProviderSettings.IsEnabled(store, identity.Provider) ||
+            store.ReadLibraryMetadata(root, key, readArchives: false, readArtwork: true).Linked is not { } work ||
+            work.ProviderLinks?.Contains(identity) != true)
+            return (null, Results.NotFound(new { message = "Choose an enabled provider linked to this series." }));
+        var revision = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { root, key, work.Id, work.Revision, work.Cover, identity })));
+        if (expectedRevision is not null && revision != expectedRevision) return (null, Changed());
+        try
+        {
+            if (await Read(catalog, identity, cancellationToken) is not { } cover)
+                return (null, Results.NotFound(new { message = "The linked provider did not supply a cover." }));
+            var download = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider);
+            if (download is null || CoverCache.Fingerprint(download.Encoded) is not { } fingerprint)
+                return (null, Results.Json(new { message = "Could not download the updated provider cover." }, statusCode: 502));
+            return (new(work, identity, revision, cover, download, fingerprint), null);
+        }
+        catch (MetadataLookupException error) { return (null, MetadataProviderEndpoints.LookupFailure(error)); }
     }
 
     internal static async Task<ReviewedProviderCover?> Read(RankedMetadataCatalog catalog, ProviderIdentity identity,

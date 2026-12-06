@@ -116,6 +116,7 @@ foreach (var (provider, label) in new[] { ("mangaupdates", "MangaUpdates"), ("ma
         services.GetRequiredService<RankedMetadataCatalog>().Find(provider)!, label, services.GetRequiredService<LibraryStore>()));
 builder.Services.AddSingleton<ILibraryMetadataSource, CombinedLibraryMetadata>();
 builder.Services.AddSingleton<LibraryMetadataRefresh>();
+builder.Services.AddSingleton<ProviderProgressSync>();
 builder.Services.AddSingleton<AniListProgressSync>();
 builder.Services.AddSingleton<GitHubReleaseFeed>();
 builder.Services.AddSingleton(services => new ServerUpdater(services.GetRequiredService<GitHubReleaseFeed>(), installation, dataDirectory, args));

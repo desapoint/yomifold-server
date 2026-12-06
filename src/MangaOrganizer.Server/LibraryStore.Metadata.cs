@@ -55,7 +55,8 @@ internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChap
     IReadOnlyList<VolumeReading> VolumeReading, IReadOnlyList<string> OwnedVolumes, int ReadCatalogChapters, IReadOnlyDictionary<string, string> VolumeTitles,
     IReadOnlyDictionary<string, VolumeCoverage> VolumeCoverage, IReadOnlyDictionary<string, bool> VolumeStatus,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DefaultInventoryView,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkId);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? ProviderLinks = null);
 
 internal sealed partial class LibraryStore
 {
@@ -260,7 +261,14 @@ internal sealed partial class LibraryStore
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
             ReadSeriesReading(command, root, owner, published, catalogRead > 0 || volumeStatus.Values.Any(completed => completed)),
             indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
-            published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null, workId);
+            published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null, workId,
+            metadata is null ? null : ReadDetailsProviderLinks(command));
+    }
+
+    private static ProviderIdentity[] ReadDetailsProviderLinks(SqliteCommand command)
+    {
+        command.CommandText = "SELECT " + MetadataIdForGroup;
+        return command.ExecuteScalar() is string id ? ReadProviderLinks(command.Connection!, command.Transaction!, id) : [];
     }
 
     private static string ReadDefaultInventoryView(SqliteCommand command, int totalChapters, int totalVolumes)

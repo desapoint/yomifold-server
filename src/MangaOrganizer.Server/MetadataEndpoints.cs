@@ -105,6 +105,22 @@ internal static class MetadataEndpoints
                 return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
         });
+        series.MapPost("/metadata/refresh-progress", async (Guid root, string seriesKey, bool? published,
+            ProviderProgressSync sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
+            var result = await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken);
+            return result switch
+            {
+                ProviderProgressResult.Refreshed => Results.NoContent(),
+                ProviderProgressResult.Unlinked => Results.NotFound(new { message = "This series has no enabled linked metadata provider." }),
+                ProviderProgressResult.NoValues => Results.NotFound(new { message = "The linked providers did not supply publication progress." }),
+                ProviderProgressResult.Unavailable => Results.Json(new { message = "Could not read publication progress from linked providers." }, statusCode: 502),
+                _ => Results.Conflict(new { message = "The series or its provider links changed. Reload and try again." }),
+            };
+        });
+        // Keep the original endpoint for legacy clients.
         series.MapPost("/metadata/anilist/refresh-progress", async (Guid root, string seriesKey, bool? published,
             AniListProgressSync sync, LibraryStore store, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
