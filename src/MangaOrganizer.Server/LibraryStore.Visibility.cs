@@ -73,7 +73,7 @@ internal sealed partial class LibraryStore
         "series" => " AND f.series_title IS NULL AND NOT (" + ConfirmedSeries + ")",
         "metadata" => " AND (" + MissingMetadata + ")",
         "cover" => " AND (" + MissingCover + ")",
-        "close" => " AND (" + CanConfirmIntakeProposal + ") AND (" + CloseAniListProposal + ")",
+        "close" => " AND $allowAniList AND (" + CanConfirmIntakeProposal + ") AND (" + CloseAniListProposal + ")",
         "pending" => " AND NOT (1" + LibraryVisibility + " AND COALESCE(" + IntakeDestination + " = f.root_id, 1))"
             + " AND NOT (" + ConfirmedSeries + " AND " + HasPublishedExactCopy + ")",
         "ready" => " AND " + ReadyIntakeTransfer,

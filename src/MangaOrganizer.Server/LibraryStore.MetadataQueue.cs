@@ -14,7 +14,7 @@ internal sealed record MetadataQueueItem(Guid RootId, string SeriesKey, string T
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LookupTitle => DoujinFilename.LookupOverride(Title);
 }
-internal sealed record MetadataWork(string SeriesKey, string Title, string Revision);
+internal sealed record MetadataWork(string SeriesKey, string Title, string Revision, bool RequestedByOwner);
 internal sealed record MetadataQueueLocation(Guid RootId, string SeriesKey, bool AlreadyQueued = false);
 
 internal sealed partial class LibraryStore
@@ -86,7 +86,7 @@ internal sealed partial class LibraryStore
     public CatalogPage<MetadataQueueItem> ReadMetadataQueue(Guid? root, string search, int offset, int limit)
     {
         var preferences = ReadMetadataProviderPreferences();
-        var showAniListSuggestions = preferences.Any(preference => preference.Id == "anilist" && preference.Enabled);
+        var showAniListSuggestions = preferences.Any(preference => preference.Id == "anilist" && preference.AllowsManual);
         using var database = OpenDatabase();
         RegisterTitleSearch(database);
         using var transaction = database.BeginTransaction(deferred: true);
@@ -131,7 +131,7 @@ internal sealed partial class LibraryStore
         if (proposals?.Any(proposal => proposal.RankedMatch is not null) != true) return null;
         var ranked = proposals.Select(proposal => proposal.RankedMatch ??
             (proposal.Match is { } legacy ? AniListCatalogProvider.ToCandidate(legacy) : null)).OfType<CatalogMetadataMatch>().ToArray();
-        var enabled = preferences.Where(preference => preference.Enabled)
+        var enabled = preferences.Where(preference => preference.AllowsManual)
             .SelectMany(preference => ranked.Where(candidate => candidate.Provider == preference.Id)).ToArray();
         return enabled.Any(candidate => candidate.Provider != "anilist") ? MetadataCandidateGroups.Group(enabled) : null;
     }
@@ -176,7 +176,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT s.series_key, s.title, s.revision FROM metadata_suggestion s
+            SELECT s.series_key, s.title, s.revision, s.priority FROM metadata_suggestion s
             WHERE s.queued = 1
                 AND NOT EXISTS (SELECT 1 FROM metadata_suggestion delayed WHERE delayed.queued = 1 AND delayed.retry_at > $now)
                 AND EXISTS (SELECT 1 FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
@@ -190,7 +190,7 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         if (!rows.Read()) return null;
         var title = rows.GetString(1);
-        return new(rows.GetString(0), DoujinFilename.LookupOverride(title) ?? title, rows.GetString(2));
+        return new(rows.GetString(0), DoujinFilename.LookupOverride(title) ?? title, rows.GetString(2), rows.GetBoolean(3));
     }
 
     public void FinishMetadataSuggestion(MetadataWork work, IReadOnlyList<MetadataProposal>? candidates, string? message, DateTimeOffset? retryAt = null)
@@ -201,8 +201,9 @@ internal sealed partial class LibraryStore
             UPDATE metadata_suggestion SET title = $title, candidates = COALESCE($candidates, candidates), message = $message,
                 revision = CASE WHEN $candidates IS NULL THEN revision ELSE lower(hex(randomblob(16))) END,
                 queued = $queued, retry_at = $retry, priority = CASE WHEN $queued THEN priority ELSE 0 END
-            WHERE series_key = $series AND revision = $revision AND queued = 1;
+            WHERE series_key = $series AND revision = $revision AND queued = 1 AND priority = $requestedByOwner;
             """;
+        command.Parameters.AddWithValue("$requestedByOwner", work.RequestedByOwner);
         command.Parameters.AddWithValue("$series", work.SeriesKey);
         command.Parameters.AddWithValue("$title", work.Title);
         command.Parameters.AddWithValue("$revision", work.Revision);

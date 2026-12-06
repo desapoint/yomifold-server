@@ -21,6 +21,8 @@ internal static class ImportDraftEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(series) ||
                 change.Draft.ValueKind != JsonValueKind.Object) return Results.BadRequest();
             var key = series.ToLowerInvariant();
+            if (SelectedProvider(change.Draft) is not null && !MetadataProviderSettings.IsEnabled(store, "anilist"))
+                return Results.NotFound();
             var snapshots = store.ReadImportProviderSnapshots(root, key, change.Revision);
             if (SelectedProvider(change.Draft) is { } provider && !snapshots.ContainsKey(provider))
             {

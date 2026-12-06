@@ -161,6 +161,8 @@ internal sealed partial class LibraryStore
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, series, published: view == "library");
+        if (view == "close") command.Parameters.AddWithValue("$allowAniList", ReadMetadataProviderConfiguration(database, transaction)
+            .Providers.Any(preference => preference.Id == "anilist" && preference.AllowsManual));
         var scope = " WHERE f.root_id = $root AND " + GroupSeriesKeys + CatalogVisibility(view);
         var coverage = "";
         if (volume is not null)

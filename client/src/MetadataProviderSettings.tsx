@@ -6,10 +6,16 @@ import { GalleryMetadataDialog } from './ProviderReferenceDialogs';
 import { Button, SectionHeader } from './ui';
 import { Select } from './Select';
 
-type Provider = { id: string; label: string; enabled: boolean; website: string; terms: string | null; linkOnly: boolean; links: string[] };
+type ProviderUsage = 'automatic' | 'manual' | 'disabled';
+type Provider = { id: string; label: string; usage: ProviderUsage; website: string; terms: string | null; linkOnly: boolean; links: string[] };
 type Mode = "single" | "combined";
 type Settings = { providers: Provider[]; mode: Mode; combineLists: boolean };
 const labelFor: Record<string, string> = { anilist: "AniList", mangaupdates: "MangaUpdates", mangabaka: "MangaBaka", mangadex: "MangaDex", myanimelist: "MyAnimeList", kitsu: "Kitsu", animeplanet: "Anime-Planet", shikimori: "Shikimori", bookwalker: "BookWalker" };
+const usageOptions = [
+  { value: 'automatic', label: 'Automatic' },
+  { value: 'manual', label: 'Manual' },
+  { value: 'disabled', label: 'Disabled' },
+];
 const endpoint = '/api/metadata/providers';
 
 export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => void }) {
@@ -65,7 +71,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
       const response = await fetch(endpoint, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ providers: providers.map(({ id, enabled }) => ({ id, enabled })), mode, combineLists }),
+        body: JSON.stringify({ providers: providers.map(({ id, usage }) => ({ id, usage })), mode, combineLists }),
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
@@ -82,11 +88,11 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
     }
   }
 
-  const main = providers?.find(provider => provider.enabled && !provider.linkOnly);
+  const main = providers?.find(provider => provider.usage !== 'disabled' && !provider.linkOnly);
   return (
     <section className="surface grid content-start gap-4 p-4 sm:p-5" aria-labelledby="metadata-providers-heading">
       <SectionHeader id="metadata-providers-heading" title="Metadata Providers" />
-      <p className="m-0 text-sm text-muted">The first enabled provider in the search order has priority.</p>
+      <p className="m-0 text-sm text-muted">Providers run in the order shown. Automatic also allows background Import lookups. Manual runs when you search or refresh. Disabled keeps saved metadata and links.</p>
       {error && <p className="m-0 text-sm" role="alert">{error}</p>}
       {!providers && !error && <p className="m-0 text-sm text-muted" role="status">Loading metadata providers…</p>}
       {providers && <form className="grid gap-3" onSubmit={event => void save(event)}>
@@ -98,30 +104,31 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
             setCombineLists(event.target.checked);
             update(providers);
           }} />
-          <span>Combine tags, alternate titles, genres, and credits from matched sources</span>
+          <span>Automatically combine tags, alternate titles, genres, and credits from matched sources</span>
         </label>
-        <ol className="m-0 grid list-none gap-2 p-0 md:grid-cols-2" aria-label="Provider priority">
+        <ol className="m-0 grid list-none gap-2 p-0" aria-label="Provider priority">
           {providers.map((provider, index) => (
-            <li key={provider.id} className="flex min-w-0 flex-col items-start justify-between gap-3 rounded-xl border border-line bg-inset p-3">
+            <li key={provider.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-inset p-3">
               <div className="grid min-w-0 gap-1">
-                <label className="flex min-h-8 items-center gap-2">
-                  <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={provider.enabled} disabled={busy} onChange={event =>
-                    update(providers.map(value => value.id === provider.id ? { ...value, enabled: event.target.checked } : value))} />
-                  <span>{provider.label}</span>
-                </label>
+                <h3 className="m-0 text-sm font-semibold">{provider.label}</h3>
                 {main?.id === provider.id && <small className="text-muted">Main provider</small>}
                 {provider.linkOnly && <small className="text-muted">Gallery URL lookup</small>}
                 {provider.links.length > 0 && <small className="text-muted">Can link to {provider.links.map(id =>
-                  labelFor[id] + (providers.some(option => option.id === id && option.enabled) ? '' : ' (ID only)')).join(', ')}</small>}
+                  labelFor[id] + (providers.some(option => option.id === id && option.usage !== 'disabled') ? '' : ' (ID only)')).join(', ')}</small>}
                 <div className="flex flex-wrap gap-x-3 text-xs">
                   <a className="underline" href={provider.website} target="_blank" rel="noreferrer">{provider.label} website</a>
                   {provider.terms && <a className="underline" href={provider.terms} target="_blank" rel="noreferrer"
                     aria-label={`${provider.label} terms`}>Terms</a>}
                 </div>
               </div>
-              <div className="flex flex-wrap justify-end gap-1 self-end">
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="w-36">
+                  <Select label={provider.label + ' usage'} hideLabel value={provider.usage} disabled={busy} options={usageOptions}
+                    onChange={usage => update(providers.map(value => value.id === provider.id
+                      ? { ...value, usage: usage as ProviderUsage } : value))} />
+                </div>
                 {provider.id === 'e-hentai' && <Button variant="secondary" type="button"
-                  disabled={busy || dirty || !provider.enabled} onClick={() => setGalleryOpen(true)}>Look up gallery</Button>}
+                  disabled={busy || dirty || provider.usage === 'disabled'} onClick={() => setGalleryOpen(true)}>Look up gallery</Button>}
                 <Button variant="secondary" size="icon" type="button" icon={ArrowUp}
                   aria-label={`Move ${provider.label} up`} disabled={busy || index === 0} onClick={() => reorder(index, index - 1)} />
                 <Button variant="secondary" size="icon" type="button" icon={ArrowDown}

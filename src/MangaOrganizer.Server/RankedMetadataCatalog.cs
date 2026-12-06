@@ -3,7 +3,10 @@ using System.Globalization;
 namespace MangaOrganizer.Server;
 
 internal sealed record CatalogMetadataMatch(string Provider, string? Id, string? Url, SeriesMetadata Metadata,
-    MetadataFieldOrigin Origin, IReadOnlyDictionary<string, MetadataSourceIdentity>? Upstream = null);
+    MetadataFieldOrigin Origin, IReadOnlyDictionary<string, MetadataSourceIdentity>? Upstream = null)
+{
+    internal MetadataFieldOrigin ListingOrigin => Origin with { Reference = Url ?? Origin.Reference };
+}
 internal sealed record MetadataSourceIdentity(string Id, string? Url);
 internal sealed record MetadataProviderFailure(string Provider, DateTimeOffset? RetryAt);
 internal sealed record RankedMetadataResult(CatalogMetadataMatch[] Matches, MetadataProviderFailure[] Failures)
@@ -47,7 +50,7 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
         ReaderDetectionSource[] archives, CancellationToken cancellationToken)
     {
         var titleKey = SeriesSuggestions.Key("", title);
-        var results = await Task.WhenAll(preferences.Where(preference => preference.Enabled &&
+        var results = await Task.WhenAll(preferences.Where(preference => preference.AllowsManual &&
                 (preference.Id == "comicinfo" || remote.ContainsKey(preference.Id)))
             .Select(preference => SearchProvider(preference.Id)));
 

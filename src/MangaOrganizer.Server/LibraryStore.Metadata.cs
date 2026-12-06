@@ -115,6 +115,28 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
+    internal string? ReadLocalSeriesTitle(Guid root, string seriesKey, bool published)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, seriesKey, published);
+        command.CommandText = """
+            SELECT MIN(f.series_title), MIN(f.relative_path)
+            FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
+            WHERE f.root_id = $root AND f.series_key = $series
+            """ + SeriesVisibility(published);
+        using var rows = command.ExecuteReader();
+        if (!rows.Read() || ReadText(rows, 1) is not { } path) return null;
+
+        var detected = ReadText(rows, 0);
+        var filename = Path.GetFileNameWithoutExtension(path);
+        var title = (detected is null ? DoujinFilename.Parse(filename)?.Title ?? filename :
+            DoujinFilename.LookupOverride(detected) is { Length: > 0 } lookup ? lookup : detected).Trim();
+        if (title.Length == 0) title = filename;
+        if (title.Length <= 300) return title;
+        return title[..(char.IsHighSurrogate(title[299]) ? 299 : 300)];
+    }
+
     public SeriesDetails? ReadSeriesDetails(Guid root, string seriesKey, Guid owner, bool published)
     {
         using var database = OpenDatabase();
@@ -351,7 +373,8 @@ internal sealed partial class LibraryStore
     public SeriesMetadata? SaveMetadata(Guid root, string seriesKey, SeriesMetadata metadata, bool published, bool useProviderTags, bool linkOnly,
         bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover,
         SeriesMetadata? providerReference, long? importRevision = null, string? draftRevision = null, DateTimeOffset? providerObservedAt = null,
-        bool composedReview = false)
+        bool composedReview = false, bool clearMetadata = false, ProviderLinkEdit[]? linkEdits = null,
+        IReadOnlyDictionary<string, SeriesMetadata[]>? fieldReviews = null, string[]? genres = null, EditablePublicationFacts? publicationFacts = null)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -360,7 +383,8 @@ internal sealed partial class LibraryStore
         if (!published && !BindReviewedFiles(command, reviewFiles)) return null;
 
         if (removeAniListLink && ReadMetadata(command)?.ProviderId != expectedAniListId) return null;
-        if (composedReview && !CanWriteReviewedProviderLinks(command, metadata.ProviderIdentities)) return null;
+        if (linkEdits is not null && !CanEditProviderLinks(command, linkEdits) ||
+            composedReview && !CanWriteReviewedProviderLinks(command, metadata.ProviderIdentities)) return null;
 
         var picture = cover?.Picture;
         if (cover?.CandidateId is { } candidate && (picture = ReadCoverCandidate(command, candidate, published)) is null)
@@ -368,8 +392,15 @@ internal sealed partial class LibraryStore
 
         var saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags, linkOnly: linkOnly,
             removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null, providerReference: providerReference,
-            providerObservedAt: providerObservedAt, editLinkedProvider: !published && importRevision is not null && !linkOnly);
+            providerObservedAt: providerObservedAt, editLinkedProvider: !published && importRevision is not null && !linkOnly,
+            clearMetadata: clearMetadata, fieldReviews: fieldReviews, genres: genres, publicationFacts: publicationFacts);
         if (!WriteReviewedCover(command, root, cover, picture, saved, providerReference is not null)) return null;
+        if (linkEdits is { Length: > 0 })
+        {
+            ApplyProviderLinkEdits(command, (string)command.Parameters["$id"].Value!, linkEdits);
+            if (linkEdits.FirstOrDefault(edit => edit.Provider == "anilist") is { } aniList)
+                saved = saved with { ProviderId = int.TryParse(aniList.Id, out var id) ? id : null };
+        }
         if (!published)
         {
             PublishImportDecisions(command);
@@ -424,7 +455,8 @@ internal sealed partial class LibraryStore
 
     private static SeriesMetadata WriteMetadata(SqliteCommand command, SeriesMetadata metadata, bool attachFiles = true, bool useProviderTags = false,
         bool linkOnly = false, bool removeAniListLink = false, bool scoped = false, SeriesMetadata? providerReference = null,
-        DateTimeOffset? providerObservedAt = null, bool editLinkedProvider = false)
+        DateTimeOffset? providerObservedAt = null, bool editLinkedProvider = false, bool clearMetadata = false,
+        IReadOnlyDictionary<string, SeriesMetadata[]>? fieldReviews = null, string[]? genres = null, EditablePublicationFacts? publicationFacts = null)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var previousId = command.ExecuteScalar() as string;
@@ -448,6 +480,15 @@ internal sealed partial class LibraryStore
         {
             metadata = metadata with { ProviderId = existing.ProviderId, ProviderDetails = metadata.ProviderDetails ?? existing.ProviderDetails };
         }
+        if (clearMetadata)
+        {
+            var cleared = MetadataRefreshPlan.ClearEditable(metadata);
+            metadata = metadata with { ProviderDetails = cleared.ProviderDetails, FieldOrigins = null,
+                ManualTags = metadata.ManualTags ?? [], ManualAuthor = "", ManualArtist = "",
+                StaffEdits = metadata.StaffEdits ?? [] };
+        }
+        if (genres is not null || publicationFacts is not null)
+            metadata = MetadataRefreshPlan.WithEditableDetails(metadata, genres, publicationFacts);
         if (removeAniListLink && existing is not null) metadata = MetadataRefreshPlan.KeepOtherSourceDetails(existing, metadata);
         if (metadata.SummaryMarkup is null && metadata.Summary is { } summary && summary == existing?.Summary)
             metadata = metadata with { SummaryMarkup = existing.SummaryMarkup };
@@ -460,8 +501,10 @@ internal sealed partial class LibraryStore
         };
 
         var now = DateTimeOffset.UtcNow;
-        metadata = SeriesStaff.PrepareWrite(existing, metadata, providerReference, removeAniListLink, now);
-        metadata = metadata with { FieldOrigins = metadata.FieldOrigins ?? MetadataRefreshPlan.TrackWrite(existing, metadata,
+        metadata = SeriesStaff.PrepareWrite(clearMetadata ? null : existing, metadata, providerReference, removeAniListLink, now);
+        if (fieldReviews is { Count: > 0 })
+            metadata = MetadataRefreshPlan.AttributeReviewedFields(metadata, clearMetadata ? null : existing, fieldReviews);
+        metadata = metadata with { FieldOrigins = metadata.FieldOrigins ?? MetadataRefreshPlan.TrackWrite(clearMetadata ? null : existing, metadata,
             providerReference ?? (linkOnly ? metadata : null), providerObservedAt ?? (providerReference is not null ? now : null)) };
         if (metadata.SavedStaff is null && metadata.ProviderId is not null && (providerReference is not null || linkOnly))
             metadata = metadata with { SavedStaff = metadata.Staff };

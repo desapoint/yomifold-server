@@ -46,9 +46,11 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
 
     public LibraryMetadataSourceInfo[] Sources => registry.Values.Select(source => source.Info).ToArray();
     public bool ValidSources(string?[]? ids, string? lead) => ids is { Length: > 0 } && ids.Length <= registry.Count &&
-        ids.Distinct().Count() == ids.Length && ids.All(id => id is not null && registry.ContainsKey(id)) &&
+        ids.Distinct().Count() == ids.Length && ids.All(id => id is not null && registry.ContainsKey(id) && IsAvailable(id)) &&
         (lead is null || ids.Contains("combined") && lead != "combined" && registry.ContainsKey(lead) &&
             MetadataProviderSettings.IsEnabled(store, lead));
+
+    private bool IsAvailable(string source) => source == "combined" || MetadataProviderSettings.IsEnabled(store, source);
 
     public MetadataRefreshStatus? Read(Guid owner, Guid root)
     {
@@ -73,7 +75,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     {
         lock (gate)
         {
-            if (FindReady(owner, root, id) is not { } batch || !batch.Proposals.ContainsKey(key) ||
+            if (FindReady(owner, root, id) is not { } batch || !batch.Proposals.ContainsKey(key) || !IsAvailable("anilist") ||
                 !batch.Sources.Any(source => source.Info.CanLink && source.Info.Id == "anilist")) return null;
             batch.Error = null;
             batch.Match = new(key, providerId);
@@ -88,7 +90,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     {
         lock (gate)
         {
-            if (FindReady(owner, root, id) is not { } batch ||
+            if (FindReady(owner, root, id) is not { } batch || !IsAvailable(sourceId) ||
                 batch.Sources.FirstOrDefault(source => source.Info.Id == sourceId && source.Info.CanRefresh &&
                     (sourceId != "combined" || !CompareCombined(batch))) is not { } selected) return null;
             batch.Error = null;
@@ -225,11 +227,12 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         await Save(batch, cancellationToken);
     }
 
-    private static async ValueTask<MetadataSourceReading?> ReadSource(ILibraryMetadataSource source, LinkedMetadata original, int? id,
+    private async ValueTask<MetadataSourceReading?> ReadSource(ILibraryMetadataSource source, LinkedMetadata original, int? id,
         CancellationToken cancellationToken, bool refresh = false, string? lead = null)
     {
-        ValueTask<MetadataSourceReading?> Read() => source is CombinedLibraryMetadata combined
-            ? combined.ReadWithLead(original, lead, cancellationToken) : source.Read(original, id, cancellationToken, refresh);
+        ValueTask<MetadataSourceReading?> Read() => !IsAvailable(source.Info.Id) ? ValueTask.FromResult<MetadataSourceReading?>(null) :
+            source is CombinedLibraryMetadata combined ? combined.ReadWithLead(original, lead, cancellationToken) :
+                source.Read(original, id, cancellationToken, refresh);
         try { return await Read(); }
         catch (MetadataLookupException error) when (error.RetryAt is { } resume)
         {
@@ -313,7 +316,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         if (!CompareCombined(batch)) return;
         readings.Remove("combined");
         var configuration = store.ReadMetadataProviderConfiguration();
-        var ordered = configuration.Providers.Where(source => source.Enabled)
+        var ordered = configuration.Providers.Where(source => source.AllowsManual)
             .OrderByDescending(source => source.Id == batch.Lead)
             .Select(source => readings.GetValueOrDefault(source.Id)).OfType<MetadataSourceReading>().ToArray();
         if (ordered.Length > 0)
@@ -383,6 +386,10 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             string? message = null;
             try
             {
+                var origins = choices.Select(choice => choice.Value.Metadata.FieldOrigins?.GetValueOrDefault(choice.Key) ?? choice.Value.Origin);
+                if (selection.Link) origins = origins.Append(new("anilist"));
+                if (!MetadataProviderSettings.AllowsSources(store.ReadMetadataProviderPreferences(), origins))
+                    throw new MetadataLookupException("A selected provider is disabled. Run the update again with active sources.");
                 SeriesCoverPicture? artwork = null;
                 if (choices.TryGetValue("cover", out var cover))
                 {

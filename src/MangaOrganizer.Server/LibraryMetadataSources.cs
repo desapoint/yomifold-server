@@ -100,7 +100,7 @@ internal sealed class LinkedCatalogMetadata(IRemoteMetadataProvider provider, st
         if (!MetadataProviderSettings.IsEnabled(store, provider.Id) || current.ProviderLinks?.FirstOrDefault(link => link.Provider == provider.Id) is not { } linked ||
             !provider.IsValidId(linked.Id)) return null;
         var candidate = await provider.Read(linked.Id, cancellationToken);
-        return candidate is null ? null : new(candidate.Metadata, candidate.Origin);
+        return candidate is null ? null : new(candidate.Metadata, candidate.ListingOrigin);
     }
 }
 
@@ -117,7 +117,7 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
         var configuration = store.ReadMetadataProviderConfiguration();
         var sources = new List<MetadataSourceReading>();
         MetadataLookupException? failure = null;
-        foreach (var preference in configuration.Providers.Where(item => item.Enabled).OrderByDescending(item => item.Id == lead))
+        foreach (var preference in configuration.Providers.Where(item => item.AllowsManual).OrderByDescending(item => item.Id == lead))
         {
             if (preference.Id == "comicinfo")
             {
@@ -129,7 +129,7 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
             try
             {
                 if (await provider.Read(link.Id, cancellationToken) is { } resolved)
-                    sources.Add(new(resolved.Metadata, resolved.Origin));
+                    sources.Add(new(resolved.Metadata, resolved.ListingOrigin));
             }
             catch (MetadataLookupException error) { failure ??= error; }
         }

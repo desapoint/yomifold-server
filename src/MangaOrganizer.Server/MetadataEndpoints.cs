@@ -10,7 +10,15 @@ internal sealed record MetadataChange(int? ProviderId, string? Title, string? Ki
     string? Status, int? TotalChapters, int? TotalVolumes, bool UseEditedFields = false, SeriesTag?[]? Tags = null, bool UseProviderTags = false,
     bool RemoveAniListLink = false, int? ExpectedAniListId = null, SeriesFileReview[]? ReviewFiles = null, string?[]? AlternateTitles = null,
     string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null,
-    StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null, string? ProviderReview = null);
+    StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null, string? ProviderReview = null,
+    bool ClearMetadata = false, ProviderLinkEdit?[]? ProviderLinks = null, Dictionary<string, string[]>? FieldReviews = null,
+    string?[]? Genres = null, EditablePublicationFacts? PublicationFacts = null);
+internal sealed record EditablePublicationFacts(string? Format, string? Country, int? StartYear, int? EndYear)
+{
+    internal bool IsValid => Format is not { Length: > 64 } && Country is not { Length: > 20 } &&
+        Format?.Any(char.IsControl) != true && Country?.Any(char.IsControl) != true &&
+        StartYear is not (< 1 or > 9999) && EndYear is not (< 1 or > 9999);
+}
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
@@ -23,6 +31,10 @@ internal static class MetadataEndpoints
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
         series.MapSeriesProviderLinks();
         series.MapMetadataComposition();
+        series.MapGet("/metadata/local-title", (Guid root, string seriesKey, bool? published, LibraryStore store) =>
+            LibraryEndpoints.IsSeriesKey(seriesKey) &&
+            store.ReadLocalSeriesTitle(root, seriesKey.ToLowerInvariant(), published == true) is { } title
+                ? Results.Ok(new { title }) : Results.NotFound());
         series.MapGet("/details", (Guid root, string seriesKey, bool? published, LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
@@ -54,10 +66,18 @@ internal static class MetadataEndpoints
             MetadataAgent agent, CancellationToken cancellationToken) =>
         {
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
+            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
             if (string.IsNullOrWhiteSpace(title) || title.Length > 300) return Results.BadRequest();
             try
             {
-                return Results.Ok((await agent.Search(title.Trim(), cancellationToken)).Select(match => match.ToMetadata()).ToArray());
+                var query = title.Trim();
+                if (query.StartsWith("anilist:", StringComparison.OrdinalIgnoreCase)) query = query["anilist:".Length..].Trim();
+                if (int.TryParse(query, out var exactId) && exactId > 0)
+                {
+                    var exact = await agent.Read(exactId, cancellationToken);
+                    return Results.Ok(exact is null ? Array.Empty<SeriesMetadata>() : new[] { exact.ToMetadata() });
+                }
+                return Results.Ok((await agent.Search(query, cancellationToken)).Select(match => match.ToMetadata()).ToArray());
             }
             catch (MetadataLookupException error)
             {
@@ -74,6 +94,7 @@ internal static class MetadataEndpoints
             MetadataAgent agent, CancellationToken cancellationToken) =>
         {
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
+            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
             try
             {
                 var match = await agent.Read(id, cancellationToken);
@@ -85,10 +106,11 @@ internal static class MetadataEndpoints
             }
         });
         series.MapPost("/metadata/anilist/refresh-progress", async (Guid root, string seriesKey, bool? published,
-            AniListProgressSync sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+            AniListProgressSync sync, LibraryStore store, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
+            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
             try
             {
                 var result = await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken);
@@ -116,6 +138,7 @@ internal static class MetadataEndpoints
                 change.Cover is { } invalidChoice && !invalidChoice.IsValid(change.ProviderId, change.ProviderReview is not null))
                 return Results.BadRequest();
 
+            if (change.PublicationFacts is { IsValid: false }) return Results.BadRequest();
             if (!SeriesTag.TryNormalize(change.Tags, out var tags) || change.UseProviderTags && tags is not null)
                 return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
 
@@ -155,6 +178,52 @@ internal static class MetadataEndpoints
                 };
             }
 
+            var key = seriesKey.ToLowerInvariant();
+            var tokens = new Dictionary<string, MetadataReviewDocument>();
+            MetadataReviewDocument ReadReview(string value)
+            {
+                if (value.Length > 256 * 1024) throw new JsonException();
+                if (tokens.TryGetValue(value, out var savedReview)) return savedReview;
+                var decoded = JsonSerializer.Deserialize<MetadataReviewDocument>(MetadataCompositionEndpoints.Protector(protection).Unprotect(value));
+                if (decoded is null || decoded.Root != root || decoded.Key != key) throw new JsonException();
+                return tokens[value] = decoded;
+            }
+            ProviderLinkEdit[]? linkEdits = null;
+            var fieldReviews = new Dictionary<string, SeriesMetadata[]>();
+            if (change.ProviderLinks is { Length: > 60 } || change.FieldReviews is { Count: > 17 } ||
+                change.Genres is { Length: > 100 } || change.Genres?.Any(value => value?.Trim() is not { Length: > 0 and <= 100 } text || text.Any(char.IsControl)) == true)
+                return Results.BadRequest();
+            var genres = change.Genres?.Select(item => item!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            try
+            {
+                if (change.ProviderLinks is { } submitted)
+                {
+                    linkEdits = submitted.OfType<ProviderLinkEdit>().ToArray();
+                    if (linkEdits.Length != submitted.Length || linkEdits.Select(edit => edit.Provider).Distinct().Count() != linkEdits.Length)
+                        return Results.BadRequest();
+                    foreach (var edit in linkEdits)
+                    {
+                        if (edit.Provider is not { Length: > 0 and <= 64 } || !edit.Provider.All(char.IsAsciiLetterOrDigit) ||
+                            edit.Expected is { Length: > 2048 } ||
+                            edit.Id is { } id && (id.Length > 2048 || edit.Review is null ||
+                                ReadReview(edit.Review).Links.GetValueOrDefault(edit.Provider)?.Id != id))
+                            return Results.BadRequest();
+                    }
+                }
+                foreach (var (field, reviews) in change.FieldReviews ?? [])
+                {
+                    if (field.Length > 32 || reviews is not { Length: > 0 and <= 8 } || reviews.Any(item => item is null)) return Results.BadRequest();
+                    var documents = reviews.Distinct().Select(ReadReview).ToArray();
+                    if (!MetadataProviderSettings.AllowsSources(store.ReadMetadataProviderPreferences(), documents.SelectMany(item => item.Origins.Values)))
+                        return Results.Conflict(new { message = "A provider used in this draft is disabled." });
+                    fieldReviews[field] = documents.Select(item => item.Restore()).ToArray();
+                }
+            }
+            catch (Exception error) when (error is JsonException or CryptographicException)
+            {
+                return Results.BadRequest(new { message = "Reopen the provider review before saving this draft." });
+            }
+
             SeriesMetadata metadata;
             SeriesMetadata? providerReference = null;
             ReviewedProviderCover[]? reviewedCovers = null;
@@ -166,15 +235,14 @@ internal static class MetadataEndpoints
                     return Results.BadRequest();
                 try
                 {
-                    var reviewed = JsonSerializer.Deserialize<MetadataReviewDocument>(MetadataCompositionEndpoints.Protector(protection).Unprotect(review));
-                    if (reviewed is null || reviewed.Root != root || reviewed.Key != seriesKey.ToLowerInvariant())
-                        return Results.BadRequest();
+                    var reviewed = ReadReview(review);
+                    var preferences = store.ReadMetadataProviderPreferences();
+                    if (!MetadataProviderSettings.AllowsSources(preferences, reviewed.Origins.Values.Concat(reviewed.Staff.Select(credit => credit.Origin))))
+                        return Results.Conflict(new { message = "A provider in this draft is disabled. Review metadata again to choose active sources." });
                     metadata = MetadataRefreshPlan.EditComposition(reviewed.Restore(), edited, tags);
                     reviewedCovers = reviewed.Covers;
-                    if (published == true && store.ReadSeriesProviderLinks(root, seriesKey.ToLowerInvariant()) is { } work &&
-                        work.Links.FirstOrDefault(link => link.Provider == "anilist") is { } linked &&
-                        metadata.ProviderId is { } proposed && linked.Id != proposed.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                        return Results.Conflict(new { message = "Review the existing AniList link before selecting a different entry." });
+                    if (linkEdits is not null)
+                        metadata = metadata with { ProviderId = null, ProviderIdentities = null };
                     linkOnly = false;
                 }
                 catch (Exception error) when (error is JsonException or CryptographicException)
@@ -185,6 +253,7 @@ internal static class MetadataEndpoints
             else if (change.ProviderId is { } providerId)
             {
                 if (providerId <= 0) return Results.BadRequest();
+                if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
                 var linked = linkOnly && change.Cover?.Kind != "anilist" ? store.ReadLinkedProviderMetadata(providerId) : null;
                 if (linked is not null)
                 {
@@ -218,6 +287,13 @@ internal static class MetadataEndpoints
             PreparedSeriesCover? cover = null;
             if (change.Cover is { } selection)
             {
+                var coverSource = selection.Kind switch
+                {
+                    "anilist" => "anilist",
+                    "provider" => selection.Source ?? metadata.FieldOrigins?.GetValueOrDefault("cover")?.Source,
+                    _ => null,
+                };
+                if (coverSource is not null && !MetadataProviderSettings.IsEnabled(store, coverSource)) return Results.NotFound();
                 var preparation = await selection.Prepare(metadata, agent, cancellationToken, reviewedCovers);
                 if (preparation.Error is { } error) return error;
                 cover = preparation.Cover;
@@ -225,8 +301,9 @@ internal static class MetadataEndpoints
 
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
-                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, providerObservedAt, composedReview: change.ProviderReview is not null) is { } saved
-                ? Results.Ok(saved) : change.ProviderReview is not null
+                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, providerObservedAt, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
+                linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts) is { } saved
+                ? Results.Ok(saved) : change.ProviderReview is not null || linkEdits is { Length: > 0 }
                     ? Results.Conflict(new { message = "The series changed or a provider ID is already linked to another Library series." })
                     : change.ImportRevision is not null
                     ? Results.Conflict(new { message = "Import or the reviewed files changed. Refresh Import and review the draft again." })

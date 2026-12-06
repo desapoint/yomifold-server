@@ -4,7 +4,17 @@ using System.Text.Json.Serialization;
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataProviderInfo(string Id, string Label, string Website, string? Terms, bool LinkOnly = false);
-internal sealed record MetadataProviderPreference(string Id, [property: JsonRequired] bool Enabled);
+internal sealed record MetadataProviderPreference(string Id, bool? Enabled = null, string? Usage = null)
+{
+    [JsonIgnore]
+    public string EffectiveUsage => Usage ?? (Enabled == true ? "automatic" : "disabled");
+
+    [JsonIgnore]
+    public bool AllowsManual => EffectiveUsage is "automatic" or "manual";
+
+    [JsonIgnore]
+    public bool AllowsAutomatic => EffectiveUsage == "automatic";
+}
 internal sealed record MetadataProviderSettingsChange(MetadataProviderPreference?[]? Providers,
     string? Mode = null, bool? CombineLists = null);
 internal sealed record MetadataProviderConfiguration(MetadataProviderPreference[] Providers, string Mode = "combined", bool CombineLists = false);
@@ -25,10 +35,22 @@ internal static class MetadataProviderSettings
         .Select(provider => new MetadataProviderPreference(provider.Id, provider.Id is "anilist" or "comicinfo")).ToArray();
 
     internal static bool IsEnabled(LibraryStore store, string id) =>
-        store.ReadMetadataProviderPreferences().Any(entry => entry.Id == id && entry.Enabled);
+        store.ReadMetadataProviderPreferences().Any(entry => entry.Id == id && entry.AllowsManual);
+
+    internal static bool AllowsAutomatic(LibraryStore store, string id) =>
+        store.ReadMetadataProviderPreferences().Any(entry => entry.Id == id && entry.AllowsAutomatic);
+
+    internal static bool AllowsSources(MetadataProviderPreference[] preferences, IEnumerable<MetadataFieldOrigin> origins)
+    {
+        var disabled = preferences.Where(entry => !entry.AllowsManual).Select(entry => entry.Id).ToHashSet();
+        return !origins.Any(origin => disabled.Contains(origin.Source) || origin.Source == "combined" &&
+            (origin.Reference ?? "").Split(", ", StringSplitOptions.RemoveEmptyEntries).Any(disabled.Contains));
+    }
 
     internal static bool IsValid(MetadataProviderPreference?[]? preferences) =>
         preferences?.Length == Providers.Length &&
+        preferences.All(preference => preference is not null &&
+            (preference.Usage is "automatic" or "manual" or "disabled" || preference.Usage is null && preference.Enabled.HasValue)) &&
         Providers.All(provider => preferences.Count(preference => preference?.Id == provider.Id) == 1);
 }
 
@@ -39,7 +61,14 @@ internal sealed partial class LibraryStore
     internal MetadataProviderConfiguration ReadMetadataProviderConfiguration()
     {
         using var database = OpenDatabase();
+        return ReadMetadataProviderConfiguration(database);
+    }
+
+    private static MetadataProviderConfiguration ReadMetadataProviderConfiguration(Microsoft.Data.Sqlite.SqliteConnection database,
+        Microsoft.Data.Sqlite.SqliteTransaction? transaction = null)
+    {
         using var command = database.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "SELECT metadata_providers FROM library_settings WHERE singleton = 1;";
         if (command.ExecuteScalar() is not string saved) return new(MetadataProviderSettings.Defaults());
         var configuration = saved.StartsWith('[')

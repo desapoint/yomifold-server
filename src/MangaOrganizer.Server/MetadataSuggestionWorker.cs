@@ -31,13 +31,15 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, MetadataAgent
 
     private async Task LookUp(MetadataWork work, CancellationToken stoppingToken)
     {
-        var preferences = store.ReadMetadataProviderPreferences();
+        var preferences = store.ReadMetadataProviderPreferences()
+            .Where(preference => work.RequestedByOwner ? preference.AllowsManual : preference.AllowsAutomatic)
+            .ToArray();
         var alternatives = preferences.Where(preference => preference.Id is not ("anilist" or "comicinfo")).ToArray();
         var ranked = await catalog.Search(work.Title, alternatives, [], stoppingToken);
         var proposals = ranked.Matches.Select(match => new MetadataProposal(null, null, RankedMatch: match)).ToList();
         try
         {
-            if (preferences.Any(preference => preference.Id == "anilist" && preference.Enabled))
+            if (preferences.Any(preference => preference.Id == "anilist"))
             {
                 var title = SeriesSuggestions.Key("", work.Title);
                 var matches = await agent.SearchQueued(work.Title, stoppingToken);

@@ -26,7 +26,7 @@ export type CandidateNavigation = { index: number; count: number; onNavigate: (i
 
 export function AniListCandidatePager({ index, count, onNavigate, disabled = false }: CandidateNavigation & { disabled?: boolean }) {
   if (count < 2) return null;
-  return <div role="group" aria-label="AniList match navigation" className="me-auto inline-flex items-center gap-1.5">
+  return <div role="group" aria-label="Metadata match navigation" className="me-auto inline-flex items-center gap-1.5">
     <Button variant="secondary" icon={ChevronLeft} className="size-11 px-0 py-0" aria-label="Previous match" title="Previous match"
       disabled={disabled || index === 0} onClick={() => onNavigate(index - 1)} />
     <span role="status" className="px-1 text-sm whitespace-nowrap text-muted tabular-nums">{index + 1} of {count}</span>
@@ -57,7 +57,9 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
   const filenameFacts = [detectedTitle !== localTitle && detectedTitle, file?.filenameEvidence?.alternateTitle,
     file?.filenameEvidence?.creator].filter(Boolean);
   const localSelection = selection?.fileId === file?.id ? selection?.cover : undefined;
-  const chosenCover = coverForMatch(localSelection, candidate.providerId) ?? coverForMatch(draft.coverDraft, candidate.providerId);
+  const chosenCover = coverForMatch(localSelection, candidate.providerId, candidate.sourceKey) ??
+    coverForMatch(draft.coverDraft, candidate.providerId, candidate.sourceKey);
+  const source = candidate.sourceLabel ?? (candidate.providerId ? 'AniList' : 'Local metadata');
 
   async function confirm() {
     if (!onConfirm || confirming) return;
@@ -69,7 +71,7 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
     }
   }
 
-  return <Modal title="Compare with AniList" wide onClose={() => { if (!confirming) onClose(); }} headerClassName="border-b border-line pb-3">
+  return <Modal title="Compare metadata" wide onClose={() => { if (!confirming) onClose(); }} headerClassName="border-b border-line pb-3">
     <div className="grid min-w-0 gap-4">
       {releases.length > 1 && file && <Select label="Local release" value={file.id} onChange={setSelectedId}
         options={releases.map(item => ({ value: item.id, label: item.relativePath }))} />}
@@ -111,11 +113,11 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
             <MetadataDescription metadata={details.metadata} layout="preview" />
           </section>}
         </section>
-        <section aria-label="AniList metadata" className="grid min-w-0 content-start gap-3">
-          <h3 className="m-0 font-semibold">AniList metadata</h3>
+        <section aria-label={source} className="grid min-w-0 content-start gap-3">
+          <h3 className="m-0 font-semibold">{source}</h3>
           <p className="m-0 font-semibold wrap-anywhere">{candidate.title}</p>
           <PublicationCounts metadata={candidate} />
-          <MetadataDescription key={candidate.providerId} metadata={candidate} layout="preview" />
+          <MetadataDescription key={candidate.sourceKey ?? candidate.providerId} metadata={candidate} layout="preview" />
         </section>
       </div>
     </div>

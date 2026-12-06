@@ -49,6 +49,7 @@ internal static class AniListCoverRefreshEndpoints
     private static async Task<(LatestArtwork? Latest, IResult? Error)> ReadLatest(Guid root, string key, LibraryStore store,
         MetadataAgent agent, CancellationToken cancellationToken, string? expectedRevision = null)
     {
+        if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return (null, Results.NotFound());
         if (store.ReadLibraryMetadata(root, key, readArchives: false, readArtwork: true).Linked is not { Metadata.ProviderId: { } providerId } original)
             return (null, Results.NotFound(new { message = "Link the series to AniList before checking its cover." }));
         var revision = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { original.Id, original.Revision, original.Cover })));

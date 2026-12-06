@@ -1,0 +1,127 @@
+import { getCsrfToken } from './api';
+import { Search } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import { Select } from './Select';
+import { ProviderCoverPreview } from './SeriesCover';
+import type { Metadata, ReviewOrigins } from './SeriesInfo';
+import { Button, SearchField } from './ui';
+
+export type ProviderReference = { provider: string; id: string | null };
+export type MetadataCandidate = ProviderReference & {
+  metadata: Metadata; url?: string | null; upstream?: Record<string, { id: string; url?: string | null }>;
+};
+export type MetadataSearchResults = {
+  matches: MetadataCandidate[]; groups: { members: MetadataCandidate[] }[]; failures: { provider: string }[];
+};
+export const providerNames: Record<string, string> = {
+  anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex',
+  comicinfo: 'ComicInfo', myanimelist: 'MyAnimeList', kitsu: 'Kitsu', animeplanet: 'Anime-Planet',
+  bookwalker: 'BookWalker', shikimori: 'Shikimori', manual: 'Manual', combined: 'Combined metadata',
+};
+
+export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOut, excluded = '', fixedProvider }: {
+  query: string; setQuery: (query: string) => void; busy: boolean; onSubmit: (provider: string, exact: boolean) => void;
+  onSignedOut: () => void; excluded?: string; fixedProvider?: string;
+}) {
+  const [options, setOptions] = useState<{ value: string; label: string }[]>([]);
+  const [provider, setProvider] = useState('all');
+  const [exact, setExact] = useState(false);
+  useEffect(() => {
+    const request = new AbortController();
+    void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) return;
+      const settings = await response.json() as { providers: { id: string; enabled: boolean; label: string; linkOnly: boolean }[] };
+      if (!request.signal.aborted) setOptions(settings.providers.filter(item => item.enabled && !item.linkOnly &&
+        !excluded.split(',').includes(item.id)).map(item => ({ value: item.id, label: item.label })));
+    }).catch(() => {});
+    return () => request.abort();
+  }, [excluded, onSignedOut]);
+
+  const selected = fixedProvider ?? (options.some(option => option.value === provider) ? provider : 'all');
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!busy && query.trim()) onSubmit(selected === 'all' ? '' : selected, exact);
+  }
+  return <form className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_13rem_auto]" onSubmit={submit}>
+    <SearchField aria-label="Metadata title or provider ID" placeholder="Title or provider ID" value={query} maxLength={300}
+      onChange={event => setQuery(event.target.value)} />
+    {fixedProvider ? <span className="self-center text-sm text-muted">{providerNames[fixedProvider] ?? fixedProvider}</span> :
+      <Select label="Metadata provider" hideLabel value={selected} onChange={setProvider} disabled={busy}
+        options={[{ value: 'all', label: 'All available providers' }, ...options]} />}
+    <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{busy ? 'Searching…' : 'Search providers'}</Button>
+    <label className="flex items-center gap-2 text-sm text-muted sm:col-span-full">
+      <input type="checkbox" checked={exact} disabled={busy} onChange={event => setExact(event.target.checked)} />
+      Look up an exact ID
+    </label>
+  </form>;
+}
+
+export async function searchProviders(query: string, provider: string, scope: Record<string, string>, onSignedOut: () => void, exact = false) {
+  const value = query.trim();
+  const params = new URLSearchParams({ ...scope, title: value });
+  if (provider) params.set('provider', provider);
+  if (exact && !value.includes(':')) params.set('id', value);
+  const response = await fetch('/api/metadata/providers/search?' + params);
+  if (response.status === 401) { onSignedOut(); return null; }
+  if (!response.ok) {
+    const issue = await response.json().catch(() => null) as { message?: string } | null;
+    throw new Error(issue?.message ?? 'Could not search metadata providers.');
+  }
+  return await response.json() as MetadataSearchResults;
+}
+
+export function MetadataResultCard({ candidate, providers = [candidate.provider], actions }: {
+  candidate: MetadataCandidate; providers?: string[]; actions: ReactNode;
+}) {
+  const { metadata } = candidate;
+  const details = metadata.providerDetails;
+  const year = details?.startYear && details.endYear && details.startYear !== details.endYear
+    ? `${details.startYear}–${details.endYear}` : details?.startYear ?? details?.endYear;
+  const facts = [details?.format?.replaceAll('_', ' ').toLowerCase() ?? metadata.kind, year,
+    metadata.status?.replaceAll('_', ' ').toLowerCase()].filter(Boolean).join(' · ');
+  const aliases = metadata.alternateTitles?.filter(title => title !== metadata.title) ?? [];
+  return <li className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3">
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <ProviderCoverPreview source={providerNames[candidate.provider] ?? candidate.provider} title={metadata.title} src={details?.coverUrl ?? undefined} largeSrc={details?.coverLargeUrl ?? undefined}
+        className="h-21 w-14 shrink-0 rounded-md" />
+      <div className="min-w-0 wrap-anywhere">
+        <strong>{metadata.title}</strong>
+        {!!aliases.length && <p className="m-0 line-clamp-2 text-sm text-muted">{aliases.join(' · ')}</p>}
+        <p className="m-0 text-sm text-muted capitalize">{facts}</p>
+        <p className="m-0 text-xs text-accent-readable">{providers.map(id => providerNames[id] ?? id).join(' · ')}</p>
+      </div>
+    </div>
+    <div className="flex flex-wrap gap-2">{actions}</div>
+  </li>;
+}
+
+export type ProviderIdentity = { provider: string; id: string };
+export type ProviderLinkEdit = { provider: string; expected: string | null; id: string | null; review?: string };
+export type ProviderReview = {
+  metadata: Metadata; origins: ReviewOrigins; reference: string; coverSource?: string;
+  covers?: Metadata['remoteCovers']; links: ProviderIdentity[];
+};
+
+export async function prepareProviderReview(url: string, published: boolean, candidates: ProviderReference[],
+  mode: 'single' | 'combined', combineLists: boolean, onSignedOut: () => void, ordered = false) {
+  const references = candidates.map(({ provider, id }) => ({ provider, id }));
+  const lead = references[0];
+  if (!lead) throw new Error('Choose a metadata source.');
+  const response = await fetch(url + '/metadata/compose?published=' + published, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    body: JSON.stringify({ lead, candidates: references, mode, combineLists, ordered }),
+  });
+  if (response.status === 401) { onSignedOut(); return null; }
+  if (!response.ok) {
+    const error = await response.json().catch(() => null) as { message?: string } | null;
+    throw new Error(error?.message ?? 'Could not prepare the metadata review.');
+  }
+  const result = await response.json() as ProviderReview;
+  const sourceKey = candidates.map(item => item.provider + '/' + (item.id ?? 'local')).join('+') +
+    '/' + mode + '/' + String(mode === 'combined' && combineLists);
+  return { ...result, metadata: { ...result.metadata, sourceKey, coverSource: result.coverSource,
+    remoteCovers: result.covers, references: candidates, providerLinks: result.links,
+    sourceLabel: mode === 'combined' && candidates.length > 1 ? 'Combined metadata' : providerNames[lead.provider] ?? lead.provider } };
+}
