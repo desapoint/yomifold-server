@@ -194,6 +194,18 @@ Set each provider to **Automatic**, **Manual**, or **Disabled** in Metadata Prov
 
 Both sources are opt-in under **Settings → Metadata Providers**. MangaDex participates in ranked title search and returns the outbound identifiers published for each series. [MangaDex API](https://api.mangadex.org/docs/) Use **MangaDex chapter reference** in **Chapter mappings** to review chapter numbers, volumes, languages, and groups from a MangaDex title URL or ID. Remote feed entries can include multiple translations of the same chapter. Treat them as reference evidence when choosing local mappings.
 
+The server can authenticate MangaDex API calls with an approved personal client. Set all four server environment variables and restart Yomifold. Leave all four unset to use the public API.
+
+| Environment variable | Value |
+| --- | --- |
+| `MANGA_ORGANIZER_MANGADEX_USERNAME` | Personal client's MangaDex account username |
+| `MANGA_ORGANIZER_MANGADEX_PASSWORD` | That account's password |
+| `MANGA_ORGANIZER_MANGADEX_CLIENT_ID` | Approved personal client ID |
+| `MANGA_ORGANIZER_MANGADEX_CLIENT_SECRET` | Personal client secret |
+
+Yomifold keeps tokens in server memory, refreshes them when needed, and sends them only with requests to the MangaDex API. Yomifold fetches and validates remote provider covers on the server. Preview and full-size renditions use the same endpoint and are cached separately in server memory for up to 15 minutes. The refresh action fetches live provider artwork and updates the cache. Saving a remote cover tries the largest rendition first and preserves its dimensions when it fits the server’s image limits. Cover requests work independently of the MangaDex personal client. API calls are spaced by three seconds per server instance and pause on rate-limit responses. MangaDex also applies limits to the public IP. [Personal clients](https://gitlab.com/mangadex-pub/mangadex-api-docs/-/blob/main/02-authentication/personal-clients.md) · [Limitations](https://gitlab.com/mangadex-pub/mangadex-api-docs/-/blob/main/2-limitations.md)
+
+
 Use the **E-Hentai gallery lookup** in the provider settings with a public gallery URL to preview its title, alternate title, and namespaced tags. **Parodies** and **Characters** use the same `Parody: Name` and `Character: Name` tag format as Library and reader filters. The settings lookup can copy tags for review in the existing metadata editor. The gallery request goes to the documented metadata API and uses the ID and token from the URL. The server does not crawl gallery pages or download images for this lookup. [Gallery metadata API](https://ehwiki.org/wiki/API) · [Tag namespaces](https://ehwiki.org/wiki/Namespace)
 
 References are read-only. Saving Library metadata and confirming chapter mappings remain explicit actions.

@@ -7,13 +7,15 @@ internal sealed record MangaDexChapterReference(string Id, string? Volume, strin
     string? Language, string[] Groups);
 internal sealed record MangaDexReferencePage(int Offset, int Limit, int Total, MangaDexChapterReference[] Items);
 
-internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
+internal sealed class MangaDexMetadataProvider(string? localEndpoint, MangaDexPersonalClient personalClient) :
     RemoteMetadataProvider(new Uri("https://api.mangadex.org/"), localEndpoint)
 {
     private const string Includes = "includes%5B%5D=author&includes%5B%5D=artist&includes%5B%5D=cover_art";
     private const string Site = "https://mangadex.org";
     internal const int ReferencePageSize = 50;
     public override string Id => "mangadex";
+    protected override ValueTask<string?> Authorize(Uri apiOrigin, string? rejected, CancellationToken cancellationToken) =>
+        personalClient.Authorize(apiOrigin, rejected, cancellationToken);
     public override bool IsValidId(string id) => Guid.TryParseExact(id, "D", out var value) && value != Guid.Empty;
 
     public override async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
@@ -113,7 +115,7 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
         return IsCoverFilename(filename) ? $"https://uploads.mangadex.org/covers/{mangaId}/{filename}" : null;
     }
 
-    private static bool IsCoverFilename(string? filename) => filename is { Length: > 0 and <= 200 } &&
+    internal static bool IsCoverFilename(string? filename) => filename is { Length: > 0 and <= 200 } &&
         filename[0] != '.' && !filename.Contains("..", StringComparison.Ordinal) &&
         filename.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_') &&
         Path.GetExtension(filename).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";

@@ -113,7 +113,7 @@ def drop_reading_summary_schema(database):
 
 
 @contextmanager
-def start_app(executable, data_dir, media, password, *, expect_setup=False, metadata_service=None, provider_service=None):
+def start_app(executable, data_dir, media, password, *, expect_setup=False, metadata_service=None, provider_service=None, mangadex_credentials=None):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{listener.getsockname()[1]}"
@@ -131,6 +131,8 @@ def start_app(executable, data_dir, media, password, *, expect_setup=False, meta
         env["MANGA_ORGANIZER_MANGABAKA_SERVICE_URL"] = provider_service
         env["MANGA_ORGANIZER_MANGADEX_SERVICE_URL"] = provider_service
         env["MANGA_ORGANIZER_GALLERY_SERVICE_URL"] = provider_service
+    if mangadex_credentials is not None:
+        env.update({f"MANGA_ORGANIZER_MANGADEX_{key.upper()}": value for key, value in mangadex_credentials.items()})
     log_path = data_dir.parent / f"server-{uuid4().hex}.log"
     with log_path.open("wb") as log, subprocess.Popen([executable], env=env, stdout=log, stderr=log) as process:
         try:
@@ -1948,7 +1950,11 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     assert "cover" not in fields(wait_batch("ready")["rows"][0])
     artwork_assets[moved_path] = synthetic_png(35, 65, 120, 130, 200)
     expire(142)
+    requests_before = len(cover_requests)
     browser.request(refresh, 202, method="POST", token=token, body=request)
+    batch = wait_batch("ready")
+    assert "cover" not in fields(batch["rows"][0]) and len(cover_requests) == requests_before
+    browser.request(f"{refresh}/{batch['id']}/sources/anilist/refresh", 202, method="POST", token=token)
     batch = wait_batch("ready")
     cover_field = fields(batch["rows"][0])["cover"]
     assert cover_field["needsReview"] and cover_field["candidates"]["anilist"]["artwork"]["width"] == 130
@@ -5631,7 +5637,12 @@ def verify_metadata_providers(executable, fixture):
                              {"type": "cover_art", "id": dex_cover_id, "attributes": {"fileName": dex_filename}}]}
     calls = []
     dex_reads = []
-    artwork_state = {"dex": synthetic_png(123, 180, 70)}
+    credentials = {"username": "fixture-user", "password": "fixture-password",
+                   "client_id": "fixture-client", "client_secret": "fixture-secret"}
+    grants = []
+    cover_reads = []
+    artwork_state = {"dex": synthetic_png(123, 180, 70, 1120, 2200),
+                     "dex_thumb": synthetic_png(123, 180, 70), "baka": synthetic_png(40, 120, 180)}
 
     class ProviderFixture(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -5648,7 +5659,22 @@ def verify_metadata_providers(executable, fixture):
             self.wfile.write(payload)
 
         def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/realms/mangadex/protocol/openid-connect/token":
+                form = parse_qs(raw.decode())
+                grant, = form["grant_type"]
+                assert form["client_id"] == [credentials["client_id"]]
+                assert form["client_secret"] == [credentials["client_secret"]]
+                if grant == "password":
+                    assert form["username"] == [credentials["username"]]
+                    assert form["password"] == [credentials["password"]]
+                else:
+                    assert grant == "refresh_token" and form["refresh_token"] == ["fixture-refresh"]
+                grants.append(grant)
+                self.respond({"access_token": "fixture-a" if grant == "password" else "fixture-b",
+                              "refresh_token": "fixture-refresh", "expires_in": 900})
+                return
+            body = json.loads(raw)
             if self.path == "/v1/series/search" and body.get("search") == "Unavailable":
                 self.respond({}, 503)
             elif self.path == "/v1/series/search" and body.get("search") == "Fixture Match":
@@ -5677,8 +5703,18 @@ def verify_metadata_providers(executable, fixture):
         def do_GET(self):
             target = urlsplit(self.path)
             query = parse_qs(target.query)
-            if target.path.startswith("/covers/"):
-                artwork = artwork_state["dex"]
+            if target.path.startswith(("/manga", "/cover/")):
+                auth = self.headers.get("Authorization")
+                assert auth in ("Bearer fixture-a", "Bearer fixture-b"), auth
+                if target.path == f"/manga/{dex_id}" and auth == "Bearer fixture-a":
+                    self.respond({}, 401)
+                    return
+            if target.path.startswith("/covers/") or target.path == "/baka.jpg":
+                assert self.headers.get("Authorization") is None
+                cover_reads.append(target.path)
+                key = ("baka" if target.path == "/baka.jpg"
+                       else "dex_thumb" if target.path.endswith(".256.jpg") else "dex")
+                artwork = artwork_state[key]
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
                 self.send_header("Content-Length", str(len(artwork)))
@@ -5719,7 +5755,7 @@ def verify_metadata_providers(executable, fixture):
         provider_url = f"http://127.0.0.1:{provider.server_port}"
         try:
             with start_app(executable, data, primary.parent, password, metadata_service=provider_url + "/graphql",
-                           provider_service=provider_url) as url:
+                           provider_service=provider_url, mangadex_credentials=credentials) as url:
                 wait_for_server(url)
                 owner = Browser(url)
                 owner.request(endpoint, 401)
@@ -5754,6 +5790,25 @@ def verify_metadata_providers(executable, fixture):
                 assert saved["mainProvider"] == "comicinfo"
                 assert [entry["id"] for entry in saved["providers"]] == ids
 
+                def relay(cover_url):
+                    return endpoint + "/cover-preview?" + urlencode({"url": cover_url})
+
+                dex_cover_url = f"https://uploads.mangadex.org/covers/{dex_id}/{dex_filename}"
+                dex_full = relay(dex_cover_url)
+                dex_thumb = relay(dex_cover_url + ".256.jpg")
+                baka_thumb = relay("https://cdn.mangabaka.dev/baka.jpg")
+                Browser(url).request(dex_thumb, 401)
+                owner.request(relay("https://example.test/image.png"), 400)
+                owner.request(relay(f"https://uploads.mangadex.org/{dex_filename}"), 400)
+                for path, dimensions in ((dex_thumb, (12, 18)), (dex_full, (1120, 2200)), (baka_thumb, (12, 18))):
+                    count = len(cover_reads)
+                    cover_bytes = owner.request(path, 200)
+                    assert webp_dimensions(cover_bytes) == dimensions
+                    assert owner.request(path, 200) == cover_bytes
+                    assert len(cover_reads) == count + 1, cover_reads
+                cached_thumb = owner.request(dex_thumb, 200)
+                assert not grants, grants
+
                 root = next(root for root in owner.roots() if Path(root["path"]).name == primary.name)
                 root_id = root["id"]
                 owner.scan(root_id)
@@ -5783,6 +5838,7 @@ def verify_metadata_providers(executable, fixture):
                 assert json.loads(owner.request(f"{endpoint}/mangaupdates/{mu_id}", 200))["id"] == str(mu_id)
                 assert json.loads(owner.request(f"{endpoint}/mangabaka/23", 200))["id"] == "23"
                 assert json.loads(owner.request(f"{endpoint}/mangadex/{dex_id}", 200))["id"] == dex_id
+                assert grants == ["password", "refresh_token"], grants
                 owner.request(search + "?title=23", 400)
                 for params, expected in (
                     ({"title": "23", "provider": "mangabaka"}, ("mangabaka", "23")),
@@ -6017,17 +6073,21 @@ def verify_metadata_providers(executable, fixture):
                 original_cover = owner.request(series_url + "/cover?published=true", 200)
                 owner.request(cover_check, 200, method="POST", token=owner.csrf())
                 assert owner.headers["X-Cover-Matches"] == "true"
-                artwork_state["dex"] = synthetic_png(20, 180, 70)
+                artwork_state["dex"] = synthetic_png(20, 180, 70, 1120, 2200)
+                artwork_state["dex_thumb"] = synthetic_png(20, 180, 70)
                 preview_cover = owner.request(cover_check, 200, method="POST", token=owner.csrf())
                 approval = {"revision": owner.headers["X-Cover-Revision"], "digest": owner.headers["X-Cover-Digest"]}
                 assert owner.headers["X-Cover-Matches"] == "false" and preview_cover != original_cover
+                assert owner.request(dex_full, 200) == preview_cover
+                assert owner.request(dex_thumb, 200) != cached_thumb
                 assert owner.request(series_url + "/cover?published=true", 200) == original_cover
-                artwork_state["dex"] = synthetic_png(50, 180, 70)
+                artwork_state["dex"] = synthetic_png(50, 180, 70, 1120, 2200)
                 owner.request(cover_check, 409, method="PUT", token=owner.csrf(), body=approval)
                 latest_cover = owner.request(cover_check, 200, method="POST", token=owner.csrf())
                 approval = {"revision": owner.headers["X-Cover-Revision"], "digest": owner.headers["X-Cover-Digest"]}
                 owner.request(cover_check, 204, method="PUT", token=owner.csrf(), body=approval)
                 assert owner.request(series_url + "/cover?published=true", 200) == latest_cover
+                assert webp_dimensions(latest_cover) == (1120, 2200)
                 owner.request(cover_check, 409, method="PUT", token=owner.csrf(), body=approval)
                 unlinked_only = json.loads(owner.request(search + "?title=Fixture+Match&exclude=mangadex,mangaupdates", 200))
                 assert [match["provider"] for match in unlinked_only["matches"]] == ["mangabaka"]

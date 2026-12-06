@@ -93,6 +93,18 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         return digest;
     }
 
+    public static byte[]? EncodeProviderCover(RasterImage image)
+    {
+        if (image.MediaType == JpegXl.MediaType)
+        {
+            var jpeg = JpegXl.ToJpeg(image, Math.Max(image.Width, image.Height));
+            return jpeg is { Length: <= MaxCachedBytes } ? jpeg : Encode(image);
+        }
+        using var bitmap = SKBitmap.Decode(image.Bytes);
+        using var webp = bitmap?.Encode(SKEncodedImageFormat.Webp, 88);
+        return webp is { Size: <= MaxCachedBytes } ? webp.ToArray() : Encode(image);
+    }
+
     public static byte[]? Encode(RasterImage image)
     {
         if (image.MediaType == JpegXl.MediaType)

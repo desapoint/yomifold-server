@@ -23,7 +23,7 @@ internal sealed record ReviewedProviderCover(string Provider, string Id, string 
 
     internal async Task<(PreparedSeriesCover? Cover, IResult? Error)> Prepare(MetadataAgent agent, CancellationToken cancellationToken)
     {
-        var image = await agent.DownloadCover(Large, Thumbnail, cancellationToken, Intermediate, Provider);
+        var image = await agent.DownloadCover(Large, Thumbnail, cancellationToken, Intermediate, Provider, retryUnavailable: true);
         return image is null ? (null, Results.Json(new { message = "Could not save the reviewed provider cover. Try again." }, statusCode: 502)) :
             (new(null, new(image.Encoded, null, Label + " cover", image.SourceSha256), Origin: Origin), null);
     }
@@ -124,21 +124,25 @@ internal static class ProviderCoverEndpoints
         if (expectedRevision is not null && revision != expectedRevision) return (null, Changed());
         try
         {
-            if (await Read(catalog, identity, cancellationToken) is not { } cover)
+            if (await Read(catalog, identity, cancellationToken, refresh: true) is not { } cover)
                 return (null, Results.NotFound(new { message = "The linked provider did not supply a cover." }));
-            var download = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider);
+            var download = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true);
             if (download is null || CoverCache.Fingerprint(download.Encoded) is not { } fingerprint)
                 return (null, Results.Json(new { message = "Could not download the updated provider cover." }, statusCode: 502));
+            await agent.DownloadCover(null, cover.Thumbnail, cancellationToken, null, cover.Provider);
             return (new(work, identity, revision, cover, download, fingerprint), null);
         }
         catch (MetadataLookupException error) { return (null, MetadataProviderEndpoints.LookupFailure(error)); }
     }
 
     internal static async Task<ReviewedProviderCover?> Read(RankedMetadataCatalog catalog, ProviderIdentity identity,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool refresh = false)
     {
-        if (catalog.Find(identity.Provider) is not { } adapter || !adapter.IsValidId(identity.Id) ||
-            await adapter.Read(identity.Id, cancellationToken) is not { Id: { } id } match ||
+        if (catalog.Find(identity.Provider) is not { } adapter || !adapter.IsValidId(identity.Id)) return null;
+        var match = refresh
+            ? await adapter.ReadForRefresh(identity.Id, cancellationToken, true)
+            : await adapter.Read(identity.Id, cancellationToken);
+        if (match is not { Id: { } id } ||
             ProviderIdentities.Normalize(match.Provider, id) != identity) return null;
         return ReviewedProviderCover.From(match);
     }

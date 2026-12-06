@@ -104,8 +104,13 @@ builder.Services.AddSingleton<IRemoteMetadataProvider>(_ =>
     new MangaUpdatesMetadataProvider(builder.Configuration["MANGA_ORGANIZER_MANGAUPDATES_SERVICE_URL"]));
 builder.Services.AddSingleton<IRemoteMetadataProvider>(_ =>
     new MangaBakaMetadataProvider(builder.Configuration["MANGA_ORGANIZER_MANGABAKA_SERVICE_URL"]));
-builder.Services.AddSingleton(_ =>
-    new MangaDexMetadataProvider(builder.Configuration["MANGA_ORGANIZER_MANGADEX_SERVICE_URL"]));
+builder.Services.AddSingleton(_ => new MangaDexPersonalClient(
+    builder.Configuration["MANGA_ORGANIZER_MANGADEX_USERNAME"],
+    builder.Configuration["MANGA_ORGANIZER_MANGADEX_PASSWORD"],
+    builder.Configuration["MANGA_ORGANIZER_MANGADEX_CLIENT_ID"],
+    builder.Configuration["MANGA_ORGANIZER_MANGADEX_CLIENT_SECRET"]));
+builder.Services.AddSingleton(services => new MangaDexMetadataProvider(
+    builder.Configuration["MANGA_ORGANIZER_MANGADEX_SERVICE_URL"], services.GetRequiredService<MangaDexPersonalClient>()));
 builder.Services.AddSingleton<IRemoteMetadataProvider>(services => services.GetRequiredService<MangaDexMetadataProvider>());
 builder.Services.AddSingleton(_ =>
     new GalleryMetadataProvider(builder.Configuration["MANGA_ORGANIZER_GALLERY_SERVICE_URL"]));
