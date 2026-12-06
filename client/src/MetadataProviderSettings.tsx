@@ -121,7 +121,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
                     aria-label={`${provider.label} terms`}>Terms</a>}
                 </div>
               </div>
-              <div className="flex flex-wrap items-end gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <div className="w-36">
                   <Select label={provider.label + ' usage'} hideLabel value={provider.usage} disabled={busy} options={usageOptions}
                     onChange={usage => update(providers.map(value => value.id === provider.id
@@ -129,9 +129,9 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
                 </div>
                 {provider.id === 'e-hentai' && <Button variant="secondary" type="button"
                   disabled={busy || dirty || provider.usage === 'disabled'} onClick={() => setGalleryOpen(true)}>Look up gallery</Button>}
-                <Button variant="secondary" size="icon" type="button" icon={ArrowUp}
+                <Button variant="secondary" size="icon" className="size-11" type="button" icon={ArrowUp}
                   aria-label={`Move ${provider.label} up`} disabled={busy || index === 0} onClick={() => reorder(index, index - 1)} />
-                <Button variant="secondary" size="icon" type="button" icon={ArrowDown}
+                <Button variant="secondary" size="icon" className="size-11" type="button" icon={ArrowDown}
                   aria-label={`Move ${provider.label} down`} disabled={busy || index === providers.length - 1} onClick={() => reorder(index, index + 1)} />
               </div>
             </li>
