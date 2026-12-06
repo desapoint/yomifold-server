@@ -956,7 +956,7 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
     async function reload() {
       const current = version.current;
       try {
-        const response = await fetch(url, { signal: controller.signal });
+        const response = await fetch(url + '?providerReviews=true', { signal: controller.signal });
         if (response.status === 401) return onSignedOut();
         if (!response.ok) return;
         const next = await response.json() as IntakeReviewState;

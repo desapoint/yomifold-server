@@ -14,6 +14,10 @@ Use the existing workspace navigation and focus conventions. Deep links retain m
 
 ## Association and metadata queue
 
+Provider review drafts use a protected, provider-qualified composition snapshot. New reviews preserve the exact values, field origins, provider links and cover choices reviewed by the owner. Legacy edited drafts with an original stored provider snapshot are upgraded on the current client's draft load without looking up newer provider values; the upgraded form is saved on the next owner edit. Old clients and legacy drafts that would edit a separate existing Library work retain their compatibility path rather than silently changing an existing association. Import and file review revisions are still checked at confirmation.
+
+Publication progress refresh reads enabled linked providers in priority order, updating only status and nonempty chapter/volume totals. The cover picker can check updated artwork for the selected linked provider; approval revalidates the exact identity, current cover revision and downloaded image digest. Local artwork is never changed by the check itself.
+
 Give each Tools module a focused work queue with issue filters, visible reasons and the next action on the row. Keep the queue position after a save and surface the next unresolved row. Use a compact comparison for routine decisions and open the detailed inspector when more evidence is needed.
 
 The Associations and Metadata queue uses enabled metadata providers, ordered by the configured priority. Verified shared identities group results for the same work. An exact primary or alternate title in the leading group, without a competing exact group, enables inline **Confirm match** after lookup settles. The Import **Close metadata matches** filter uses automatic providers only. Review matches opens the shared metadata search and composition interface; manual assignment remains available. Saving a match uses the existing server metadata persistence and is explicit. Suggestions and provider failures never change a series association by themselves.

@@ -271,7 +271,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     </div>
     <div className="intake-series-confirm flex min-w-0 flex-wrap items-center justify-end gap-1">
       {!series.hasMetadata && <Button icon={Check} variant="ghost" size="icon" aria-label="Confirm match" title="Confirm match"
-        disabled={saving || disabled || !intakeDraft || !(provider || intakeDraft.values && intakeDraft.snapshot?.fields.title.trim())}
+        disabled={saving || disabled || !intakeDraft || !(provider || intakeDraft.values)}
         onClick={() => void apply()} />}
       <Button variant="ghost" icon={ListChecks} size="icon" aria-label="Review metadata" title="Review metadata"
         disabled={saving || disabled} onClick={() => {

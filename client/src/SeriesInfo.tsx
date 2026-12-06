@@ -810,7 +810,7 @@ export function AniListMatchEditor({ candidate, onClose, ...props }: AniListSear
   if (!baseline) return <Modal title="Review AniList match" onClose={onClose}>
     {error ? <p role="alert">{error}</p> : <p role="status">Loading metadata…</p>}
   </Modal>;
-  const draft = props.readIntakeDraft?.(candidate.providerId);
+  const draft = props.readIntakeDraft?.(candidate.sourceKey ?? candidate.providerId) ?? props.readIntakeDraft?.(candidate.providerId);
   return <MetadataDraftDialog {...props} metadata={baseline.metadata} reviewOrigins={baseline.origins} intakeDraft={draft}
     suggestion={candidate} linkSuggestion coverDraft={draft?.cover ?? props.coverDraft} onClose={onClose} />;
 }
