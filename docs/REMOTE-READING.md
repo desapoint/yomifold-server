@@ -19,7 +19,7 @@ Use the source’s search to find a series by title or alternate title. **Latest
 
 The authenticated `/api/yomi/v1` catalog lists published Library series and serves their archive pages through the same image validation and conversion as the WebUI. Mihon models reading units as chapters with an ordered page list. The Android source maps one distinct archive to each readable entry, labels numbered chapters and volumes, and keeps the pages of whole volumes together. It labels a whole-volume archive as **Volume N** even when chapter coverage is available. The native reader and Mihon receive a numeric chapter only for standalone entries with series-level chapter numbering. Volume-local coverage remains available for review in the WebUI. The native reader saves chapter status and resume positions on the device. Android never writes reading progress to the server or sends it to trackers.
 
-The catalog serves the same selected series cover as the Library. Cover URLs change when the artwork changes so a source refresh can replace cached images in Android. Series details include the description and author and artist credits. Manual credits in Edit metadata take precedence over matching AniList roles.
+The catalog serves the same selected series cover as the Library. Cover URLs change when the artwork changes so a source refresh can replace cached images in Android. Series details include the description and author and artist credits. Manual credits in Edit metadata take precedence over matching provider roles.
 
 Cover responses can be cached privately. When a client requests a cached URL again, it revalidates the image's ETag with the server. An unchanged cover returns HTTP 304 without image bytes. A changed cover is sent with a new ETag.
 
@@ -45,7 +45,7 @@ Files in the library and import intake are eligible for reading when their forma
 
 ## Catalog filters
 
-In the Yomifold Android and Mihon Yomi Server sources, open the filter sheet from Browse. Enter comma-separated values and prefix a value with `-` to exclude it. Categories match the publication type, AniList format or genres. Groups use saved release tags, artists use saved art credits, and Parodies and Characters match series tags such as `Parody: Original title` and `Character: Character name`. All included values must match.
+In the Yomifold Android and Mihon Yomi Server sources, open the filter sheet from Browse. Enter comma-separated values and prefix a value with `-` to exclude it. Categories match the publication type, saved publication format or genres. Groups use saved release tags, artists use saved art credits, and Parodies and Characters match series tags such as `Parody: Original title` and `Character: Character name`. All included values must match.
 
 Added to Library measures the age of the newest published release. Use comparisons such as `>20d` with `h`, `d`, `w`, `m` (30 days) or `y` (365 days). Pages compares the sum of indexed pages across distinct releases in the series. Sort by title, date added or release count. Offset skips whole pages of results. **Server favorites only** uses a manual collection named **Favorites** on Yomifold Server. Filtered requests require a server with the reader filter API.
 
