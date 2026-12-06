@@ -1,5 +1,5 @@
-import { Bookmark, Check, ChevronDown, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save, Trash2 } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { Bookmark, Check, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { AniListCandidateReview } from './AniListCandidateReview';
 import type { CandidateReview } from './AniListCandidateReview';
@@ -238,23 +238,6 @@ function uniqueValues<T>(values: T[], key: (item: T) => string, limit: number) {
   }).slice(0, limit);
 }
 
-function MetadataFieldPicker({ label, available, onOpen, onPick }: {
-  label: string; available: { link: ProviderIdentity; description?: string }[]; onOpen: () => void; onPick: (link: ProviderIdentity) => void;
-}) {
-  if (!available.length) return null;
-  return <details className="relative shrink-0" onToggle={event => { if (event.currentTarget.open) onOpen(); }}>
-    <summary className="grid size-10 cursor-pointer list-none place-items-center rounded-lg border border-line text-muted hover:text-ink [&::-webkit-details-marker]:hidden"
-      aria-label={`Choose provider for ${label}`} title={`Choose provider for ${label}`}><ChevronDown className="size-4" /></summary>
-    <div className="absolute end-0 z-20 mt-1 grid w-56 gap-1 rounded-lg border border-control bg-elevated p-1 shadow-lg">
-      {available.map(({link, description}) => <Button key={link.provider} variant="ghost" align="start" className="min-w-0 text-start"
-        onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onPick(link); }}>
-        <span className="min-w-0"><strong>{providerNames[link.provider] ?? link.provider}</strong>
-          {description && <small className="block truncate text-muted">{description}</small>}</span>
-      </Button>)}
-    </div>
-  </details>;
-}
-
 function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, save }: {
   context: AniListSearchProps; metadata: Metadata | null; suggestion?: Metadata; linkSuggestion?: boolean;
   save: (values: object) => Promise<void>;
@@ -282,7 +265,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [committed, setCommitted] = useState<ProviderIdentity[]>([]);
   const [linkEdits, setLinkEdits] = useState<ProviderLinkEdit[] | undefined>(snapshot?.linkEdits);
   const [fieldReviews, setFieldReviews] = useState(snapshot?.fieldReviews ?? {});
-  const [sourceValues, setSourceValues] = useState<Record<string, ProviderReview>>({});
+  const [sourceValues, setSourceValues] = useState<Record<string, ProviderReview | null>>({});
+  const sourceRequests = useRef(new Map<string, Promise<ProviderReview | null>>());
   const [enabled, setEnabled] = useState<string[]>([]);
   const [operation, setOperation] = useState<{ link: ProviderIdentity; field: string }>();
   const notify = useToast();
@@ -334,8 +318,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   if (!providerReview && linkEdits === undefined) for (const link of proposed) active.set(link.provider, link);
   const choices = [...active.values()].filter(link => enabled.includes(link.provider));
   const artwork = useProviderArtwork(url, published, choices,
-    [...(original?.remoteCovers ?? []), ...Object.values(sourceValues).flatMap(review => review.covers ?? [])],
-    context.onSignedOut, active.size > 0);
+    [...(original?.remoteCovers ?? []), ...Object.values(sourceValues).flatMap(review => review?.covers ?? [])],
+    context.onSignedOut, false);
   const links = [...active.values()];
   const linkedProviders = links.filter(link => providerNames[link.provider] && link.provider !== 'manual');
   const stageCover = !!context.intake || !!providerReview || !!linkEdits?.length || !metadata;
@@ -348,14 +332,29 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     sourceLabel: linkedProviders.length > 1 ? 'Linked providers' : providerNames[linkedProviders[0]?.provider ?? ''] ?? original?.sourceLabel,
     remoteCovers: artwork.covers,
   } : original;
-  async function loadProviderValue(link: ProviderIdentity) {
+  const { onSignedOut } = context;
+  const loadProviderValue = useCallback(async (link: ProviderIdentity, retry = false) => {
     const key = link.provider + '/' + link.id;
-    const cached = sourceValues[key];
-    if (cached) return cached;
-    const result = await prepareProviderReview(url, published, [link], 'single', false, context.onSignedOut);
-    if (result) setSourceValues(values => ({ ...values, [key]: result }));
-    return result;
-  }
+    if (sourceValues[key] || !retry && key in sourceValues) return sourceValues[key];
+    const pending = sourceRequests.current.get(key);
+    if (pending) return pending;
+    const request = prepareProviderReview(url, published, [link], 'single', false, onSignedOut)
+      .then(result => {
+        setSourceValues(values => ({ ...values, [key]: result }));
+        return result;
+      }, (error: unknown) => {
+        setSourceValues(values => ({ ...values, [key]: null }));
+        throw error;
+      }).finally(() => sourceRequests.current.delete(key));
+    sourceRequests.current.set(key, request);
+    return request;
+  }, [url, published, onSignedOut, sourceValues]);
+
+  const providerKeys = JSON.stringify(choices);
+  useEffect(() => {
+    const links = JSON.parse(providerKeys) as ProviderIdentity[];
+    void Promise.allSettled(links.map(link => loadProviderValue(link)));
+  }, [providerKeys, loadProviderValue]);
 
   const statuses = fields.status && !metadataStatuses.some(option => option.value === fields.status)
     ? [...metadataStatuses, { value: fields.status, label: fields.status }] : metadataStatuses;
@@ -370,7 +369,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       !committed.some(existing => existing.provider === link.provider && existing.id === link.id) &&
       !links.some(selected => selected.provider === link.provider)) : undefined;
     if (implicit) {
-      const reviewed = await loadProviderValue(implicit);
+      const reviewed = await loadProviderValue(implicit, true);
       if (!reviewed) return;
       initial = [{ ...implicit, expected: committed.find(existing => existing.provider === implicit.provider)?.id ?? null,
         review: reviewed.reference }];
@@ -400,7 +399,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   async function applyField(link: ProviderIdentity, field: string, mode: ProviderApplyMode) {
     setBusy(true);
     try {
-      const review = await loadProviderValue(link);
+      const review = await loadProviderValue(link, true);
       if (!review) return;
       const incoming = metadataFields(review.metadata, '');
       const fieldsForAction = field === 'metadata'
@@ -455,21 +454,29 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   }
 
   function fieldPicker(field: string, label: string) {
-    return <MetadataFieldPicker label={label} onOpen={() => { void Promise.allSettled(choices.map(loadProviderValue)); }}
-      available={choices.map(link => {
-        const value = sourceValues[link.provider + '/' + link.id]?.metadata;
+    const loading = choices.some(link => !(link.provider + '/' + link.id in sourceValues));
+    return <Select label={`Choose provider for ${label}`} iconOnly showOptionCount value="" disabled={busy}
+      emptyLabel={loading ? 'Loading available choices…' : 'No available choices'}
+      options={choices.flatMap(link => {
+        const review = sourceValues[link.provider + '/' + link.id];
+        const value = review?.metadata;
         const description = value && ({
-          title: value.title, kind: publicationType(value), alternateTitles: value.alternateTitles?.join(' · '),
+          title: value.title, kind: review?.origins.kind ? kinds.find(kind => kind.value === value.kind)?.label : undefined,
+          alternateTitles: distinctAlternateTitles(fields.title, alternateTitles(value)).join(' · '),
           chapters: value.totalChapters?.toString(), volumes: value.totalVolumes?.toString(), status: value.status ?? '',
           summary: value.summary ?? '', genres: value.providerDetails?.genres.join(' · '),
           format: publicationFormat(value.providerDetails?.format), country: value.providerDetails?.countryOfOrigin ?? '',
           startYear: value.providerDetails?.startYear?.toString(), endYear: value.providerDetails?.endYear?.toString(),
           tags: value.tags.map(tag => tag.name).join(' · '), staff: staffCredits(value).map(credit => credit.name).join(' · '),
         } as Record<string, string | undefined>)[field];
-        return { link, description };
+        return description?.trim() ? [{ value: link.provider, label: providerNames[link.provider] ?? link.provider, description }] : [];
       })}
-      onPick={link => ['staff', 'tags', 'genres', 'alternateTitles'].includes(field)
-        ? setOperation({ link, field }) : void applyField(link, field, 'replace')} />;
+      onChange={provider => {
+        const link = choices.find(choice => choice.provider === provider);
+        if (!link) return;
+        if (['staff', 'tags', 'genres', 'alternateTitles'].includes(field)) setOperation({ link, field });
+        else void applyField(link, field, 'replace');
+      }} />;
   }
 
   function resetMetadata() {
@@ -574,10 +581,9 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           {fieldPicker('title', 'Title')}
         </div>
       </div>
-      <div className="flex items-end gap-2"><div className="min-w-0 flex-1">
-        <MultiValueField label="Alternate titles" itemLabel="alternate title" values={distinctAlternateTitles(fields.title, fields.alternateTitles)} limit={32} maxLength={300}
-          onChange={value => update('alternateTitles', distinctAlternateTitles(fields.title, value))} disabled={busy} />
-      </div>{fieldPicker('alternateTitles', 'Alternate titles')}</div>
+      <MultiValueField label="Alternate titles" itemLabel="alternate title" values={distinctAlternateTitles(fields.title, fields.alternateTitles)} limit={32} maxLength={300}
+        onChange={value => update('alternateTitles', distinctAlternateTitles(fields.title, value))} disabled={busy}
+        fieldAction={fieldPicker('alternateTitles', 'Alternate titles')} />
       <div className="flex items-start gap-2"><div className="min-w-0 flex-1">
       <SeriesStaffFields rows={staff} disabled={busy}
         onChange={row => { setStaffEdited(true); setStaff(current => current.map(item => item.id === row.id ? row : item)); }}
@@ -587,7 +593,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           setStaff(current => [...current, row]);
         }}
         onRemove={id => { setStaffEdited(true); setStaff(current => current.filter(row => row.id !== id)); }} />
-      </div>{fieldPicker('staff', 'Staff credits')}</div>
+      </div><div className="mt-3">{fieldPicker('staff', 'Staff credits')}</div></div>
       <div className="grid items-end gap-3 sm:grid-cols-3">
         <div className="flex items-end gap-2"><div className="min-w-0 flex-1"><Select label="Publication type" value={fields.kind}
           onChange={value => { update('kind', value); setHasKind(true); }} options={kinds} /></div>{fieldPicker('kind', 'Publication type')}</div>
@@ -625,17 +631,14 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           </div>)}
         </dl>
       </details>}
-      <div className="flex items-start gap-2"><div className="min-w-0 flex-1">
-        <SummaryEditor summary={fields.summary} markup={fields.summaryMarkup} disabled={busy}
-          onChange={(summary, summaryMarkup) => setFields(current => ({ ...current, summary, summaryMarkup }))} />
-      </div>{fieldPicker('summary', 'Synopsis')}</div>
-      <div className="flex items-end gap-2"><div className="min-w-0 flex-1">
-        <MultiValueField label="Genres" itemLabel="genre" values={fields.genres} limit={100} maxLength={100}
-          onChange={value => { update('genres', value); setGenreEdited(true); }} disabled={busy} />
-      </div>{fieldPicker('genres', 'Genres')}</div>
-      <div className="flex items-start gap-2"><div className="min-w-0 flex-1">
-        <SeriesTagFields draft={tagDraft} disabled={busy} onChange={value => { setTagDraft(value); setTagMode('manual'); }} />
-      </div>{fieldPicker('tags', 'Tags')}</div>
+      <SummaryEditor summary={fields.summary} markup={fields.summaryMarkup} disabled={busy}
+        onChange={(summary, summaryMarkup) => setFields(current => ({ ...current, summary, summaryMarkup }))}
+        fieldAction={fieldPicker('summary', 'Synopsis')} />
+      <MultiValueField label="Genres" itemLabel="genre" values={fields.genres} limit={100} maxLength={100}
+        onChange={value => { update('genres', value); setGenreEdited(true); }} disabled={busy}
+        fieldAction={fieldPicker('genres', 'Genres')} />
+      <SeriesTagFields draft={tagDraft} disabled={busy} onChange={value => { setTagDraft(value); setTagMode('manual'); }}
+        fieldAction={fieldPicker('tags', 'Tags')} />
       <details className="border-t border-line" onToggle={event => setCoversOpen(event.currentTarget.open)}>
         <summary className="min-h-11 cursor-pointer py-3 font-semibold">Series cover</summary>
         {coversOpen && <SeriesCoverEditor {...context} url={url} title={fields.title || title} candidate={candidate}
