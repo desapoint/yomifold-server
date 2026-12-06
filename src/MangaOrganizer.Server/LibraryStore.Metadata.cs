@@ -15,6 +15,8 @@ internal sealed record SeriesMetadata(string Title, string Kind, string? Alterna
     public string? ManualAuthor { get; init; }
     public string? ManualArtist { get; init; }
     [JsonIgnore]
+    public IReadOnlyDictionary<string, MetadataSourceIdentity>? ProviderIdentities { get; init; }
+    [JsonIgnore]
     public Dictionary<string, MetadataFieldOrigin>? FieldOrigins { get; init; }
     [JsonIgnore]
     public SeriesStaffCredit[]? SavedStaff { get; init; }
@@ -430,6 +432,7 @@ internal sealed partial class LibraryStore
         {
             command.Parameters.AddWithValue("$id", linkedId);
             var linked = ReadMetadataById(command, "$id")!;
+            SaveDiscoveredProviderLinks(command, linkedId, metadata.ProviderIdentities);
             BindMetadataToGroup(command, previousId, attachFiles, scoped);
             return linked;
         }
@@ -511,6 +514,7 @@ internal sealed partial class LibraryStore
                 """;
             command.ExecuteNonQuery();
         }
+        SaveDiscoveredProviderLinks(command, id, metadata.ProviderIdentities);
         BindMetadataToGroup(command, previousId, attachFiles, scoped);
         return metadata;
     }

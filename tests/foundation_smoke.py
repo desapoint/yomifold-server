@@ -5547,13 +5547,15 @@ def verify_metadata_providers(executable, fixture):
     baka = {"id": 23, "title": "Another Title", "titles": [{"title": "Fixture Match", "is_primary": True}],
             "total_chapters": "12", "final_volume": "2", "status": "completed", "canonical_url": "https://mangabaka.org/manga/23/Another-Title",
             "cover": {"x250": {"x1": "https://example.test/baka.jpg"}, "raw": {"url": "https://example.test/baka-full.jpg"}},
-            "tags_v2": [{"name": "Fantasy", "is_genre": True}], "source": {"anilist": {"id": 42, "url": "https://anilist.co/manga/42"}}}
+            "tags_v2": [{"name": "Fantasy", "is_genre": True}], "source": {
+                "anilist": {"id": 42, "url": "https://anilist.co/manga/42"}, "my_anime_list": {"id": 99},
+                "anime_planet": {"id": "fixture-entry"}}}
     dex_id = "617fe3c7-26e2-4258-afeb-ae6a66a04ed2"
     chapter_id = "9c4ef3a4-8cf5-4c91-a862-49f2c7d00192"
     gallery_url = "https://e-hentai.org/g/41/012345abcd/"
     dex = {"id": dex_id, "type": "manga", "attributes": {"title": {"en": "Fixture Match"},
            "altTitles": [{"ja-ro": "Alternate Dex"}], "description": {"en": "Fixture series"},
-           "status": "ongoing", "links": {"al": "42", "mu": "53olqck"},
+           "status": "ongoing", "links": {"al": "42", "mu": "53olqck", "bw": "fixture-edition", "future": "future-entry"},
            "tags": [{"attributes": {"name": {"en": "Adventure"}, "group": "genre"}}]},
            "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}}]}
     calls = []
@@ -5581,6 +5583,12 @@ def verify_metadata_providers(executable, fixture):
                 assert body == {"search": "Fixture Match", "perpage": 8}, body
                 self.respond({"results": [{"record": {**mu, "series_id": 5, "title": "Related Title"},
                                                    "hit_title": "Fixture Match"}, {"record": mu}]})
+            elif self.path == "/graphql":
+                if "id" in body["variables"]:
+                    assert "idMal" in body["query"] and body["variables"]["id"] == 42, body
+                    self.respond({"data": {"Media": {"id": 42, "idMal": 17, "title": {"english": "Fixture Match"}}}})
+                else:
+                    self.respond({"data": {"Page": {"media": []}}})
             elif self.path == "/api.php":
                 calls.append("e-hentai")
                 assert body == {"method": "gdata", "gidlist": [[41, "012345abcd"]], "namespace": 1}, body
@@ -5622,7 +5630,8 @@ def verify_metadata_providers(executable, fixture):
         thread.start()
         provider_url = f"http://127.0.0.1:{provider.server_port}"
         try:
-            with start_app(executable, data, primary.parent, password, provider_service=provider_url) as url:
+            with start_app(executable, data, primary.parent, password, metadata_service=provider_url + "/graphql",
+                           provider_service=provider_url) as url:
                 wait_for_server(url)
                 owner = Browser(url)
                 owner.request(endpoint, 401)
@@ -5696,11 +5705,46 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(f"{endpoint}/mangabaka/99", 502)
                 owner.request(search + "?title=Fixture&root=" + root_id, 400)
 
+                series_url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
+                links = series_url + "/provider-links"
+                owner.request(links, 404)
+                owner.request(series_url + "/metadata", 200, method="PUT", token=owner.csrf(), body={"providerId": 42})
+                def link_map(result):
+                    return {link["provider"]: link["id"] for link in result}
+                assert link_map(json.loads(owner.request(links, 200))) == {"anilist": "42", "myanimelist": "17"}
+                owner.request(links, 400, method="POST", body={"provider": "mangadex", "id": dex_id})
+                dex_links = json.loads(owner.request(links, 200, method="POST", token=owner.csrf(),
+                    body={"provider": "mangadex", "id": dex_id}))
+                assert dex_links["conflicts"] == []
+                expected_ids = {"anilist": "42", "myanimelist": "17", "mangadex": dex_id,
+                    "mangaupdates": str(int("53olqck", 36)), "bookwalker": "fixture-edition", "mangadexfuture": "future-entry"}
+                assert link_map(dex_links["links"]) == expected_ids
+                unlinked_only = json.loads(owner.request(search + "?title=Fixture+Match&exclude=mangadex,mangaupdates", 200))
+                assert [match["provider"] for match in unlinked_only["matches"]] == ["mangabaka"]
+
+                # A shared ID keeps the previously linked work canonical, even during another review.
+                # The MangaBaka read after a 429 uses the earlier cached result.
+                baka_links = json.loads(owner.request(links, 200, method="POST", token=owner.csrf(),
+                    body={"provider": "mangabaka", "id": "23"}))
+                expected_ids.update(mangabaka="23", animeplanet="fixture-entry")
+                assert link_map(baka_links["links"]) == expected_ids
+                assert baka_links["conflicts"] == [{"provider": "myanimelist", "id": "99"}]
+                with ZipFile(primary / "Other Work Ch.02.cbz", "w") as archive:
+                    archive.writestr("01.png", synthetic_png(91, 167, 200))
+                owner.scan(root_id)
+                other, = owner.series(root_id, "?view=all&search=Other+Work")["items"]
+                other_url = f"{LIBRARY_ROOTS}/{root_id}/series/{other['key']}"
+                owner.request(other_url + "/metadata", 200, method="PUT", token=owner.csrf(), body={"title": "Other Work"})
+                other_links = other_url + "/provider-links"
+                owner.request(other_links, 409, method="POST", token=owner.csrf(), body={"provider": "mangadex", "id": dex_id})
+                assert json.loads(owner.request(other_links, 200)) == []
+
             with start_app(executable, data, primary.parent, password, provider_service=provider_url) as url:
                 wait_for_server(url)
                 owner = Browser(url)
                 owner.sign_in(password)
                 assert json.loads(owner.request(endpoint, 200)) == saved
+                assert link_map(json.loads(owner.request(links, 200))) == expected_ids
 
             legacy = [entry for entry in entries if entry["id"] in {"anilist", "comicinfo", "mangabaka", "mangaupdates"}]
             with closing(sqlite3.connect(data / "organizer.sqlite")) as database:

@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { Button, Modal, SearchField } from './ui';
@@ -82,12 +82,24 @@ function mangaDexId(input: string) {
   }
 }
 
-export function MangaDexReferenceDialog({ onSignedOut, onClose }: DialogProps) {
+export function MangaDexReferenceDialog({ onSignedOut, onClose, linksUrl }: DialogProps & { linksUrl: string }) {
   const [title, setTitle] = useState('');
   const [language, setLanguage] = useState('');
   const [page, setPage] = useState<MangaDexPage>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const request = new AbortController();
+    void fetch(linksUrl, { signal: request.signal }).then(async response => {
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) return;
+      const links = await response.json() as { provider: string; id: string }[];
+      const linked = links.find(link => link.provider === 'mangadex');
+      if (linked && !request.signal.aborted) setTitle(value => value || linked.id);
+    }).catch(() => {});
+    return () => request.abort();
+  }, [linksUrl, onSignedOut]);
 
   async function load(offset: number) {
     if (busy) return;

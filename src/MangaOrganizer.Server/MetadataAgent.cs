@@ -14,11 +14,12 @@ internal sealed record MetadataMatch(int ProviderId, string Title, string? Alter
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SummaryMarkup { get; init; }
     public string ProviderUrl => MetadataAgent.ListingUrl(ProviderId);
+    public Dictionary<string, MetadataSourceIdentity>? Upstream { get; init; }
     [JsonIgnore]
     public IEnumerable<string> LookupTitles => AlternateTitles.Prepend(Title);
 
     internal SeriesMetadata ToMetadata(string? kind = null) => new(Title, kind ?? Kind, AlternateTitle, Summary,
-        Status, TotalChapters, TotalVolumes, ProviderId, ProviderDetails) { AlternateTitles = AlternateTitles, SummaryMarkup = SummaryMarkup };
+        Status, TotalChapters, TotalVolumes, ProviderId, ProviderDetails) { AlternateTitles = AlternateTitles, SummaryMarkup = SummaryMarkup, ProviderIdentities = Upstream };
 }
 
 internal sealed record AniListDetails(string? CoverUrl, string? Format, string? CountryOfOrigin, int? StartYear, int? EndYear,
@@ -36,7 +37,7 @@ internal sealed class MetadataLookupException(string message, DateTimeOffset? re
 internal sealed partial class MetadataAgent : IDisposable
 {
     private const string MediaFields = """
-        id title { english romaji native } synonyms description(asHtml:true) status chapters volumes
+        id idMal title { english romaji native } synonyms description(asHtml:true) status chapters volumes
         coverImage { medium large extraLarge } format countryOfOrigin startDate { year } endDate { year }
         genres tags { name isMediaSpoiler isGeneralSpoiler }
         staff(page:1,perPage:12) { edges { role node { name { full } } } }
@@ -217,6 +218,11 @@ internal sealed partial class MetadataAgent : IDisposable
         {
             AlternateTitles = alternates,
             SummaryMarkup = Truncate(media.Description, 24000),
+            Upstream = media.IdMal is > 0 ? new Dictionary<string, MetadataSourceIdentity>
+            {
+                ["myanimelist"] = new(media.IdMal.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    $"https://myanimelist.net/manga/{media.IdMal.Value}"),
+            } : null,
         };
     }
 
@@ -257,7 +263,7 @@ internal sealed partial class MetadataAgent : IDisposable
     private sealed record ProviderPage(ProviderMedia?[]? Media);
     private sealed record ProviderMedia(int Id, ProviderTitle? Title, string? Description, string? Status, int? Chapters,
         int? Volumes, ProviderTag?[]? Tags, string?[]? Genres, string? Format, string? CountryOfOrigin, ProviderDate? StartDate,
-        ProviderDate? EndDate, ProviderCover? CoverImage, ProviderStaff? Staff, string?[]? Synonyms);
+        ProviderDate? EndDate, ProviderCover? CoverImage, ProviderStaff? Staff, string?[]? Synonyms, int? IdMal);
     private sealed record ProviderTitle(string? English, string? Romaji, string? Native);
     private sealed record ProviderTag(string? Name, bool? IsMediaSpoiler, bool? IsGeneralSpoiler);
     private sealed record ProviderDate(int? Year);

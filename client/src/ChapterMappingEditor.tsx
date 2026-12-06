@@ -37,7 +37,8 @@ export function ChapterMappingDialog({ rootId, seriesKey, published, version, on
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<{ source: Chapter; target: Chapter | null; impact: Impact } | null>(null);
   const notify = useToast();
-  const path = `${ROOTS_URL}/${rootId}/series/${seriesKey}/chapter-model`;
+  const seriesUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
+  const path = seriesUrl + '/chapter-model';
   const query = { published: String(!!published) };
   const currentVersion = `${version}:${revision}`;
 
@@ -104,7 +105,8 @@ export function ChapterMappingDialog({ rootId, seriesKey, published, version, on
             onClick={() => void preview(chapter, null)}>Remove mapping</Button>}
         </div>} />
     </Modal>
-    {mangaDexOpen && <MangaDexReferenceDialog onClose={() => setMangaDexOpen(false)} onSignedOut={onSignedOut} />}
+    {mangaDexOpen && <MangaDexReferenceDialog linksUrl={seriesUrl + '/provider-links'}
+      onClose={() => setMangaDexOpen(false)} onSignedOut={onSignedOut} />}
     {reference && <Modal title="Map to the same chapter" wide onClose={() => { if (!busy) setReference(null); }}>
       <p className="mb-3 text-sm">Mapping {label(reference)}</p>
       <ChapterList path={path} published={published} version={currentVersion} onSignedOut={onSignedOut} render={chapter =>

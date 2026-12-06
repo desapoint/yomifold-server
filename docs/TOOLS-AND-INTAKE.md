@@ -187,3 +187,9 @@ Both sources are opt-in under **Settings → Metadata Providers**. MangaDex part
 Use the **E-Hentai gallery lookup** in the provider settings with a public gallery URL to preview its title, alternate title, and namespaced tags. **Parodies** and **Characters** use the same `Parody: Name` and `Character: Name` tag format as Library and reader filters. The settings lookup can copy tags for review in the existing metadata editor. The gallery request goes to the documented metadata API and uses the ID and token from the URL. The server does not crawl gallery pages or download images for this lookup. [Gallery metadata API](https://ehwiki.org/wiki/API) · [Tag namespaces](https://ehwiki.org/wiki/Namespace)
 
 References are read-only. Saving Library metadata and confirming chapter mappings remain explicit actions.
+
+### Provider links on Library series
+
+Use **More options → Provider links** on a Library series to review its provider IDs and choose a match from an enabled provider. Confirming that match records the selected ID and the other services' IDs published by the provider. These links can include services with no configured agent. Providers that already have a saved identity do not need another search. MangaUpdates short codes and numeric API IDs resolve to the same saved identity.
+
+Automatic linking adds IDs only to the series under review. IDs already owned by another series and conflicting IDs for the same provider are reported and their current assignments are retained. Confirming a new AniList match also records its MyAnimeList ID when AniList supplies one.

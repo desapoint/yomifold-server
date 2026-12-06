@@ -21,13 +21,18 @@ internal static class MetadataProviderEndpoints
             return Settings(preferences);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
-        group.MapGet("/search", async (string? title, Guid? root, string? seriesKey, bool? published,
+        group.MapGet("/search", async (string? title, Guid? root, string? seriesKey, bool? published, string? exclude,
             LibraryStore store, RankedMetadataCatalog catalog, CancellationToken cancellationToken) =>
         {
-            if (string.IsNullOrWhiteSpace(title) || title.Length > 300 || (root.HasValue != (seriesKey is not null)) ||
+            if (string.IsNullOrWhiteSpace(title) || title.Length > 300 || exclude is { Length: > 512 } || (root.HasValue != (seriesKey is not null)) ||
                 (seriesKey is not null && !LibraryEndpoints.IsSeriesKey(seriesKey))) return Results.BadRequest();
 
             var preferences = store.ReadMetadataProviderPreferences();
+            if (exclude is not null)
+            {
+                var excluded = exclude.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
+                preferences = preferences.Where(provider => !excluded.Contains(provider.Id)).ToArray();
+            }
             ReaderDetectionSource[] archives = [];
             if (root is { } rootId && seriesKey is not null)
             {
@@ -92,7 +97,7 @@ internal static class MetadataProviderEndpoints
         });
     }
 
-    private static IResult LookupFailure(MetadataLookupException error) =>
+    internal static IResult LookupFailure(MetadataLookupException error) =>
         Results.Json(new { message = error.Message, error.RetryAt }, statusCode: StatusCodes.Status502BadGateway);
 
     private static IResult Settings(MetadataProviderPreference[] preferences) => Results.Ok(new

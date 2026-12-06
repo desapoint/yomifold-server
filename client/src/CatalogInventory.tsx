@@ -11,6 +11,7 @@ import { BulkCoverageRow, useBulkFileCoverage } from './BulkFileCoverage';
 import type { FileCoverageState } from './BulkFileCoverage';
 import { ChapterCoverage } from './ChapterCoverage';
 import { ChapterMappingDialog } from './ChapterMappingEditor';
+import { SeriesProviderLinks } from './SeriesProviderLinks';
 import { CatalogFilters, catalogFilterQuery, defaultCatalogFilters, filterCounts, readingOptions } from './CatalogFilters';
 import type { CatalogFilterValues, ReadingStatus } from './CatalogFilters';
 import { CollectionForm, SeriesCollectionMembership, useTagNames } from './CollectionControls';
@@ -775,7 +776,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
 }) {
   const [revision, setRevision] = useState(0);
   const [refreshingProgress, setRefreshingProgress] = useState(false);
-  const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'metadata-refresh' | 'anilist' | 'chapter-mappings' | 'reader-profile' | 'delete' | null>(null);
+  const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'metadata-refresh' | 'anilist' | 'chapter-mappings' | 'provider-links' | 'reader-profile' | 'delete' | null>(null);
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
   const catalog = { ...inventory, version: `${inventory.version}:${revision}` };
@@ -850,6 +851,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               { label: 'Edit metadata', icon: Pencil, onSelect: () => setDialog('metadata') },
               ...(published ? [{ label: 'Update metadata', icon: RefreshCw, onSelect: () => setDialog('metadata-refresh') }] : []),
               { label: 'Find on AniList', icon: Search, onSelect: () => setDialog('anilist') },
+              ...(published && metadata ? [{ label: 'Provider links', icon: Link2, onSelect: () => setDialog('provider-links') }] : []),
               ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
               { label: 'Chapter mappings', icon: ListTree, onSelect: () => setDialog('chapter-mappings') },
               { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
@@ -919,6 +921,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'metadata-refresh' && <MetadataRefreshAction rootId={rootId} keys={[seriesKey]} visible
         onSignedOut={onSignedOut} onChanged={onDataChanged} onClose={() => setDialog(null)} />}
       {dialog === 'anilist' && <AniListSearchDialog {...editor} onClose={() => setDialog(null)} />}
+      {dialog === 'provider-links' && <SeriesProviderLinks rootId={rootId} seriesKey={seriesKey} title={title}
+        onSignedOut={onSignedOut} onClose={() => setDialog(null)} onChange={() => { setRevision(value => value + 1); onDataChanged?.(); }} />}
       {dialog === 'chapter-mappings' && <ChapterMappingDialog {...editor} version={version} onClose={() => setDialog(null)} />}
       {dialog === 'reader-profile' && <SeriesReaderProfile seriesUrl={seriesUrl} onClose={() => setDialog(null)} onSignedOut={onSignedOut} />}
       {dialog === 'delete' && <DeleteSelectionDialog rootId={rootId} title="Delete series" onSignedOut={onSignedOut}
