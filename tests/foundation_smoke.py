@@ -1597,7 +1597,7 @@ def verify_external_metadata(executable, fixture):
                 refreshed = json.loads(browser.request(url + "/metadata", 200, method="PUT", token=browser.csrf(),
                     body={**edit, "providerId": 123, "useEditedFields": True, "summary": result["summary"], "status": "RELEASING"}))
                 assert refreshed["tags"] == expected_tags
-                sync = url + "/metadata/anilist/refresh-progress?published=true"
+                sync = url + "/metadata/refresh-progress?published=true"
                 Browser(address).request(sync, 401, method="POST")
                 browser.request(sync, 400, method="POST")
                 browser.request(sync, 204, method="POST", token=browser.csrf())
@@ -1934,7 +1934,7 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     artwork_assets[moved_path] = synthetic_png(75, 65, 120, 140, 210)
     assert apply(batch, [{"seriesKey": keys[0], "fields": {"cover": "anilist"}, "link": False}])["rows"][0]["status"] == "failed"
 
-    cover_check = urls[0] + "/cover-preference/anilist"
+    cover_check = urls[0] + "/provider-covers/anilist/142/refresh"
     reviewed = browser.request(cover_check, 200, method="POST", token=token)
     assert webp_dimensions(reviewed) == (140, 210) and browser.headers["X-Cover-Matches"] == "false"
     choice = {"revision": browser.headers["X-Cover-Revision"], "digest": browser.headers["X-Cover-Digest"]}

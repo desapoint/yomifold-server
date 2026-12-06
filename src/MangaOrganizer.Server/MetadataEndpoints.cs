@@ -120,14 +120,6 @@ internal static class MetadataEndpoints
             if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
             return ProgressResponse(await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken));
         });
-        // Compatibility alias: use the same provider progress implementation with an explicit filter.
-        series.MapPost("/metadata/anilist/refresh-progress", async (Guid root, string seriesKey, bool? published,
-            ProviderProgressSync sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
-        {
-            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
-            if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
-            return ProgressResponse(await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken, onlyProvider: "anilist"));
-        });
 
         series.MapPut("/metadata", async (Guid root, string seriesKey, bool? published, MetadataChange change, LibraryStore store,
             MetadataAgent agent, RankedMetadataCatalog catalog, IDataProtectionProvider protection, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>

@@ -31,7 +31,7 @@ internal sealed record ReviewedProviderCover(string Provider, string Id, string 
 
 internal static class ProviderCoverEndpoints
 {
-    internal sealed record ReviewedArtwork(string? Revision, string? Digest);
+    private sealed record ReviewedArtwork(string? Revision, string? Digest);
     private sealed record CoverReview(LinkedMetadata Work, ProviderIdentity Identity, string Revision,
         ReviewedProviderCover Cover, ProviderCoverDownload Download, EncodedCoverFingerprint Fingerprint);
 
@@ -79,7 +79,7 @@ internal static class ProviderCoverEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
     }
 
-    internal static async Task<IResult> CheckArtwork(Guid root, string seriesKey, string provider, string id, LibraryStore store,
+    private static async Task<IResult> CheckArtwork(Guid root, string seriesKey, string provider, string id, LibraryStore store,
         RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
     {
         if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
@@ -94,7 +94,7 @@ internal static class ProviderCoverEndpoints
         return Results.Bytes(review.Download.Encoded, CoverCache.MediaType(review.Download.Encoded));
     }
 
-    internal static async Task<IResult> ConfirmArtwork(Guid root, string seriesKey, string provider, string id, ReviewedArtwork reviewed,
+    private static async Task<IResult> ConfirmArtwork(Guid root, string seriesKey, string provider, string id, ReviewedArtwork reviewed,
         LibraryStore store, RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
     {
         if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
