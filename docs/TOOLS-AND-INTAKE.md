@@ -179,3 +179,11 @@ In **Settings → Metadata Providers**, enable sources and move them up or down.
 The authenticated `GET /api/metadata/providers/search?title=…` endpoint searches enabled sources, returns candidates in provider order, and reports unavailable providers separately. Pass `root` and `seriesKey` to include ComicInfo and `published=true` to limit that evidence to Library files. Use `GET /api/metadata/providers/{provider}/{id}` to fetch a candidate by its provider ID. Exact title and alias matches appear before other results within each source. Candidate IDs include their provider. MangaBaka upstream IDs and source URLs remain attached where supplied. The APIs use bounded requests, caching and per-provider pacing.
 
 This release adds provider configuration and read-only lookup. Import and Library's existing AniList links, bulk updates, cover choices and refresh flows continue to use their existing endpoints until multi-provider linking is added.
+
+### MangaDex and E-Hentai gallery metadata
+
+Both sources are opt-in under **Settings → Metadata Providers**. MangaDex participates in ranked title search and returns the outbound identifiers published for each series. [MangaDex API](https://api.mangadex.org/docs/) Use **MangaDex chapter reference** in **Chapter mappings** to review chapter numbers, volumes, languages, and groups from a MangaDex title URL or ID. Remote feed entries can include multiple translations of the same chapter. Treat them as reference evidence when choosing local mappings.
+
+Use the **E-Hentai gallery lookup** in the provider settings with a public gallery URL to preview its title, alternate title, and namespaced tags. **Parodies** and **Characters** use the same `Parody: Name` and `Character: Name` tag format as Library and reader filters. The settings lookup can copy tags for review in the existing metadata editor. The gallery request goes to the documented metadata API and uses the ID and token from the URL. The server does not crawl gallery pages or download images for this lookup. [Gallery metadata API](https://ehwiki.org/wiki/API) · [Tag namespaces](https://ehwiki.org/wiki/Namespace)
+
+References are read-only. Saving Library metadata and confirming chapter mappings remain explicit actions.

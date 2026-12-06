@@ -105,6 +105,11 @@ builder.Services.AddSingleton<IRemoteMetadataProvider>(_ =>
     new MangaUpdatesMetadataProvider(builder.Configuration["MANGA_ORGANIZER_MANGAUPDATES_SERVICE_URL"]));
 builder.Services.AddSingleton<IRemoteMetadataProvider>(_ =>
     new MangaBakaMetadataProvider(builder.Configuration["MANGA_ORGANIZER_MANGABAKA_SERVICE_URL"]));
+builder.Services.AddSingleton(_ =>
+    new MangaDexMetadataProvider(builder.Configuration["MANGA_ORGANIZER_MANGADEX_SERVICE_URL"]));
+builder.Services.AddSingleton<IRemoteMetadataProvider>(services => services.GetRequiredService<MangaDexMetadataProvider>());
+builder.Services.AddSingleton(_ =>
+    new GalleryMetadataProvider(builder.Configuration["MANGA_ORGANIZER_GALLERY_SERVICE_URL"]));
 builder.Services.AddSingleton<RankedMetadataCatalog>();
 builder.Services.AddSingleton<LibraryMetadataRefresh>();
 builder.Services.AddSingleton<AniListProgressSync>();

@@ -21,7 +21,7 @@ import threading
 import time
 import traceback
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 from uuid import UUID, uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -129,6 +129,8 @@ def start_app(executable, data_dir, media, password, *, expect_setup=False, meta
     if provider_service is not None:
         env["MANGA_ORGANIZER_MANGAUPDATES_SERVICE_URL"] = provider_service
         env["MANGA_ORGANIZER_MANGABAKA_SERVICE_URL"] = provider_service
+        env["MANGA_ORGANIZER_MANGADEX_SERVICE_URL"] = provider_service
+        env["MANGA_ORGANIZER_GALLERY_SERVICE_URL"] = provider_service
     log_path = data_dir.parent / f"server-{uuid4().hex}.log"
     with log_path.open("wb") as log, subprocess.Popen([executable], env=env, stdout=log, stderr=log) as process:
         try:
@@ -5546,6 +5548,14 @@ def verify_metadata_providers(executable, fixture):
             "total_chapters": "12", "final_volume": "2", "status": "completed", "canonical_url": "https://mangabaka.org/manga/23/Another-Title",
             "cover": {"x250": {"x1": "https://example.test/baka.jpg"}, "raw": {"url": "https://example.test/baka-full.jpg"}},
             "tags_v2": [{"name": "Fantasy", "is_genre": True}], "source": {"anilist": {"id": 42, "url": "https://anilist.co/manga/42"}}}
+    dex_id = "617fe3c7-26e2-4258-afeb-ae6a66a04ed2"
+    chapter_id = "9c4ef3a4-8cf5-4c91-a862-49f2c7d00192"
+    gallery_url = "https://e-hentai.org/g/41/012345abcd/"
+    dex = {"id": dex_id, "type": "manga", "attributes": {"title": {"en": "Fixture Match"},
+           "altTitles": [{"ja-ro": "Alternate Dex"}], "description": {"en": "Fixture series"},
+           "status": "ongoing", "links": {"al": "42", "mu": "53olqck"},
+           "tags": [{"attributes": {"name": {"en": "Adventure"}, "group": "genre"}}]},
+           "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}}]}
     calls = []
 
     class ProviderFixture(BaseHTTPRequestHandler):
@@ -5571,11 +5581,31 @@ def verify_metadata_providers(executable, fixture):
                 assert body == {"search": "Fixture Match", "perpage": 8}, body
                 self.respond({"results": [{"record": {**mu, "series_id": 5, "title": "Related Title"},
                                                    "hit_title": "Fixture Match"}, {"record": mu}]})
+            elif self.path == "/api.php":
+                calls.append("e-hentai")
+                assert body == {"method": "gdata", "gidlist": [[41, "012345abcd"]], "namespace": 1}, body
+                self.respond({"gmetadata": [{"gid": 41, "token": "012345abcd", "title": "Fixture Gallery",
+                    "title_jpn": "Alternate Gallery", "category": "Doujinshi",
+                    "tags": ["parody:Example Work", "parody:original", "character:Example Hero", "artist:Example Artist",
+                             "group:Example Circle", "language:english"], "torrents": [{"name": "Fixture only"}]}]})
             else:
                 self.respond({}, 404)
 
         def do_GET(self):
-            if self.path == "/v2/series/search?limit=8&q=Fixture%20Match":
+            target = urlsplit(self.path)
+            query = parse_qs(target.query)
+            if target.path == "/manga" and query.get("title") == ["Fixture Match"]:
+                calls.append("mangadex")
+                self.respond({"data": [dex]})
+            elif target.path == f"/manga/{dex_id}":
+                self.respond({"data": dex})
+            elif target.path == f"/manga/{dex_id}/feed":
+                assert query["translatedLanguage[]"] == ["en"] and query["offset"] == ["50"], query
+                self.respond({"data": [{"id": chapter_id, "type": "chapter", "attributes": {"volume": "2",
+                    "chapter": "7.5", "title": "A special", "translatedLanguage": "en"},
+                    "relationships": [{"type": "scanlation_group", "attributes": {"name": "Fixture Group"}}]}],
+                    "total": 51})
+            elif self.path == "/v2/series/search?limit=8&q=Fixture%20Match":
                 calls.append("mangabaka")
                 self.respond({"data": [baka]})
             elif self.path == f"/v1/series/{mu_id}":
@@ -5601,14 +5631,20 @@ def verify_metadata_providers(executable, fixture):
                 settings = json.loads(owner.request(endpoint, 200))
                 assert settings["mainProvider"] == "anilist"
                 assert [(entry["id"], entry["enabled"]) for entry in settings["providers"]] == [
-                    ("anilist", True), ("mangaupdates", False), ("mangabaka", False), ("comicinfo", True)]
+                    ("anilist", True), ("mangaupdates", False), ("mangabaka", False), ("comicinfo", True),
+                    ("mangadex", False), ("e-hentai", False)]
                 owner.request(f"{endpoint}/mangaupdates/{mu_id}", 404)
+                owner.request(f"{endpoint}/mangadex/{dex_id}", 404)
+                chapters = f"{endpoint}/mangadex/{dex_id}/chapters"
+                gallery = f"{endpoint}/e-hentai/gallery"
+                owner.request(chapters, 403)
+                owner.request(gallery, 404, method="POST", token=owner.csrf(), body={"url": gallery_url})
                 assert not calls
 
-                ids = ["comicinfo", "mangabaka", "mangaupdates", "anilist"]
+                ids = ["e-hentai", "comicinfo", "mangabaka", "mangadex", "mangaupdates", "anilist"]
                 entries = [{"id": provider_id, "enabled": provider_id != "anilist"} for provider_id in ids]
                 owner.request(endpoint, 400, method="PUT", body={"providers": entries})
-                owner.request(endpoint, 400, method="PUT", token=owner.csrf(), body={"providers": entries[:3] + [entries[0]]})
+                owner.request(endpoint, 400, method="PUT", token=owner.csrf(), body={"providers": entries[:-1] + [entries[0]]})
                 saved = json.loads(owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": entries}))
                 assert saved["mainProvider"] == "comicinfo"
                 assert [entry["id"] for entry in saved["providers"]] == ids
@@ -5620,9 +5656,11 @@ def verify_metadata_providers(executable, fixture):
                 query = urlencode({"title": "Fixture Match", "root": root_id, "seriesKey": series["key"]})
                 result = json.loads(owner.request(search + "?" + query, 200))
                 assert result["failures"] == [], result
-                local, manga_baka, manga_updates, related = result["matches"]
+                local, manga_baka, manga_dex, manga_updates, related = result["matches"]
                 assert [(match["provider"], match["id"]) for match in result["matches"]] == [
-                    ("comicinfo", None), ("mangabaka", "23"), ("mangaupdates", str(mu_id)), ("mangaupdates", "5")]
+                    ("comicinfo", None), ("mangabaka", "23"), ("mangadex", dex_id), ("mangaupdates", str(mu_id)), ("mangaupdates", "5")]
+                assert manga_dex["upstream"]["anilist"]["id"] == "42" and manga_dex["upstream"]["manga_updates"]["id"] == "53olqck"
+                assert manga_dex["metadata"]["artist"] == "Dex Artist" and manga_dex["metadata"]["totalChapters"] is None
                 assert local["metadata"]["author"] == "Local Writer" and local["origin"]["source"] == "comicinfo"
                 assert manga_baka["upstream"]["anilist"]["id"] == "42" and manga_baka["metadata"]["totalChapters"] == 12
                 assert manga_updates["metadata"]["artist"] == "Fixture Artist" and manga_updates["metadata"]["status"] == "FINISHED"
@@ -5630,12 +5668,26 @@ def verify_metadata_providers(executable, fixture):
                 assert manga_baka["url"] == baka["canonical_url"]
                 assert manga_baka["metadata"]["providerDetails"]["coverLargeUrl"] == "https://example.test/baka-full.jpg"
                 assert manga_baka["metadata"]["providerDetails"]["genres"] == ["Fantasy"]
-                assert sorted(calls) == ["mangabaka", "mangaupdates"], calls
+                assert sorted(calls) == ["mangabaka", "mangadex", "mangaupdates"], calls
                 owner.request(search + "?" + query, 200)
-                assert len(calls) == 2, calls
+                assert len(calls) == 3, calls
                 owner.request(f"{endpoint}/mangaupdates/invalid", 400)
                 assert json.loads(owner.request(f"{endpoint}/mangaupdates/{mu_id}", 200))["id"] == str(mu_id)
                 assert json.loads(owner.request(f"{endpoint}/mangabaka/23", 200))["id"] == "23"
+                assert json.loads(owner.request(f"{endpoint}/mangadex/{dex_id}", 200))["id"] == dex_id
+                owner.request(chapters + "?offset=10000", 400)
+                refs = json.loads(owner.request(chapters + "?language=en&offset=50", 200))
+                assert (refs["offset"], refs["total"], refs["limit"]) == (50, 51, 50)
+                assert refs["items"] == [{"id": chapter_id, "volume": "2", "chapter": "7.5", "title": "A special",
+                    "language": "en", "groups": ["Fixture Group"]}]
+                owner.request(gallery, 400, method="POST", body={"url": gallery_url})
+                owner.request(gallery, 400, method="POST", token=owner.csrf(),
+                              body={"url": gallery_url.replace("e-hentai.org", "e-hentai.org.example.test")})
+                assert "e-hentai" not in calls
+                preview = json.loads(owner.request(gallery, 200, method="POST", token=owner.csrf(), body={"url": gallery_url}))
+                assert preview == {"title": "Fixture Gallery", "alternateTitle": "Alternate Gallery", "category": "Doujinshi",
+                    "tags": ["Parody: Example Work", "Character: Example Hero", "Artist: Example Artist",
+                             "Group: Example Circle", "language:english"]}
 
                 partial = json.loads(owner.request(search + "?" + urlencode({"title": "Unavailable", "root": root_id,
                     "seriesKey": series["key"]}), 200))
@@ -5649,6 +5701,19 @@ def verify_metadata_providers(executable, fixture):
                 owner = Browser(url)
                 owner.sign_in(password)
                 assert json.loads(owner.request(endpoint, 200)) == saved
+
+            legacy = [entry for entry in entries if entry["id"] in {"anilist", "comicinfo", "mangabaka", "mangaupdates"}]
+            with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+                database.execute("UPDATE library_settings SET metadata_providers = ? WHERE singleton = 1;",
+                                 (json.dumps([{"Id": entry["id"], "Enabled": entry["enabled"]} for entry in legacy]),))
+                database.commit()
+            with start_app(executable, data, primary.parent, password, provider_service=provider_url) as url:
+                wait_for_server(url)
+                owner = Browser(url)
+                owner.sign_in(password)
+                upgraded = json.loads(owner.request(endpoint, 200))["providers"]
+                assert [(entry["id"], entry["enabled"]) for entry in upgraded] == [
+                    *((entry["id"], entry["enabled"]) for entry in legacy), ("mangadex", False), ("e-hentai", False)]
         finally:
             provider.shutdown()
             thread.join()
