@@ -122,6 +122,13 @@ internal sealed partial class LibraryStore
             : new[] { new MetadataLookupTarget(preference) }).ToArray();
     }
 
+    // Old cached listings predate the intermediate cover size. Refresh them once when that adapter is automatic.
+    private const string LegacyArtworkProposal = """
+        json_type(proposal.value, '$.RankedMatch') IS NULL
+            AND json_type(proposal.value, '$.Match.ProviderDetails.CoverIntermediateUrl') IS NULL
+            AND json_type(proposal.value, '$.Match.ProviderDetails.CoverUrl') = 'text'
+        """;
+
     // Called after scan publication has updated file identities, and when automatic provider eligibility changes.
     private static void QueueMetadataSuggestions(SqliteConnection database, SqliteTransaction transaction, Guid root, bool trackScan)
     {
@@ -129,14 +136,17 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$id", root);
-        command.CommandText = "WITH groups AS (" + SuggestionGroups("f.root_id = $id") + ") " + """
+        command.CommandText = $$"""
+            WITH groups AS ({{SuggestionGroups("f.root_id = $id")}})
             SELECT groups.series_key, groups.title, s.title, COALESCE(s.queued, 0), s.lookup_state,
-                COALESCE(s.lookup_failed, 0),
-            """ + SuggestionArchiveEvidence + """
-             FROM groups LEFT JOIN metadata_suggestion s ON s.series_key = groups.series_key;
+                COALESCE(s.lookup_failed, 0), {{SuggestionArchiveEvidence}},
+                $refreshLegacyArtwork AND EXISTS(
+                    SELECT 1 FROM json_each(s.candidates) proposal WHERE {{LegacyArtworkProposal}})
+            FROM groups LEFT JOIN metadata_suggestion s ON s.series_key = groups.series_key;
             """;
+        command.Parameters.AddWithValue("$refreshLegacyArtwork", preferences.Any(preference => preference.Id == "anilist"));
         var tracked = new List<string>();
-        var updates = new List<(string Key, string Title, Dictionary<string, MetadataLookupState> State, bool ChangedTitle)>();
+        var updates = new List<(string Key, string Title, Dictionary<string, MetadataLookupState> State, bool ChangedTitle, bool RefreshLegacyArtwork)>();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         using (var rows = command.ExecuteReader())
         {
@@ -155,8 +165,10 @@ internal sealed partial class LibraryStore
                 var targets = preferences.Where(preference => preference.Id != "comicinfo" || evidence != "[]" ||
                     state.ContainsKey(MetadataLookupTarget.KeyFor(preference.Id, root)))
                     .Select(preference => preference.Id == "comicinfo" ? new MetadataLookupTarget(preference, root, evidence) : new MetadataLookupTarget(preference)).ToArray();
-                var invalidated = false;
-                var needed = false;
+                var refreshLegacyArtwork = rows.GetBoolean(7);
+                if (refreshLegacyArtwork) state.Remove("anilist");
+                var invalidated = refreshLegacyArtwork;
+                var needed = refreshLegacyArtwork;
                 foreach (var target in targets)
                 {
                     if (!state.TryGetValue(target.Key, out var lookup) || !lookup.IsCurrent(target.Evidence, now))
@@ -169,28 +181,32 @@ internal sealed partial class LibraryStore
                 // A failure for a provider that is no longer automatic must not keep the scan in an error state.
                 var reconcileFailure = rows.GetBoolean(5) && !targets.Any(target => state.GetValueOrDefault(target.Key)?.Failed == true);
                 if ((needed || reconcileFailure) && (!queued || invalidated || changedTitle))
-                    updates.Add((key, title, state, changedTitle));
+                    updates.Add((key, title, state, changedTitle, refreshLegacyArtwork));
                 if (queued || needed || reconcileFailure || rows.GetBoolean(5)) tracked.Add(key);
             }
         }
-        command.CommandText = """
+        command.CommandText = $$"""
             INSERT INTO metadata_suggestion(series_key, title, revision, queued, requested_at, lookup_state)
             VALUES ($key, $title, lower(hex(randomblob(16))), 1, unixepoch(), $state)
             ON CONFLICT(series_key) DO UPDATE SET title = excluded.title, revision = excluded.revision, queued = 1,
                 requested_at = CASE WHEN metadata_suggestion.queued THEN metadata_suggestion.requested_at ELSE excluded.requested_at END,
                 retry_at = NULL, message = NULL, lookup_failed = 0, lookup_state = excluded.lookup_state,
-                candidates = CASE WHEN $changedTitle THEN NULL ELSE metadata_suggestion.candidates END;
+                candidates = CASE WHEN $changedTitle THEN NULL WHEN $clearLegacyArtwork THEN
+                    (SELECT json_group_array(json(proposal.value)) FROM json_each(metadata_suggestion.candidates) proposal
+                     WHERE NOT ({{LegacyArtworkProposal}})) ELSE metadata_suggestion.candidates END;
             """;
         var keyParameter = command.Parameters.Add("$key", SqliteType.Text);
         var titleParameter = command.Parameters.Add("$title", SqliteType.Text);
         var stateParameter = command.Parameters.Add("$state", SqliteType.Text);
         var changedParameter = command.Parameters.Add("$changedTitle", SqliteType.Integer);
+        var artworkParameter = command.Parameters.Add("$clearLegacyArtwork", SqliteType.Integer);
         foreach (var update in updates)
         {
             keyParameter.Value = update.Key;
             titleParameter.Value = update.Title;
             stateParameter.Value = JsonSerializer.Serialize(update.State);
             changedParameter.Value = update.ChangedTitle;
+            artworkParameter.Value = update.RefreshLegacyArtwork;
             command.ExecuteNonQuery();
         }
         if (trackScan)

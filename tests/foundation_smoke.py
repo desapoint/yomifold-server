@@ -5306,7 +5306,32 @@ def verify_import_evidence_reset(executable, fixture):
             archive.comment = str(index).encode()
     password = uuid4().hex
     reset = "/api/maintenance/import-evidence/reset"
-    with start_app(executable, data, media, password) as address:
+    class NoMatches(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            payload = b'{"data":{"Page":{"media":[]}}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    @contextmanager
+    def empty_metadata_service():
+        with ThreadingHTTPServer(("127.0.0.1", 0), NoMatches) as provider:
+            thread = threading.Thread(target=provider.serve_forever, daemon=True)
+            thread.start()
+            try:
+                yield f"http://127.0.0.1:{provider.server_port}/graphql"
+            finally:
+                provider.shutdown()
+                thread.join()
+
+    with (empty_metadata_service() as service,
+          start_app(executable, data, media, password, metadata_service=service) as address):
         wait_for_server(address)
         owner = Browser(address)
         owner.sign_in(password)
