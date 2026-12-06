@@ -96,18 +96,31 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
     private static Dictionary<string, MetadataSourceIdentity> Upstream(JsonElement links)
     {
         var sources = new Dictionary<string, MetadataSourceIdentity>();
-        Add("al", "anilist", "https://anilist.co/manga/");
-        Add("mal", "my_anime_list", "https://myanimelist.net/manga/");
-        Add("kt", "kitsu", "https://kitsu.app/manga/");
-        if (links.Text("mu", 32) is { } updates && updates.All(char.IsAsciiLetterOrDigit))
-            sources["manga_updates"] = new(updates, updates.All(char.IsAsciiDigit)
-                ? $"https://www.mangaupdates.com/series.html?id={updates}" : $"https://www.mangaupdates.com/series/{updates}");
-        return sources;
-
-        void Add(string key, string provider, string url)
+        if (links.ValueKind != JsonValueKind.Object) return sources;
+        foreach (var entry in links.EnumerateObject().Take(60))
         {
-            if (links.Identifier(key) is { } id) sources[provider] = new(id, url + id);
+            var id = entry.Value.ValueKind == JsonValueKind.Number ? entry.Value.GetRawText() : entry.Value.TextValue(2048);
+            if (id is null) continue;
+            var provider = entry.Name switch
+            {
+                "al" => "anilist", "mal" => "my_anime_list", "kt" => "kitsu", "mu" => "manga_updates",
+                "ap" => "anime_planet", "nu" => "novelupdates", "bw" => "bookwalker",
+                "amz" => "amazon", "ebj" => "ebookjapan", "cdj" => "cdjapan",
+                "raw" => "official-raw", "engtl" => "official-english", _ => $"mangadex-{entry.Name}",
+            };
+            var url = entry.Name switch
+            {
+                "al" => $"https://anilist.co/manga/{id}",
+                "mal" => $"https://myanimelist.net/manga/{id}",
+                "kt" => $"https://kitsu.app/manga/{id}",
+                "mu" when id.All(char.IsAsciiDigit) => $"https://www.mangaupdates.com/series.html?id={id}",
+                "mu" => $"https://www.mangaupdates.com/series/{id}",
+                _ when Uri.TryCreate(id, UriKind.Absolute, out var link) && link.Scheme == "https" && link.UserInfo.Length == 0 => id,
+                _ => null,
+            };
+            sources[provider] = new(id, url);
         }
+        return sources;
     }
 
     private static string? ChapterOrSeriesId(JsonElement item) =>

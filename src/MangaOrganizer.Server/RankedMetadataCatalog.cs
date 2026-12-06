@@ -33,7 +33,7 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
 
     private static CatalogMetadataMatch ToCandidate(MetadataMatch match) => new("anilist",
         match.ProviderId.ToString(CultureInfo.InvariantCulture), match.ProviderUrl, match.ToMetadata(),
-        MetadataRefreshPlan.AniList(match.ProviderId, DateTimeOffset.UtcNow));
+        MetadataRefreshPlan.AniList(match.ProviderId, DateTimeOffset.UtcNow), match.Upstream);
 }
 
 internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters)

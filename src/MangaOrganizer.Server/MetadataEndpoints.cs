@@ -18,6 +18,7 @@ internal static class MetadataEndpoints
     public static void MapSeriesMetadata(this RouteGroupBuilder library)
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
+        series.MapSeriesProviderLinks();
         series.MapGet("/details", (Guid root, string seriesKey, bool? published, LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
@@ -171,7 +172,7 @@ internal static class MetadataEndpoints
                     providerReference = snapshot?.Match.ToMetadata() ?? match.ToMetadata();
                     providerObservedAt = snapshot?.ObservedAt;
                     metadata = edited is null ? match.ToMetadata(change.Kind)
-                        : edited with { ProviderId = match.ProviderId, ProviderDetails = match.ProviderDetails };
+                        : edited with { ProviderId = match.ProviderId, ProviderDetails = match.ProviderDetails, ProviderIdentities = match.Upstream };
                 }
                 catch (MetadataLookupException error)
                 {
