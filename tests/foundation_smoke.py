@@ -1902,7 +1902,8 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     (north_row,) = apply(batch, choices(batch))["rows"]
     assert north_row["status"] == "updated" and north_row["fieldsUpdated"] == 1 and details(0)["totalVolumes"] == 2
     browser.request(refresh, 202, method="POST", token=token, body=resolved)
-    assert wait_batch("ready")["rows"][0]["status"] == "unchanged"
+    batch = wait_batch("ready")
+    assert not choices(batch)[0]["fields"] and details(0)["totalVolumes"] == 2, batch
 
     browser.request(refresh, 202, method="POST", token=token, body={**resolved, "mode": "all", "includeArtwork": True})
     batch = wait_batch("ready")
