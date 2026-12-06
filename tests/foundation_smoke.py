@@ -113,7 +113,7 @@ def drop_reading_summary_schema(database):
 
 
 @contextmanager
-def start_app(executable, data_dir, media, password, *, expect_setup=False, metadata_service=None):
+def start_app(executable, data_dir, media, password, *, expect_setup=False, metadata_service=None, provider_service=None):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{listener.getsockname()[1]}"
@@ -126,6 +126,9 @@ def start_app(executable, data_dir, media, password, *, expect_setup=False, meta
     if password is not None:
         env[BOOTSTRAP_VARIABLE] = password
     env["MANGA_ORGANIZER_METADATA_SERVICE_URL"] = metadata_service or "http://127.0.0.1:1/graphql"
+    if provider_service is not None:
+        env["MANGA_ORGANIZER_MANGAUPDATES_SERVICE_URL"] = provider_service
+        env["MANGA_ORGANIZER_MANGABAKA_SERVICE_URL"] = provider_service
     log_path = data_dir.parent / f"server-{uuid4().hex}.log"
     with log_path.open("wb") as log, subprocess.Popen([executable], env=env, stdout=log, stderr=log) as process:
         try:
@@ -5521,6 +5524,130 @@ def verify_maintenance_resets(executable, fixture):
         assert any(item["id"] == transfer["id"] for item in json.loads(owner.request(operations, 200)))
 
 
+def verify_metadata_providers(executable, fixture):
+    """Exercise the new API without fetching provider data or relying on Internet access."""
+    endpoint = "/api/metadata/providers"
+    search = endpoint + "/search"
+    primary = fixture / "provider-media" / "primary"
+    primary.mkdir(parents=True)
+    (primary.parent / "archive").mkdir()
+    with ZipFile(primary / "Fixture Match Ch.01.cbz", "w") as archive:
+        archive.writestr("01.png", synthetic_png(90, 167, 200))
+        archive.writestr("ComicInfo.xml", "<ComicInfo><Series>Fixture Match</Series><Writer>Local Writer</Writer></ComicInfo>")
+    data = fixture / "provider-data"
+    password = uuid4().hex
+    mu_id = 17360452316
+    mu = {"series_id": mu_id, "title": "Fixture Match", "associated": [{"title": "Alternate"}],
+          "description": "Fixture summary", "completed": True, "type": "Manga",
+          "authors": [{"name": "Fixture Artist", "type": "Artist"}],
+          "image": {"url": {"thumb": "https://example.test/thumbnail.jpg", "original": "https://example.test/full.jpg"}}}
+    baka = {"id": 23, "title": "Another Title", "titles": [{"title": "Fixture Match", "is_primary": True}],
+            "total_chapters": 12, "final_volume": 2, "status": "completed", "cover": {"x250": "https://example.test/baka.jpg"},
+            "source": {"anilist": {"id": 42, "url": "https://anilist.co/manga/42"}}}
+    calls = []
+
+    class ProviderFixture(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def respond(self, body, code=200, headers=None):
+            payload = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/v1/series/search" and body.get("search") == "Unavailable":
+                self.respond({}, 503)
+            elif self.path == "/v1/series/search":
+                calls.append("mangaupdates")
+                assert body == {"search": "Fixture Match", "perpage": 8}, body
+                self.respond({"results": [{"record": {**mu, "series_id": 5, "title": "Related Title"}}, {"record": mu}]})
+            else:
+                self.respond({}, 404)
+
+        def do_GET(self):
+            if self.path == "/v2/series/search?limit=8&q=Fixture%20Match":
+                calls.append("mangabaka")
+                self.respond({"data": [baka]})
+            elif self.path == f"/v1/series/{mu_id}":
+                self.respond(mu)
+            elif self.path == "/v2/series/23?schema=full":
+                self.respond({"data": baka})
+            elif self.path == "/v2/series/search?limit=8&q=Unavailable":
+                self.respond({}, 429, {"Retry-After": "60"})
+            else:
+                self.respond({}, 404)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), ProviderFixture) as provider:
+        thread = threading.Thread(target=provider.serve_forever, daemon=True)
+        thread.start()
+        provider_url = f"http://127.0.0.1:{provider.server_port}"
+        try:
+            with start_app(executable, data, primary.parent, password, provider_service=provider_url) as url:
+                wait_for_server(url)
+                owner = Browser(url)
+                owner.request(endpoint, 401)
+                owner.request(search + "?title=Fixture", 401)
+                owner.sign_in(password)
+                settings = json.loads(owner.request(endpoint, 200))
+                assert settings["mainProvider"] == "anilist"
+                assert [(entry["id"], entry["enabled"]) for entry in settings["providers"]] == [
+                    ("anilist", True), ("mangaupdates", False), ("mangabaka", False), ("comicinfo", True)]
+                owner.request(f"{endpoint}/mangaupdates/{mu_id}", 404)
+                assert not calls
+
+                ids = ["comicinfo", "mangabaka", "mangaupdates", "anilist"]
+                entries = [{"id": provider_id, "enabled": provider_id != "anilist"} for provider_id in ids]
+                owner.request(endpoint, 400, method="PUT", body={"providers": entries})
+                owner.request(endpoint, 400, method="PUT", token=owner.csrf(), body={"providers": entries[:3] + [entries[0]]})
+                saved = json.loads(owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": entries}))
+                assert saved["mainProvider"] == "comicinfo"
+                assert [entry["id"] for entry in saved["providers"]] == ids
+
+                root = next(root for root in owner.roots() if Path(root["path"]) == primary)
+                root_id = root["id"]
+                owner.scan(root_id)
+                series, = owner.series(root_id, "?view=all")["items"]
+                query = urlencode({"title": "Fixture Match", "root": root_id, "seriesKey": series["key"]})
+                result = json.loads(owner.request(search + "?" + query, 200))
+                assert result["failures"] == [], result
+                local, manga_baka, manga_updates, related = result["matches"]
+                assert [(match["provider"], match["id"]) for match in result["matches"]] == [
+                    ("comicinfo", None), ("mangabaka", "23"), ("mangaupdates", str(mu_id)), ("mangaupdates", "5")]
+                assert local["metadata"]["author"] == "Local Writer" and local["origin"]["source"] == "comicinfo"
+                assert manga_baka["upstream"]["anilist"]["id"] == "42" and manga_baka["metadata"]["totalChapters"] == 12
+                assert manga_updates["metadata"]["artist"] == "Fixture Artist" and manga_updates["metadata"]["status"] == "FINISHED"
+                assert related["metadata"]["title"] == "Related Title"
+                assert sorted(calls) == ["mangabaka", "mangaupdates"], calls
+                owner.request(search + "?" + query, 200)
+                assert len(calls) == 2, calls
+                owner.request(f"{endpoint}/mangaupdates/invalid", 400)
+                assert json.loads(owner.request(f"{endpoint}/mangaupdates/{mu_id}", 200))["id"] == str(mu_id)
+                assert json.loads(owner.request(f"{endpoint}/mangabaka/23", 200))["id"] == "23"
+
+                partial = json.loads(owner.request(search + "?" + urlencode({"title": "Unavailable", "root": root_id,
+                    "seriesKey": series["key"]}), 200))
+                assert partial["matches"][0]["provider"] == "comicinfo"
+                assert any(failure["provider"] == "mangabaka" and failure["retryAt"] for failure in partial["failures"])
+                owner.request(f"{endpoint}/mangabaka/99", 502)
+                owner.request(search + "?title=Fixture&root=" + root_id, 400)
+
+            with start_app(executable, data, primary.parent, password, provider_service=provider_url) as url:
+                wait_for_server(url)
+                owner = Browser(url)
+                owner.sign_in(password)
+                assert json.loads(owner.request(endpoint, 200)) == saved
+        finally:
+            provider.shutdown()
+            thread.join()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -5536,6 +5663,7 @@ def main():
             executable = str(target.app.resolve())
             verify_web_setup(executable, Path(fixture), media)
             verify_external_metadata(executable, Path(fixture))
+            verify_metadata_providers(executable, Path(fixture))
             verify_metadata_queue(executable, Path(fixture))
             verify_scan_checkpoints(executable, Path(fixture))
             verify_import_evidence_reset(executable, Path(fixture))

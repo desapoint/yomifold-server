@@ -33,11 +33,17 @@ internal sealed class LibraryAniListMetadata(MetadataAgent agent, LibraryStore s
 
 internal sealed class LibraryComicInfoMetadata : ILibraryMetadataSource
 {
-    public LibraryMetadataSourceInfo Info { get; } = new("comicinfo", "ComicInfo", "Read embedded series title, creators, and genres from indexed archives.");
+    private const string Source = "comicinfo";
+    public LibraryMetadataSourceInfo Info { get; } = new(Source, "ComicInfo", "Read embedded series title, creators, and genres from indexed archives.");
 
     public ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, int? linkedId, CancellationToken cancellationToken, bool refresh = false)
     {
-        var samples = current.Archives.Select(source => ReadArchive(source, cancellationToken)).OfType<Embedded>().ToArray();
+        return ValueTask.FromResult(ReadArchives(current.Archives, cancellationToken));
+    }
+
+    internal static MetadataSourceReading? ReadArchives(ReaderDetectionSource[] archives, CancellationToken cancellationToken)
+    {
+        var samples = archives.Select(source => ReadArchive(source, cancellationToken)).OfType<Embedded>().ToArray();
         string? Agreed(Func<Embedded, string?> field)
         {
             var values = samples.Select(field).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
@@ -48,12 +54,12 @@ internal sealed class LibraryComicInfoMetadata : ILibraryMetadataSource
         var writer = Agreed(sample => sample.Writer);
         var artist = Agreed(sample => sample.Artist);
         var genre = Agreed(sample => sample.Genre);
-        if (title is null && writer is null && artist is null && genre is null) return ValueTask.FromResult<MetadataSourceReading?>(null);
+        if (title is null && writer is null && artist is null && genre is null) return null;
         var credits = People(writer, "Story").Concat(People(artist, "Art")).ToArray();
         var details = new AniListDetails(null, null, null, null, null, Split(genre), [], credits);
         var reference = samples.Length == 1 ? samples[0].Path : $"{samples.Length} sampled archives";
-        return ValueTask.FromResult<MetadataSourceReading?>(new(new(title ?? "", "", null, null, null, null, null, null, details),
-            new(Info.Id, DateTimeOffset.UtcNow, reference)));
+        return new(new(title ?? "", "", null, null, null, null, null, null, details),
+            new(Source, DateTimeOffset.UtcNow, reference));
     }
 
     private sealed record Embedded(string Path, string? Series, string? Writer, string? Artist, string? Genre);

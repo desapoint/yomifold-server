@@ -100,6 +100,12 @@ builder.Services.AddSingleton(services => new MetadataAgent(builder.Configuratio
     services.GetRequiredService<ILogger<MetadataAgent>>()));
 builder.Services.AddSingleton<ILibraryMetadataSource, LibraryAniListMetadata>();
 builder.Services.AddSingleton<ILibraryMetadataSource, LibraryComicInfoMetadata>();
+builder.Services.AddSingleton<IRemoteMetadataProvider, AniListCatalogProvider>();
+builder.Services.AddSingleton<IRemoteMetadataProvider>(_ =>
+    new MangaUpdatesMetadataProvider(builder.Configuration["MANGA_ORGANIZER_MANGAUPDATES_SERVICE_URL"]));
+builder.Services.AddSingleton<IRemoteMetadataProvider>(_ =>
+    new MangaBakaMetadataProvider(builder.Configuration["MANGA_ORGANIZER_MANGABAKA_SERVICE_URL"]));
+builder.Services.AddSingleton<RankedMetadataCatalog>();
 builder.Services.AddSingleton<LibraryMetadataRefresh>();
 builder.Services.AddSingleton<AniListProgressSync>();
 builder.Services.AddSingleton<GitHubReleaseFeed>();
@@ -176,6 +182,7 @@ api.MapReader();
 api.MapYomiReading(identity.InstanceId);
 api.MapFileOperations();
 api.MapMetadataQueue();
+api.MapMetadataProviders();
 api.MapMaintenance();
 api.MapVersions();
 api.MapFileAssociations();

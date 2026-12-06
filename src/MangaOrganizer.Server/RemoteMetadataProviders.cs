@@ -1,0 +1,269 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace MangaOrganizer.Server;
+
+internal abstract class RemoteMetadataProvider : IRemoteMetadataProvider, IDisposable
+{
+    private readonly HttpClient client;
+    private readonly MemoryCache cache = new(new MemoryCacheOptions { SizeLimit = 8 * 1024 * 1024 });
+    private readonly SemaphoreSlim requests = new(1);
+    private DateTimeOffset nextRequest;
+    private DateTimeOffset cooldown;
+
+    protected RemoteMetadataProvider(Uri endpoint, string? localEndpoint)
+    {
+        if (!string.IsNullOrWhiteSpace(localEndpoint))
+        {
+            if (!Uri.TryCreate(localEndpoint, UriKind.Absolute, out var local) || !local.IsLoopback ||
+                local.Scheme is not ("http" or "https") || local.UserInfo.Length != 0 ||
+                local.PathAndQuery != "/" || local.Fragment.Length != 0)
+                throw new InvalidOperationException("A metadata provider override must be a loopback HTTP(S) origin.");
+            endpoint = local;
+        }
+
+        client = new(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            BaseAddress = endpoint,
+            Timeout = TimeSpan.FromSeconds(10),
+            MaxResponseContentBufferSize = 2 * 1024 * 1024,
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Yomifold/1.0");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+    }
+
+    public abstract string Id { get; }
+    public bool IsValidId(string id) => long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
+    public abstract Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken);
+    public abstract Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken);
+
+    protected async Task<ProviderResponse?> Request(string path, CancellationToken cancellationToken, string? title = null)
+    {
+        var key = (path, title);
+        if (cache.TryGetValue<ProviderResponse>(key, out var cached)) return cached;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        try
+        {
+            await requests.WaitAsync(deadline.Token);
+            try
+            {
+                if (cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
+                var now = DateTimeOffset.UtcNow;
+                if (cooldown > now) throw new MetadataLookupException($"{Id} is rate limited.", cooldown);
+                if (nextRequest > now) await Task.Delay(nextRequest - now, deadline.Token);
+                nextRequest = DateTimeOffset.UtcNow.AddSeconds(3);
+                using var request = new HttpRequestMessage(title is null ? HttpMethod.Get : HttpMethod.Post, path);
+                if (title is not null)
+                {
+                    request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { search = title, perpage = 8 }));
+                    request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                }
+                using var response = await client.SendAsync(request, deadline.Token);
+                if (response.StatusCode == HttpStatusCode.NotFound && title is null) return null;
+                if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+                {
+                    cooldown = response.Headers.RetryAfter?.Date ??
+                        DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1));
+                    throw new MetadataLookupException($"{Id} is temporarily unavailable.", cooldown);
+                }
+                if (!response.IsSuccessStatusCode) throw new MetadataLookupException($"{Id} rejected the request.");
+                using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(deadline.Token),
+                    cancellationToken: deadline.Token);
+                var result = new ProviderResponse(json.RootElement.Clone(), DateTimeOffset.UtcNow);
+                cache.Set(key, result, new MemoryCacheEntryOptions
+                {
+                    Size = 512 + 2L * json.RootElement.GetRawText().Length,
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15),
+                });
+                return result;
+            }
+            finally { requests.Release(); }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new MetadataLookupException($"{Id} timed out.");
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException)
+        {
+            throw new MetadataLookupException($"{Id} returned an unreadable response.");
+        }
+    }
+
+    protected sealed record ProviderResponse(JsonElement Json, DateTimeOffset ObservedAt);
+    public void Dispose()
+    {
+        client.Dispose();
+        cache.Dispose();
+        requests.Dispose();
+    }
+
+    protected CatalogMetadataMatch Candidate(string id, string url, DateTimeOffset observedAt, string title, string[] aliases,
+        string? format, string? summary, string? status, int? chapters, int? volumes, int? startYear,
+        string? thumbnail, string? large, string[] genres, SeriesTag[] tags, AniListCredit[] credits,
+        IReadOnlyDictionary<string, MetadataSourceIdentity>? upstream = null)
+    {
+        var origin = new MetadataFieldOrigin(Id, observedAt, id);
+        var details = new AniListDetails(thumbnail, format, null, startYear, null, genres, tags, credits, large);
+        var metadata = new SeriesMetadata(title, format?.Equals("doujinshi", StringComparison.OrdinalIgnoreCase) == true ? "doujin" : "manga",
+            aliases.FirstOrDefault(), MetadataAgent.PlainDescription(summary), status, chapters, volumes, null, details)
+        {
+            AlternateTitles = aliases,
+            SavedStaff = credits.Select(credit => new SeriesStaffCredit(credit.Name, credit.Role, origin)).Distinct().ToArray(),
+        };
+        return new(Id, id, url, metadata, origin, upstream);
+    }
+}
+
+internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
+    RemoteMetadataProvider(new Uri("https://api.mangaupdates.com/"), localEndpoint)
+{
+    public override string Id => "mangaupdates";
+
+    public override async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
+    {
+        var response = await Request("v1/series/search", cancellationToken, title)
+            ?? throw new MetadataLookupException("MangaUpdates search is unavailable.");
+        return response.Json.RequiredArray("results", Id).EnumerateArray().Take(8)
+            .Select(result => Map(result.Get("record"), response.ObservedAt)).OfType<CatalogMetadataMatch>().ToArray();
+    }
+
+    public override async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
+    {
+        id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+        var response = await Request($"v1/series/{id}", cancellationToken);
+        if (response is null) return null;
+        var result = Map(response.Json, response.ObservedAt);
+        return result?.Id == id ? result : throw new MetadataLookupException("MangaUpdates did not return the requested series.");
+    }
+
+    private CatalogMetadataMatch? Map(JsonElement series, DateTimeOffset observedAt)
+    {
+        if (series.Identifier("series_id") is not { } id || series.Text("title", 300) is not { } title) return null;
+        var aliases = series.Items("associated").Select(value => value.Text("title", 300)).Names(title);
+        var image = series.Get("image").Get("url");
+        var genres = series.Items("genres").Select(genre => genre.Text("genre", 100)).Names();
+        var tags = series.Items("categories").Select(tag => tag.Text("category", 100)).Names().Select(name => new SeriesTag(name, false)).ToArray();
+        var credits = series.Items("authors").Select(author => (Name: author.Text("name", 200), Role: author.Text("type", 80)))
+            .Where(author => author.Name is not null).Select(author => new AniListCredit(author.Name!, author.Role)).ToArray();
+        return Candidate(id, series.Link("url") ?? $"https://www.mangaupdates.com/series.html?id={id}", observedAt, title, aliases,
+            series.Text("type", 50), series.Text("description", 6000),
+            series.Get("completed").ValueKind == JsonValueKind.True ? "FINISHED" : null,
+            null, null, series.Number("year", 4000), image.Link("thumb") ?? image.Link("original"),
+            image.Link("original"), genres, tags, credits);
+    }
+}
+
+internal sealed class MangaBakaMetadataProvider(string? localEndpoint) :
+    RemoteMetadataProvider(new Uri("https://api.mangabaka.org/"), localEndpoint)
+{
+    public override string Id => "mangabaka";
+
+    public override async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
+    {
+        var response = await Request($"v2/series/search?limit=8&q={Uri.EscapeDataString(title)}", cancellationToken)
+            ?? throw new MetadataLookupException("MangaBaka search is unavailable.");
+        return response.Json.RequiredArray("data", Id).EnumerateArray().Take(8)
+            .Select(series => Map(series, response.ObservedAt)).OfType<CatalogMetadataMatch>().ToArray();
+    }
+
+    public override async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
+    {
+        id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+        var response = await Request($"v2/series/{id}?schema=full", cancellationToken);
+        if (response is null) return null;
+        var series = response.Json.Get("data");
+        if (series.Identifier("id") == id && series.Text("state", 20) is "merged" or "deleted") return null;
+        var result = Map(series, response.ObservedAt);
+        return result?.Id == id ? result : throw new MetadataLookupException("MangaBaka did not return the requested series.");
+    }
+
+    private CatalogMetadataMatch? Map(JsonElement series, DateTimeOffset observedAt)
+    {
+        var titles = series.Items("titles").ToArray();
+        var title = series.Text("title", 300)
+            ?? titles.FirstOrDefault(value => value.Get("is_primary").ValueKind == JsonValueKind.True).Text("title", 300);
+        if (series.Identifier("id") is not { } id || title is null || series.Text("state", 20) is "merged" or "deleted") return null;
+        var aliases = titles.Select(value => value.Text("title", 300))
+            .Concat([series.Text("native_title", 300), series.Text("romanized_title", 300)]).Names(title);
+        var cover = series.Get("cover");
+        var tags = series.Items("tags").ToArray();
+        var genres = tags.Where(tag => tag.Get("is_genre").ValueKind == JsonValueKind.True)
+            .Select(tag => tag.Text("name", 100)).Names();
+        var categories = tags.Where(tag => tag.Get("is_genre").ValueKind != JsonValueKind.True)
+            .Select(tag => (Name: tag.Text("name", 100), Spoiler: tag.Get("is_spoiler").ValueKind == JsonValueKind.True))
+            .Where(tag => tag.Name is not null).Distinct().Select(tag => new SeriesTag(tag.Name!, tag.Spoiler)).ToArray();
+        var credits = series.Items("authors").Select(name => name.TextValue(200)).Names().Select(name => new AniListCredit(name, "Story"))
+            .Concat(series.Items("artists").Select(name => name.TextValue(200)).Names().Select(name => new AniListCredit(name, "Art"))).ToArray();
+        var status = series.Text("status", 30) switch
+        {
+            "completed" => "FINISHED", "releasing" => "RELEASING", "upcoming" => "NOT_YET_RELEASED",
+            "cancelled" => "CANCELLED", "hiatus" => "HIATUS", _ => null,
+        };
+        var date = series.Get("published").Text("start_date", 30);
+        int? year = date is { Length: >= 4 } && int.TryParse(date.AsSpan(0, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+            && parsed is >= 1000 and <= 4000 ? parsed : null;
+        return Candidate(id, $"https://mangabaka.org/manga/{id}", observedAt, title, aliases, series.Text("type", 50),
+            series.Text("description", 6000), status, series.Number("total_chapters"), series.Number("final_volume"),
+            year, cover.Link("x250") ?? cover.Link("x350") ?? cover.Link("raw"), cover.Link("raw") ?? cover.Link("x350"),
+            genres, categories, credits, Upstream(series.Get("source")));
+    }
+
+    private static Dictionary<string, MetadataSourceIdentity> Upstream(JsonElement source)
+    {
+        var results = new Dictionary<string, MetadataSourceIdentity>();
+        if (source.ValueKind != JsonValueKind.Object) return results;
+        foreach (var entry in source.EnumerateObject().Take(20))
+        {
+            var value = entry.Value;
+            var id = value.Get("id").TextValue(100) ?? value.Identifier("id");
+            if (id is not null) results[entry.Name] = new(id, value.Link("url"));
+        }
+        return results;
+    }
+}
+
+internal static class ProviderJson
+{
+    internal static JsonElement Get(this JsonElement value, string key) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var field) ? field : default;
+
+    internal static IEnumerable<JsonElement> Items(this JsonElement value, string key) =>
+        value.Get(key) is { ValueKind: JsonValueKind.Array } items ? items.EnumerateArray().Take(100) : [];
+
+    internal static JsonElement RequiredArray(this JsonElement value, string key, string provider) =>
+        value.Get(key) is { ValueKind: JsonValueKind.Array } items ? items :
+            throw new MetadataLookupException($"{provider} returned an unexpected result.");
+
+    internal static string? Text(this JsonElement value, string key, int limit) => value.Get(key).TextValue(limit);
+
+    internal static string? TextValue(this JsonElement value, int limit) =>
+        value.ValueKind == JsonValueKind.String && value.GetString()?.Trim() is { Length: > 0 } text
+            ? text[..Math.Min(limit, text.Length)] : null;
+
+    internal static int? Number(this JsonElement value, string key, int limit = 100_000)
+    {
+        var raw = value.Get(key);
+        var number = raw.ValueKind == JsonValueKind.Number ? raw.GetRawText() : raw.TextValue(20);
+        return int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed > 0 && parsed <= limit ? parsed : null;
+    }
+
+    internal static string? Identifier(this JsonElement value, string key)
+    {
+        var raw = value.Get(key);
+        var id = raw.ValueKind == JsonValueKind.Number ? raw.GetRawText() : raw.TextValue(32);
+        return long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed.ToString(CultureInfo.InvariantCulture) : null;
+    }
+
+    internal static string[] Names(this IEnumerable<string?> values, string? except = null) =>
+        values.OfType<string>().Where(value => !value.Equals(except, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
+
+    internal static string? Link(this JsonElement value, string key) =>
+        value.Text(key, 2048) is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+            uri.Scheme == "https" && uri.UserInfo.Length == 0 ? url : null;
+}
