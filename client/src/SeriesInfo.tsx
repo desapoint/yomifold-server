@@ -15,7 +15,7 @@ import { MultiValueField } from './MultiValueField';
 import { Select } from './Select';
 import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
-import { ChooseSeriesCover, coverForMatch, seriesCoverUrl } from './SeriesCoverPicker';
+import { ChooseSeriesCover, coverForMatch, coverForMetadata, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps, RemoteCoverOption } from './SeriesCoverPicker';
 import { SeriesStaffFields } from './SeriesStaffFields';
 import type { StaffCredit, StaffDraft } from './SeriesStaffFields';
@@ -496,7 +496,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   }
 
   function reviewedCover() {
-    const cover = coverForMatch(context.coverDraft, candidate?.providerId ?? null, candidate?.sourceKey);
+    const cover = coverForMetadata(context.coverDraft, candidate);
     if (cover?.kind === 'provider' && cover.id && active.get(cover.source ?? '')?.id !== cover.id) return undefined;
     return cover;
   }
@@ -908,7 +908,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
         setReview({ ...prepared, links: prepared.metadata.providerLinks ?? [], metadata });
         return;
       }
-      const cover = coverForMatch(props.coverDraft, metadata.providerId, sourceKey) ?? saved?.cover;
+      const cover = coverForMetadata(props.coverDraft, metadata) ?? coverForMetadata(saved?.cover, metadata);
       const values = { ...(saved?.values ?? {
         title: metadata.title, kind: metadata.kind, alternateTitles: metadata.alternateTitles,
         summary: metadata.summary, summaryMarkup: metadata.summaryMarkup, status: metadata.status,
@@ -930,7 +930,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
     } finally { setBusy(false); }
   }
 
-  if (review) return <MetadataDraftDialog {...props} metadata={null} suggestion={review.metadata} linkSuggestion
+  if (review) return <MetadataDraftDialog {...props} coverDraft={coverForMetadata(props.coverDraft, review.metadata)} metadata={null} suggestion={review.metadata} linkSuggestion
     providerReview={review.reference} reviewOrigins={review.origins}
     intakeDraft={review.metadata.sourceKey ? props.readIntakeDraft?.(review.metadata.sourceKey) : undefined} onClose={onClose} />;
   if (local) return <MetadataDraftDialog {...props} metadata={null} intakeDraft={props.readIntakeDraft?.(null)} onClose={onClose} />;

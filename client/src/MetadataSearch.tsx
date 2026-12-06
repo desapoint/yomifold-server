@@ -82,6 +82,7 @@ export function MetadataResultCard({ candidate, providers = [candidate.provider]
 }) {
   const { metadata } = candidate;
   const details = metadata.providerDetails;
+  const artwork = metadata.remoteCovers?.[0];
   const year = details?.startYear && details.endYear && details.startYear !== details.endYear
     ? `${details.startYear}–${details.endYear}` : details?.startYear ?? details?.endYear;
   const facts = [details?.format?.replaceAll('_', ' ').toLowerCase() ?? metadata.kind, year,
@@ -89,7 +90,7 @@ export function MetadataResultCard({ candidate, providers = [candidate.provider]
   const aliases = metadata.alternateTitles?.filter(title => title !== metadata.title) ?? [];
   return <li className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3">
     <div className="flex min-w-0 flex-1 items-center gap-3">
-      <ProviderCoverPreview source={providerNames[candidate.provider] ?? candidate.provider} title={metadata.title} src={details?.coverUrl ?? undefined} largeSrc={details?.coverLargeUrl ?? undefined}
+      <ProviderCoverPreview source={artwork?.label ?? providerNames[candidate.provider] ?? candidate.provider} title={metadata.title} src={artwork?.thumbnail ?? details?.coverUrl ?? undefined} largeSrc={artwork?.large ?? details?.coverLargeUrl ?? undefined}
         className="h-21 w-14 shrink-0 rounded-md" />
       <div className="min-w-0 wrap-anywhere">
         <strong>{metadata.title}</strong>

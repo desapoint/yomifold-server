@@ -57,6 +57,20 @@ export function coverForMatch(draft: CoverChoice | undefined, providerId: number
   return draft?.kind === 'anilist' && draft.providerId !== providerId ? undefined : draft;
 }
 
+// A remote cover belongs to a provider-qualified identity, not a title or a numeric ID alone.
+export function coverForMetadata(choice: CoverChoice | undefined, metadata?: Metadata): CoverChoice | undefined {
+  if (!choice) return undefined;
+  if (choice.kind === 'provider') {
+    if (!metadata?.sourceKey) return undefined;
+    const links = metadata.providerLinks ?? metadata.references ?? [];
+    const linked = links.some(link => link.provider === choice.source && link.id === choice.id);
+    if (choice.source && choice.id && !linked) return undefined;
+    if (choice.sourceKey !== metadata.sourceKey && !linked) return undefined;
+    return { ...choice, sourceKey: metadata.sourceKey };
+  }
+  return coverForMatch(choice, metadata?.providerId, metadata?.sourceKey);
+}
+
 function sameChoice(left?: CoverChoice, right?: CoverChoice) {
   if (!left || !right || left.kind !== right.kind) return false;
   if (left.kind === 'local') return right.kind === 'local' && left.candidateId === right.candidateId;
@@ -71,7 +85,7 @@ export function ChooseSeriesCover({ iconOnly, ...props }: CoverPickerProps & { i
   return <>
     <Button type="button" variant={iconOnly ? 'ghost' : 'secondary'} icon={ImageIcon}
       aria-label={iconOnly && props.title ? 'Choose cover for ' + props.title : 'Choose cover'}
-      title={coverForMatch(props.coverDraft, props.candidate?.providerId, props.candidate?.sourceKey) ? 'Choose cover · choice saved for review' : 'Choose cover'}
+      title={coverForMetadata(props.coverDraft, props.candidate) ? 'Choose cover · choice saved for review' : 'Choose cover'}
       className={iconOnly ? 'size-11 shrink-0 px-0 py-0' : undefined}
       onClick={() => setOpen(true)}>{!iconOnly && 'Choose cover'}</Button>
     {open && <Modal title="Choose series cover" wide onClose={() => setOpen(false)}>
@@ -121,7 +135,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   }, [url, query, version, revision, onSignedOut, offset, pageSize, setOffset]);
 
   const providerId = candidate?.providerId ?? options?.aniListProviderId;
-  const selection = coverForMatch(coverSelection, providerId, candidate?.sourceKey);
+  const selection = candidate ? coverForMetadata(coverSelection, candidate) : coverForMatch(coverSelection, providerId);
   const cachedProvider = !candidate?.sourceKey && options?.hasCachedAniListCover && providerId === options.aniListProviderId
     ? url + '/cover?revision=' + version : undefined;
   const staging = !!onCoverDraftChange && (stage || !options?.hasMetadata ||
@@ -131,12 +145,14 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     : options.hasCachedAniListCover && options.aniListProviderId
       ? { kind: 'anilist', providerId: options.aniListProviderId }
       : options.preferredLabel ? undefined : automatic;
-  const draft = staging ? coverForMatch(coverDraft, providerId, candidate?.sourceKey) : undefined;
+  const draft = staging ? candidate ? coverForMetadata(coverDraft, candidate) : coverForMatch(coverDraft, providerId) : undefined;
   const selected = selection ?? draft ?? saved;
   const linkedArtwork = useProviderArtwork(url, !!published, candidate?.providerLinks ?? [], candidate?.remoteCovers,
     onSignedOut, staging && !hideProvider);
   const remoteCovers = hideProvider ? [] : staging && candidate?.providerLinks?.length ?
-    linkedArtwork.covers : candidate?.remoteCovers ?? linkedCovers ?? [];
+    [...(candidate.remoteCovers ?? []).filter(cover => candidate.providerLinks?.some(link => link.provider === cover.provider && link.id === cover.id)),
+      ...linkedArtwork.covers.filter(cover => !candidate.remoteCovers?.some(known => known.provider === cover.provider && known.id === cover.id))]
+    : candidate?.remoteCovers ?? linkedCovers ?? [];
   const remoteKey = selected?.kind === 'provider' || selected?.kind === 'remote' ? selected.source : remoteCovers[0]?.provider ?? candidate?.coverSource;
   const remote = remoteCovers.find(cover => cover.provider === (remotePreview ?? remoteKey)) ??
     (selected?.kind === 'provider' && !remotePreview ? selected.preview : undefined) ?? remoteCovers[0];

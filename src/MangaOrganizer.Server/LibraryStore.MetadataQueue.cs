@@ -275,7 +275,7 @@ internal sealed partial class LibraryStore
             // Keep the group's own lead first; unrelated local evidence can fill missing fields but must not replace the selected work.
             if (group.Members.Length > 0 && ordered[0] != group.Members[0])
                 ordered = ordered.Where(item => item != group.Members[0]).Prepend(group.Members[0]).ToArray();
-            var document = MetadataCompositionEndpoints.CreateReview(root, key, ordered, configuration.Mode, configuration.CombineLists);
+            var document = MetadataCompositionEndpoints.CreateReview(root, key, ordered, configuration.Mode, configuration.CombineLists, coverPriority: configuration.Providers);
             return group with { Preview = MetadataCompositionEndpoints.Preview(document, configuration.Mode, configuration.CombineLists, automaticOnly) };
         }).ToArray();
     }
@@ -309,7 +309,7 @@ internal sealed partial class LibraryStore
             var first = selected.OrderBy(item => Array.FindIndex(configuration.Providers, preference => preference.Id == item.Provider)).First();
             ordered = ordered.Where(item => item != first).Prepend(first).ToArray();
         }
-        return MetadataCompositionEndpoints.CreateReview(root, key, ordered, mode, request.CombineLists ?? configuration.CombineLists, revision);
+        return MetadataCompositionEndpoints.CreateReview(root, key, ordered, mode, request.CombineLists ?? configuration.CombineLists, revision, configuration.Providers);
     }
 
     private static MetadataProposal[]? ReadMetadataProposals(SqliteCommand command, string revision)

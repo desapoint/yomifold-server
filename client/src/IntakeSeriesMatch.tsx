@@ -9,7 +9,7 @@ import { cachedGroupMetadata, metadataSourceKey, prepareProviderReview, provider
 import type { ProviderReference } from './MetadataSearch';
 import { linkedSeriesAction } from './library';
 import { ProviderCoverPreview, SeriesCoverPreview } from './SeriesCover';
-import { coverForMatch, saveSeriesCoverPreference, seriesCoverUrl } from './SeriesCoverPicker';
+import { coverForMetadata, saveSeriesCoverPreference, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps, RemoteCoverOption } from './SeriesCoverPicker';
 import { AniListMatchEditor, AniListSearchAction, MetadataDraftDialog, RankedMetadataSearchDialog, SeriesMetadataDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata } from './SeriesInfo';
@@ -55,27 +55,13 @@ export function resolveIntakeMatch(series: Series, review: IntakeDraftProps = {}
 }
 
 export function preferredMatchArtwork(metadata?: Metadata) {
-  return metadata?.remoteCovers?.[0];
-}
-
-// Artwork must belong to the selected work. A compatible group can retain a choice
-// for the same exact provider identity even when the group's source key changes.
-export function intakeCoverForMatch(choice: CoverChoice | undefined, metadata?: Metadata): CoverChoice | undefined {
-  if (!choice) return undefined;
-  if (choice.kind === 'provider') {
-    if (!metadata?.sourceKey) return undefined;
-    const linked = metadataReferences(metadata).some(item => item.provider === choice.source && item.id === choice.id) ||
-      metadata.providerLinks?.some(item => item.provider === choice.source && item.id === choice.id);
-    if (choice.source && choice.id && !linked) return undefined;
-    if (choice.sourceKey !== metadata.sourceKey && !linked) return undefined;
-    return { ...choice, sourceKey: metadata.sourceKey };
-  }
-  return coverForMatch(choice, metadata?.providerId, metadata?.sourceKey);
+  const links = metadata?.providerLinks ?? metadata?.references;
+  return metadata?.remoteCovers?.find(cover => !links || links.some(link => link.provider === cover.provider && link.id === cover.id));
 }
 
 export function intakeDraftMatch(draft: IntakeMetadataDraft | undefined, series: Series): Metadata | undefined {
   const metadata = draft?.candidate;
-  if (metadata?.providerLinks?.length || !draft?.snapshot) return metadata;
+  if (metadata?.providerLinks !== undefined || !draft?.snapshot) return metadata;
   const { fields, linkEdits } = draft.snapshot;
   const links = linkEdits?.flatMap(link => link.id ? [{ provider: link.provider, id: link.id }] : []) ?? [];
   if (!links.length) return metadata;
@@ -89,7 +75,7 @@ async function confirmMatch(series: Series, candidate: Metadata | undefined, onS
   reviewed?: IntakeMetadataDraft, cover?: CoverChoice, importRevision?: number, draftRevision?: string) {
   const reviewFiles = reviewed?.reviewFiles ?? series.reviewFiles;
   const metadataCandidate = candidate && legacyDraftCandidate(candidate);
-  const choice = intakeCoverForMatch(cover ?? reviewed?.cover, metadataCandidate);
+  const choice = coverForMetadata(cover ?? reviewed?.cover, metadataCandidate);
   const context = { rootId: series.rootId, seriesKey: series.key, onSignedOut, reviewFiles, importRevision, draftRevision };
   if (reviewed?.values) {
     // Preserve existing pre-migration edited drafts; all new reviews use provider-qualified cover choices.
@@ -112,7 +98,7 @@ async function confirmMatch(series: Series, candidate: Metadata | undefined, onS
   const metadata = prepared.metadata;
   const reviewedCover = choice?.kind === 'anilist'
     ? { kind: 'provider', source: 'anilist', id: String(choice.providerId), sourceKey: metadata.sourceKey }
-    : intakeCoverForMatch(choice, metadata);
+    : coverForMetadata(choice, metadata);
   return saveMetadata(context, { title: metadata.title, kind: metadata.kind, alternateTitles: metadata.alternateTitles,
     summary: metadata.summary, summaryMarkup: metadata.summaryMarkup, status: metadata.status,
     totalChapters: metadata.totalChapters, totalVolumes: metadata.totalVolumes, providerReview: prepared.reference,
@@ -180,7 +166,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       const previous = add ? intakeDraft?.snapshot : undefined;
       const fields = previous?.fields;
       const supplied = review.metadata;
-      const selectedCover = intakeCoverForMatch(cover ?? draft.coverDraft ?? intakeDraft?.cover, supplied);
+      const selectedCover = coverForMetadata(cover ?? draft.coverDraft ?? intakeDraft?.cover, supplied);
       const joined = <T,>(a: T[], b: T[], key: (entry: T) => string) => {
         const entries = new Map<string, T>();
         for (const entry of [...a, ...b]) {
@@ -307,10 +293,10 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       intakeDraft={composed} providerReview={composed.providerReview} reviewOrigins={composed.reviewOrigins}
       onCoverDraftChange={choice => setComposed(current => current ? { ...current, cover: choice } : current)}
       onIntakeDraft={onIntakeDraft} onClose={() => setComposed(undefined)} />}
-    {candidateEditor?.sourceKey && intakeDraft?.providerReview && <MetadataDraftDialog {...context} {...draft}
+    {candidateEditor?.sourceKey && intakeDraft && (intakeDraft.providerReview || !candidateEditor.providerId) && <MetadataDraftDialog {...context} {...draft}
       metadata={null} suggestion={candidateEditor} linkSuggestion intakeDraft={intakeDraft} providerReview={intakeDraft.providerReview}
       reviewOrigins={intakeDraft.reviewOrigins} onIntakeDraft={onIntakeDraft} onClose={() => setCandidateEditor(null)} />}
-    {candidateEditor && !intakeDraft?.providerReview && candidateEditor.providerId && <AniListMatchEditor {...context} {...draft} candidate={candidateEditor}
+    {candidateEditor && !intakeDraft?.providerReview && !!candidateEditor.providerId && <AniListMatchEditor {...context} {...draft} candidate={intakeDraft?.candidate ?? candidateEditor}
       onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} onClose={() => setCandidateEditor(null)} />}
     {editorOpen && <LocalIntakeEditor {...context} {...draft} version={coverVersion} metadata={null} intakeDraft={readIntakeDraft?.(null)}
       onIntakeDraft={onIntakeDraft} onClose={() => setEditorOpen(false)} />}
@@ -406,15 +392,16 @@ export function IntakeCoverActions({ series, reviewFor, onSignedOut, onSaved, on
     }
     if (!metadata?.sourceKey) return;
     const links = metadata.providerLinks ?? metadataReferences(metadata).flatMap(link => link.id === null ? [] : [{ provider: link.provider, id: link.id }]);
-    // Only the currently selected group's identities may supply artwork. Never search by title here.
+    // Use the same verified reference artwork displayed in the row. The server orders it by
+    // provider priority. Look up linked identities only when the preview has no usable artwork.
+    const preview = priority.flatMap(provider => (metadata.remoteCovers ?? []).filter(cover =>
+      cover.provider === provider && links.some(link => link.provider === cover.provider && link.id === cover.id)))[0];
+    if (preview) return { kind: 'provider', sourceKey: metadata.sourceKey, source: preview.provider, id: preview.id, preview };
     for (const provider of priority) {
       const link = links.find(item => item.provider === provider);
       if (!link) continue;
-      let artwork = metadata.remoteCovers?.find(cover => cover.provider === link.provider && cover.id === link.id);
-      if (!artwork) {
-        const reviewed = await prepareProviderReview(url, false, [link], 'single', false, onSignedOut).catch(() => null);
-        artwork = reviewed?.covers?.find(cover => cover.provider === link.provider && cover.id === link.id);
-      }
+      const reviewed = await prepareProviderReview(url, false, [link], 'single', false, onSignedOut).catch(() => null);
+      const artwork = reviewed?.covers?.find(cover => cover.provider === link.provider && cover.id === link.id);
       if (artwork) return { kind: 'provider', sourceKey: metadata.sourceKey, source: artwork.provider, id: artwork.id, preview: artwork };
     }
   }

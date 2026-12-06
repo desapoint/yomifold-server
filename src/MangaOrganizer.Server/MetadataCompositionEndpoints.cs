@@ -92,7 +92,8 @@ internal static class MetadataCompositionEndpoints
 
                 int Priority(CatalogMetadataMatch item) => Array.FindIndex(preferences, preference => preference.Id == item.Provider);
                 var ordered = request.Ordered ? usable.ToArray() : usable.Take(1).Concat(usable.Skip(1).OrderBy(Priority)).ToArray();
-                return ReviewResponse(CreateReview(root, key, ordered, mode, request.CombineLists ?? configuration.CombineLists), protection);
+                return ReviewResponse(CreateReview(root, key, ordered, mode, request.CombineLists ?? configuration.CombineLists,
+                    coverPriority: preferences), protection);
             }
             catch (MetadataLookupException error)
             {
@@ -103,7 +104,7 @@ internal static class MetadataCompositionEndpoints
 
     // The same field selection, provenance, list-merging and cover rules apply to live and cached matches.
     internal static MetadataReviewDocument CreateReview(Guid root, string key, CatalogMetadataMatch[] ordered,
-        string mode, bool combineLists, string? suggestionRevision = null)
+        string mode, bool combineLists, string? suggestionRevision = null, MetadataProviderPreference[]? coverPriority = null)
     {
         var sources = mode == "single" ? ordered.Take(1) : ordered;
         var metadata = MetadataRefreshPlan.Compose(sources.Select(match => new MetadataSourceReading(match.Metadata, match.ListingOrigin)).ToArray(),
@@ -113,7 +114,8 @@ internal static class MetadataCompositionEndpoints
         // The legacy AniList field is a projection of the general provider links, not a selection mechanism.
         if (links.TryGetValue("anilist", out var aniList))
             metadata = metadata with { ProviderId = int.Parse(aniList.Id, CultureInfo.InvariantCulture) };
-        var covers = ordered.Select(ReviewedProviderCover.From).OfType<ReviewedProviderCover>().ToArray();
+        var covers = ordered.Select(ReviewedProviderCover.From).OfType<ReviewedProviderCover>()
+            .OrderBy(cover => coverPriority is null ? 0 : Array.FindIndex(coverPriority, preference => preference.Id == cover.Provider)).ToArray();
         return new(root, key, metadata, metadata.FieldOrigins!, metadata.Staff, links, covers,
             suggestionRevision, suggestionRevision is null ? null : ordered.Select(item => item.Provider).Distinct().ToArray());
     }

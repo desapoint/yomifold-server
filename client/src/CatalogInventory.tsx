@@ -19,7 +19,7 @@ import { DeleteSelectionAction, DeleteSelectionDialog } from './DeleteSelection'
 import { FileAssociationEditor } from './FileAssociationEditor';
 import { FileMove } from './FileOperations';
 import { IntakeChanges, IntakeGroupingDialog } from './IntakeGrouping';
-import { hasIntakeSuggestion, intakeCoverForMatch, resolveIntakeMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
+import { hasIntakeSuggestion, resolveIntakeMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
 import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
@@ -37,7 +37,7 @@ import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionC
 import { CoverPreview, FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
 import { SeriesReaderProfile } from './SeriesReaderProfile';
-import { ChooseSeriesCover, seriesCoverUrl } from './SeriesCoverPicker';
+import { ChooseSeriesCover, coverForMetadata, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, formatSize, linkedSeriesAction, isReadableArchive, organizeToolsHref, pageCountLabel, ROOTS_URL,
   intakeSeriesHref, seriesHref, seriesReaderHref } from './library';
@@ -645,7 +645,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
 
   const draft = inventory.intakeReview?.props(series.key) ?? {};
   const selectedMatch = resolveIntakeMatch(series, draft);
-  const coverDraft = intakeCoverForMatch(draft.coverDraft, selectedMatch);
+  const coverDraft = coverForMetadata(draft.coverDraft, selectedMatch);
   const reviewed = () => { inventory.intakeReview?.clear(series.key); inventory.onDataChanged(); };
   const remoteArtwork = coverDraft?.kind === 'provider' && coverDraft.sourceKey === selectedMatch?.sourceKey
     ? selectedMatch?.remoteCovers?.find(cover => cover.provider === coverDraft.source && (!coverDraft.id || cover.id === coverDraft.id)) ??
