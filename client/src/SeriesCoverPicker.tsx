@@ -3,6 +3,7 @@ import { useToast } from './Toast';
 import { useEffect, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { ROOTS_URL } from './library';
+import { providerNames } from './MetadataSearch';
 import { usePageOffset } from './PageSize';
 import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import type { Metadata } from './SeriesInfo';
@@ -139,7 +140,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);
   const providerLarge = latestCover?.src ?? (remote ? remote.large ?? remote.thumbnail :
     cachedProvider ?? (candidate ? candidate.providerDetails?.coverLargeUrl : options?.aniListCoverLargeUrl));
-  const sourceLabel = remote?.label ?? (candidate?.coverSource === 'mangadex' ? 'MangaDex' : 'AniList');
+  const sourceLabel = latestCover ? 'AniList' : remote?.label ?? (candidate?.coverSource ? providerNames[candidate.coverSource] ?? candidate.coverSource : 'AniList');
 
   function remoteChoice(cover: RemoteCoverOption): CoverChoice {
     return candidate?.sourceKey ? { kind: 'provider', sourceKey: candidate.sourceKey, source: cover.provider } :
@@ -294,7 +295,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       </section>
       <section aria-label="Remote cover" className={card}>
         <h3 className="m-0 text-sm font-semibold">Remote cover</h3>
-        <ProviderCoverPreview src={providerSrc ?? undefined} largeSrc={providerLarge ?? undefined}
+        <ProviderCoverPreview source={sourceLabel} src={providerSrc ?? undefined} largeSrc={providerLarge ?? undefined}
           title={candidate?.title ?? title ?? 'Series'} className={frame} />
         <p className="m-0 text-xs text-muted wrap-anywhere">{providerSrc ? sourceLabel : 'No provider cover available'}</p>
         {latestCover?.width && latestCover.height && <p className="m-0 text-xs text-muted">{latestCover.width} × {latestCover.height}</p>}
@@ -335,14 +336,14 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       </p>}
       {!remoteCovers.length && (!canLoadRemote || linkedCovers !== undefined) && (
         providerSrc && provider ? <div className="flex items-center gap-2 rounded-lg border border-line bg-inset p-2">
-          <ProviderCoverPreview title={sourceLabel + ' cover'} src={providerSrc} largeSrc={providerLarge ?? undefined} className="h-14 w-10 shrink-0 rounded" />
+          <ProviderCoverPreview title={title ?? 'Series'} source={sourceLabel} src={providerSrc} largeSrc={providerLarge ?? undefined} className="h-14 w-10 shrink-0 rounded" />
           <span>{sourceLabel}</span>
         </div> : <p className="m-0 text-sm text-muted">No covers found from linked providers.</p>)}
       {!!remoteCovers.length && <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2" aria-label="Available remote covers">
         {remoteCovers.map(cover => {
           const choice = remoteChoice(cover);
           return <li key={cover.provider} className="flex min-w-0 items-center gap-2 rounded-lg border border-line bg-inset p-2">
-            <ProviderCoverPreview title={cover.label + ' cover'} src={cover.thumbnail} largeSrc={cover.large ?? undefined}
+            <ProviderCoverPreview title={title ?? 'Series'} source={cover.label} src={cover.thumbnail} largeSrc={cover.large ?? undefined}
               className="h-14 w-10 shrink-0 rounded" />
             <Button variant="ghost" size="compact" align="start" className={`min-w-0 flex-1 whitespace-normal text-start ${pressed}`}
               aria-pressed={remote?.provider === cover.provider} disabled={busy || checking}

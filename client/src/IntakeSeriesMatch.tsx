@@ -94,6 +94,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   const notify = useToast();
   const saving = busy || assigning;
   const coverCandidateId = draft.coverDraft?.kind === 'local' ? draft.coverDraft.candidateId : undefined;
+  const remoteSource = draft.coverDraft?.kind === 'provider' ? draft.coverDraft.source : undefined;
+  const chosenRemote = provider?.remoteCovers?.find(cover => cover.provider === remoteSource);
   const context = { rootId: series.rootId, seriesKey: series.key, title: series.title, lookupTitle: series.lookupTitle, intake: true,
     importRevision, draftRevision, reviewFiles: series.reviewFiles, onSignedOut, onChange: onSaved };
 
@@ -114,10 +116,26 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       const selected = add && provider ? referencesFor(provider) : [];
       const incoming = referencesFor(item);
       // One identity per provider. Replacing a provider is a separate editor action.
-      const references = [...selected, ...incoming.filter(entry => !selected.some(old => old.provider === entry.provider))];
+      let references = [...selected, ...incoming.filter(entry => !selected.some(old => old.provider === entry.provider))];
       if (!references.length || add && references.length === selected.length) return;
+      let mode: 'single' | 'combined' = references.length > 1 ? 'combined' : 'single';
+      let combineLists = add;
+      if (!add && ranked?.length) {
+        const response = await fetch('/api/metadata/providers');
+        if (response.status === 401) { onSignedOut(); return; }
+        if (response.ok) {
+          const settings = await response.json() as { mode: 'single' | 'combined'; combineLists: boolean };
+          const primary = references[0];
+          const group = ranked.find(entry => entry.members.some(member => member.provider === primary?.provider && member.id === primary?.id));
+          if (group && settings.mode === 'combined') {
+            mode = 'combined';
+            combineLists = settings.combineLists;
+            references = [...references, ...group.members.filter(member => !references.some(link => link.provider === member.provider))];
+          }
+        }
+      }
       const review = await prepareProviderReview(seriesCoverUrl(series.rootId, series.key), false, references,
-        references.length > 1 ? 'combined' : 'single', add, onSignedOut, true);
+        mode, combineLists, onSignedOut, add);
       if (!review) return;
       const previous = add ? intakeDraft?.snapshot : undefined;
       const fields = previous?.fields;
@@ -135,6 +153,10 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
           totalChapters: fields.totalChapters || String(supplied.totalChapters ?? ''),
           totalVolumes: fields.totalVolumes || String(supplied.totalVolumes ?? ''),
           summary: fields.summary || supplied.summary || '', summaryMarkup: fields.summaryMarkup || supplied.summaryMarkup || '',
+          format: fields.format || supplied.providerDetails?.format || '',
+          country: fields.country || supplied.providerDetails?.countryOfOrigin || '',
+          startYear: fields.startYear || String(supplied.providerDetails?.startYear ?? ''),
+          endYear: fields.endYear || String(supplied.providerDetails?.endYear ?? ''),
           alternateTitles: joined(fields.alternateTitles, supplied.alternateTitles, value => value).slice(0, 32),
           genres: joined(fields.genres ?? [], supplied.providerDetails?.genres ?? [], value => value).slice(0, 100) },
         tagDraft: draftForTags(joined(tagsFromDraft(previous.tagDraft), supplied.tags, tag => tag.name).slice(0, 100)), tagMode: 'manual' as const,
@@ -142,7 +164,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
           credit => credit.name + '\u001f' + (credit.role ?? '')).slice(0, 200), staffEdited: true,
         fieldReviews: { ...previous.fieldReviews, tags: [review.reference], alternateTitles: [review.reference], genres: [review.reference],
           author: [review.reference], artist: [review.reference], credits: [review.reference] },
-        genreEdited: true, draftLink: supplied, linkEdits: undefined } : undefined;
+        genreEdited: true, publicationEdited: true, draftLink: supplied, linkEdits: undefined } : undefined;
       setComposed({ candidate: supplied, providerReview: review.reference, reviewOrigins: review.origins, snapshot: preserved,
         reviewFiles: intakeDraft?.reviewFiles ?? series.reviewFiles });
     } catch (error) { notify('error', error instanceof Error ? error.message : 'Could not prepare this match.'); }
@@ -183,8 +205,9 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
           <button type="button" onClick={() => viewDraft(provider ?? local)}
             aria-label={`Metadata details for ${provider?.title ?? localTitle}`} disabled={saving || disabled}
             className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-start text-ink enabled:hover:bg-nav-hover">
-            {provider ? <ProviderCoverPreview title={provider.title} src={provider.providerDetails?.coverUrl ?? undefined}
-              largeSrc={provider.providerDetails?.coverLargeUrl ?? undefined} className="intake-series-thumbnail shrink-0" /> :
+            {provider && !coverCandidateId ? <ProviderCoverPreview title={provider.title}
+              source={chosenRemote?.label ?? provider.sourceLabel} src={chosenRemote?.thumbnail ?? provider.providerDetails?.coverUrl ?? undefined}
+              largeSrc={chosenRemote?.large ?? provider.providerDetails?.coverLargeUrl ?? undefined} className="intake-series-thumbnail shrink-0" /> :
               <SeriesCoverPreview rootId={series.rootId} seriesKey={series.key} title={localTitle} revision={coverVersion} localOnly
                 available={!!series.hasLocalCover || !!coverCandidateId} candidateId={coverCandidateId} className="intake-series-thumbnail shrink-0" />}
             <span className="min-w-0">
@@ -226,7 +249,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
           onClick={() => void apply()}>{saving ? 'Confirming…' : 'Confirm match'}</Button>}
       <Button variant="ghost" icon={ListChecks} size="icon" aria-label="Review metadata" title="Review metadata"
         disabled={saving || disabled} onClick={() => {
-          if (intakeDraft) viewDraft(provider ?? local);
+          if (intakeDraft && provider) setPreview({ index: 0, view: 'compare' });
+          else if (intakeDraft) setEditorOpen(true);
           else if (ranked?.length) setRankedOpen(true);
           else if (suggested.length) setPreview({ index: 0, view: 'details' });
           else setEditorOpen(true);
@@ -253,6 +277,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     {preview && <AniListCandidateReview {...context} {...draft} review={preview} matches={matches}
       stage={!series.hasMetadata} reviewedFileCount={!series.hasMetadata ? series.reviewFiles?.length : undefined}
       onClose={() => setPreview(null)}
+      canConfirm={candidate => !!intakeDraft && candidate === provider && !series.hasMetadata}
+      onConfirm={apply}
       onSelectForLater={!series.hasMetadata ? async (candidate, cover) => {
         if (candidate.sourceKey) { await reviewProvider(candidate); return; }
         if (await select(candidate, cover) !== false) notify('success', `Selected ${candidate.title} for later confirmation.`);

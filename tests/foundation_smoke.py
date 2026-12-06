@@ -5866,7 +5866,7 @@ def verify_metadata_providers(executable, fixture):
 
                 genre_items = combined["origins"]["genres"]["items"]
                 assert {item["value"]: [source["source"] for source in item["sources"]] for item in genre_items} == {
-                    "Fantasy": ["mangabaka"], "Adventure": ["mangadex"]}
+                    "Fantasy": ["mangabaka", "mangadex"], "Adventure": ["mangadex"]}
                 body = {"edits": [{"provider": "mangaupdates", "id": None, "expected": "42"}]}
                 owner.request(other_links, 409, method="PATCH", token=owner.csrf(), body=body)
                 body["edits"][0]["expected"] = "5"
@@ -5877,9 +5877,14 @@ def verify_metadata_providers(executable, fixture):
                                      "review": other_review["reference"]}]}
                 assert link_map(json.loads(owner.request(other_links, 200, method="PATCH", token=owner.csrf(), body=body))) == {"mangaupdates": "5"}
                 owner.request(other_url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(),
+                              body={"title": "Updated metadata", "publicationFacts": {"format": "MANGA", "country": "JP", "startYear": 2024}})
+                present = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
+                assert present["providerDetails"]["startYear"] == 2024 and present["providerDetails"]["countryOfOrigin"] == "JP"
+                owner.request(other_url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(),
                               body={"title": "Cleared metadata", "clearMetadata": True})
                 cleared = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
                 assert cleared["title"] == "Cleared metadata" and cleared["summary"] is None and cleared["staff"] == []
+                assert cleared["providerDetails"]["startYear"] is None and cleared["providerDetails"]["countryOfOrigin"] is None
                 assert link_map(json.loads(owner.request(other_links, 200))) == {"mangaupdates": "5"}
 
             with start_app(executable, data, primary.parent, password, provider_service=provider_url) as url:

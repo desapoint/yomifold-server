@@ -260,8 +260,23 @@ internal static class MetadataRefreshPlan
             Sources: links, Items: itemSources);
     }
 
-    internal static SeriesMetadata WithGenres(SeriesMetadata metadata, string[] genres) =>
-        Details(metadata, detail => detail with { Genres = genres });
+    internal static SeriesMetadata WithEditableDetails(SeriesMetadata metadata, string[]? genres,
+        EditablePublicationFacts? publication)
+    {
+        var updated = Details(metadata, detail => detail with
+        {
+            Genres = genres ?? detail.Genres,
+            Format = publication is null ? detail.Format : Blank(publication.Format?.Trim()),
+            CountryOfOrigin = publication is null ? detail.CountryOfOrigin : Blank(publication.Country?.Trim()),
+            StartYear = publication is null ? detail.StartYear : publication.StartYear,
+            EndYear = publication is null ? detail.EndYear : publication.EndYear,
+        });
+        if (metadata.FieldOrigins is not { } reviewed) return updated;
+        var origins = new Dictionary<string, MetadataFieldOrigin>(reviewed);
+        foreach (var field in Fields.Where(field => field.Key is "genres" or "format" or "country" or "startYear" or "endYear"))
+            if (!Same(field.Read(metadata), field.Read(updated))) origins[field.Key] = Manual;
+        return updated with { FieldOrigins = origins };
+    }
 
     internal static SeriesMetadata ClearEditable(SeriesMetadata metadata) => metadata with
     {
@@ -293,8 +308,10 @@ internal static class MetadataRefreshPlan
                         ValueKey(item.Role ?? "") == ValueKey(credit.Role ?? "")).Select(item => item.Origin).ToArray();
                     return found.Length == 0 ? credit : credit with { Origin = CombinedOrigin(found) };
                 }).ToArray();
-                staff = SeriesStaff.Select(staff, StaffGroup.All & ~role).Concat(replacements).Distinct().ToArray();
-                origins[field.Key] = CombinedOrigin(replacements.Select(credit => credit.Origin));
+                staff = replacements.Concat(SeriesStaff.Select(staff, StaffGroup.All & ~role))
+                    .GroupBy(credit => (ValueKey(credit.Name), ValueKey(credit.Role ?? "")))
+                    .Select(group => group.First() with { Origin = CombinedOrigin(group.Select(credit => credit.Origin)) }).ToArray();
+                if (replacements.Length > 0) origins[field.Key] = CombinedOrigin(replacements.Select(credit => credit.Origin));
                 continue;
             }
             var names = ItemNames(actual).ToArray();

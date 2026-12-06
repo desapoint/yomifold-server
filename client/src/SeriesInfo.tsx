@@ -175,6 +175,10 @@ function metadataFields(metadata: Metadata | null, title: string) {
     summary: metadata?.summary ?? '',
     summaryMarkup: metadata?.summaryMarkup ?? '',
     genres: metadata?.providerDetails?.genres ?? [],
+    format: metadata?.providerDetails?.format ?? '',
+    country: metadata?.providerDetails?.countryOfOrigin ?? '',
+    startYear: metadata?.providerDetails?.startYear?.toString() ?? '',
+    endYear: metadata?.providerDetails?.endYear?.toString() ?? '',
   };
 }
 
@@ -189,6 +193,7 @@ type EditorSnapshot = {
   tagDraft: TagDraft; tagMode: 'preserve' | 'manual' | 'provider'; draftLink?: Metadata; removeMatch: boolean;
   linkEdits?: ProviderLinkEdit[]; fieldReviews?: Record<string, string[]>; clearMetadata?: boolean;
   genreEdited?: boolean;
+  publicationEdited?: boolean;
 
 };
 
@@ -258,6 +263,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [busy, setBusy] = useState(false);
   const [coversOpen, setCoversOpen] = useState(false);
   const [clearMetadata, setClearMetadata] = useState(snapshot?.clearMetadata ?? false);
+  const [publicationEdited, setPublicationEdited] = useState(snapshot?.publicationEdited ?? false);
   const [genreEdited, setGenreEdited] = useState(snapshot?.genreEdited ?? false);
   const [linksReady, setLinksReady] = useState(false);
   const [linksError, setLinksError] = useState(false);
@@ -354,11 +360,12 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       if (!review) return;
       const incoming = metadataFields(review.metadata, '');
       const fieldsForAction = field === 'metadata'
-        ? ['title', 'kind', 'alternateTitles', 'chapters', 'volumes', 'status', 'summary', 'genres', 'staff', 'tags']
+        ? ['title', 'kind', 'alternateTitles', 'chapters', 'volumes', 'status', 'summary', 'format', 'country', 'startYear', 'endYear', 'genres', 'staff', 'tags']
         : [field];
       const values: Record<string, keyof typeof fields> = {
         title: 'title', kind: 'kind', alternateTitles: 'alternateTitles', chapters: 'totalChapters',
         volumes: 'totalVolumes', status: 'status', summary: 'summary', genres: 'genres',
+        format: 'format', country: 'country', startYear: 'startYear', endYear: 'endYear',
       };
       const next = { ...fields };
       for (const key of fieldsForAction) {
@@ -392,6 +399,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
             if (name === 'kind') { next.kind = incoming.kind; setHasKind(true); }
             else next[name] = fresh;
             if (name === 'summary') next.summaryMarkup = incoming.summaryMarkup;
+            if (name === 'format' || name === 'country' || name === 'startYear' || name === 'endYear') setPublicationEdited(true);
           }
           remember(key, review.reference, mode);
         }
@@ -410,6 +418,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           title: value.title, kind: publicationType(value), alternateTitles: value.alternateTitles?.join(' · '),
           chapters: value.totalChapters?.toString(), volumes: value.totalVolumes?.toString(), status: value.status ?? '',
           summary: value.summary ?? '', genres: value.providerDetails?.genres.join(' · '),
+          format: publicationFormat(value.providerDetails?.format), country: value.providerDetails?.countryOfOrigin ?? '',
+          startYear: value.providerDetails?.startYear?.toString(), endYear: value.providerDetails?.endYear?.toString(),
           tags: value.tags.map(tag => tag.name).join(' · '), staff: staffCredits(value).map(credit => credit.name).join(' · '),
         } as Record<string, string | undefined>)[field];
         return { link, description };
@@ -434,6 +444,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     return {
       ...fields,
       genres: genreEdited ? fields.genres : undefined,
+      publicationFacts: publicationEdited ? { format: fields.format, country: fields.country,
+        startYear: Number(fields.startYear) || null, endYear: Number(fields.endYear) || null } : undefined,
       staff: staffEdited ? uniqueValues(staff, credit => credit.name + '\u001f' + (credit.role ?? ''), 200)
         .map(({ name, role }) => ({ name, role })) : undefined,
       totalChapters: Number(fields.totalChapters) || null,
@@ -533,6 +545,22 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       </div>
       <div className="flex items-end gap-2"><div className="min-w-0 flex-1"><Select label="Publication status" value={fields.status || unsetStatus} options={statuses}
         onChange={value => update('status', value === unsetStatus ? '' : value)} /></div>{fieldPicker('status', 'Publication status')}</div>
+      <details className="rounded-lg border border-line p-3">
+        <summary className="cursor-pointer font-semibold">Publication details</summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          {([
+            ['format', 'Format'], ['country', 'Country of origin'],
+            ['startYear', 'Start year'], ['endYear', 'End year'],
+          ] as const).map(([field, label]) => <div key={field} className="flex min-w-0 items-end gap-2">
+            <label className="grid min-w-0 flex-1 gap-1">{label}
+              <input type={field.endsWith('Year') ? 'number' : 'text'} min={1} max={9999}
+                maxLength={field === 'country' ? 20 : 64} value={fields[field]}
+                onChange={event => { update(field, event.target.value); setPublicationEdited(true); }} />
+            </label>
+            {fieldPicker(field, label)}
+          </div>)}
+        </div>
+      </details>
       {context.reviewOrigins && !clearMetadata && <details className="rounded-lg border border-line p-3">
         <summary className="cursor-pointer font-semibold">Review metadata sources</summary>
         <dl className="m-0 mt-3 grid grid-cols-2 gap-2 md:grid-cols-3">
@@ -567,7 +595,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
             reviewOrigins: context.reviewOrigins, values: reviewedValues(), reviewFiles: context.intakeDraft?.reviewFiles ?? context.reviewFiles,
             cover: coverForMatch(context.coverDraft, candidate?.providerId ?? null, candidate?.sourceKey),
             snapshot: { fields, staff, staffEdited, hasKind, tagDraft, tagMode, draftLink: candidate, removeMatch: false,
-              linkEdits: providerReview || linkEdits !== undefined ? edits : undefined, fieldReviews, clearMetadata, genreEdited } }); } finally { setBusy(false); }
+              linkEdits: providerReview || linkEdits !== undefined ? edits : undefined, fieldReviews, clearMetadata, genreEdited, publicationEdited } }); } finally { setBusy(false); }
         }}>
           Select for later
         </Button>}
@@ -759,6 +787,7 @@ const sourceNames: Record<string, string> = {
 export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchProps & { onClose: () => void }) {
   const [query, setQuery] = useState(props.lookupTitle ?? props.title);
   const [groups, setGroups] = useState<RankedGroup[] | undefined>(props.initialGroups);
+  const [usesSuggestions, setUsesSuggestions] = useState(!!props.initialGroups?.length);
   const [selected, setSelected] = useState<RankedGroup>();
   const [lead, setLead] = useState(0);
   const [mode, setMode] = useState<'single' | 'combined'>('combined');
@@ -775,22 +804,25 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
     void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
       if (response.status === 401) return props.onSignedOut();
       if (!response.ok) return;
-      const preferences = await response.json() as { mode: 'single' | 'combined' };
+      const preferences = await response.json() as { mode: 'single' | 'combined'; combineLists: boolean };
       if (!request.signal.aborted) {
         setMode(preferences.mode);
+        if (usesSuggestions) setCombineLists(preferences.combineLists);
       }
     }).catch(() => {});
     return () => request.abort();
-  }, [props.onSignedOut]);
+  }, [props.onSignedOut, usesSuggestions]);
 
-  async function search(provider: string) {
+  async function search(provider: string, exact: boolean) {
     setBusy(true);
     setError('');
     setWarning('');
     setGroups(undefined);
+    setUsesSuggestions(false);
+    setCombineLists(true);
     try {
       const result = await searchProviders(query, provider,
-        { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut);
+        { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact);
       if (!result) return;
       setGroups(result.groups);
       if (result.failures.length) setWarning('Unavailable providers · ' + result.failures.map(item => sourceNames[item.provider] ?? item.provider).join(' · '));
@@ -862,7 +894,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
       <Button disabled={busy} onClick={() => void choose(selected, selected.members[lead], 'review')}>{busy ? 'Preparing…' : 'Review in editor'}</Button>
     </div> : <>
       <div className="mb-3"><ProviderSearchForm query={query} setQuery={setQuery} busy={busy}
-        onSubmit={provider => void search(provider)} onSignedOut={props.onSignedOut} /></div>
+        onSubmit={(provider, exact) => void search(provider, exact)} onSignedOut={props.onSignedOut} /></div>
       {warning && <p role="status">{warning}</p>}
       {groups?.length === 0 && <p>No matching metadata found.</p>}
       {props.intake && groups?.length === 0 && <Button variant="secondary" onClick={() => setLocal(true)}>Assign manual metadata</Button>}

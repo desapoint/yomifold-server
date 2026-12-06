@@ -104,7 +104,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
             setCombineLists(event.target.checked);
             update(providers);
           }} />
-          <span>Combine tags, alternate titles, genres, and credits from matched sources</span>
+          <span>Automatically combine tags, alternate titles, genres, and credits from matched sources</span>
         </label>
         <ol className="m-0 grid list-none gap-2 p-0" aria-label="Provider priority">
           {providers.map((provider, index) => (

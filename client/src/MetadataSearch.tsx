@@ -21,11 +21,12 @@ export const providerNames: Record<string, string> = {
 };
 
 export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOut, excluded = '', fixedProvider }: {
-  query: string; setQuery: (query: string) => void; busy: boolean; onSubmit: (provider: string) => void;
+  query: string; setQuery: (query: string) => void; busy: boolean; onSubmit: (provider: string, exact: boolean) => void;
   onSignedOut: () => void; excluded?: string; fixedProvider?: string;
 }) {
   const [options, setOptions] = useState<{ value: string; label: string }[]>([]);
   const [provider, setProvider] = useState('all');
+  const [exact, setExact] = useState(false);
   useEffect(() => {
     const request = new AbortController();
     void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
@@ -41,7 +42,7 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
   const selected = fixedProvider ?? (options.some(option => option.value === provider) ? provider : 'all');
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!busy && query.trim()) onSubmit(selected === 'all' ? '' : selected);
+    if (!busy && query.trim()) onSubmit(selected === 'all' ? '' : selected, exact);
   }
   return <form className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_13rem_auto]" onSubmit={submit}>
     <SearchField aria-label="Metadata title or provider ID" placeholder="Title or provider ID" value={query} maxLength={300}
@@ -50,13 +51,18 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
       <Select label="Metadata provider" hideLabel value={selected} onChange={setProvider} disabled={busy}
         options={[{ value: 'all', label: 'All available providers' }, ...options]} />}
     <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{busy ? 'Searching…' : 'Search providers'}</Button>
+    <label className="flex items-center gap-2 text-sm text-muted sm:col-span-full">
+      <input type="checkbox" checked={exact} disabled={busy} onChange={event => setExact(event.target.checked)} />
+      Look up an exact ID
+    </label>
   </form>;
 }
 
-export async function searchProviders(query: string, provider: string, scope: Record<string, string>, onSignedOut: () => void) {
+export async function searchProviders(query: string, provider: string, scope: Record<string, string>, onSignedOut: () => void, exact = false) {
   const value = query.trim();
   const params = new URLSearchParams({ ...scope, title: value });
   if (provider) params.set('provider', provider);
+  if (exact && !value.includes(':')) params.set('id', value);
   const response = await fetch('/api/metadata/providers/search?' + params);
   if (response.status === 401) { onSignedOut(); return null; }
   if (!response.ok) {
@@ -78,7 +84,7 @@ export function MetadataResultCard({ candidate, providers = [candidate.provider]
   const aliases = metadata.alternateTitles?.filter(title => title !== metadata.title) ?? [];
   return <li className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3">
     <div className="flex min-w-0 flex-1 items-center gap-3">
-      <ProviderCoverPreview title={metadata.title} src={details?.coverUrl ?? undefined} largeSrc={details?.coverLargeUrl ?? undefined}
+      <ProviderCoverPreview source={providerNames[candidate.provider] ?? candidate.provider} title={metadata.title} src={details?.coverUrl ?? undefined} largeSrc={details?.coverLargeUrl ?? undefined}
         className="h-21 w-14 shrink-0 rounded-md" />
       <div className="min-w-0 wrap-anywhere">
         <strong>{metadata.title}</strong>

@@ -16,12 +16,12 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
   const [error, setError] = useState('');
   const [warning, setWarning] = useState('');
 
-  async function search(provider: string) {
+  async function search(provider: string, exact: boolean) {
     setBusy(true);
     setError('');
     setWarning('');
     try {
-      const result = await searchProviders(query, provider, {}, onSignedOut);
+      const result = await searchProviders(query, provider, {}, onSignedOut, exact);
       if (!result) return;
       setResults(result.matches.filter(item => !!item.id));
       if (result.failures.length) setWarning('Unavailable providers · ' + result.failures.map(entry => providerNames[entry.provider] ?? entry.provider).join(' · '));
@@ -69,7 +69,7 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
         <Button disabled={busy} onClick={() => void apply(confirm.candidate, confirm.review, confirm.selected)}>Apply link changes</Button>
       </ModalFooter>
     </> : <>
-      <ProviderSearchForm query={query} setQuery={setQuery} busy={busy} onSignedOut={onSignedOut} onSubmit={provider => void search(provider)} />
+      <ProviderSearchForm query={query} setQuery={setQuery} busy={busy} onSignedOut={onSignedOut} onSubmit={(provider, exact) => void search(provider, exact)} />
       {warning && <p role="status">{warning}</p>}
       {results && (results.length ? <ul aria-label="Provider candidates" className="m-0 mt-3 grid list-none gap-2 p-0">
         {results.map(item => {

@@ -12,7 +12,13 @@ internal sealed record MetadataChange(int? ProviderId, string? Title, string? Ki
     string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null,
     StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null, string? ProviderReview = null,
     bool ClearMetadata = false, ProviderLinkEdit?[]? ProviderLinks = null, Dictionary<string, string[]>? FieldReviews = null,
-    string?[]? Genres = null);
+    string?[]? Genres = null, EditablePublicationFacts? PublicationFacts = null);
+internal sealed record EditablePublicationFacts(string? Format, string? Country, int? StartYear, int? EndYear)
+{
+    internal bool IsValid => Format is not { Length: > 64 } && Country is not { Length: > 20 } &&
+        Format?.Any(char.IsControl) != true && Country?.Any(char.IsControl) != true &&
+        StartYear is not (< 1 or > 9999) && EndYear is not (< 1 or > 9999);
+}
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
@@ -128,6 +134,7 @@ internal static class MetadataEndpoints
                 change.Cover is { } invalidChoice && !invalidChoice.IsValid(change.ProviderId, change.ProviderReview is not null))
                 return Results.BadRequest();
 
+            if (change.PublicationFacts is { IsValid: false }) return Results.BadRequest();
             if (!SeriesTag.TryNormalize(change.Tags, out var tags) || change.UseProviderTags && tags is not null)
                 return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
 
@@ -291,7 +298,7 @@ internal static class MetadataEndpoints
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
                 linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, providerObservedAt, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
-                linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres) is { } saved
+                linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts) is { } saved
                 ? Results.Ok(saved) : change.ProviderReview is not null || linkEdits is { Length: > 0 }
                     ? Results.Conflict(new { message = "The series changed or a provider ID is already linked to another Library series." })
                     : change.ImportRevision is not null
