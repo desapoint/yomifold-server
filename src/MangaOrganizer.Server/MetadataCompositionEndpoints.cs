@@ -83,9 +83,9 @@ internal static class MetadataCompositionEndpoints
                 online = usable.Where(match => match.Id is not null).ToArray();
 
                 int Priority(CatalogMetadataMatch item) => Array.FindIndex(preferences, preference => preference.Id == item.Provider);
-                var ordered = usable.Take(1).Concat(usable.Skip(1).OrderBy(Priority)).ToArray();
+                var ordered = request.Ordered ? usable.ToArray() : usable.Take(1).Concat(usable.Skip(1).OrderBy(Priority)).ToArray();
                 var metadataSources = mode == "single" ? ordered.Take(1) : ordered;
-                var metadata = MetadataRefreshPlan.Compose(metadataSources.Select(match => new MetadataSourceReading(match.Metadata, match.Origin)).ToArray(),
+                var metadata = MetadataRefreshPlan.Compose(metadataSources.Select(match => new MetadataSourceReading(match.Metadata, match.ListingOrigin)).ToArray(),
                     mode == "combined" && (request.CombineLists ?? configuration.CombineLists));
                 var links = online.SelectMany(MetadataCandidateGroups.Identities).Distinct().ToDictionary(identity => identity.Provider,
                     identity => new MetadataSourceIdentity(identity.Id, null));
@@ -97,6 +97,7 @@ internal static class MetadataCompositionEndpoints
                 {
                     Metadata = metadata with { ProviderId = null },
                     Origins = document.Origins,
+                    Links = links.Select(link => new ProviderIdentity(link.Key, link.Value.Id)),
                     Covers = covers.Select(cover => cover.Option),
                     CoverSource = document.Origins.GetValueOrDefault("cover") is { } artwork &&
                         MetadataAgent.ReviewedArtworkUrl(artwork.Source, metadata.ProviderDetails?.CoverUrl) is not null ? artwork.Source : null,

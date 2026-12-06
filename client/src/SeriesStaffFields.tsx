@@ -3,7 +3,9 @@ import { useId } from 'react';
 import { Select } from './Select';
 import { Button } from './ui';
 
-export type CreditOrigin = { source: string; observedAt?: string; reference?: string };
+export type OriginLink = { source: string; reference?: string | null };
+export type CreditOrigin = { source: string; observedAt?: string; reference?: string;
+  sources?: OriginLink[]; items?: { value: string; sources: OriginLink[] }[] };
 export type StaffCredit = { name: string; role: string | null; origin: CreditOrigin };
 export type StaffDraft = StaffCredit & { id: number; custom?: boolean; fromAniList?: boolean };
 

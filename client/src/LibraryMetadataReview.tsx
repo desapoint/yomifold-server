@@ -14,7 +14,7 @@ import type { CreditOrigin, StaffCredit } from './SeriesStaffFields';
 
 type Mode = 'missing' | 'all';
 type Source = { id: string; label: string; description: string; canLink: boolean; canRefresh: boolean };
-type Artwork = { thumbnail: string; large?: string; width?: number; height?: number };
+type Artwork = { thumbnail: string; large?: string; width?: number; height?: number; localFile?: string; selection?: string };
 type Value = { text: string | null; origin: CreditOrigin; artwork?: Artwork; staff?: StaffCredit[] };
 type Field = { key: string; label: string; current: Value; candidates: Record<string, Value>; recommended: string; needsReview: boolean };
 type Row = { seriesKey: string; title?: string; status: 'skipped' | 'failed' | 'ready' | 'unchanged' | 'updated'; fields: Field[];
@@ -279,7 +279,7 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
   reviewOnly: boolean; locked: boolean; onSignedOut: () => void; onMatch: (row: Row, id: number | null) => void;
   onRefresh: (source: string) => void;
 }) {
-  const [expanded, setExpanded] = useState<{ title: string; value: string } | null>(null);
+  const [expanded, setExpanded] = useState<{ title: string; value: Value } | null>(null);
   const [page, setPage] = useState(0);
   const columns = [{id: currentValue, label: 'Current value', canRefresh: false}, ...batch.sources];
   const rows = reviewOnly ? batch.rows.filter(row => row.fields.some(field => field.needsReview)) : batch.rows;
@@ -357,18 +357,21 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
                     {value.artwork ? <>
                       <CoverPreview title={row.title ?? field.label} source={column.label} src={value.artwork.thumbnail}
                         largeSrc={value.artwork.large} className="h-16 w-11 rounded" />
+                      {value.artwork.localFile && <span className="text-xs text-muted wrap-anywhere">Local file · {value.artwork.localFile}</span>}
+                      {value.artwork.selection && <span className="text-xs text-muted">{value.artwork.selection}</span>}
                       {value.artwork.width && value.artwork.height && <span className="text-xs text-muted">
                         {value.artwork.width} × {value.artwork.height}
                       </span>}
                     </>
                       : value.staff?.length ? <ul className="m-0 grid gap-1.5 p-0">
-                        {value.staff.map((credit, index) => <li key={index}>
+                        {value.staff.slice(0, 2).map((credit, index) => <li key={index}>
                           <span className="wrap-anywhere">{credit.role ? `${credit.name} (${credit.role})` : credit.name}</span>
                           <ValueOrigin origin={credit.origin} sources={batch.sources} />
                         </li>)}
                       </ul> : <span className="line-clamp-3 wrap-anywhere">{value.text ?? 'Empty'}</span>}
-                    {!value.artwork && !value.staff?.length && (value.text?.length ?? 0) > 100 && <Button variant="ghost" size="compact" className="justify-self-start px-1"
-                      onClick={() => setExpanded({title: `${field.label} · ${column.label}`, value: value.text!})}>View full value</Button>}
+                    {!value.artwork && ((value.staff?.length ?? 0) > 0 || (value.text?.length ?? 0) > 30 ||
+                      (value.origin.items?.length ?? 0) > 0) && <Button variant="ghost" size="compact" className="justify-self-start px-1"
+                      onClick={() => setExpanded({ title: `${field.label} · ${column.label}`, value })}>View full value</Button>}
                     {!value.staff?.length && (value.text || value.artwork || value.origin.source === 'manual') &&
                       <ValueOrigin origin={value.origin} sources={batch.sources} />}
                   </div>
@@ -380,7 +383,14 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
       </table>
     </div>
     {expanded && <Modal title={expanded.title} onClose={() => setExpanded(null)}>
-      <p className="m-0 whitespace-pre-wrap wrap-anywhere">{expanded.value}</p>
+      {expanded.value.staff?.length ? <ul className="m-0 grid gap-2 ps-4">
+        {expanded.value.staff.map((credit, index) => <li key={index}>{credit.name}{credit.role ? ` (${credit.role})` : ''}
+          <ValueOrigin origin={credit.origin} sources={batch.sources} /></li>)}
+      </ul> : expanded.value.origin.items?.length ? <ul className="m-0 grid gap-2 ps-4">
+        {expanded.value.origin.items.map(item => <li key={item.value}>{item.value}
+          <ValueOrigin origin={{ source: 'combined', sources: item.sources }} sources={batch.sources} /></li>)}
+      </ul> : <p className="m-0 whitespace-pre-wrap wrap-anywhere">{expanded.value.text}</p>}
+      <ValueOrigin origin={expanded.value.origin} sources={batch.sources} />
     </Modal>}
   </>;
 }
@@ -390,7 +400,13 @@ function ValueOrigin({ origin, sources }: { origin: CreditOrigin; sources: Sourc
     (origin.source === 'automatic' ? 'Automatic cover' : creditSourceName(origin.source));
   const date = origin.observedAt ? new Date(origin.observedAt) : null;
   return <div className="text-xs text-muted wrap-anywhere">
-    {origin.reference?.startsWith('https://anilist.co/manga/') ? <a className="text-accent-readable" href={origin.reference} target="_blank" rel="noreferrer">{name}</a>
+    {origin.sources?.length ? <span className="flex flex-wrap gap-x-2">
+      {origin.sources.map(link => {
+        const label = sources.find(source => source.id === link.source)?.label ?? creditSourceName(link.source);
+        return link.reference?.startsWith('https://') ? <a key={link.source + link.reference} className="text-accent-readable"
+          href={link.reference} target="_blank" rel="noreferrer">{label}</a> : <span key={link.source}>{label}</span>;
+      })}
+    </span> : origin.reference?.startsWith('https://') ? <a className="text-accent-readable" href={origin.reference} target="_blank" rel="noreferrer">{name}</a>
       : <span title={origin.reference || undefined} className={origin.source === 'manual' ? 'text-warning' : ''}>{name}</span>}
     {date && <time className="block" dateTime={origin.observedAt} title={date.toLocaleString()}>{date.toLocaleDateString()}</time>}
     {origin.source === 'comicinfo' && origin.reference && <span className="block truncate" title={origin.reference}>{origin.reference}</span>}

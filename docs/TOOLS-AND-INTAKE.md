@@ -100,9 +100,9 @@ Library shows scanned files even in dual-purpose folders only after a series is 
 
 Numbered filenames with a shared creator and title can form one suggested series when two or more distinct chapter numbers are present. An alternate creator name in parentheses can match the same creator shown on its own. Publisher and resolution suffixes are retained as filename evidence.
 
-Use the round checkboxes in the Import series list or choose **Select suggestions** to toggle the entries with an AniList suggestion on the current page. The action bar stays visible while scrolling on both the Series and Files tabs. Choose **Use AniList cover** or **Use local cover** to apply one cover source across the series selection. **Use local cover** selects the exact local thumbnail beside the series title. Cover choices for unlinked series are kept for review and applied when metadata is saved. Cover choices keep the selection checked.
+Use the round checkboxes in the Import series list or choose **Select suggestions** to toggle entries with a selected metadata draft on the current page. The action bar stays visible while scrolling on both the Series and Files tabs. Choose **Use remote cover** or **Use local cover** to apply one cover source across the series selection. **Use local cover** selects the exact local thumbnail beside the series title. Cover choices for unlinked series are kept for review and applied when metadata is saved. Cover choices keep the selection checked.
 
-Choose **Link selected to AniList** to confirm the displayed AniList choices. Entries with Local metadata selected are skipped. **Select for later** keeps the draft on the server and displays it on the Import row when you return. **Confirm match** applies the association immediately.
+Choose **Confirm selected matches** to apply the selected drafts, including Local metadata. **Select for later** keeps the draft on the server and displays it on the Import row when you return. **Confirm match** applies the association immediately.
 
 Choose **Group selected** with two or more entries, then enter a shared title or choose a destination that already has a selected match. A single saved series in the selection remains the destination when present. Grouping into an unconfirmed destination keeps its AniList selection for review on the Import row, where confirmation includes the newly grouped files. Grouping preserves media paths and file identities. Correct conflicting saved associations in Tools before grouping those files. Linking and grouping clear the checked rows.
 
@@ -158,9 +158,11 @@ In **Maintenance → Data resets**, select the level and, for catalog or configu
 
 **Tools → Maintenance → Reset Import evidence** clears server-side metadata and cover drafts, pending review work, unconfirmed group overrides, pending chapter and release tags, and AniList proposals for selected Import folders. The quick scan reuses verified hashes and rebuilds evidence from the files. Confirmed metadata, chapter assignments, media files and reading progress are retained. AniList proposals are shared by unresolved groups with the same series key, so a reset can refresh the same proposal in another Import folder.
 
-## Review an AniList match
+## Review metadata in Import and Library
 
-Use **Review in editor** from a suggested match or search result. A new series starts with the AniList fields. An existing matching Library entry starts with its saved fields and keeps manual values unless you change them. Open the comparison to see the proposed AniList values and the draft field sources. Review the cover in the same form, then use **Select for later** to save the server draft or **Confirm match** to apply it.
+Every unresolved Import row offers **No selection**, **Local metadata**, and any provider suggestions. Suggestions can be opened read-only or compared before you decide. **Select for later** keeps the metadata, provider links, and cover choice as a server draft. **Confirm match** applies the draft and publishes the reviewed files. Library uses the same editor with **Save details**.
+
+Search by title, by ID with a provider selected, or with a qualified ID such as `anilist:73449`. The editor shows active and pending provider links above the fields. Add a returned link on its own or add all discovered identities. Replacing or removing a link preserves the saved field values and their sources. Use **Set metadata** or the provider menu beside a field to change those values. **Combine** fills missing single-value fields and adds unique items to lists. **Clear metadata** empties the editable fields while preserving the links and cover.
 
 ## Confirmed workflow decisions
 

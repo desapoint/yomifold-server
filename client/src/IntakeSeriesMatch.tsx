@@ -1,16 +1,19 @@
-import { Check, ImageIcon, Link2, Pencil } from 'lucide-react';
+import { Check, ImageIcon, Link2, ListChecks, Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { AniListCandidateReview } from './AniListCandidateReview';
 import type { CandidateReview } from './AniListCandidateReview';
 import { AniListSuggestionMenu } from './AniListSuggestionMenu';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
+import { prepareProviderReview, providerNames } from './MetadataSearch';
+import type { ProviderReference } from './MetadataSearch';
 import { linkedSeriesAction } from './library';
 import { ProviderCoverPreview, SeriesCoverPreview } from './SeriesCover';
 import { coverForMatch, saveSeriesCoverPreference, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
-import { AniListMatchEditor, AniListSearchAction, MetadataDraftDialog, RankedMetadataSearchDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
+import { AniListMatchEditor, AniListSearchAction, MetadataDraftDialog, RankedMetadataSearchDialog, SeriesMetadataDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata } from './SeriesInfo';
+import { draftForTags, tagsFromDraft } from './SeriesTags';
 import { useToast } from './Toast';
 import { Button, Modal } from './ui';
 
@@ -21,7 +24,7 @@ export function hasIntakeSuggestion(series: Series) {
   return !!(series.aniList?.revision && series.aniList.metadata.providerId);
 }
 
-async function confirmMatch(series: Series, candidate: Metadata, onSignedOut: () => void,
+async function confirmMatch(series: Series, candidate: Pick<Metadata, 'providerId' | 'sourceKey' | 'kind'>, onSignedOut: () => void,
   reviewed?: IntakeMetadataDraft, cover?: CoverChoice, importRevision?: number, draftRevision?: string) {
   const match = series.aniList;
   const reviewFiles = reviewed?.reviewFiles ?? series.reviewFiles;
@@ -59,16 +62,22 @@ function LocalIntakeEditor({ version, ...editor }: React.ComponentProps<typeof M
   return <MetadataDraftDialog {...editor} metadata={details.metadata} />;
 }
 
-export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevision, intakeDraft, onIntakeDraft, readIntakeDraft,
+export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevision, intakeDraft, onIntakeDraft, readIntakeDraft, onClearIntakeSelection,
   onSignedOut, onSaved, disabled = false, coverVersion, ...draft }: Props & CoverDraftProps & IntakeDraftProps & {
   metadata?: Metadata; disabled?: boolean; coverVersion: string;
 }) {
   const match = series.aniList;
   const ranked = series.metadataSuggestions;
-  const rankedCandidate = !intakeDraft && ranked?.[0]?.members[0]?.metadata;
-  const provider = intakeDraft ? intakeDraft.candidate : metadata;
-  const suggested = match ? [match.metadata, ...(match.alternatives ?? [])] : [];
-  const matches = provider ? [provider, ...suggested.filter(item => item.providerId !== provider.providerId)] : suggested;
+  const provider = intakeDraft?.candidate ?? (!intakeDraft && series.hasMetadata ? metadata : undefined);
+  const suggested = match?.revision ? [match.metadata, ...(match.alternatives ?? [])] : [];
+  const online = (ranked ?? []).flatMap(group => group.members).filter(item => item.id !== null &&
+    !(item.provider === 'anilist' && suggested.some(candidate => String(candidate.providerId) === item.id)))
+    .map(item => ({ ...item.metadata, providerId: null, providerUrl: item.url ?? item.metadata.providerUrl,
+      sourceKey: item.provider + '/' + item.id, sourceLabel: providerNames[item.provider] ?? item.provider,
+      references: [{ provider: item.provider, id: item.id }] }));
+  const candidates = [...suggested, ...online];
+  const matches = provider ? [provider, ...candidates.filter(item => item.sourceKey ? item.sourceKey !== provider.sourceKey :
+    item.providerId !== provider.providerId)] : candidates;
   const localTitle = readIntakeDraft?.(null)?.snapshot?.fields.title.trim() || series.title;
   const local: Metadata = { title: localTitle, kind: 'manga', alternateTitle: null, alternateTitles: [],
     summary: null, status: null, totalChapters: null, totalVolumes: null, providerId: null,
@@ -76,7 +85,9 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   const options = [...matches, local];
   const [rankedOpen, setRankedOpen] = useState(false);
   const [preview, setPreview] = useState<CandidateReview | null>(null);
+  const [readOnly, setReadOnly] = useState<Metadata | null>(null);
   const [candidateEditor, setCandidateEditor] = useState<Metadata | null>(null);
+  const [composed, setComposed] = useState<IntakeMetadataDraft>();
   const [editorOpen, setEditorOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [assigning, setAssigning] = useState(false);
@@ -92,6 +103,60 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       suggestionRevision: suggested.includes(candidate) ? match?.revision ?? undefined : saved?.suggestionRevision,
       reviewFiles: saved?.reviewFiles ?? series.reviewFiles,
       cover: coverForMatch(cover, candidate.providerId, candidate.sourceKey) ?? saved?.cover ?? coverForMatch(draft.coverDraft, candidate.providerId) });
+  }
+
+  const referencesFor = (item: Metadata): ProviderReference[] => item.references ??
+    (item.providerId ? [{ provider: 'anilist', id: String(item.providerId) }] : []);
+
+  async function reviewProvider(item: Metadata, add = false) {
+    setBusy(true);
+    try {
+      const selected = add && provider ? referencesFor(provider) : [];
+      const incoming = referencesFor(item);
+      // One identity per provider. Replacing a provider is a separate editor action.
+      const references = [...selected, ...incoming.filter(entry => !selected.some(old => old.provider === entry.provider))];
+      if (!references.length || add && references.length === selected.length) return;
+      const review = await prepareProviderReview(seriesCoverUrl(series.rootId, series.key), false, references,
+        references.length > 1 ? 'combined' : 'single', add, onSignedOut, true);
+      if (!review) return;
+      const previous = add ? intakeDraft?.snapshot : undefined;
+      const fields = previous?.fields;
+      const supplied = review.metadata;
+      const joined = <T,>(a: T[], b: T[], key: (entry: T) => string) => {
+        const entries = new Map<string, T>();
+        for (const entry of [...a, ...b]) {
+          const index = key(entry).trim().normalize().toLowerCase();
+          if (!entries.has(index)) entries.set(index, entry);
+        }
+        return [...entries.values()];
+      };
+      const preserved = previous && fields ? { ...previous,
+        fields: { ...fields, title: fields.title || supplied.title, status: fields.status || supplied.status || '',
+          totalChapters: fields.totalChapters || String(supplied.totalChapters ?? ''),
+          totalVolumes: fields.totalVolumes || String(supplied.totalVolumes ?? ''),
+          summary: fields.summary || supplied.summary || '', summaryMarkup: fields.summaryMarkup || supplied.summaryMarkup || '',
+          alternateTitles: joined(fields.alternateTitles, supplied.alternateTitles, value => value).slice(0, 32),
+          genres: joined(fields.genres ?? [], supplied.providerDetails?.genres ?? [], value => value).slice(0, 100) },
+        tagDraft: draftForTags(joined(tagsFromDraft(previous.tagDraft), supplied.tags, tag => tag.name).slice(0, 100)), tagMode: 'manual' as const,
+        staff: joined(previous.staff, (supplied.staff ?? []).map((credit, index) => ({ ...credit, id: -1000 - index })),
+          credit => credit.name + '\u001f' + (credit.role ?? '')).slice(0, 200), staffEdited: true,
+        fieldReviews: { ...previous.fieldReviews, tags: [review.reference], alternateTitles: [review.reference], genres: [review.reference],
+          author: [review.reference], artist: [review.reference], credits: [review.reference] },
+        genreEdited: true, draftLink: supplied, linkEdits: undefined } : undefined;
+      setComposed({ candidate: supplied, providerReview: review.reference, reviewOrigins: review.origins, snapshot: preserved,
+        reviewFiles: intakeDraft?.reviewFiles ?? series.reviewFiles });
+    } catch (error) { notify('error', error instanceof Error ? error.message : 'Could not prepare this match.'); }
+    finally { setBusy(false); }
+  }
+
+  function viewDraft(candidate: Metadata) {
+    const snapshot = intakeDraft?.snapshot;
+    if (!snapshot) { setReadOnly(candidate); return; }
+    const { fields } = snapshot;
+    setReadOnly({ ...candidate, title: fields.title, kind: fields.kind, alternateTitles: fields.alternateTitles,
+      summary: fields.summary, summaryMarkup: fields.summaryMarkup, totalChapters: Number(fields.totalChapters) || null,
+      totalVolumes: Number(fields.totalVolumes) || null, status: fields.status, staff: snapshot.staff, tags: tagsFromDraft(snapshot.tagDraft),
+      providerDetails: candidate.providerDetails ? { ...candidate.providerDetails, genres: fields.genres ?? [] } : null });
   }
 
   async function apply(candidate: Metadata = provider ?? local, cover = draft.coverDraft) {
@@ -114,43 +179,58 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   return <>
     <div className="intake-series-match flex min-w-0 items-center">
       <div className="flex min-w-0 w-full items-center gap-2 px-1">
-        {provider ? <ProviderCoverPreview title={provider.title} src={provider.providerDetails?.coverUrl ?? undefined}
-          largeSrc={provider.providerDetails?.coverLargeUrl ?? undefined} className="intake-series-thumbnail shrink-0" /> :
-          <SeriesCoverPreview rootId={series.rootId} seriesKey={series.key} title={localTitle} revision={coverVersion} localOnly
-            available={!!series.hasLocalCover || !!coverCandidateId} candidateId={coverCandidateId} className="intake-series-thumbnail shrink-0" />}
-        <button type="button" onClick={() => provider?.sourceKey ? setCandidateEditor(provider) : provider ? setPreview({ index: 0, view: 'details' }) : setEditorOpen(true)}
-          aria-label={provider ? `Metadata details for ${provider.title}` : `Edit local metadata for ${localTitle}`}
-          title={provider?.title ?? localTitle} disabled={saving || disabled}
-          className="flex flex-1 min-w-0 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-start text-ink
-            enabled:hover:bg-nav-hover disabled:cursor-default">
-          <span className="min-w-0">
-            <strong className="block truncate text-sm">{intakeDraft?.snapshot?.fields.title.trim() || provider?.title || localTitle}</strong>
-            <span className="block truncate text-xs text-muted">{!provider ? 'Local metadata' : intakeDraft ? 'Selected for later' :
-              match?.revision ? match.close ? 'Close AniList match' : 'AniList suggestion' : 'Linked to AniList'}
-              {provider?.providerDetails?.format?.toUpperCase() === 'NOVEL' && ` · ${publicationType(provider)}`}</span>
-          </span>
-        </button>
-        {provider && !series.hasMetadata && <Button variant="ghost" icon={Pencil} size="icon" className="shrink-0"
-          title="Review in editor" aria-label="Review in editor" disabled={saving || disabled}
-          onClick={() => setCandidateEditor(provider)} />}
-        {!!matches.length && !series.hasMetadata && <AniListSuggestionMenu matches={options} selected={provider ? 0 : matches.length}
+        {(provider || intakeDraft) ? <>
+          <button type="button" onClick={() => viewDraft(provider ?? local)}
+            aria-label={`Metadata details for ${provider?.title ?? localTitle}`} disabled={saving || disabled}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-start text-ink enabled:hover:bg-nav-hover">
+            {provider ? <ProviderCoverPreview title={provider.title} src={provider.providerDetails?.coverUrl ?? undefined}
+              largeSrc={provider.providerDetails?.coverLargeUrl ?? undefined} className="intake-series-thumbnail shrink-0" /> :
+              <SeriesCoverPreview rootId={series.rootId} seriesKey={series.key} title={localTitle} revision={coverVersion} localOnly
+                available={!!series.hasLocalCover || !!coverCandidateId} candidateId={coverCandidateId} className="intake-series-thumbnail shrink-0" />}
+            <span className="min-w-0">
+              <strong className="block truncate text-sm">{intakeDraft?.snapshot?.fields.title || provider?.title || localTitle}</strong>
+              <span className="block truncate text-xs text-muted">{intakeDraft ? 'Selected for later' : 'Metadata provider match'}</span>
+              <span className="block truncate text-xs text-accent-readable">{provider?.sourceLabel ?? (provider ? 'AniList' : 'Local metadata')}
+                {(provider?.references?.length ?? 0) > 1 && ' · ' + provider?.references?.map(item => providerNames[item.provider] ?? item.provider).join(' · ')}</span>
+            </span>
+          </button>
+          {!series.hasMetadata && <Button variant="ghost" icon={Pencil} size="icon" className="shrink-0"
+            title="Edit metadata" aria-label="Edit metadata" disabled={saving || disabled}
+            onClick={() => provider ? setCandidateEditor(provider) : setEditorOpen(true)} />}
+        </> : <span className="min-w-0 flex-1 truncate text-xs text-muted">
+          {candidates[0] ? 'Metadata provider suggestion · ' + (candidates[0].sourceLabel ?? 'AniList') : 'No selection'}
+        </span>}
+        {!series.hasMetadata && <AniListSuggestionMenu matches={options}
+          selected={provider ? 0 : intakeDraft ? matches.length : -1} defaultLabel={candidates[0]?.title}
           disabled={saving || disabled} localCover={series.hasLocalCover ? `${seriesCoverUrl(series.rootId, series.key)}/cover?localOnly=true` : undefined}
-          onSelect={select} onReview={view => {
-            const reviewed = matches[view.index];
-            if (reviewed?.sourceKey) setCandidateEditor(reviewed);
-            else setPreview(view);
+          onClear={() => { void onClearIntakeSelection?.(); }}
+          onSelect={item => {
+            if (item.sourceKey && item === provider) setCandidateEditor(item);
+            else if (item.sourceKey) void reviewProvider(item);
+            else if (item.providerId) void select(item);
+            else setEditorOpen(true);
+          }}
+          onAdd={provider ? item => void reviewProvider(item, true) : undefined}
+          onReview={view => {
+            const item = matches[view.index];
+            if (!item) return;
+            if (view.view === 'compare') setPreview(view);
+            else if (item === provider) viewDraft(item);
+            else setReadOnly(item);
           }} />}
       </div>
     </div>
-    <div className="intake-series-confirm grid min-w-0 justify-items-end">
-      {rankedCandidate && !provider && <Button variant="ghost" size="compact" className="min-w-0 max-w-44"
-        title={rankedCandidate.title} onClick={() => setRankedOpen(true)}>Review provider matches</Button>}
-      {(!series.hasMetadata || match?.revision || saving) && (provider || !series.hasMetadata || saving) &&
-        <Button icon={Check} variant="secondary" className="w-full max-w-39 px-2"
-          disabled={saving || disabled} aria-busy={saving}
-          onClick={() => { if (provider || intakeDraft?.values && intakeDraft.snapshot?.fields.title.trim()) void apply(); else setEditorOpen(true); }}>
-          <span className="truncate">{saving ? 'Confirming…' : provider || intakeDraft?.values ? 'Confirm match' : 'Review metadata'}</span>
-        </Button>}
+    <div className="intake-series-confirm flex min-w-0 flex-wrap items-center justify-end gap-1">
+      {!!intakeDraft && !series.hasMetadata && (provider || intakeDraft.values && intakeDraft.snapshot?.fields.title.trim()) &&
+        <Button icon={Check} variant="secondary" size="compact" disabled={saving || disabled}
+          onClick={() => void apply()}>{saving ? 'Confirming…' : 'Confirm match'}</Button>}
+      <Button variant="ghost" icon={ListChecks} size="icon" aria-label="Review metadata" title="Review metadata"
+        disabled={saving || disabled} onClick={() => {
+          if (intakeDraft) viewDraft(provider ?? local);
+          else if (ranked?.length) setRankedOpen(true);
+          else if (suggested.length) setPreview({ index: 0, view: 'details' });
+          else setEditorOpen(true);
+        }} />
     </div>
     <div className="intake-series-search">
       <AniListSearchAction {...context} {...draft} initialGroups={ranked} onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} iconOnly
@@ -158,6 +238,11 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     </div>
     {rankedOpen && <RankedMetadataSearchDialog {...context} {...draft} initialGroups={ranked}
       onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} onClose={() => setRankedOpen(false)} />}
+    {readOnly && <SeriesMetadataDialog metadata={readOnly} cover={!readOnly.providerId && !readOnly.sourceKey && series.hasLocalCover
+      ? { src: `${seriesCoverUrl(series.rootId, series.key)}/cover?localOnly=true` } : undefined} onClose={() => setReadOnly(null)} />}
+    {composed?.candidate && <MetadataDraftDialog {...context} {...draft} metadata={null} suggestion={composed.candidate} linkSuggestion
+      intakeDraft={composed} providerReview={composed.providerReview} reviewOrigins={composed.reviewOrigins}
+      onIntakeDraft={onIntakeDraft} onClose={() => setComposed(undefined)} />}
     {candidateEditor?.sourceKey && intakeDraft?.providerReview && <MetadataDraftDialog {...context} {...draft}
       metadata={null} suggestion={candidateEditor} linkSuggestion intakeDraft={intakeDraft} providerReview={intakeDraft.providerReview}
       reviewOrigins={intakeDraft.reviewOrigins} onIntakeDraft={onIntakeDraft} onClose={() => setCandidateEditor(null)} />}
@@ -169,9 +254,9 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       stage={!series.hasMetadata} reviewedFileCount={!series.hasMetadata ? series.reviewFiles?.length : undefined}
       onClose={() => setPreview(null)}
       onSelectForLater={!series.hasMetadata ? async (candidate, cover) => {
+        if (candidate.sourceKey) { await reviewProvider(candidate); return; }
         if (await select(candidate, cover) !== false) notify('success', `Selected ${candidate.title} for later confirmation.`);
-      } : undefined}
-      onConfirm={!series.hasMetadata || match?.revision ? apply : undefined} />}
+      } : undefined} />}
   </>;
 }
 
@@ -186,9 +271,9 @@ export function LinkIntakeMatches({
   const notify = useToast();
   const matches = series.flatMap(item => {
     const review = reviewFor?.(item.key);
-    const candidate = review?.intakeDraft ? review.intakeDraft.candidate :
-      hasIntakeSuggestion(item) ? item.aniList?.metadata : undefined;
-    return candidate && (candidate.providerId || review?.intakeDraft?.values) ? [{ item, candidate, review }] : [];
+    const draft = review?.intakeDraft;
+    const candidate = draft?.candidate ?? (draft?.values ? { providerId: null, kind: 'manga' as const } : undefined);
+    return candidate && (candidate.providerId || draft?.values) ? [{ item, candidate, review }] : [];
   });
   const skipped = series.length - matches.length;
 
@@ -241,11 +326,14 @@ export function IntakeCoverActions({ series, onSignedOut, onSaved, onCoverDraftC
   active: IntakeCoverSource | null; disabled: boolean; onChangeActive: (source: IntakeCoverSource | null) => void;
 }) {
   const notify = useToast();
-  const providerCovers = series.flatMap(item => {
+  const providerCovers = series.flatMap((item): { item: Series; choice: CoverChoice }[] => {
     const metadata = item.aniList?.metadata;
+    if (metadata?.sourceKey && (metadata.coverSource || metadata.remoteCovers?.length)) {
+      return [{ item, choice: { kind: 'provider', sourceKey: metadata.sourceKey,
+        source: metadata.coverSource ?? metadata.remoteCovers?.[0]?.provider } }];
+    }
     return metadata?.providerId && metadata.providerDetails?.coverUrl
-      ? [{ item, choice: { kind: 'anilist', providerId: metadata.providerId } as const }]
-      : [];
+      ? [{ item, choice: { kind: 'anilist', providerId: metadata.providerId } }] : [];
   });
   const localCovers = series.flatMap(item => item.localCoverCandidateId
     ? [{ item, choice: { kind: 'local', candidateId: item.localCoverCandidateId } as const }]
@@ -283,7 +371,7 @@ export function IntakeCoverActions({ series, onSignedOut, onSaved, onCoverDraftC
       if (applied) {
         const skipped = series.length - covers.length;
         const skippedMessage = skipped ? ` Skipped ${skipped} without that cover source.` : '';
-        notify('success', `${source === 'anilist' ? 'AniList' : 'Local'} cover selected for ${applied} series.${skippedMessage}`);
+        notify('success', `${source === 'anilist' ? 'Remote' : 'Local'} cover selected for ${applied} series.${skippedMessage}`);
       }
       if (errors[0]) notify('error', errors.length === 1 ? errors[0] : `${errors.length} covers could not be saved. ${errors[0]}`);
     } finally {
@@ -293,7 +381,7 @@ export function IntakeCoverActions({ series, onSignedOut, onSaved, onCoverDraftC
 
   return <>
     <Button variant="secondary" icon={ImageIcon} disabled={disabled || !providerCovers.length} aria-busy={active === 'anilist'}
-      onClick={() => void apply('anilist')}>{active === 'anilist' ? 'Applying…' : 'Use AniList cover'}</Button>
+      onClick={() => void apply('anilist')}>{active === 'anilist' ? 'Applying…' : 'Use remote cover'}</Button>
     <Button variant="secondary" icon={ImageIcon} disabled={disabled || !localCovers.length} aria-busy={active === 'local'}
       title="Use the local thumbnail beside each selected series"
       onClick={() => void apply('local')}>{active === 'local' ? 'Applying…' : 'Use local cover'}</Button>

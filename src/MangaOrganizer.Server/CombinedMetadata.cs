@@ -2,7 +2,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record MetadataCandidateRef(string Provider, string? Id);
 internal sealed record MetadataCompositionRequest(MetadataCandidateRef? Lead, MetadataCandidateRef?[]? Candidates,
-    string? Mode, bool? CombineLists);
+    string? Mode, bool? CombineLists, bool Ordered = false);
 internal sealed record MetadataCandidateGroup(CatalogMetadataMatch[] Members);
 
 internal static class MetadataCandidateGroups

@@ -24,10 +24,10 @@ internal static class MetadataProviderEndpoints
             return Settings(configuration);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
-        group.MapGet("/search", async (string? title, Guid? root, string? seriesKey, bool? published, string? exclude,
+        group.MapGet("/search", async (string? title, Guid? root, string? seriesKey, bool? published, string? exclude, string? provider, string? id,
             LibraryStore store, RankedMetadataCatalog catalog, CancellationToken cancellationToken) =>
         {
-            if (string.IsNullOrWhiteSpace(title) || title.Length > 300 || exclude is { Length: > 512 } || (root.HasValue != (seriesKey is not null)) ||
+            if (string.IsNullOrWhiteSpace(title ?? id) || title is { Length: > 300 } || id is { Length: > 64 } || provider is { Length: > 32 } || exclude is { Length: > 512 } || (root.HasValue != (seriesKey is not null)) ||
                 (seriesKey is not null && !LibraryEndpoints.IsSeriesKey(seriesKey))) return Results.BadRequest();
 
             var preferences = store.ReadMetadataProviderPreferences();
@@ -36,6 +36,41 @@ internal static class MetadataProviderEndpoints
                 var excluded = exclude.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
                 preferences = preferences.Where(provider => !excluded.Contains(provider.Id)).ToArray();
             }
+            var query = (id ?? title!).Trim();
+            var separator = query.IndexOf(':');
+            if (id is null && separator > 0 && catalog.Find(query[..separator].ToLowerInvariant()) is not null)
+            {
+                var qualified = query[..separator].ToLowerInvariant();
+                if (provider is not null && provider != qualified)
+                    return Results.BadRequest(new { message = "The provider in the ID does not match the selected provider." });
+                provider = qualified;
+                query = query[(separator + 1)..].Trim();
+                id = query;
+            }
+            if (provider is null && (id is not null || query.All(char.IsAsciiDigit)))
+                return Results.BadRequest(new { message = "Choose a provider or enter a provider-qualified ID such as anilist:73449." });
+            if (provider is null && Guid.TryParseExact(query, "D", out _) && preferences.Any(item => item.Id == "mangadex" && item.AllowsManual))
+                provider = "mangadex";
+            if (provider is not null)
+            {
+                preferences = preferences.Where(item => item.Id == provider && item.AllowsManual).ToArray();
+                if (preferences.Length == 0) return Results.BadRequest(new { message = "Choose an available metadata provider." });
+                var adapter = catalog.Find(provider);
+                var normalized = ProviderIdentities.Normalize(provider, query);
+                var lookup = adapter is not null && normalized is not null && adapter.IsValidId(normalized.Id) &&
+                    (id is not null || query.All(char.IsAsciiDigit) || Guid.TryParseExact(query, "D", out _));
+                if (lookup)
+                {
+                    try
+                    {
+                        var match = await adapter!.Read(normalized!.Id, cancellationToken);
+                        return Results.Ok(new RankedMetadataResult(match is null ? [] : [match], []));
+                    }
+                    catch (MetadataLookupException error) { return LookupFailure(error); }
+                }
+                if (id is not null) return Results.BadRequest(new { message = "Enter a valid ID for the selected provider." });
+            }
+
             ReaderDetectionSource[] archives = [];
             if (root is { } rootId && seriesKey is not null)
             {
@@ -44,7 +79,7 @@ internal static class MetadataProviderEndpoints
                 if (evidence is null) return Results.NotFound();
                 archives = evidence;
             }
-            return Results.Ok(await catalog.Search(title.Trim(), preferences, archives, cancellationToken));
+            return Results.Ok(await catalog.Search(query, preferences, archives, cancellationToken));
         });
 
         group.MapGet("/mangadex/{id:guid}/chapters", async (Guid id, string? language, int? offset, LibraryStore store,

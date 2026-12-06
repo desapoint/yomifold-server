@@ -85,6 +85,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const { offset, setOffset, pageSize } = usePageOffset();
   const [browse, setBrowse] = useState(false);
   const [browseRemote, setBrowseRemote] = useState(false);
+  const [remotePreview, setRemotePreview] = useState<string>();
   const [linkedCovers, setLinkedCovers] = useState<RemoteCoverOption[]>();
   const [remoteError, setRemoteError] = useState(false);
   const [coverSelection, setSelection] = useState<CoverChoice>();
@@ -133,7 +134,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const selected = selection ?? draft ?? saved;
   const remoteCovers = hideProvider ? [] : candidate?.remoteCovers ?? linkedCovers ?? [];
   const remoteKey = selected?.kind === 'provider' || selected?.kind === 'remote' ? selected.source : candidate?.coverSource;
-  const remote = remoteCovers.find(cover => cover.provider === remoteKey) ?? remoteCovers[0];
+  const remote = remoteCovers.find(cover => cover.provider === (remotePreview ?? remoteKey)) ?? remoteCovers[0];
   const providerSrc = hideProvider ? undefined : latestCover?.src ?? remote?.thumbnail ?? cachedProvider ??
     (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);
   const providerLarge = latestCover?.src ?? (remote ? remote.large ?? remote.thumbnail :
@@ -291,15 +292,15 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
           aria-expanded={browse} onClick={() => setBrowse(value => !value)}>{browse ? 'Hide local covers' : 'Browse local covers'}</Button>}
         {choiceStatus(localChoice) && <span className="text-xs font-medium text-accent-readable">{choiceStatus(localChoice)}</span>}
       </section>
-      <section aria-label="Provider cover" className={card}>
-        <h3 className="m-0 text-sm font-semibold">Provider cover</h3>
+      <section aria-label="Remote cover" className={card}>
+        <h3 className="m-0 text-sm font-semibold">Remote cover</h3>
         <ProviderCoverPreview src={providerSrc ?? undefined} largeSrc={providerLarge ?? undefined}
           title={candidate?.title ?? title ?? 'Series'} className={frame} />
         <p className="m-0 text-xs text-muted wrap-anywhere">{providerSrc ? sourceLabel : 'No provider cover available'}</p>
         {latestCover?.width && latestCover.height && <p className="m-0 text-xs text-muted">{latestCover.width} × {latestCover.height}</p>}
         <Button variant="secondary" size="compact" className={`max-w-full whitespace-normal ${pressed}`} disabled={!provider || busy || checking}
-          aria-pressed={sameChoice(selected, provider)} onClick={() => { if (provider) select(provider); }}>Use {sourceLabel} cover</Button>
-        {!hideProvider && (remoteCovers.length > 1 || canLoadRemote) && <Button variant="ghost" size="compact"
+          aria-pressed={sameChoice(selected, provider)} onClick={() => { if (provider) select(provider); }}>Use remote cover</Button>
+        {!hideProvider && (remoteCovers.length > 0 || !!providerSrc || canLoadRemote) && <Button variant="ghost" size="compact"
           className="max-w-full whitespace-normal" aria-expanded={browseRemote} onClick={() => setBrowseRemote(value => !value)}>
           {browseRemote ? 'Hide remote covers' : 'Browse remote covers'}
         </Button>}
@@ -332,7 +333,11 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       {canLoadRemote && linkedCovers === undefined && <p role="status" className="m-0 text-sm text-muted">
         {remoteError ? 'Could not load remote covers.' : 'Loading remote covers…'}
       </p>}
-      {!remoteCovers.length && (!canLoadRemote || linkedCovers !== undefined) && <p className="m-0 text-sm text-muted">No covers found from linked providers.</p>}
+      {!remoteCovers.length && (!canLoadRemote || linkedCovers !== undefined) && (
+        providerSrc && provider ? <div className="flex items-center gap-2 rounded-lg border border-line bg-inset p-2">
+          <ProviderCoverPreview title={sourceLabel + ' cover'} src={providerSrc} largeSrc={providerLarge ?? undefined} className="h-14 w-10 shrink-0 rounded" />
+          <span>{sourceLabel}</span>
+        </div> : <p className="m-0 text-sm text-muted">No covers found from linked providers.</p>)}
       {!!remoteCovers.length && <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2" aria-label="Available remote covers">
         {remoteCovers.map(cover => {
           const choice = remoteChoice(cover);
@@ -340,9 +345,9 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
             <ProviderCoverPreview title={cover.label + ' cover'} src={cover.thumbnail} largeSrc={cover.large ?? undefined}
               className="h-14 w-10 shrink-0 rounded" />
             <Button variant="ghost" size="compact" align="start" className={`min-w-0 flex-1 whitespace-normal text-start ${pressed}`}
-              aria-pressed={sameChoice(selected, choice)} disabled={busy || checking}
-              onClick={() => { setLatestCover(undefined); select(choice); }}>
-              <span>Use {cover.label} cover{choiceStatus(choice) && <small className="block text-muted">{choiceStatus(choice)}</small>}</span>
+              aria-pressed={remote?.provider === cover.provider} disabled={busy || checking}
+              onClick={() => { setLatestCover(undefined); setRemotePreview(cover.provider); }}>
+              <span>{cover.label}{choiceStatus(choice) && <small className="block text-muted">{choiceStatus(choice)}</small>}</span>
             </Button>
           </li>;
         })}

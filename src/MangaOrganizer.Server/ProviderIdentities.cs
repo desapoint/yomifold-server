@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record ProviderIdentity(string Provider, string Id);
+internal sealed record ProviderLinkEdit(string Provider, string? Expected, string? Id, string? Review = null);
 internal sealed record ProviderLinkConflict(string Provider, string Id);
 internal sealed record ProviderLinkResult(ProviderIdentity[] Links, ProviderLinkConflict[] Conflicts);
 
@@ -48,12 +49,12 @@ internal static class ProviderIdentities
 
 internal sealed partial class LibraryStore
 {
-    internal (string SeriesId, ProviderIdentity[] Links)? ReadSeriesProviderLinks(Guid root, string key)
+    internal (string SeriesId, ProviderIdentity[] Links)? ReadSeriesProviderLinks(Guid root, string key, bool published = true)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
-        using var command = GroupCommand(database, transaction, root, key, published: true);
-        if (!GroupExists(command, published: true)) return null;
+        using var command = GroupCommand(database, transaction, root, key, published);
+        if (!GroupExists(command, published)) return null;
         command.CommandText = "SELECT " + MetadataIdForGroup;
         return command.ExecuteScalar() is string id ? (id, ReadProviderLinks(database, transaction, id)) : null;
     }
@@ -87,6 +88,65 @@ internal sealed partial class LibraryStore
         var result = new ProviderLinkResult(ReadProviderLinks(database, transaction, expected), conflicts);
         transaction.Commit();
         return result;
+    }
+
+    internal ProviderIdentity[]? SaveEditedProviderLinks(Guid root, string key, ProviderLinkEdit[] edits)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        using var command = GroupCommand(database, transaction, root, key, published: true);
+        if (!GroupExists(command, published: true) || GroupHasActiveIntakeTransfer(command) ||
+            GroupHasActiveDeletion(command) || !CanEditProviderLinks(command, edits)) return null;
+        command.CommandText = "SELECT " + MetadataIdForGroup;
+        if (command.ExecuteScalar() is not string work) return null;
+        ApplyProviderLinkEdits(command, work, edits);
+        var links = ReadProviderLinks(database, transaction, work);
+        transaction.Commit();
+        return links;
+    }
+
+    private static bool CanEditProviderLinks(SqliteCommand command, ProviderLinkEdit[] edits)
+    {
+        command.CommandText = "SELECT " + MetadataIdForGroup;
+        var work = command.ExecuteScalar() as string;
+        var existing = work is null ? [] : ReadProviderLinks(command.Connection!, command.Transaction!, work);
+        using var lookup = command.Connection!.CreateCommand();
+        lookup.Transaction = command.Transaction;
+        lookup.CommandText = "SELECT series_id FROM series_metadata_provider WHERE provider = $provider AND external_id = $id;";
+        var provider = lookup.Parameters.Add("$provider", SqliteType.Text);
+        var external = lookup.Parameters.Add("$id", SqliteType.Text);
+        foreach (var edit in edits)
+        {
+            if (existing.FirstOrDefault(link => link.Provider == edit.Provider)?.Id != edit.Expected) return false;
+            if (edit.Id is null) continue;
+            provider.Value = edit.Provider;
+            external.Value = edit.Id;
+            if (lookup.ExecuteScalar() is string owner && owner != work) return false;
+        }
+        return true;
+    }
+
+    private static void ApplyProviderLinkEdits(SqliteCommand command, string work, ProviderLinkEdit[] edits)
+    {
+        using var change = command.Connection!.CreateCommand();
+        change.Transaction = command.Transaction;
+        change.Parameters.AddWithValue("$work", work);
+        change.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow);
+        var provider = change.Parameters.Add("$provider", SqliteType.Text);
+        var id = change.Parameters.Add("$id", SqliteType.Text);
+        foreach (var edit in edits)
+        {
+            provider.Value = edit.Provider;
+            id.Value = (object?)edit.Id ?? DBNull.Value;
+            change.CommandText = edit.Id is null
+                ? "DELETE FROM series_metadata_provider WHERE series_id = $work AND provider = $provider;"
+                : """
+                  INSERT INTO series_metadata_provider(series_id, provider, external_id, linked_at)
+                  VALUES ($work, $provider, $id, $now) ON CONFLICT(series_id, provider)
+                  DO UPDATE SET external_id = excluded.external_id, linked_at = excluded.linked_at;
+                  """;
+            change.ExecuteNonQuery();
+        }
     }
 
     private static bool CanWriteReviewedProviderLinks(SqliteCommand command, IReadOnlyDictionary<string, MetadataSourceIdentity>? sources)

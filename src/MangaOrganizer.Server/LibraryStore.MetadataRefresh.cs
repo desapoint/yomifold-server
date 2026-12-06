@@ -46,7 +46,11 @@ internal sealed partial class LibraryStore
         command.CommandText = $$"""
             SELECT preference.revision, preference.label, preference.provider_url, local.series_key, lower(hex(local.sha256)),
                 CASE WHEN preference.series_id IS NULL THEN image.data ELSE preference.data END,
-                CASE WHEN preference.source_sha256 IS NOT NULL THEN lower(hex(preference.source_sha256)) END
+                CASE WHEN preference.source_sha256 IS NOT NULL THEN lower(hex(preference.source_sha256)) END,
+                COALESCE(local.relative_path,
+                    CASE WHEN preference.label IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.relative_path = preference.label
+                    ) THEN preference.label END)
             FROM (SELECT 1)
             LEFT JOIN series_cover_preference preference ON preference.series_id = ({{MetadataIdForGroup}})
             LEFT JOIN library_series_cover local ON preference.series_id IS NULL AND local.root_id = $root AND local.series_key = (
@@ -56,7 +60,7 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         rows.Read();
         return new(ReadText(rows, 0), ReadText(rows, 1), MetadataAgent.CoverUrl(ReadText(rows, 2)), ReadText(rows, 3),
-            rows.IsDBNull(3) ? null : rows.GetString(4), CoverCache.Fingerprint(rows.IsDBNull(5) ? null : rows.GetFieldValue<byte[]>(5)), ReadText(rows, 6));
+            rows.IsDBNull(3) ? null : rows.GetString(4), CoverCache.Fingerprint(rows.IsDBNull(5) ? null : rows.GetFieldValue<byte[]>(5)), ReadText(rows, 6), ReadText(rows, 7));
     }
 
     internal ReaderDetectionSource[]? ReadProviderArchives(Guid root, string key, bool published, bool readArchives)

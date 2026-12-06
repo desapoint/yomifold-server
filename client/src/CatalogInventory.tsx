@@ -1012,6 +1012,7 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
       importRevision, intakeDraft, draftRevision: reviews[key]?.revision,
       coverDraft: state?.cover,
       onCoverDraftChange: cover => setCover(key, cover),
+      onClearIntakeSelection: () => persist(key, { ...state, selected: undefined }),
       readIntakeDraft: id => state?.drafts?.[id?.toString() ?? 'local'],
       onIntakeDraft: draft => {
         const id = draft.candidate?.sourceKey ?? draft.candidate?.providerId?.toString() ?? 'local';
@@ -1061,7 +1062,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   });
   const suggestionKeys = canSelect ? page?.items.filter(item => {
     const draft = intakeReview?.props(item.key).intakeDraft;
-    return draft ? !!draft.candidate?.providerId : hasIntakeSuggestion(item);
+    return !!(draft?.candidate?.providerId || draft?.values);
   }).map(item => item.key) ?? [] : [];
   const allSuggestionsSelected = suggestionKeys.length > 0 && suggestionKeys.every(key => selection.selected.has(key));
   const suggestionLabel = allSuggestionsSelected ? 'Deselect suggestions' : 'Select suggestions';

@@ -5715,6 +5715,15 @@ def verify_metadata_providers(executable, fixture):
                 assert json.loads(owner.request(f"{endpoint}/mangaupdates/{mu_id}", 200))["id"] == str(mu_id)
                 assert json.loads(owner.request(f"{endpoint}/mangabaka/23", 200))["id"] == "23"
                 assert json.loads(owner.request(f"{endpoint}/mangadex/{dex_id}", 200))["id"] == dex_id
+                owner.request(search + "?title=23", 400)
+                for params, expected in (
+                    ({"title": "23", "provider": "mangabaka"}, ("mangabaka", "23")),
+                    ({"title": "mangadex:" + dex_id}, ("mangadex", dex_id)),
+                    ({"provider": "mangaupdates", "id": str(mu_id)}, ("mangaupdates", str(mu_id))),
+                ):
+                    exact, = json.loads(owner.request(search + "?" + urlencode(params), 200))["matches"]
+                    assert (exact["provider"], exact["id"]) == expected, exact
+                owner.request(search + "?title=anilist:42", 400)
                 owner.request(chapters + "?offset=10000", 400)
                 refs = json.loads(owner.request(chapters + "?language=en&offset=50", 200))
                 assert (refs["offset"], refs["total"], refs["limit"]) == (50, 51, 50)
@@ -5854,6 +5863,24 @@ def verify_metadata_providers(executable, fixture):
                     fields = json.loads(identities)
                     assert fields["title"]["Source"] == "manual" and fields["summary"]["Source"] == "mangaupdates", fields
 
+
+                genre_items = combined["origins"]["genres"]["items"]
+                assert {item["value"]: [source["source"] for source in item["sources"]] for item in genre_items} == {
+                    "Fantasy": ["mangabaka"], "Adventure": ["mangadex"]}
+                body = {"edits": [{"provider": "mangaupdates", "id": None, "expected": "42"}]}
+                owner.request(other_links, 409, method="PATCH", token=owner.csrf(), body=body)
+                body["edits"][0]["expected"] = "5"
+                assert json.loads(owner.request(other_links, 200, method="PATCH", token=owner.csrf(), body=body)) == []
+                after_unlink = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
+                assert after_unlink["summary"] == "Fixture summary" and len(after_unlink["staff"]) == 2
+                body = {"edits": [{"provider": "mangaupdates", "id": "5", "expected": None,
+                                     "review": other_review["reference"]}]}
+                assert link_map(json.loads(owner.request(other_links, 200, method="PATCH", token=owner.csrf(), body=body))) == {"mangaupdates": "5"}
+                owner.request(other_url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(),
+                              body={"title": "Cleared metadata", "clearMetadata": True})
+                cleared = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
+                assert cleared["title"] == "Cleared metadata" and cleared["summary"] is None and cleared["staff"] == []
+                assert link_map(json.loads(owner.request(other_links, 200))) == {"mangaupdates": "5"}
 
             with start_app(executable, data, primary.parent, password, provider_service=provider_url) as url:
                 wait_for_server(url)
