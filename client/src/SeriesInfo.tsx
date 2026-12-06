@@ -10,7 +10,7 @@ import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
 import { MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders, useProviderArtwork } from './MetadataSearch';
 import type { MetadataCandidate, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
-import { listingUrl } from './SeriesProviderLinks';
+import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
 import { MultiValueField } from './MultiValueField';
 import { Select } from './Select';
 import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
@@ -129,6 +129,8 @@ function ProviderFacts({ metadata, tiles = false }: { metadata: Metadata; tiles?
     { label: 'Format', value: publicationFormat(details?.format) },
     { label: 'Publication years', value: years },
     { label: 'Country of origin', value: details?.countryOfOrigin },
+    { label: 'Total chapters', value: metadata.totalChapters?.toLocaleString() },
+    { label: 'Total volumes', value: metadata.totalVolumes?.toLocaleString() },
     { label: 'Credits', value: staffCredits(metadata).map(credit => credit.role ? `${credit.name} (${credit.role})` : credit.name).join(' · ') },
   ].filter(fact => fact.value);
   if (!facts.length && !genres.length) return null;
@@ -1141,14 +1143,16 @@ export function MetadataStatus({ metadata, showProviderLink = false }: { metadat
   </p>;
 }
 
-export function MetadataDescription({ metadata, layout = 'standard' }: { metadata: Metadata; layout?: 'standard' | 'preview' }) {
+export function MetadataDescription({ metadata, layout = 'standard', expandAlternateTitles = false }: {
+  metadata: Metadata; layout?: 'standard' | 'preview'; expandAlternateTitles?: boolean;
+}) {
   const preview = layout === 'preview';
   const titles = alternateTitles(metadata);
   const summary = formatSummary(metadata.summary ?? '', metadata.summaryMarkup);
   return <div className="grid min-w-0 gap-4 wrap-anywhere">
     {titles.length > 0 && <section aria-label="Alternate titles" className="grid gap-1 text-sm">
       <h3 className="m-0 font-semibold text-ink">Alternate titles</h3>
-      {preview && titles.length > 4 ? <details>
+      {preview && !expandAlternateTitles && titles.length > 4 ? <details>
         <summary className="cursor-pointer text-muted">Show all {titles.length} alternate titles</summary>
         <div className="mt-2"><MetadataTags names={titles} /></div>
       </details> : <MetadataTags names={titles} />}
@@ -1164,26 +1168,32 @@ export function MetadataDescription({ metadata, layout = 'standard' }: { metadat
   </div>;
 }
 
-export function SeriesMetadataDialog({ metadata, fallbackTitle = 'Series metadata', cover, reviewActions, onClose }: {
-  metadata: Metadata | null; fallbackTitle?: string; cover?: { src: string; largeSrc?: string };
+export function SeriesMetadataDialog({ metadata, fallbackTitle = 'Series metadata', cover, providerLinkScope, reviewActions, onClose }: {
+  metadata: Metadata | null; fallbackTitle?: string; cover?: { src: string; largeSrc?: string; source?: string };
+  providerLinkScope?: { rootId: string; seriesKey: string; onSignedOut: () => void };
   reviewActions?: ReactNode; onClose: () => void;
 }) {
   const title = metadata?.title ?? fallbackTitle;
+  const [linksOpen, setLinksOpen] = useState(false);
   return <Modal title={title} wide onClose={onClose}
     headerClassName="border-b border-line pb-3 sm:pb-4 [&_h2]:wrap-anywhere [&_h2]:text-xl sm:[&_h2]:text-2xl">
     <div className="grid gap-5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6">
       <aside aria-label="Cover and publication status" className="grid min-w-0 justify-items-start self-start gap-2.5">
         <CoverPreview title={title} src={cover?.src ?? metadata?.providerDetails?.coverUrl ?? undefined}
-          largeSrc={cover ? cover.largeSrc : metadata?.providerDetails?.coverLargeUrl ?? undefined} source={cover ? 'Local file' : metadata?.sourceLabel ?? (metadata?.providerId ? 'AniList' : undefined)}
+          largeSrc={cover ? cover.largeSrc : metadata?.providerDetails?.coverLargeUrl ?? undefined} source={cover ? cover.source ?? 'Local file' : metadata?.sourceLabel ?? (metadata?.providerId ? 'AniList' : undefined)}
           className="h-36 max-h-[45dvh] w-24 rounded-lg sm:h-54 sm:w-36 [&_img]:object-top" />
-        {metadata?.providerUrl && <ActionLink variant="secondary" icon={ExternalLink} href={metadata.providerUrl}
+        {providerLinkScope && metadata ? <Button variant="secondary" icon={ExternalLink} onClick={() => setLinksOpen(true)}>
+          Open externally
+        </Button> : metadata?.providerUrl && <ActionLink variant="secondary" icon={ExternalLink} href={metadata.providerUrl}
           target="_blank" rel="noreferrer">Open externally</ActionLink>}
         {metadata && <MetadataStatus metadata={metadata} showProviderLink={false} />}
       </aside>
-      {metadata ? <MetadataDescription key={metadata.providerId} metadata={metadata} layout="preview" /> :
+      {metadata ? <MetadataDescription key={metadata.providerId} metadata={metadata} layout="preview" expandAlternateTitles /> :
         <p className="m-0 text-sm text-muted">No series metadata has been assigned.</p>}
     </div>
     {reviewActions && <ModalFooter>{reviewActions}</ModalFooter>}
+    {linksOpen && providerLinkScope && <SeriesProviderLinks {...providerLinkScope} title={title} readOnly
+      onClose={() => setLinksOpen(false)} />}
   </Modal>;
 }
 

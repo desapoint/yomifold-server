@@ -194,6 +194,8 @@ References are read-only. Saving Library metadata and confirming chapter mapping
 
 ### Provider links on Library series
 
+**More info** shows the shared series metadata view, including the Library cover, publication facts, credits, genres, and tags. **Open externally** opens the linked provider listings in a read-only dialog.
+
 Use **More options → Provider links** on a Library series to review its provider IDs and choose a match from an enabled provider. Confirming that match records the selected ID and the other services' IDs published by the provider. These links can include services with no configured agent. Providers that already have a saved identity do not need another search. MangaUpdates short codes and numeric API IDs resolve to the same saved identity.
 
 Automatic linking adds IDs only to the series under review. IDs already owned by another series and conflicting IDs for the same provider are reported and their current assignments are retained. Confirming a new AniList match also records its MyAnimeList ID when AniList supplies one.

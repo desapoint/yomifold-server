@@ -31,8 +31,8 @@ import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { LibraryRoot } from './library';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata, ReviewedFile } from './SeriesInfo';
-import { AniListSearchAction, RankedMetadataSearchDialog, MetadataDescription, MetadataDialogAction, MetadataDraftDialog,
-  publicationType, SeriesInfo, useSeriesDetails } from './SeriesInfo';
+import { AniListSearchAction, RankedMetadataSearchDialog, MetadataDialogAction, MetadataDraftDialog,
+  publicationType, SeriesInfo, SeriesMetadataDialog, useSeriesDetails } from './SeriesInfo';
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { CoverPreview, FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
@@ -908,13 +908,14 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
         </div>
       </section>}
       {series && published && <SeriesCollectionMembership rootId={rootId} seriesKey={seriesKey} onSignedOut={onSignedOut} />}
-      {dialog === 'info' && <Modal title="More info" onClose={() => setDialog(null)}>
-        <div className="grid gap-4">
-          <strong>{title}</strong>
-          {metadata ? <MetadataDescription metadata={metadata} /> : <p className="m-0 text-sm text-muted">No metadata has been assigned.</p>}
-          {rootPath && <p className="m-0 text-sm wrap-anywhere">Library folder <code>{rootPath}</code></p>}
-        </div>
-      </Modal>}
+      {dialog === 'info' && <SeriesMetadataDialog metadata={metadata} fallbackTitle={title}
+        cover={series?.hasCover ? {
+          src: seriesCoverUrl(rootId, series.coverSeriesKey ?? seriesKey) + '/cover?revision=' + encodeURIComponent(coverVersion),
+          source: published ? 'Library' : 'Import',
+        } : undefined}
+        providerLinkScope={published ? { rootId, seriesKey, onSignedOut } : undefined}
+        reviewActions={rootPath && <p className="me-auto text-sm text-muted wrap-anywhere">Library folder <code>{rootPath}</code></p>}
+        onClose={() => setDialog(null)} />}
       {dialog === 'cover' && <SeriesCoverDialog title={title} onClose={() => setDialog(null)}
         rootId={rootId} seriesKey={series?.coverSeriesKey ?? seriesKey} available revision={coverVersion} />}
       {dialog === 'cover-editor' && <Modal title="Change series cover" wide onClose={() => setDialog(null)}>
