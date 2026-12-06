@@ -21,8 +21,8 @@ type Options = {
   total: number; items: Candidate[]; preferredLabel: string | null; preferredCandidateId: string | null;
   hasLocalCover: boolean; hasMetadata: boolean; guessedCover: Candidate | null; releaseCover: Candidate | null;
 };
-type LatestCover = { src: string; revision: string; digest: string; width: string | null; height: string | null; matches: boolean;
-  provider: string; id: string; label: string };
+type LatestCover = { cover: RemoteCoverOption; revision: string; digest: string; width: number; height: number; matches: boolean };
+type CoverCheck = { covers: LatestCover[]; unavailable: string[] };
 
 export type CoverPickerProps = CoverDraftProps & {
   url: string; title?: string; candidate?: Metadata; published?: boolean; fileId?: string; stage?: boolean; hideProvider?: boolean;
@@ -101,13 +101,12 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const coverRequest = useRef<AbortController>(null);
-  const [checkedCover, setLatestCover] = useState<LatestCover>();
+  const [checked, setChecked] = useState<CoverCheck>();
   const notify = useToast();
   const [error, setError] = useState('');
   const scope = '?published=' + Boolean(published);
   const query = scope + '&offset=' + offset + '&limit=' + pageSize + (fileId ? '&fileId=' + encodeURIComponent(fileId) : '');
-  useEffect(() => () => { if (checkedCover) URL.revokeObjectURL(checkedCover.src); }, [checkedCover]);
-  useEffect(() => () => coverRequest.current?.abort(), []);
+  useEffect(() => () => coverRequest.current?.abort(), [url]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -135,17 +134,18 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const selected = selection ?? draft ?? saved;
   const linkedArtwork = useProviderArtwork(url, !!published, candidate?.providerLinks ?? [], candidate?.remoteCovers,
     onSignedOut, staging && !hideProvider);
+  const canLoadRemote = !!published && !staging && !candidate?.sourceKey && !hideProvider;
   const remoteCovers = hideProvider ? [] : staging && candidate?.providerLinks?.length ?
     [...(candidate.remoteCovers ?? []).filter(cover => candidate.providerLinks?.some(link => link.provider === cover.provider && link.id === cover.id)),
       ...linkedArtwork.covers.filter(cover => !candidate.remoteCovers?.some(known => known.provider === cover.provider && known.id === cover.id))]
-    : candidate?.remoteCovers ?? linkedCovers ?? [];
+    : candidate?.remoteCovers ?? (canLoadRemote ? checked?.covers.map(item => item.cover) : undefined) ?? linkedCovers ?? [];
   const remoteKey = selected?.kind === 'provider' || selected?.kind === 'remote' ? selected.source : remoteCovers[0]?.provider ?? candidate?.coverSource;
   const remote = remoteCovers.find(cover => cover.provider === (remotePreview ?? remoteKey)) ??
     (selected?.kind === 'provider' && !remotePreview ? selected.preview : undefined) ?? remoteCovers[0];
-  const latestCover = checkedCover && remote?.provider === checkedCover.provider && remote.id === checkedCover.id ? checkedCover : undefined;
-  const providerSrc = hideProvider ? undefined : latestCover?.src ?? remote?.thumbnail;
-  const providerLarge = latestCover?.src ?? remote?.large ?? remote?.thumbnail;
-  const sourceLabel = latestCover?.label ?? remote?.label ?? 'Metadata provider';
+  const latestCover = checked?.covers.find(({cover}) => cover.provider === remote?.provider && cover.id === remote?.id);
+  const providerSrc = latestCover?.cover.large ?? remote?.thumbnail;
+  const providerLarge = remote?.large ?? remote?.thumbnail;
+  const sourceLabel = remote?.label ?? 'Metadata provider';
 
   function remoteChoice(cover: RemoteCoverOption): CoverChoice {
     return staging && candidate?.sourceKey ? { kind: 'provider', sourceKey: candidate.sourceKey, source: cover.provider, id: cover.id, preview: cover } :
@@ -153,10 +153,10 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   }
 
   const provider = remote && !hideProvider ? remoteChoice(remote) : undefined;
-  const canLoadRemote = !!published && !staging && !candidate?.sourceKey && !hideProvider;
   useEffect(() => {
     if (!canLoadRemote) return;
     const request = new AbortController();
+    setChecked(undefined);
     setLinkedCovers(undefined);
     setRemoteError(false);
     void fetch(url + '/provider-covers', { signal: request.signal }).then(async response => {
@@ -177,7 +177,8 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const localChoice: CoverChoice = localCandidate ? { kind: 'local', candidateId: localCandidate.id } : automatic;
   const localSrc = localCandidate ? url + '/cover-options/' + localCandidate.id + scope
     : options?.hasLocalCover ? url + '/cover?localOnly=true&revision=' + version : undefined;
-  const reviewedRemote = selection?.kind === 'remote' && latestCover && selection.source === latestCover.provider && selection.id === latestCover.id ? latestCover : undefined;
+  const reviewedRemote = selection?.kind === 'remote' ? checked?.covers.find(({cover}) =>
+    selection.source === cover.provider && selection.id === cover.id) : undefined;
   const canSave = !!options && (staging || options.hasMetadata) && !!selection &&
     (selection.kind === 'automatic' || !!reviewedRemote && !reviewedRemote.matches ||
       !sameChoice(selection, staging ? draft : saved));
@@ -191,33 +192,31 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   }
 
   async function checkLatest() {
-    if (!remote || !canLoadRemote || checking || busy) return;
-    const checked = remote;
+    if (!canLoadRemote || checking || busy || coverRequest.current) return;
     const request = new AbortController();
     coverRequest.current = request;
     setChecking(true);
     try {
-      const response = await fetch(refreshUrl(checked.provider, checked.id), {method: 'POST', headers: {'X-CSRF-Token': await getCsrfToken()}, signal: request.signal});
+      const response = await fetch(url + '/provider-covers/refresh',
+        {method: 'POST', headers: {'X-CSRF-Token': await getCsrfToken()}, signal: request.signal});
       if (response.status === 401) return onSignedOut();
-      if (!response.ok) {
-        const failure = await response.json().catch(() => null) as { message?: string } | null;
-        throw new Error(failure?.message ?? 'Could not check the provider cover.');
-      }
-      const digest = response.headers.get('X-Cover-Digest');
-      const revision = response.headers.get('X-Cover-Revision');
-      if (!digest || !revision) throw new Error('Could not verify the provider cover.');
-      const matches = response.headers.get('X-Cover-Matches') === 'true';
-      const blob = await response.blob();
+      if (!response.ok) throw new Error('Could not check for updated covers.');
+      const result = await response.json() as CoverCheck;
       if (request.signal.aborted) return;
-      setLatestCover({src: URL.createObjectURL(blob), digest, revision, matches,
-        provider: checked.provider, id: checked.id, label: checked.label,
-        width: response.headers.get('X-Cover-Width'), height: response.headers.get('X-Cover-Height')});
-      if (!matches) select({kind: 'remote', source: checked.provider, id: checked.id});
+      setChecked(result);
+      setBrowseRemote(true);
+      if (selection?.kind === 'remote' && !result.covers.some(({cover}) =>
+        cover.provider === selection.source && cover.id === selection.id)) {
+        setSelection(undefined);
+        onSelectionChange?.(undefined);
+      }
     } catch (reason) {
-      if (!request.signal.aborted) notify('error', reason instanceof Error ? reason.message : 'Could not check the provider cover.');
+      if (!request.signal.aborted) notify('error', reason instanceof Error ? reason.message : 'Could not check for updated covers.');
     } finally {
-      if (!request.signal.aborted) setChecking(false);
-      coverRequest.current = null;
+      if (coverRequest.current === request) {
+        coverRequest.current = null;
+        setChecking(false);
+      }
     }
   }
 
@@ -234,8 +233,8 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         return;
       }
       const token = await getCsrfToken();
-      const response = reviewedRemote && !reviewedRemote.matches
-        ? await fetch(refreshUrl(reviewedRemote.provider, reviewedRemote.id), { method: 'PUT', headers: {'X-CSRF-Token': token, 'Content-Type': 'application/json'},
+      const response = reviewedRemote
+        ? await fetch(refreshUrl(reviewedRemote.cover.provider, reviewedRemote.cover.id), { method: 'PUT', headers: {'X-CSRF-Token': token, 'Content-Type': 'application/json'},
           body: JSON.stringify({revision: reviewedRemote.revision, digest: reviewedRemote.digest}) })
         : await saveSeriesCoverPreference(url, selection, token, published);
       if (response.status === 401) return onSignedOut();
@@ -249,7 +248,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         preferredLabel: selectedRemote ? selectedRemote.label + ' cover' : selection.kind === 'local' ? localCandidate?.label ?? 'Local cover' : null,
       });
       setSelection(undefined);
-      setLatestCover(undefined);
+      setChecked(undefined);
       onCoverDraftChange?.(undefined);
       onSelectionChange?.(undefined);
       setVersion(value => value + 1);
@@ -264,8 +263,9 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
 
   function choiceStatus(choice: CoverChoice) {
     if (sameChoice(choice, draft)) return 'Selected for this review';
-    if (choice.kind === 'remote' && latestCover && choice.source === latestCover.provider && choice.id === latestCover.id && !latestCover.matches)
-      return 'Updated ' + latestCover.label + ' cover';
+    const review = choice.kind === 'remote' && checked?.covers.find(({cover}) =>
+      cover.provider === choice.source && cover.id === choice.id);
+    if (review) return review.matches ? 'Matches current cover' : 'Different from current cover';
     if (options?.hasMetadata && (sameChoice(choice, saved) ||
       saved?.kind === 'automatic' && choice.kind === 'local' && choice.candidateId === options.guessedCover?.id))
       return 'Current series cover';
@@ -301,7 +301,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       </section>
       <section aria-label="Remote cover" className={card}>
         <h3 className="m-0 text-sm font-semibold">Remote cover</h3>
-        <ProviderCoverPreview source={sourceLabel} src={providerSrc ?? undefined} largeSrc={providerLarge ?? undefined}
+        <ProviderCoverPreview key={latestCover?.digest} source={sourceLabel} src={providerSrc ?? undefined} largeSrc={providerLarge ?? undefined}
           title={candidate?.title ?? title ?? 'Series'} className={frame} />
         <p className="m-0 text-xs text-muted wrap-anywhere">{providerSrc ? sourceLabel : linkedArtwork.loading ? 'Loading provider covers…' : linkedArtwork.failed ? 'Some provider covers could not be loaded' : 'No provider cover available'}</p>
         {latestCover?.width && latestCover.height && <p className="m-0 text-xs text-muted">{latestCover.width} × {latestCover.height}</p>}
@@ -311,9 +311,9 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
           className="max-w-full whitespace-normal" aria-expanded={browseRemote} onClick={() => setBrowseRemote(value => !value)}>
           {browseRemote ? 'Hide remote covers' : 'Browse remote covers'}
         </Button>}
-        {canLoadRemote && remote &&
+        {canLoadRemote &&
           <Button variant="ghost" size="compact" icon={RefreshCw} className="max-w-full whitespace-normal" disabled={busy || checking}
-            onClick={() => void checkLatest()}>{checking ? 'Checking provider…' : 'Check for updated cover'}</Button>}
+            onClick={() => void checkLatest()}>{checking ? 'Checking providers…' : 'Check for updated covers'}</Button>}
         {provider && choiceStatus(provider) && <span className="text-xs font-medium text-accent-readable">{choiceStatus(provider)}</span>}
       </section>
     </div>
@@ -324,7 +324,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
           return <li key={item.id} className="flex min-w-0 items-center gap-2">
             <CoverPreview src={url + '/cover-options/' + item.id + scope} title={item.label} className="h-14 w-10 rounded" />
             <Button variant="ghost" size="compact" align="start" className={`min-w-0 whitespace-normal text-start ${pressed}`}
-              aria-pressed={sameChoice(selected, choice)} disabled={busy} onClick={() => { setLocal(item); select(choice); }}>
+              aria-pressed={sameChoice(selected, choice)} disabled={busy || checking} onClick={() => { setLocal(item); select(choice); }}>
               <span className="min-w-0 wrap-anywhere">{item.label}{choiceStatus(choice) && <small className="block text-muted">{choiceStatus(choice)}</small>}</span>
             </Button>
           </li>;
@@ -337,24 +337,31 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       </div>}
     </div>}
     {browseRemote && <div className="grid gap-2 rounded-lg border border-line p-3">
-      {canLoadRemote && linkedCovers === undefined && <p role="status" className="m-0 text-sm text-muted">
+      {canLoadRemote && !checked && linkedCovers === undefined && <p role="status" className="m-0 text-sm text-muted">
         {remoteError ? 'Could not load remote covers.' : 'Loading remote covers…'}
       </p>}
-      {!remoteCovers.length && (!canLoadRemote || linkedCovers !== undefined) && (
+      {!remoteCovers.length && (!canLoadRemote || checked || linkedCovers !== undefined) && (
         providerSrc && provider ? <div className="flex items-center gap-2 rounded-lg border border-line bg-inset p-2">
           <ProviderCoverPreview title={title ?? 'Series'} source={sourceLabel} src={providerSrc} largeSrc={providerLarge ?? undefined} className="h-14 w-10 shrink-0 rounded" />
           <span>{sourceLabel}</span>
         </div> : <p className="m-0 text-sm text-muted">No covers found from linked providers.</p>)}
+      {!!checked?.unavailable.length && <p role="status" className="m-0 text-sm text-muted">
+        No cover available from {checked.unavailable.map(id => providerNames[id] ?? id).join(', ')}.
+      </p>}
       {!!remoteCovers.length && <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2" aria-label="Available remote covers">
         {remoteCovers.map(cover => {
           const choice = remoteChoice(cover);
+          const review = checked?.covers.find(item => item.cover.provider === cover.provider && item.cover.id === cover.id);
           return <li key={cover.provider} className="flex min-w-0 items-center gap-2 rounded-lg border border-line bg-inset p-2">
-            <ProviderCoverPreview title={title ?? 'Series'} source={cover.label} src={cover.thumbnail} largeSrc={cover.large ?? undefined}
+            <ProviderCoverPreview key={review?.digest} title={title ?? 'Series'} source={cover.label} src={cover.thumbnail} largeSrc={cover.large ?? undefined}
               className="h-14 w-10 shrink-0 rounded" />
             <Button variant="ghost" size="compact" align="start" className={`min-w-0 flex-1 whitespace-normal text-start ${pressed}`}
-              aria-pressed={remote?.provider === cover.provider} disabled={busy || checking}
-              onClick={() => { setLatestCover(undefined); setRemotePreview(cover.provider); }}>
-              <span>{cover.label}{choiceStatus(choice) && <small className="block text-muted">{choiceStatus(choice)}</small>}</span>
+              aria-pressed={sameChoice(selected, choice)} disabled={busy || checking}
+              onClick={() => { setRemotePreview(cover.provider); select(choice); }}>
+              <span>{cover.label}
+                {review && <small className="block text-muted">{review.width} × {review.height}</small>}
+                {choiceStatus(choice) && <small className="block text-muted">{choiceStatus(choice)}</small>}
+              </span>
             </Button>
           </li>;
         })}
