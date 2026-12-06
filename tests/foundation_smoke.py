@@ -1661,7 +1661,7 @@ def verify_external_metadata(executable, fixture):
                 (pending,) = browser.series(root_id, "?view=all&search=Later+grouping+fixture")["items"]
                 pending_url = f"{LIBRARY_ROOTS}/{root_id}/series/{pending['key']}"
                 proof = json.loads(browser.request(pending_url + "/metadata/compose", 200, method="POST",
-                    token=browser.csrf(), body={"lead": {"provider": "anilist", "id": "789"}, "mode": "single"}))
+                    token=browser.csrf(), body={"lead": {"provider": "anilist", "id": "789"}, "candidates": [], "mode": "single"}))
                 reviewed = {"title": "Later grouping fixture reviewed", "summary": "Reviewed in Import",
                             "kind": "manga", "providerReview": proof["reference"],
                             "totalChapters": 4, "importRevision": root["importRevision"], "reviewFiles": pending["reviewFiles"]}
@@ -5893,7 +5893,7 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(draft_url + "/" + series["key"], 400, method="PUT", token=owner.csrf(),
                               body={"importRevision": folder["importRevision"], "draft": legacy})
                 review = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(),
-                    body={"lead": {"provider": "anilist", "id": "42"}, "mode": "single"}))
+                    body={"lead": {"provider": "anilist", "id": "42"}, "candidates": [], "mode": "single"}))
                 values = {"title": "Fixture Match", "kind": "manga", "providerReview": review["reference"]}
                 source_key = "anilist/42/single/false"
                 draft = {"selected": source_key, "drafts": {source_key: {"values": values}}}
