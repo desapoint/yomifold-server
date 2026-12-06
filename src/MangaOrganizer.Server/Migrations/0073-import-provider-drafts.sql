@@ -1,0 +1,1 @@
+-- The migration callback rewrites saved drafts before removing the retired snapshot column.

@@ -12,7 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from foundation_smoke import drop_reading_summary_schema, start_app, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, drop_reading_summary_schema, start_app, wait_for_server
 
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "src" / "MangaOrganizer.Server" / "Migrations"
@@ -292,6 +292,7 @@ def verify_provider_coverage_upgrade(app, fresh, data, target_version):
         source.backup(database)
         database.executescript("DROP VIEW canonical_legacy_coverage;" + previous_view)
         database.execute("DELETE FROM schema_migration WHERE version >= 72")
+        database.execute("ALTER TABLE import_series_draft ADD COLUMN provider_snapshots TEXT NOT NULL DEFAULT '{}'")
         database.execute("INSERT INTO library_root (id, path_key) VALUES (?, ?)", (root, str(data)))
         database.execute("INSERT INTO library_folder (root_id, path, kind) VALUES (?, ?, 'both')", (root, str(data)))
         for work, provider in (("legacy", "anilist"), ("saved", "mangabaka"), ("manual", None)):
@@ -324,6 +325,104 @@ def verify_provider_coverage_upgrade(app, fresh, data, target_version):
             ("legacy", "anilist", "321"), ("saved", "mangabaka", "321")]
 
 
+def verify_import_provider_draft_upgrade(app, data, target_version):
+    media = data.parent / "draft-media"
+    primary = media / "primary"
+    primary.mkdir(parents=True)
+    (media / "archive").mkdir()
+    titles = ["Trusted Copy", "Pending Copy", "Conflicting Copy", "Existing Library Work"]
+    for title in titles:
+        (primary / f"{title} Ch.01.pdf").write_bytes(title.encode())
+    password = uuid4().hex
+    with start_app(app, data, media, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = next(folder for folder in owner.roots() if Path(folder["path"]).name == "primary")
+        base = f"{LIBRARY_ROOTS}/{root['id']}"
+        owner.request(base, 200, method="PUT", token=owner.csrf(), body={"path": root["path"], "kind": "both"})
+        settings = json.loads(owner.request("/api/metadata/providers", 200))
+        owner.request("/api/metadata/providers", 200, method="PUT", token=owner.csrf(), body={
+            "providers": [{"id": item["id"], "usage": "manual" if item["id"] == "anilist" else "disabled"}
+                          for item in settings["providers"]]})
+        owner.scan(root["id"])
+        works = {item["title"]: item for item in owner.series(root["id"], "?view=all")["items"]}
+        saved = works["Existing Library Work"]
+        owner.request(f"{base}/series/{saved['key']}/metadata", 200, method="PUT", token=owner.csrf(),
+                      body={"title": saved["title"], "summary": "Keep Library metadata"})
+
+    def old_choice(identifier, title, cover):
+        return {"candidate": {"providerId": identifier, "title": title},
+                "values": {"providerId": identifier, "title": title, "kind": "manga", "summary": "Keep my edits",
+                           "useEditedFields": True}, "cover": cover}
+
+    artwork = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/fixture.jpg"
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+        db.execute("DELETE FROM schema_migration WHERE version >= 73")
+        db.execute("ALTER TABLE import_series_draft ADD COLUMN provider_snapshots TEXT NOT NULL DEFAULT '{}'")
+        db.execute("""
+            INSERT INTO series_metadata_provider(series_id, provider, external_id)
+            SELECT id, 'anilist', '43' FROM series_metadata WHERE title = 'Existing Library Work'
+            """)
+        stored_root, = db.execute("SELECT root_id FROM library_folder WHERE kind = 'both'").fetchone()
+        for title, identifier, trusted in zip(titles, (42, 44, 43), (True, False, True)):
+            cover = {"kind": "anilist", "providerId": identifier} if trusted else {"kind": "automatic"}
+            choice = old_choice(identifier, "Owner's pending title" if identifier == 44 else title, cover)
+            snapshot = {str(identifier): {"Match": {"ProviderId": identifier, "Title": "Provider title", "Kind": "manga",
+                        "ProviderDetails": {"CoverUrl": artwork, "Genres": [], "Tags": [], "Credits": []}},
+                        "ObservedAt": "2026-01-01T00:00:00+00:00"}} if trusted else {}
+            draft = {"selected": str(identifier), "cover": cover, "drafts": {str(identifier): choice}}
+            if identifier == 42:
+                draft["drafts"]["local"] = {"values": {"title": "An unrelated local draft"}}
+                draft["drafts"]["44"] = old_choice(44, "Inactive choice", {"kind": "automatic"})
+            db.execute("INSERT INTO import_series_draft VALUES (?, ?, 'legacy', ?, ?)",
+                       (stored_root, works[title]["key"], json.dumps(draft), json.dumps(snapshot)))
+        db.commit()
+
+    run_migrations(app, data)
+    backup = verified_snapshot(data, 72, target_version)
+    with closing(sqlite3.connect(backup / "organizer.sqlite")) as old:
+        assert old.execute("SELECT COUNT(*) FROM import_series_draft WHERE revision = 'legacy'").fetchone() == (3,)
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+        assert "provider_snapshots" not in {row[1] for row in db.execute("PRAGMA table_info(import_series_draft)")}
+        persisted = db.execute("SELECT series_key, revision, draft FROM import_series_draft ORDER BY series_key").fetchall()
+    run_migrations(app, data)
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+        assert db.execute("SELECT series_key, revision, draft FROM import_series_draft ORDER BY series_key").fetchall() == persisted
+
+    with start_app(app, data, media, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        existing_url = f"{base}/series/{saved['key']}/details?published=true"
+        assert json.loads(owner.request(existing_url, 200))["metadata"]["summary"] == "Keep Library metadata"
+        drafts = json.loads(owner.request(base + "/import-drafts", 200))
+        for title, identifier in zip(titles, (42, 44, 43)):
+            series = works[title]
+            entry = drafts[series["key"]]
+            assert entry["revision"] != "legacy"
+            draft = entry["draft"]
+            choice = draft["drafts"][draft["selected"]]
+            assert choice["values"]["title"] == ("Owner's pending title" if identifier == 44 else title)
+            assert choice["values"]["summary"] == "Keep my edits"
+            assert "providerId" not in choice["values"]
+            if identifier == 42:
+                assert draft["selected"] == "anilist/42/single/false"
+                assert draft["cover"]["source"] == "anilist" and draft["cover"]["id"] == "42"
+                assert draft["drafts"]["local"]["values"]["title"] == "An unrelated local draft"
+                assert draft["drafts"]["pending/anilist/44"]["values"]["title"] == "Inactive choice"
+                assert choice["values"]["providerReview"] == choice["providerReview"]
+                # Prove that the running app can open the token issued by the offline migrator.
+                result = json.loads(owner.request(f"{base}/series/{series['key']}/metadata", 200, method="PUT", token=owner.csrf(),
+                    body={**choice["values"], "reviewFiles": series["reviewFiles"], "draftRevision": entry["revision"]}))
+                assert result["providerId"] == 42 and result["summary"] == "Keep my edits"
+            else:
+                assert draft["selected"] == f"pending/anilist/{identifier}"
+                assert choice["pendingProvider"] == {"provider": "anilist", "id": str(identifier)}
+                assert "providerReview" not in choice["values"]
+        assert json.loads(owner.request(existing_url, 200))["metadata"]["summary"] == "Keep Library metadata"
+
+
 def verify(app, fixture, previous_app=None):
     fresh = fixture / "fresh"
     run_migrations(app, fresh)
@@ -334,6 +433,7 @@ def verify(app, fixture, previous_app=None):
     assert not (fresh / "upgrade-backups").exists()
     verify_canonical_upgrade(app, fresh, fixture / "pre-canonical", len(installed))
     verify_provider_coverage_upgrade(app, fresh, fixture / "provider-coverage", len(installed))
+    verify_import_provider_draft_upgrade(app, fixture / "provider-drafts", len(installed))
     verify_work_crosswalk_upgrade(app, fresh, fixture / "work-crosswalk", len(installed), previous_app)
 
     # Exercise the exact schema from the previous managed-file preview with an AniList assignment.

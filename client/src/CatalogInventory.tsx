@@ -650,8 +650,6 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
   const remoteArtwork = coverDraft?.kind === 'provider' && coverDraft.sourceKey === selectedMatch?.sourceKey
     ? selectedMatch?.remoteCovers?.find(cover => cover.provider === coverDraft.source && (!coverDraft.id || cover.id === coverDraft.id)) ??
       coverDraft.preview : undefined;
-  const providerArtwork = coverDraft?.kind === 'anilist' && coverDraft.providerId === selectedMatch?.providerId
-    ? selectedMatch?.providerDetails : undefined;
   if (onInspect) return <li className="surface">
     <div className="intake-series-header" data-selecting={!!selection}>
       {selection && <div className="intake-series-selection">
@@ -659,8 +657,8 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
           disabled={selection.disabled} onChange={selection.toggle} />
       </div>}
       <div className="intake-series-primary flex min-w-0 items-center gap-2">
-        {remoteArtwork || providerArtwork?.coverUrl ? <CoverPreview title={series.title} src={remoteArtwork?.thumbnail ?? providerArtwork?.coverUrl ?? undefined}
-          largeSrc={remoteArtwork?.large ?? providerArtwork?.coverLargeUrl ?? undefined} className="intake-series-thumbnail" /> :
+        {remoteArtwork ? <CoverPreview title={series.title} src={remoteArtwork.thumbnail}
+          largeSrc={remoteArtwork.large ?? undefined} className="intake-series-thumbnail" /> :
           <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.key}
             available={coverDraft?.kind === 'automatic' ? !!series.hasLocalCover : series.hasCover || coverDraft?.kind === 'local'}
             localOnly={coverDraft?.kind === 'automatic' || !series.hasMetadata} candidateId={coverDraft?.kind === 'local' ? coverDraft.candidateId : undefined}
@@ -956,7 +954,7 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
     async function reload() {
       const current = version.current;
       try {
-        const response = await fetch(url + '?providerReviews=true', { signal: controller.signal });
+        const response = await fetch(url, { signal: controller.signal });
         if (response.status === 401) return onSignedOut();
         if (!response.ok) return;
         const next = await response.json() as IntakeReviewState;
@@ -1021,8 +1019,10 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
       onClearIntakeSelection: () => persist(key, { ...state, selected: undefined, selectionCleared: true }),
       readIntakeDraft: id => state?.drafts?.[id?.toString() ?? 'local'],
       onIntakeDraft: draft => {
-        const id = draft.candidate?.sourceKey ?? draft.candidate?.providerId?.toString() ?? 'local';
-        return persist(key, { selected: id, cover: draft.cover, drafts: { ...state?.drafts, [id]: draft } });
+        const id = draft.pendingProvider ? `pending/${draft.pendingProvider.provider}/${draft.pendingProvider.id}` : draft.candidate?.sourceKey ?? 'local';
+        const drafts = { ...state?.drafts, [id]: draft };
+        if (state?.selected && state.selected !== id && state.drafts?.[state.selected]?.pendingProvider) delete drafts[state.selected];
+        return persist(key, { selected: id, cover: draft.cover, drafts });
       },
     };
   }

@@ -84,12 +84,6 @@ internal static class MetadataEndpoints
                 return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
         });
-        series.MapGet("/metadata/anilist/{id:int:min(1)}/saved", (Guid root, string seriesKey, int id, LibraryStore store) =>
-        {
-            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
-            var metadata = store.ReadLinkedProviderMetadata(id);
-            return metadata is null ? Results.NoContent() : Results.Ok(new { metadata, origins = metadata.FieldOrigins });
-        });
         series.MapGet("/metadata/anilist/{id:int:min(1)}", async (Guid root, string seriesKey, int id, LibraryStore store,
             MetadataAgent agent, CancellationToken cancellationToken) =>
         {
@@ -219,7 +213,6 @@ internal static class MetadataEndpoints
             SeriesMetadata metadata;
             SeriesMetadata? providerReference = null;
             ReviewedProviderCover[]? reviewedCovers = null;
-            DateTimeOffset? providerObservedAt = null;
             MetadataReviewDocument? cachedReview = null;
             var linkOnly = change.ProviderId is not null && !change.UseEditedFields;
             if (change.ProviderReview is { } review)
@@ -246,7 +239,7 @@ internal static class MetadataEndpoints
             }
             else if (change.ProviderId is { } providerId)
             {
-                if (providerId <= 0) return Results.BadRequest();
+                if (providerId <= 0 || change.DraftRevision is not null) return Results.BadRequest();
                 if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
                 var linked = linkOnly && change.Cover?.Kind != "anilist" ? store.ReadLinkedProviderMetadata(providerId) : null;
                 if (linked is not null)
@@ -257,10 +250,7 @@ internal static class MetadataEndpoints
                 {
                     var match = await agent.Read(providerId, cancellationToken);
                     if (match is null) return Results.NotFound();
-                    var snapshot = change.UseEditedFields && published != true ?
-                        store.ReadImportProviderSnapshots(root, seriesKey.ToLowerInvariant(), change.DraftRevision).GetValueOrDefault(providerId) : null;
-                    providerReference = snapshot?.Match.ToMetadata() ?? match.ToMetadata();
-                    providerObservedAt = snapshot?.ObservedAt;
+                    providerReference = match.ToMetadata();
                     metadata = edited is null ? match.ToMetadata(change.Kind)
                         : edited with { ProviderId = match.ProviderId, ProviderDetails = match.ProviderDetails, ProviderIdentities = match.Upstream };
                 }
@@ -318,7 +308,7 @@ internal static class MetadataEndpoints
                 return Results.BadRequest(new { message = "Review the changed fields in the metadata editor before saving." });
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
-                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, providerObservedAt, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
+                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
                 linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts,
                 suggestionRevision: cachedReview?.SuggestionRevision, suggestionProviders: cachedReview?.SuggestionProviders,
                 confirmSuggestion: change.ConfirmSuggestion) is { } saved

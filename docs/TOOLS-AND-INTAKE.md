@@ -78,7 +78,7 @@ Expanded Import file lists put per-file controls in the **Actions** column. Hove
 
 **Settings → Lists → Items per page** saves a shared page size of 50, 100, 200, or 500 for inventory lists and other paginated views. Paging through the files in an expanded Import series scrolls to the first file in the new page.
 
-In Import, **Select for later** saves a draft for the series. Continue reviewing its files and cover, or switch between **Local metadata** and available AniList candidates. **Confirm match** applies the reviewed metadata and cover. With no AniList result, use **Assign manual metadata** to open the same editor and confirm a local series with a title and publication type. Confirmed local series are eligible for the normal Library transfer. When an AniList listing is already linked, explicitly confirming editor changes updates the shared metadata record.
+In Import, **Select for later** saves a draft for the series. Continue reviewing its files and cover, or switch between **Local metadata** and available AniList candidates. **Confirm match** applies the reviewed metadata and cover. With no AniList result, use **Assign manual metadata** to open the same editor and confirm a local series with a title and publication type. Confirmed local series are eligible for the normal Library transfer. To edit an existing linked work, open it in the Library metadata editor. Automatic Import confirmation can attach reviewed files to an existing linked work while preserving its saved metadata.
 
 ## Duplicate and version workbench
 

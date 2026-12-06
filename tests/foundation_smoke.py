@@ -1659,23 +1659,29 @@ def verify_external_metadata(executable, fixture):
                     archive.writestr("01.png", synthetic_png(110, 61, 169))
                 browser.scan(root_id)
                 (pending,) = browser.series(root_id, "?view=all&search=Later+grouping+fixture")["items"]
-                reviewed = {"title": "Shared work fixture reviewed", "summary": "Reviewed in Import",
-                            "kind": "manga", "providerId": 789, "useEditedFields": True,
+                pending_url = f"{LIBRARY_ROOTS}/{root_id}/series/{pending['key']}"
+                proof = json.loads(browser.request(pending_url + "/metadata/compose", 200, method="POST",
+                    token=browser.csrf(), body={"lead": {"provider": "anilist", "id": "789"}, "mode": "single"}))
+                reviewed = {"title": "Later grouping fixture reviewed", "summary": "Reviewed in Import",
+                            "kind": "manga", "providerReview": proof["reference"],
                             "totalChapters": 4, "importRevision": root["importRevision"], "reviewFiles": pending["reviewFiles"]}
                 draft_url = f"{LIBRARY_ROOTS}/{root_id}/import-drafts/{pending['key']}"
-                draft = {"selected": "789", "drafts": {"789": {"values": reviewed}}}
+                source_key = "anilist/789/single/false"
+                draft = {"selected": source_key, "drafts": {source_key: {"values": reviewed}}}
                 draft_reply = json.loads(browser.request(draft_url, 200, method="PUT", token=browser.csrf(),
                     body={"importRevision": root["importRevision"], "draft": draft}))
                 reviewed["draftRevision"] = draft_reply["revision"]
-                saved_review = json.loads(browser.request(f"{LIBRARY_ROOTS}/{root_id}/series/{pending['key']}/metadata", 200,
-                    method="PUT", token=browser.csrf(), body=reviewed))
+                browser.request(pending_url + "/metadata", 409, method="PUT", token=browser.csrf(), body=reviewed)
+                (shared,) = browser.series(root_id, "?view=library&search=Shared+work+fixture")["items"]
+                assert shared["title"] == "Shared work fixture revised" and shared["fileCount"] == 3, shared
+                reviewed.pop("providerReview")
+                saved_review = json.loads(browser.request(pending_url + "/metadata", 200, method="PUT",
+                                                          token=browser.csrf(), body=reviewed))
                 assert saved_review["title"] == reviewed["title"] and saved_review["summary"] == reviewed["summary"]
-                (shared,) = browser.series(root_id, "?view=library&search=Shared+work+fixture+reviewed")["items"]
-                assert shared["fileCount"] == 4, shared
+                assert saved_review["providerId"] is None
                 with closing(sqlite3.connect(fixture / "metadata-data" / "organizer.sqlite")) as database:
                     (origins,) = database.execute("SELECT field_origins FROM series_metadata WHERE title = ?", (reviewed["title"],)).fetchone()
-                    fields = json.loads(origins)
-                    assert fields["title"]["Source"] == "manual" and fields["chapters"]["Source"] == "anilist", fields
+                    assert json.loads(origins)["title"]["Source"] == "manual"
             with start_app(executable, fixture / "metadata-data", media, None) as address:
                 wait_for_server(address)
                 browser = Browser(address)
@@ -5879,27 +5885,23 @@ def verify_metadata_providers(executable, fixture):
                               body={"mode": "all", "seriesKeys": [series["key"]], "sources": ["anilist"]})
                 owner.request(endpoint, 200, method="PUT", token=owner.csrf(),
                               body={"providers": [{**entry, "usage": "manual"} if entry["id"] == "anilist" else entry for entry in usage]})
-                # A legacy numeric Import draft must keep the actual server-observed snapshot.
                 owner.request(f"{LIBRARY_ROOTS}/{root_id}", 200, method="PUT", token=owner.csrf(),
                               body={"path": root["path"], "kind": "both"})
                 folder = next(item for item in owner.roots() if item["id"] == root_id)
                 draft_url = f"{LIBRARY_ROOTS}/{root_id}/import-drafts"
-                legacy_draft = {"selected": "42", "drafts": {"42": {"values": {
-                    "providerId": 42, "useEditedFields": True, "title": "Fixture Match", "kind": "manga"}}}}
+                legacy = {"selected": "42", "drafts": {"42": {"values": {"providerId": 42, "title": "Fixture Match"}}}}
+                owner.request(draft_url + "/" + series["key"], 400, method="PUT", token=owner.csrf(),
+                              body={"importRevision": folder["importRevision"], "draft": legacy})
+                review = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(),
+                    body={"lead": {"provider": "anilist", "id": "42"}, "mode": "single"}))
+                values = {"title": "Fixture Match", "kind": "manga", "providerReview": review["reference"]}
+                source_key = "anilist/42/single/false"
+                draft = {"selected": source_key, "drafts": {source_key: {"values": values}}}
                 staged = json.loads(owner.request(draft_url + "/" + series["key"], 200, method="PUT", token=owner.csrf(),
-                    body={"importRevision": folder["importRevision"], "draft": legacy_draft}))
-                original = json.loads(owner.request(draft_url, 200))[series["key"]]
-                assert original == staged
-                migrated = json.loads(owner.request(draft_url + "?providerReviews=true", 200))[series["key"]]
-                assert migrated["revision"] == staged["revision"]
-                choice = migrated["draft"]["drafts"][migrated["draft"]["selected"]]
-                assert choice["candidate"]["references"] == [{"provider": "anilist", "id": "42"}]
-                assert choice["providerReview"] == choice["values"]["providerReview"] and "providerId" not in choice["values"]
-                assert choice["values"]["title"] == "Fixture Match"
-                modern = json.loads(owner.request(draft_url + "/" + series["key"], 200, method="PUT", token=owner.csrf(),
-                    body={"importRevision": folder["importRevision"], "revision": staged["revision"], "draft": migrated["draft"]}))
+                    body={"importRevision": folder["importRevision"], "draft": draft}))
+                assert json.loads(owner.request(draft_url, 200))[series["key"]] == staged
                 owner.request(series_url + "/metadata", 200, method="PUT", token=owner.csrf(),
-                    body={**choice["values"], "importRevision": folder["importRevision"], "draftRevision": modern["revision"],
+                    body={**values, "importRevision": folder["importRevision"], "draftRevision": staged["revision"],
                           "reviewFiles": series["reviewFiles"]})
                 owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage})
                 def link_map(result):
