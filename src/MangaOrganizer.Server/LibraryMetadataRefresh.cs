@@ -4,7 +4,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record MetadataRefreshLink(string Provider, string Id, string Title, MetadataArtwork? Artwork, bool Pending);
 internal sealed record MetadataRefreshRow(string SeriesKey, string? Title, string Status, MetadataRefreshField[] Fields,
-    MetadataRefreshLink? Link = null, string? Message = null, int FieldsUpdated = 0, int FieldsHeld = 0, bool LinkUpdated = false);
+    MetadataRefreshLink[]? Links = null, string? Message = null, int FieldsUpdated = 0, int FieldsHeld = 0, int LinksUpdated = 0);
 internal sealed record MetadataRefreshProgress(string Stage, int Processed, int Total);
 internal sealed record MetadataRefreshStatus(Guid Id, string Mode, string State, int Total, LibraryMetadataSourceInfo[] Sources,
     MetadataRefreshRow[] Rows, LibraryMetadataSourceInfo[] MatchSources, string? Error = null, MetadataRefreshProgress? Progress = null);
@@ -12,7 +12,7 @@ internal sealed record MetadataRefreshStatus(Guid Id, string Mode, string State,
 internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent agent, RankedMetadataCatalog catalog, IEnumerable<ILibraryMetadataSource> sources,
     ILogger<LibraryMetadataRefresh> logger) : BackgroundService
 {
-    private sealed record Proposal(LinkedMetadata Original, Dictionary<string, MetadataSourceReading> Sources, ProviderLinkEdit? Link,
+    private sealed record Proposal(LinkedMetadata Original, Dictionary<string, MetadataSourceReading> Sources, Dictionary<string, ProviderLinkEdit> Links,
         Dictionary<string, MetadataArtworkProposal> Artwork);
     private sealed record MatchChange(string Key, string Provider, string? Id);
     private sealed record SaveChoice(string Key, Dictionary<string, string> Fields, bool Link);
@@ -83,7 +83,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             var selected = readings.Keys.Select(id => registry.GetValueOrDefault(id)).OfType<ILibraryMetadataSource>().ToArray();
             if (selected.Length != readings.Count) return null;
             var batch = new Batch(owner, root, "all", [key], selected, false, false, null, publicationOnly: true, published: published);
-            var proposal = new Proposal(original, readings, null, []);
+            var proposal = new Proposal(original, readings, [], []);
             batch.Proposals.Add(key, proposal);
             batch.Rows.Add(key, Review(batch, key, proposal, null));
             batch.State = "ready";
@@ -135,9 +135,10 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             {
                 if (item?.SeriesKey is not { } key || !seen.Add(key) || !batch.Proposals.ContainsKey(key) ||
                     !batch.Rows.TryGetValue(key, out var row) || item.Fields is null || item.Fields.Count > row.Fields.Length ||
-                    item.Link && row.Link is not { Pending: true }) return null;
+                    item.Link && batch.Proposals[key].Links.Count == 0) return null;
                 foreach (var (field, source) in item.Fields)
-                    if (source is null || row.Link is { Pending: true } && (source == row.Link.Provider || source == "combined") && !item.Link ||
+                    if (source is null || !item.Link && batch.Proposals[key].Links.Count > 0 &&
+                        (batch.Proposals[key].Links.ContainsKey(source) || source == "combined") ||
                         !row.Fields.Any(candidate => candidate.Key == field && candidate.Candidates.ContainsKey(source))) return null;
                 if (item.Fields.Count != 0 || item.Link) selections.Add(new(key, item.Fields, item.Link));
             }
@@ -227,7 +228,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                 ComposeSelectedSources(batch, readings);
                 var artwork = await CompareArtwork(original, readings, cancellationToken);
                 errors.AddRange(artwork.Errors);
-                var proposal = new Proposal(original, readings, null, artwork.Candidates);
+                var proposal = new Proposal(original, readings, [], artwork.Candidates);
                 row = Review(batch, key, proposal, errors.Count > 0 ? string.Join(" ", errors) : null);
                 lock (gate) batch.Proposals.Add(key, proposal);
             }
@@ -273,18 +274,15 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             var originalId = previous.Original.ProviderLinks?.FirstOrDefault(link => link.Provider == match.Provider)?.Id;
             if (match.Id is { } chosen && store.IsProviderLinkOwnedByAnotherWork(previous.Original.Id, new(match.Provider, chosen)))
                 throw new MetadataLookupException("That provider listing is already linked to a different Library series.");
-            var edit = match.Id is null || match.Id == originalId ? null : new ProviderLinkEdit(match.Provider, originalId, match.Id);
-            var proposal = previous with { Link = edit, Sources = new(previous.Sources) };
-            var source = batch.Sources.Length == 1 && batch.Sources[0].Info.Id == "combined" ? registry["combined"] : registry[match.Provider];
-            if (previous.Link is { } old && old.Provider != match.Provider && source.Info.Id != "combined")
-                await ReadProposalSource(batch, proposal, registry[old.Provider], cancellationToken);
-            if (edit is not null && source.Info.Id == "combined" &&
-                !await ReadProposalSource(batch, proposal, registry[match.Provider], cancellationToken))
+            var proposal = previous with { Links = new(previous.Links), Sources = new(previous.Sources) };
+            var changed = match.Id is { } id && id != originalId;
+            if (changed) proposal.Links[match.Provider] = new(match.Provider, originalId, match.Id);
+            else proposal.Links.Remove(match.Provider);
+            var reviewed = await ReadProposalSource(batch, proposal, registry[match.Provider], cancellationToken);
+            if (changed && !reviewed)
                 throw new MetadataLookupException("The selected listing did not return metadata.");
-            if (source.Info.Id == "combined") proposal.Sources.Remove(match.Provider);
-            var reviewed = await ReadProposalSource(batch, proposal, source, cancellationToken);
-            if (edit is not null && !reviewed)
-                throw new MetadataLookupException("The selected listing did not return metadata.");
+            if (batch.Sources.Length == 1 && batch.Sources[0].Info.Id == "combined")
+                await ReadProposalSource(batch, proposal, registry["combined"], cancellationToken);
             await PublishProposal(batch, match.Key, proposal, cancellationToken);
         }
         catch (MetadataLookupException error)
@@ -337,9 +335,9 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         CancellationToken cancellationToken, bool refresh = false)
     {
         var work = proposal.Original;
-        if (proposal.Link is { Id: { } id } link)
-            work = work with { ProviderLinks = (work.ProviderLinks ?? []).Where(item => item.Provider != link.Provider)
-                .Append(new ProviderIdentity(link.Provider, id)).ToArray() };
+        if (proposal.Links.Count > 0)
+            work = work with { ProviderLinks = (work.ProviderLinks ?? []).Where(item => !proposal.Links.ContainsKey(item.Provider))
+                .Concat(proposal.Links.Values.Select(link => new ProviderIdentity(link.Provider, link.Id!))).ToArray() };
         var reading = await ReadSource(source, work, cancellationToken, refresh, batch.Lead);
         if (reading is null) proposal.Sources.Remove(source.Info.Id);
         else proposal.Sources[source.Info.Id] = reading;
@@ -349,7 +347,8 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     private async Task PublishProposal(Batch batch, string key, Proposal proposal, CancellationToken cancellationToken)
     {
         ComposeSelectedSources(batch, proposal.Sources);
-        var (artwork, errors) = await CompareArtwork(proposal.Original, proposal.Sources, cancellationToken);
+        var comparable = proposal.Sources.Where(item => batch.Sources.Any(source => source.Info.Id == item.Key)).ToDictionary();
+        var (artwork, errors) = await CompareArtwork(proposal.Original, comparable, cancellationToken);
         proposal = proposal with { Artwork = artwork };
         lock (gate)
         {
@@ -418,21 +417,25 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         var original = proposal.Original;
         var coverKey = original.Cover?.LocalKey ?? key;
         var coverUrl = $"/api/library/roots/{batch.Root}/series/{coverKey}/cover";
-        var fields = MetadataRefreshPlan.Compare(original, proposal.Sources.Values.ToArray(), batch.Mode == "missing", coverUrl, proposal.Artwork);
+        var comparable = batch.Sources.Select(source => proposal.Sources.GetValueOrDefault(source.Info.Id)).OfType<MetadataSourceReading>().ToArray();
+        var fields = MetadataRefreshPlan.Compare(original, comparable, batch.Mode == "missing", coverUrl, proposal.Artwork);
         if (batch.PublicationOnly) fields = fields.Where(field => field.Key is "status" or "chapters" or "volumes")
             .Select(field => field with { Recommended = "current" }).ToArray();
-        MetadataRefreshLink? link = null;
-        if (proposal.Link is { Id: { } id } pending)
+        var active = (original.ProviderLinks ?? []).Where(link => !proposal.Links.ContainsKey(link.Provider))
+            .Select(link => (Link: link, Pending: false));
+        var pending = proposal.Links.Values.Select(link => (Link: new ProviderIdentity(link.Provider, link.Id!), Pending: true));
+        var links = active.Concat(pending).Select(item =>
         {
-            var reading = proposal.Sources.GetValueOrDefault(pending.Provider) ?? proposal.Sources.GetValueOrDefault("combined");
+            var provider = item.Link.Provider;
+            var reading = proposal.Sources.GetValueOrDefault(provider);
             var cover = reading?.Cover;
-            link = new(pending.Provider, id, reading?.Metadata.Title ?? id,
-                cover?.Provider == pending.Provider ? new(cover.Thumbnail, cover.Large) : null, true);
-        }
-        var status = fields.Length > 0 || link is not null ? "ready" : message is not null ? "failed" :
+            return new MetadataRefreshLink(provider, item.Link.Id, reading?.Metadata.Title ?? original.Metadata.Title,
+                cover?.Provider == provider ? new(cover.Thumbnail, cover.Large) : null, item.Pending);
+        }).ToArray();
+        var status = fields.Length > 0 || proposal.Links.Count > 0 ? "ready" : message is not null ? "failed" :
             proposal.Sources.Count == 0 ? "skipped" : "unchanged";
         if (message is null && status == "skipped") message = "The selected sources supplied no metadata for this series.";
-        return new(key, original.Metadata.Title, status, fields, link, message);
+        return new(key, original.Metadata.Title, status, fields, links, message);
     }
 
     private async Task Save(Batch batch, CancellationToken cancellationToken)
@@ -443,13 +446,13 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             var proposal = batch.Proposals[selection.Key];
             var choices = selection.Fields.ToDictionary(item => item.Key, item => proposal.Sources[item.Value]);
             var updated = MetadataRefreshPlan.Apply(proposal.Original.Metadata, choices);
-            var link = selection.Link ? proposal.Link : null;
+            ProviderLinkEdit[] links = selection.Link ? proposal.Links.Values.ToArray() : [];
             var applied = false;
             string? message = null;
             try
             {
                 var origins = choices.Select(choice => choice.Value.Metadata.FieldOrigins?.GetValueOrDefault(choice.Key) ?? choice.Value.Origin);
-                if (link is not null) origins = origins.Append(new(link.Provider));
+                origins = origins.Concat(links.Select(link => new MetadataFieldOrigin(link.Provider)));
                 if (!MetadataProviderSettings.AllowsSources(store.ReadMetadataProviderPreferences(), origins))
                     throw new MetadataLookupException("A selected provider is disabled. Run the update again with active sources.");
                 SeriesCoverPicture? artwork = null;
@@ -475,7 +478,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                 applied = batch.PublicationOnly
                     ? store.SaveProviderReleaseProgress(batch.Root, selection.Key, batch.Published, proposal.Original, choices)
                     : store.ApplyMetadataRefresh(batch.Root, selection.Key, proposal.Original, updated,
-                        choices.ContainsKey("tags"), artwork, fromFiles is not null, link);
+                        choices.ContainsKey("tags"), artwork, fromFiles is not null, links);
                 if (!applied) message = "The saved metadata, cover, files, or series association changed. Prepare a new preview.";
             }
             catch (MetadataLookupException error) { message = error.Message; }
@@ -492,10 +495,10 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                     Status = applied ? "updated" : "failed",
                     Message = message ?? row.Message,
                     FieldsUpdated = applied ? choices.Count : 0,
-                    LinkUpdated = applied && selection.Link,
+                    LinksUpdated = applied ? links.Length : 0,
                     FieldsHeld = row.Fields.Count(field => field.NeedsReview && !choices.ContainsKey(field.Key)),
                     Fields = [],
-                    Link = null,
+                    Links = null,
                 };
                 batch.Processed++;
             }
@@ -505,7 +508,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             foreach (var row in batch.Rows.Values.Where(row => row.Status == "ready").ToArray())
                 batch.Rows[row.SeriesKey] = row with
                 {
-                    Status = "unchanged", FieldsHeld = row.Fields.Count(field => field.NeedsReview), Fields = [], Link = null,
+                    Status = "unchanged", FieldsHeld = row.Fields.Count(field => field.NeedsReview), Fields = [], Links = null,
                 };
             batch.Proposals.Clear();
             batch.Selections = [];
