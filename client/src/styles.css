@@ -278,7 +278,7 @@
   @container (min-width: 43rem) {
     .intake-series-header {
       @apply gap-x-2 py-3;
-      grid-template-columns: var(--selection-width) repeat(2, minmax(0, 1fr)) 9.75rem 2.75rem 2.75rem;
+      grid-template-columns: var(--selection-width) repeat(2, minmax(0, 1fr)) 5.5rem 2.75rem 2.75rem;
       grid-template-areas: "selection primary match confirm search info";
     }
     .intake-series-confirm { padding-inline-end: 0; }

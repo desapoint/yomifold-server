@@ -500,6 +500,7 @@ internal sealed partial class LibraryStore
             ManualArtist = metadata.ManualArtist is { } artist ? artist.Length == 0 ? null : artist : existing?.ManualArtist,
         };
 
+        metadata = MetadataRefreshPlan.NormalizeAlternateTitles(metadata);
         var now = DateTimeOffset.UtcNow;
         metadata = SeriesStaff.PrepareWrite(clearMetadata ? null : existing, metadata, providerReference, removeAniListLink, now);
         if (fieldReviews is { Count: > 0 })

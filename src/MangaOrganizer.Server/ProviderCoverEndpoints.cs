@@ -69,7 +69,7 @@ internal static class ProviderCoverEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
     }
 
-    private static async Task<ReviewedProviderCover?> Read(RankedMetadataCatalog catalog, ProviderIdentity identity,
+    internal static async Task<ReviewedProviderCover?> Read(RankedMetadataCatalog catalog, ProviderIdentity identity,
         CancellationToken cancellationToken)
     {
         if (catalog.Find(identity.Provider) is not { } adapter || !adapter.IsValidId(identity.Id) ||

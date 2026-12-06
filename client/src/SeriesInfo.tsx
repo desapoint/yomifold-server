@@ -7,7 +7,7 @@ import { ChapterMappingEditor } from './ChapterMappingEditor';
 import type { ComparisonFile } from './AniListComparison';
 import { getCsrfToken } from './api';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
-import { MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders } from './MetadataSearch';
+import { MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders, useProviderArtwork } from './MetadataSearch';
 import type { MetadataCandidate, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl } from './SeriesProviderLinks';
@@ -89,7 +89,7 @@ const metadataStatuses = [
 ];
 
 function alternateTitles(metadata: Metadata | null) {
-  return metadata?.alternateTitles ?? (metadata?.alternateTitle ? [metadata.alternateTitle] : []);
+  return distinctAlternateTitles(metadata?.title ?? '', metadata?.alternateTitles ?? (metadata?.alternateTitle ? [metadata.alternateTitle] : []));
 }
 
 function publicationYears({ startYear, endYear }: AniListDetails) {
@@ -204,6 +204,7 @@ export type IntakeMetadataDraft = {
 export type IntakeDraftProps = {
   importRevision?: number; draftRevision?: string; intakeDraft?: IntakeMetadataDraft;
   onIntakeDraft?: (draft: IntakeMetadataDraft) => void | Promise<boolean>;
+  selectionCleared?: boolean;
   onClearIntakeSelection?: () => void | Promise<boolean>;
   readIntakeDraft?: (candidateId: number | string | null) => IntakeMetadataDraft | undefined;
 };
@@ -218,10 +219,19 @@ export type ReviewOrigins = Record<string, import('./SeriesStaffFields').CreditO
 
 type ProviderApplyMode = 'fill' | 'combine' | 'replace';
 
+function metadataValueKey(value: string) {
+  return value.normalize().trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function distinctAlternateTitles(title: string, alternates: string[]) {
+  const primary = metadataValueKey(title);
+  return uniqueValues(alternates.filter(value => metadataValueKey(value) !== primary), value => value, 32);
+}
+
 function uniqueValues<T>(values: T[], key: (item: T) => string, limit: number) {
   const seen = new Set<string>();
   return values.filter(item => {
-    const value = key(item).normalize().trim().replace(/\s+/g, ' ').toLowerCase();
+    const value = metadataValueKey(key(item));
     if (seen.has(value)) return false;
     seen.add(value);
     return true;
@@ -279,7 +289,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [tagDraft, setTagDraft] = useState(() => snapshot?.tagDraft ?? draftForTags(initial?.tags ?? []));
   const [tagMode, setTagMode] = useState<'preserve' | 'manual' | 'provider'>(snapshot?.tagMode ?? (!metadata && linkSuggestion && suggestion ? 'provider' : 'preserve'));
   const providerReview = context.providerReview ?? context.intakeDraft?.providerReview;
-  const candidate = snapshot?.draftLink ?? suggestion ?? metadata ?? undefined;
+  const original = snapshot?.draftLink ?? suggestion ?? metadata ?? undefined;
   const url = metadataUrl(context);
   const published = !!context.published;
 
@@ -323,6 +333,21 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   }
   if (!providerReview && linkEdits === undefined) for (const link of proposed) active.set(link.provider, link);
   const choices = [...active.values()].filter(link => enabled.includes(link.provider));
+  const artwork = useProviderArtwork(url, published, choices,
+    [...(original?.remoteCovers ?? []), ...Object.values(sourceValues).flatMap(review => review.covers ?? [])],
+    context.onSignedOut, active.size > 0);
+  const links = [...active.values()];
+  const linkedProviders = links.filter(link => providerNames[link.provider] && link.provider !== 'manual');
+  const stageCover = !!context.intake || !!providerReview || !!linkEdits?.length || !metadata;
+  const candidate: Metadata | undefined = stageCover && links.length ? {
+    ...(original ?? { title: fields.title, kind: fields.kind, alternateTitle: null, alternateTitles: fields.alternateTitles,
+      summary: fields.summary, status: fields.status, totalChapters: null, totalVolumes: null, providerId: null,
+      providerUrl: null, providerDetails: null, tags: tagsFromDraft(tagDraft) }),
+    sourceKey: original?.sourceKey ?? (!original?.providerId || linkEdits !== undefined ? 'links/' + context.seriesKey : undefined),
+    providerLinks: links,
+    sourceLabel: linkedProviders.length > 1 ? 'Linked providers' : providerNames[linkedProviders[0]?.provider ?? ''] ?? original?.sourceLabel,
+    remoteCovers: artwork.covers,
+  } : original;
   async function loadProviderValue(link: ProviderIdentity) {
     const key = link.provider + '/' + link.id;
     const cached = sourceValues[key];
@@ -339,9 +364,19 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     setFields(current => ({ ...current, [field]: value }));
   }
 
-  function setActiveLinks(links: ProviderIdentity[], proof: string) {
+  async function setActiveLinks(links: ProviderIdentity[], proof: string) {
+    let initial = proposedEdits;
+    const implicit = !providerReview && linkEdits === undefined ? proposed.find(link =>
+      !committed.some(existing => existing.provider === link.provider && existing.id === link.id) &&
+      !links.some(selected => selected.provider === link.provider)) : undefined;
+    if (implicit) {
+      const reviewed = await loadProviderValue(implicit);
+      if (!reviewed) return;
+      initial = [{ ...implicit, expected: committed.find(existing => existing.provider === implicit.provider)?.id ?? null,
+        review: reviewed.reference }];
+    }
     setLinkEdits(current => {
-      const result = new Map((current ?? proposedEdits).map(edit => [edit.provider, edit]));
+      const result = new Map((current ?? initial).map(edit => [edit.provider, edit]));
       for (const link of links) {
         const expected = committed.find(item => item.provider === link.provider)?.id ?? null;
         if (expected === link.id) result.delete(link.provider);
@@ -413,7 +448,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           remember(key, review.reference, mode);
         }
       }
-      setFields(next);
+      setFields({ ...next, alternateTitles: distinctAlternateTitles(next.title, next.alternateTitles) });
       setOperation(undefined);
     } catch (reason) { notify('error', reason instanceof Error ? reason.message : 'Could not load provider metadata.'); }
     finally { setBusy(false); }
@@ -450,9 +485,16 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     setClearMetadata(true);
   }
 
+  function reviewedCover() {
+    const cover = coverForMatch(context.coverDraft, candidate?.providerId ?? null, candidate?.sourceKey);
+    if (cover?.kind === 'provider' && cover.id && active.get(cover.source ?? '')?.id !== cover.id) return undefined;
+    return cover;
+  }
+
   function reviewedValues() {
     return {
       ...fields,
+      alternateTitles: distinctAlternateTitles(fields.title, fields.alternateTitles),
       genres: genreEdited ? fields.genres : undefined,
       publicationFacts: publicationEdited ? { format: fields.format, country: fields.country,
         startYear: Number(fields.startYear) || null, endYear: Number(fields.endYear) || null } : undefined,
@@ -468,7 +510,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       useEditedFields: !!linkSuggestion && !!suggestion?.providerId,
       tags: tagMode === 'manual' ? tagsFromDraft(tagDraft) : undefined,
       useProviderTags: tagMode === 'provider',
-      cover: coverForMatch(context.coverDraft, candidate?.providerId ?? null, candidate?.sourceKey),
+      cover: reviewedCover(),
     };
   }
 
@@ -498,9 +540,12 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           const changed = edits.some(edit => edit.provider === link.provider);
           const supported = enabled.includes(link.provider);
           const external = listingUrl(link);
+          const cover = artwork.covers.find(item => item.provider === link.provider && item.id === link.id);
           return <div key={link.provider} className={`flex flex-wrap items-center gap-2 rounded-lg border border-line px-3 py-2 ${supported ? 'bg-inset' : 'text-muted'}`}>
+            {cover && <ProviderCoverPreview title={fields.title || title} source={cover.label} src={cover.thumbnail}
+              largeSrc={cover.large ?? undefined} className="h-12 w-8 shrink-0 rounded" />}
             <div className="min-w-0 flex-1 wrap-anywhere text-sm">
-              {external && supported ? <a href={external} target="_blank" rel="noreferrer"
+              {external ? <a href={external} target="_blank" rel="noreferrer"
                 className="font-semibold text-accent-readable">{providerNames[link.provider] ?? link.provider}</a> :
                 <strong>{providerNames[link.provider] ?? link.provider}</strong>}
               <span className="ms-2 text-xs text-muted">{link.id}</span>
@@ -530,8 +575,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
         </div>
       </div>
       <div className="flex items-end gap-2"><div className="min-w-0 flex-1">
-        <MultiValueField label="Alternate titles" itemLabel="alternate title" values={fields.alternateTitles} limit={32} maxLength={300}
-          onChange={value => update('alternateTitles', value)} disabled={busy} />
+        <MultiValueField label="Alternate titles" itemLabel="alternate title" values={distinctAlternateTitles(fields.title, fields.alternateTitles)} limit={32} maxLength={300}
+          onChange={value => update('alternateTitles', distinctAlternateTitles(fields.title, value))} disabled={busy} />
       </div>{fieldPicker('alternateTitles', 'Alternate titles')}</div>
       <div className="flex items-start gap-2"><div className="min-w-0 flex-1">
       <SeriesStaffFields rows={staff} disabled={busy}
@@ -594,7 +639,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       <details className="border-t border-line" onToggle={event => setCoversOpen(event.currentTarget.open)}>
         <summary className="min-h-11 cursor-pointer py-3 font-semibold">Series cover</summary>
         {coversOpen && <SeriesCoverEditor {...context} url={url} title={fields.title || title} candidate={candidate}
-          stage={!!context.intake || !!providerReview || !metadata} allowUpload={!context.intake && !!metadata}
+          stage={stageCover} allowUpload={!context.intake && !!metadata}
           onSaved={context.onCoverSaved ?? context.onChange} />}
       </details>
       <ModalFooter>
@@ -603,9 +648,9 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           onClick={resetMetadata}>Clear metadata</Button>
         {context.onIntakeDraft && <Button type="button" variant="secondary" icon={Bookmark} disabled={busy || !linksReady || !fields.title.trim()} onClick={async () => {
           setBusy(true);
-          try { await context.onIntakeDraft?.({ candidate: context.intakeDraft?.candidate ?? suggestion, providerReview,
+          try { await context.onIntakeDraft?.({ candidate: candidate ?? context.intakeDraft?.candidate ?? suggestion, providerReview,
             reviewOrigins: context.reviewOrigins, values: reviewedValues(), reviewFiles: context.intakeDraft?.reviewFiles ?? context.reviewFiles,
-            cover: coverForMatch(context.coverDraft, candidate?.providerId ?? null, candidate?.sourceKey),
+            cover: reviewedCover(),
             snapshot: { fields, staff, staffEdited, hasKind, tagDraft, tagMode, draftLink: candidate, removeMatch: false,
               linkEdits: providerReview || linkEdits !== undefined ? edits : undefined, fieldReviews, clearMetadata, genreEdited, publicationEdited } }); } finally { setBusy(false); }
         }}>
@@ -619,8 +664,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     {searchOpen && <ProviderLinkSearch title={fields.title || title} links={[...active.values()]} onSignedOut={context.onSignedOut}
       onClose={() => setSearchOpen(false)}
       prepare={item => prepareProviderReview(url, published, [item], 'single', false, context.onSignedOut)}
-      onPick={(item, reviewed, selected) => {
-        setActiveLinks(selected, reviewed.reference);
+      onPick={async (item, reviewed, selected) => {
+        await setActiveLinks(selected, reviewed.reference);
         setSourceValues(values => ({ ...values, [item.provider + '/' + item.id]: reviewed }));
       }} />}
     {operation && <Modal title={operation.field === 'metadata' ? 'Set metadata' : `Set ${metadataFieldNames[operation.field]?.toLowerCase() ?? operation.field}`}
@@ -799,11 +844,7 @@ const sourceNames: Record<string, string> = {
 export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchProps & { onClose: () => void }) {
   const [query, setQuery] = useState(props.lookupTitle ?? props.title);
   const [groups, setGroups] = useState<RankedGroup[] | undefined>(props.initialGroups);
-  const [usesSuggestions, setUsesSuggestions] = useState(!!props.initialGroups?.length);
-  const [selected, setSelected] = useState<RankedGroup>();
-  const [lead, setLead] = useState(0);
-  const [mode, setMode] = useState<'single' | 'combined'>('combined');
-  const [combineLists, setCombineLists] = useState(true);
+  const [preferences, setPreferences] = useState<{ mode: 'single' | 'combined'; combineLists: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [warning, setWarning] = useState('');
@@ -815,23 +856,18 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
     const request = new AbortController();
     void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
       if (response.status === 401) return props.onSignedOut();
-      if (!response.ok) return;
-      const preferences = await response.json() as { mode: 'single' | 'combined'; combineLists: boolean };
-      if (!request.signal.aborted) {
-        setMode(preferences.mode);
-        if (usesSuggestions) setCombineLists(preferences.combineLists);
-      }
-    }).catch(() => {});
+      if (!response.ok) throw new Error();
+      const settings = await response.json() as { mode: 'single' | 'combined'; combineLists: boolean };
+      if (!request.signal.aborted) setPreferences(settings);
+    }).catch(() => { if (!request.signal.aborted) setError('Could not load the saved metadata mode. Reopen the search to retry.'); });
     return () => request.abort();
-  }, [props.onSignedOut, usesSuggestions]);
+  }, [props.onSignedOut]);
 
   async function search(provider: string, exact: boolean) {
     setBusy(true);
     setError('');
     setWarning('');
     setGroups(undefined);
-    setUsesSuggestions(false);
-    setCombineLists(true);
     try {
       const result = await searchProviders(query, provider,
         { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact);
@@ -844,7 +880,8 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
   }
 
   async function choose(group: RankedGroup, primary: RankedCandidate | undefined, action: 'review' | 'defer' | 'confirm') {
-    if (busy || !primary) return;
+    if (busy || !primary || !preferences) return;
+    const { mode, combineLists } = preferences;
     setError('');
     setBusy(true);
     const sourceMode = group.members.length > 1 ? mode : 'single';
@@ -889,22 +926,8 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
     intakeDraft={review.metadata.sourceKey ? props.readIntakeDraft?.(review.metadata.sourceKey) : undefined} onClose={onClose} />;
   if (local) return <MetadataDraftDialog {...props} metadata={null} intakeDraft={props.readIntakeDraft?.(null)} onClose={onClose} />;
 
-  return <Modal title={selected ? 'Choose metadata sources' : 'Find metadata'} wide
-    onClose={selected && !busy ? () => { setSelected(undefined); setError(''); } : onClose}>
+  return <Modal title="Find metadata" wide onClose={onClose}>
     {error && <p role="alert">{error}</p>}
-    {selected ? <div className="grid gap-4">
-      <Select label="Lead provider" value={String(lead)} disabled={busy}
-        options={selected.members.map((item, index) => ({ value: String(index), label: sourceNames[item.provider] ?? item.provider }))}
-        onChange={value => setLead(Number(value))} />
-      <Select label="Metadata mode" value={mode} disabled={busy}
-          options={[{ value: 'combined', label: 'Combined metadata' }, { value: 'single', label: 'Single source' }]}
-          onChange={value => setMode(value as 'combined' | 'single')} />
-        {mode === 'combined' && <label className="flex min-h-12 items-center gap-3 rounded-lg border border-line bg-inset px-3 py-2">
-          <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={combineLists} disabled={busy} onChange={event => setCombineLists(event.target.checked)} />
-          Combine tags, alternate titles, genres, and credits
-        </label>}
-      <Button disabled={busy} onClick={() => void choose(selected, selected.members[lead], 'review')}>{busy ? 'Preparing…' : 'Review in editor'}</Button>
-    </div> : <>
       <div className="mb-3"><ProviderSearchForm query={query} setQuery={setQuery} busy={busy}
         onSubmit={(provider, exact) => void search(provider, exact)} onSignedOut={props.onSignedOut} /></div>
       {warning && <p role="status">{warning}</p>}
@@ -916,17 +939,16 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
           if (!first) return null;
           return <MetadataResultCard key={`${first.provider}/${first.id ?? index}`} candidate={first}
             providers={group.members.map(item => item.provider)} actions={<>
-              {group.members.length > 1
-                ? <Button variant="secondary" disabled={busy} onClick={() => { setLead(0); setSelected(group); setError(''); }}>Review sources</Button>
-                : <Button variant="secondary" disabled={busy} onClick={() => void choose(group, first, 'review')}>Review in editor</Button>}
-              {props.intake && props.onIntakeDraft && <Button variant="secondary" icon={Bookmark} disabled={busy}
+              <Button variant="secondary" disabled={busy || !preferences} onClick={() => void choose(group, first, 'review')}>
+                {group.members.length > 1 ? 'Review sources' : 'Review in editor'}
+              </Button>
+              {props.intake && props.onIntakeDraft && <Button variant="secondary" icon={Bookmark} disabled={busy || !preferences}
                 onClick={() => void choose(group, first, 'defer')}>Select for later</Button>}
-              {props.intake && <Button icon={Check} disabled={busy} onClick={() => void choose(group, first, 'confirm')}>Confirm match</Button>}
+              {props.intake && <Button icon={Check} disabled={busy || !preferences} onClick={() => void choose(group, first, 'confirm')}>Confirm match</Button>}
             </>} />;
 
         })}
       </ul>}
-    </>}
   </Modal>;
 }
 export function AniListMatchSearchDialog({ onClose, onPick, ...props }:

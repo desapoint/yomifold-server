@@ -5828,6 +5828,21 @@ def verify_metadata_providers(executable, fixture):
                 expected_ids = {"anilist": "42", "myanimelist": "17", "mangadex": dex_id,
                     "mangaupdates": str(int("53olqck", 36)), "bookwalker": "fixture-edition", "mangadexfuture": "future-entry"}
                 assert link_map(dex_links["links"]) == expected_ids
+                owner.request(links, 200, method="PATCH", token=owner.csrf(),
+                              body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None}]})
+                artwork_review = json.loads(owner.request(compose + "?published=true", 200, method="POST",
+                    token=owner.csrf(), body={"lead": dex_ref, "candidates": []}))
+                staged_cover = {"title": "Fixture Match", "alternateTitles": ["fixture  match", "Different", "DIFFERENT"], "providerLinks": [
+                    {"provider": "mangadex", "expected": None, "id": dex_id, "review": artwork_review["reference"]}],
+                    "cover": {"kind": "provider", "source": "mangadex", "id": dex_id}}
+                owner.request(series_url + "/metadata?published=true", 409, method="PUT", token=owner.csrf(),
+                              body={**staged_cover, "cover": {**staged_cover["cover"], "id": chapter_id}})
+                staged_result = json.loads(owner.request(series_url + "/metadata?published=true", 200,
+                    method="PUT", token=owner.csrf(), body=staged_cover))
+                assert staged_result["alternateTitles"] == ["Different"], staged_result
+                assert link_map(json.loads(owner.request(links, 200))) == expected_ids
+                cover_options = json.loads(owner.request(series_url + "/cover-options?published=true", 200))
+                assert cover_options["preferredLabel"] == "MangaDex cover"
                 provider_covers = series_url + "/provider-covers"
                 artwork, = json.loads(owner.request(provider_covers, 200))
                 assert (artwork["provider"], artwork["id"]) == ("mangadex", dex_id)
