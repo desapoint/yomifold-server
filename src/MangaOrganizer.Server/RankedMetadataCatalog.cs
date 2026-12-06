@@ -1,0 +1,88 @@
+using System.Globalization;
+
+namespace MangaOrganizer.Server;
+
+internal sealed record CatalogMetadataMatch(string Provider, string? Id, string? Url, SeriesMetadata Metadata,
+    MetadataFieldOrigin Origin, IReadOnlyDictionary<string, MetadataSourceIdentity>? Upstream = null);
+internal sealed record MetadataSourceIdentity(string Id, string? Url);
+internal sealed record MetadataProviderFailure(string Provider, DateTimeOffset? RetryAt);
+internal sealed record RankedMetadataResult(CatalogMetadataMatch[] Matches, MetadataProviderFailure[] Failures);
+
+internal interface IRemoteMetadataProvider
+{
+    string Id { get; }
+    bool IsValidId(string id);
+    Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken);
+    Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken);
+}
+
+internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetadataProvider
+{
+    public string Id => "anilist";
+    public bool IsValidId(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0;
+
+    public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken) =>
+        (await agent.Search(title, cancellationToken)).Select(ToCandidate).ToArray();
+
+    public async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
+    {
+        var requested = int.Parse(id, CultureInfo.InvariantCulture);
+        var match = await agent.Read(requested, cancellationToken);
+        return match?.ProviderId == requested ? ToCandidate(match) : null;
+    }
+
+    private static CatalogMetadataMatch ToCandidate(MetadataMatch match) => new("anilist",
+        match.ProviderId.ToString(CultureInfo.InvariantCulture), match.ProviderUrl, match.ToMetadata(),
+        MetadataRefreshPlan.AniList(match.ProviderId, DateTimeOffset.UtcNow));
+}
+
+internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters)
+{
+    private readonly Dictionary<string, IRemoteMetadataProvider> remote = adapters.ToDictionary(adapter => adapter.Id);
+
+    public async Task<RankedMetadataResult> Search(string title, MetadataProviderPreference[] preferences,
+        ReaderDetectionSource[] archives, CancellationToken cancellationToken)
+    {
+        var titleKey = SeriesSuggestions.Key("", title);
+        var results = await Task.WhenAll(preferences.Where(preference => preference.Enabled)
+            .Select(preference => SearchProvider(preference.Id)));
+
+        return new(results.SelectMany(result => result.Matches).ToArray(),
+            results.SelectMany(result => result.Failures).ToArray());
+
+        async Task<RankedMetadataResult> SearchProvider(string id)
+        {
+            if (id == "comicinfo")
+            {
+                var reading = LibraryComicInfoMetadata.ReadArchives(archives, cancellationToken);
+                if (reading is null) return new([], []);
+                var metadata = reading.Metadata with
+                {
+                    SavedStaff = reading.Metadata.Staff.Select(credit => credit with { Origin = reading.Origin }).ToArray(),
+                };
+                return new([new(id, null, null, metadata, reading.Origin)], []);
+            }
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(13));
+            try
+            {
+                var matches = await remote[id].Search(title, deadline.Token);
+                return new(matches.OrderByDescending(match => MatchRank(match.Metadata, titleKey)).ToArray(), []);
+            }
+            catch (MetadataLookupException error)
+            {
+                return new([], [new(id, error.RetryAt)]);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return new([], [new(id, null)]);
+            }
+        }
+    }
+
+    internal IRemoteMetadataProvider? Find(string provider) => remote.GetValueOrDefault(provider);
+
+    private static int MatchRank(SeriesMetadata metadata, string title) =>
+        title.Length == 0 ? 0 : SeriesSuggestions.Key("", metadata.Title) == title ? 2 :
+            metadata.AlternateTitles.Any(alias => SeriesSuggestions.Key("", alias) == title) ? 1 : 0;
+}

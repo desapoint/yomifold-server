@@ -1,0 +1,112 @@
+import { ArrowDown, ArrowUp, Save } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { getCsrfToken } from './api';
+import { Button, SectionHeader } from './ui';
+
+type Provider = { id: string; label: string; enabled: boolean; website: string; terms: string | null };
+type Settings = { providers: Provider[] };
+const endpoint = '/api/metadata/providers';
+
+export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => void }) {
+  const [providers, setProviders] = useState<Provider[]>();
+  const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    const request = new AbortController();
+    async function load() {
+      const response = await fetch(endpoint, { signal: request.signal });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error();
+      const settings = await response.json() as Settings;
+      if (!request.signal.aborted) setProviders(settings.providers);
+    }
+    void load().catch(() => { if (!request.signal.aborted) setError('Could not load metadata providers.'); });
+    return () => request.abort();
+  }, [onSignedOut]);
+
+  function update(next: Provider[]) {
+    setProviders(next);
+    setDirty(true);
+    setSaved(false);
+  }
+
+  function reorder(index: number, nextIndex: number) {
+    const provider = providers?.[index];
+    const neighbor = providers?.[nextIndex];
+    if (!providers || !provider || !neighbor) return;
+    const next = [...providers];
+    next[index] = neighbor;
+    next[nextIndex] = provider;
+    update(next);
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!providers || busy || !dirty) return;
+    setBusy(true);
+    setError('');
+    setSaved(false);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        body: JSON.stringify({ providers: providers.map(({ id, enabled }) => ({ id, enabled })) }),
+      });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error();
+      const settings = await response.json() as Settings;
+      setProviders(settings.providers);
+      setDirty(false);
+      setSaved(true);
+    } catch {
+      setError('Could not save metadata providers.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const main = providers?.find(provider => provider.enabled);
+  return (
+    <section className="surface grid content-start gap-4 p-4 sm:p-5" aria-labelledby="metadata-providers-heading">
+      <SectionHeader id="metadata-providers-heading" title="Metadata Providers" />
+      <p className="m-0 text-sm text-muted">The first enabled provider has priority when several sources have metadata.</p>
+      {error && <p className="m-0 text-sm" role="alert">{error}</p>}
+      {!providers && !error && <p className="m-0 text-sm text-muted" role="status">Loading metadata providers…</p>}
+      {providers && <form className="grid gap-3" onSubmit={event => void save(event)}>
+        <ol className="m-0 grid list-none gap-2 p-0" aria-label="Provider priority">
+          {providers.map((provider, index) => (
+            <li key={provider.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3">
+              <div className="grid min-w-0 gap-1">
+                <label className="flex min-h-8 items-center gap-2">
+                  <input type="checkbox" checked={provider.enabled} disabled={busy} onChange={event =>
+                    update(providers.map(value => value.id === provider.id ? { ...value, enabled: event.target.checked } : value))} />
+                  <span>{provider.label}</span>
+                </label>
+                {main?.id === provider.id && <small className="text-muted">Main provider</small>}
+                <div className="flex flex-wrap gap-x-3 text-xs">
+                  <a className="underline" href={provider.website} target="_blank" rel="noreferrer">{provider.label} website</a>
+                  {provider.terms && <a className="underline" href={provider.terms} target="_blank" rel="noreferrer"
+                    aria-label={`${provider.label} terms`}>Terms</a>}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <Button variant="secondary" size="icon" type="button" icon={ArrowUp}
+                  aria-label={`Move ${provider.label} up`} disabled={busy || index === 0} onClick={() => reorder(index, index - 1)} />
+                <Button variant="secondary" size="icon" type="button" icon={ArrowDown}
+                  aria-label={`Move ${provider.label} down`} disabled={busy || index === providers.length - 1} onClick={() => reorder(index, index + 1)} />
+              </div>
+            </li>
+          ))}
+        </ol>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" icon={Save} disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save provider settings'}</Button>
+          {saved && <span role="status" className="text-sm text-muted">Provider settings saved.</span>}
+        </div>
+      </form>}
+    </section>
+  );
+}

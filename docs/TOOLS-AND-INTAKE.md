@@ -171,3 +171,11 @@ Use **Review in editor** from a suggested match or search result. A new series s
 | Maintenance reset | Separate previewed catalog, progress and configuration levels. Preserve media and recovery files. |
 
 Build volume navigation and the read-only Tools entry points first. Stage guarded intake and maintenance mutations behind their existing safety work. [Task and test gates](EXPANDED-BACKLOG.md)
+
+## Metadata provider settings
+
+In **Settings → Metadata Providers**, enable sources and move them up or down. The first enabled source is the default priority. AniList and ComicInfo start enabled. MangaUpdates and MangaBaka use their public APIs and are opt-in. Their settings link to each provider's attribution and usage terms. ComicInfo reads existing, indexed archives when a search has series context.
+
+The authenticated `GET /api/metadata/providers/search?title=…` endpoint searches enabled sources, returns candidates in provider order, and reports unavailable providers separately. Pass `root` and `seriesKey` to include ComicInfo and `published=true` to limit that evidence to Library files. Use `GET /api/metadata/providers/{provider}/{id}` to fetch a candidate by its provider ID. Exact title and alias matches appear before other results within each source. Candidate IDs include their provider. MangaBaka upstream IDs and source URLs remain attached where supplied. The APIs use bounded requests, caching and per-provider pacing.
+
+This release adds provider configuration and read-only lookup. Import and Library's existing AniList links, bulk updates, cover choices and refresh flows continue to use their existing endpoints until multi-provider linking is added.

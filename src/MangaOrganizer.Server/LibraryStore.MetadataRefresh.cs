@@ -58,13 +58,22 @@ internal sealed partial class LibraryStore
             rows.IsDBNull(3) ? null : rows.GetString(4), CoverCache.Fingerprint(rows.IsDBNull(5) ? null : rows.GetFieldValue<byte[]>(5)), ReadText(rows, 6));
     }
 
-    private static ReaderDetectionSource[] ReadMetadataArchives(SqliteCommand command)
+    internal ReaderDetectionSource[]? ReadProviderArchives(Guid root, string key, bool published, bool readArchives)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, key, published);
+        if (!GroupExists(command, published)) return null;
+        return readArchives ? ReadMetadataArchives(command, published) : [];
+    }
+
+    private static ReaderDetectionSource[] ReadMetadataArchives(SqliteCommand command, bool published = true)
     {
         command.CommandText = $$"""
             SELECT folder.path, f.relative_path, f.size, f.modified_at
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
             WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND f.extension IN ('cbz','zip','cbr','rar')
-            {{SeriesVisibility(true)}} ORDER BY f.relative_path LIMIT 5;
+            {{SeriesVisibility(published)}} ORDER BY f.relative_path LIMIT 5;
             """;
         var archives = new List<ReaderDetectionSource>();
         using var rows = command.ExecuteReader();
