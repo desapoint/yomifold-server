@@ -19,10 +19,17 @@ internal sealed record MetadataProposal(MetadataMatch? Match, string? MatchingTi
         Origin = MetadataRefreshPlan.AniList(legacy.ProviderId, FetchedAt),
     } : null;
 
+    internal static string? MatchTitle(SeriesMetadata metadata, string title)
+    {
+        var key = SeriesSuggestions.Key("", DoujinFilename.LookupOverride(title) ?? title);
+        return key.Length == 0 ? null : metadata.AlternateTitles.Prepend(metadata.Title)
+            .FirstOrDefault(alias => SeriesSuggestions.Key("", alias) == key);
+    }
+
     internal static MetadataProposal FromCandidate(CatalogMetadataMatch candidate, string title, Guid? rootId)
     {
         var legacy = candidate.LegacyMatch;
-        return new(legacy, legacy?.LookupTitles.FirstOrDefault(alias => SeriesSuggestions.Key("", alias) == SeriesSuggestions.Key("", title)),
+        return new(legacy, MatchTitle(candidate.Metadata, title),
             candidate.Origin.ObservedAt, candidate, rootId, candidate.Metadata.Staff, candidate.Metadata.Tags);
     }
 }
@@ -235,7 +242,8 @@ internal sealed partial class LibraryStore
                 .Select(proposal => new MetadataQueueProposal(proposal.Match!.ToMetadata(), proposal.MatchingTitle)).ToArray();
             items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3), rows.GetBoolean(4),
                 ReadText(rows, 5), candidates, ReadText(rows, 7), rows.GetBoolean(8), rows.GetBoolean(9), JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(10)) ?? [],
-                RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1))));
+                RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), rows.GetString(2),
+                    settled: !rows.GetBoolean(4))));
         }
         return new(total, items);
     }
@@ -265,19 +273,37 @@ internal sealed partial class LibraryStore
     }
 
     private static MetadataCandidateGroup[]? RankedSuggestions(MetadataProposal[]? proposals, MetadataProviderConfiguration configuration,
-        Guid root, string key, bool automaticOnly = false)
+        Guid root, string key, string title, bool automaticOnly = false, bool settled = true)
     {
         var available = RankedCandidates(proposals, configuration.Providers, root, automaticOnly);
         if (available.Length == 0) return null;
-        return MetadataCandidateGroups.Group(available).Select(group =>
+        var groups = MetadataCandidateGroups.Group(available);
+        var close = settled && IsCloseMatch(groups, title);
+        return groups.Select((group, index) =>
         {
             var ordered = OrderCachedSources(group.Members, available, configuration.Providers, configuration.Mode, false);
             // Keep the group's own lead first; unrelated local evidence can fill missing fields but must not replace the selected work.
             if (group.Members.Length > 0 && ordered[0] != group.Members[0])
                 ordered = ordered.Where(item => item != group.Members[0]).Prepend(group.Members[0]).ToArray();
             var document = MetadataCompositionEndpoints.CreateReview(root, key, ordered, configuration.Mode, configuration.CombineLists, coverPriority: configuration.Providers);
-            return group with { Preview = MetadataCompositionEndpoints.Preview(document, configuration.Mode, configuration.CombineLists, automaticOnly) };
+            return group with { Preview = MetadataCompositionEndpoints.Preview(document, configuration.Mode, configuration.CombineLists, automaticOnly),
+                Close = close && index == 0 };
         }).ToArray();
+    }
+
+    // Group by verified provider identities, not titles alone. A close match is the
+    // priority-leading group with an exact primary/alternate title and no competing exact group.
+    private static bool IsCloseMatch(MetadataCandidateGroup[] groups, string title) =>
+        groups.Length > 0 && groups[0].Members.Any(item => MetadataProposal.MatchTitle(item.Metadata, title) is not null) &&
+        groups.Count(group => group.Members.Any(item => MetadataProposal.MatchTitle(item.Metadata, title) is not null)) == 1;
+
+    private static void RegisterCloseMetadataSearch(SqliteConnection database, MetadataProviderPreference[] preferences)
+    {
+        database.CreateFunction<string?, string?, string?, bool>("metadata_close", (json, root, title) =>
+        {
+            if (json is null || title is null || !Guid.TryParse(root, out var id)) return false;
+            return IsCloseMatch(MetadataCandidateGroups.Group(RankedCandidates(ReadMetadataProposals(json), preferences, id, automaticOnly: true)), title);
+        }, isDeterministic: true);
     }
 
     internal MetadataReviewDocument? ReadCachedSuggestionReview(Guid root, string key, string revision, MetadataCompositionRequest request)

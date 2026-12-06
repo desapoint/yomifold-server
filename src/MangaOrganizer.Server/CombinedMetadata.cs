@@ -6,7 +6,8 @@ internal sealed record MetadataCandidateRef(string Provider, string? Id);
 internal sealed record MetadataCompositionRequest(MetadataCandidateRef? Lead, MetadataCandidateRef?[]? Candidates,
     string? Mode, bool? CombineLists, bool Ordered = false, string? SuggestionRevision = null, bool AutomaticOnly = false);
 internal sealed record MetadataCandidateGroup(CatalogMetadataMatch[] Members,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataSuggestionPreview? Preview = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataSuggestionPreview? Preview = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Close = false);
 internal sealed record MetadataSuggestionPreview(SeriesMetadata Metadata, ProviderIdentity[] Links, RemoteCoverOption[] Covers,
     string? CoverSource, string Mode, bool CombineLists, bool AutomaticOnly);
 

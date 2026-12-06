@@ -91,7 +91,7 @@ const intakeViews = [
   { value: 'ready', label: 'Ready to transfer' },
   { value: 'transfer-blocked', label: 'Transfer blocked' },
   { value: 'attention', label: 'Needs attention' },
-  { value: 'close', label: 'Close AniList matches' },
+  { value: 'close', label: 'Close metadata matches' },
   { value: 'association', label: 'Unconfirmed association' },
   { value: 'series', label: 'No series suggestion' },
   { value: 'metadata', label: 'Missing metadata' },
@@ -1108,7 +1108,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
         <p>No series match these filters.</p> : scanComplete && (catalogView === 'library' ?
           <div className="action-row"><p className="m-0">No confirmed series are published in this folder.</p>
             <ActionLink variant="secondary" href="/tools/metadata">Review associations and metadata</ActionLink></div> :
-          <p>{queued ? 'Waiting for queued AniList suggestions…' : catalogView === 'all' ? 'No supported files found.' :
+          <p>{queued ? 'Waiting for metadata suggestions…' : catalogView === 'all' ? 'No supported files found.' :
             catalogView === 'pending' ? 'No files awaiting import.' : 'No series match this view.'}</p>))}
       {page && page.total > 0 && (
         <>

@@ -841,7 +841,7 @@ function metadataUrl({ rootId, seriesKey }: Pick<EditorProps, 'rootId' | 'series
 
 
 type RankedCandidate = MetadataCandidate;
-export type RankedGroup = { members: RankedCandidate[]; preview?: MetadataGroupPreview };
+export type RankedGroup = { members: RankedCandidate[]; preview?: MetadataGroupPreview; close?: boolean };
 const sourceNames: Record<string, string> = {
   anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex', comicinfo: 'ComicInfo',
   combined: 'Combined metadata', manual: 'Manual',

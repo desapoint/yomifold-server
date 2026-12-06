@@ -205,7 +205,7 @@ internal sealed partial class LibraryStore
         var preferences = configuration.Providers;
         var aniList = preferences.FirstOrDefault(preference => preference.Id == "anilist");
         var showAniListSuggestions = aniList?.AllowsManual == true;
-        if (view == "close") command.Parameters.AddWithValue("$allowAniList", showAniListSuggestions);
+        if (view == "close") RegisterCloseMetadataSearch(database, preferences);
         filter += BindYomiCatalogFilters(command, readerFilters);
         var query = SeriesQuery(view, review: includeMatches,
             sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort) + SeriesCoverageFilter(advanced);
@@ -222,7 +222,7 @@ internal sealed partial class LibraryStore
         command.CommandText = query + " SELECT COUNT(*)" + filter;
         var total = (long)command.ExecuteScalar()!;
         var lookupQueued = false;
-        if (view == "close" && showAniListSuggestions)
+        if (view == "close")
         {
             command.CommandText = """
                 SELECT EXISTS (SELECT 1 FROM metadata_suggestion s JOIN library_file f ON f.series_key = s.series_key
@@ -289,9 +289,9 @@ internal sealed partial class LibraryStore
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
                 includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null,
                 ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null,
-                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1)),
+                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, settled: !rows.GetBoolean(17)),
                 MetadataSuggestionRevision: proposals is null ? null : ReadText(rows, 15),
-                AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), automaticOnly: true)?.FirstOrDefault()));
+                AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, automaticOnly: true, settled: !rows.GetBoolean(17))?.FirstOrDefault()));
         }
         rows.Close();
 

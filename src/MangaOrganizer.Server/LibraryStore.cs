@@ -139,8 +139,7 @@ internal sealed partial class LibraryStore
         {
             BindSeriesGroup(command, seriesKey, view == "library");
         }
-        if (view == "close") command.Parameters.AddWithValue("$allowAniList", ReadMetadataProviderConfiguration(database, transaction)
-            .Providers.Any(preference => preference.Id == "anilist" && preference.AllowsManual));
+        if (view == "close") RegisterCloseMetadataSearch(database, ReadMetadataProviderConfiguration(database, transaction).Providers);
         var scope = " WHERE f.root_id = $root" + (seriesKey is null ? "" : " AND " + GroupSeriesKeys) + CatalogVisibility(view);
         if (fileIds is { Length: > 0 })
         {

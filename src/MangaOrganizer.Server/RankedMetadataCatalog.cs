@@ -101,6 +101,6 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
     internal IRemoteMetadataProvider? Find(string provider) => remote.GetValueOrDefault(provider);
 
     private static int MatchRank(SeriesMetadata metadata, string title) =>
-        title.Length == 0 ? 0 : SeriesSuggestions.Key("", metadata.Title) == title ? 2 :
-            metadata.AlternateTitles.Any(alias => SeriesSuggestions.Key("", alias) == title) ? 1 : 0;
+        title.Length != 0 && (SeriesSuggestions.Key("", metadata.Title) == title ||
+            metadata.AlternateTitles.Any(alias => SeriesSuggestions.Key("", alias) == title)) ? 1 : 0;
 }
