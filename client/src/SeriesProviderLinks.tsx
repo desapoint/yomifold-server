@@ -35,8 +35,8 @@ export function listingUrl({ provider, id }: Identity) {
   }
 }
 
-export function SeriesProviderLinks({ rootId, seriesKey, title, onSignedOut, onClose, onChange }: {
-  rootId: string; seriesKey: string; title: string; onSignedOut: () => void; onClose: () => void; onChange: () => void;
+export function SeriesProviderLinks({ rootId, seriesKey, title, onSignedOut, onClose, onChange, readOnly = false }: {
+  rootId: string; seriesKey: string; title: string; onSignedOut: () => void; onClose: () => void; onChange?: () => void; readOnly?: boolean;
 }) {
   const [links, setLinks] = useState<Identity[]>();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -48,12 +48,12 @@ export function SeriesProviderLinks({ rootId, seriesKey, title, onSignedOut, onC
     const request = new AbortController();
     void fetch(url, { signal: request.signal }).then(async response => {
       if (response.status === 401) return onSignedOut();
-      if (!response.ok) throw new Error('Save series metadata before adding provider links.');
+      if (!response.ok) throw new Error(readOnly ? 'Could not load provider links.' : 'Save series metadata before adding provider links.');
       const data = await response.json() as Identity[];
       if (!request.signal.aborted) setLinks(data);
     }).catch(error => { if (!request.signal.aborted) setError(String(error.message)); });
     return () => request.abort();
-  }, [url, onSignedOut]);
+  }, [url, onSignedOut, readOnly]);
 
   async function applyEdits(edits: ProviderLinkEdit[]) {
     const response = await fetch(url, {
@@ -66,7 +66,7 @@ export function SeriesProviderLinks({ rootId, seriesKey, title, onSignedOut, onC
       throw new Error(detail?.message ?? 'Could not save provider links.');
     }
     setLinks(await response.json() as Identity[]);
-    onChange();
+    onChange?.();
   }
 
   async function remove(link: Identity) {
@@ -92,13 +92,13 @@ export function SeriesProviderLinks({ rootId, seriesKey, title, onSignedOut, onC
             className={pill + ' flex-1 text-ink no-underline hover:border-accent hover:text-accent-readable'}>
             {label}<ExternalLink className="size-4 shrink-0" aria-hidden="true" />
           </a> : <span className={pill + ' flex-1'}>{label}</span>}
-          <Button variant="ghost" size="icon" icon={Trash2} disabled={busy}
-            aria-label={`Remove ${displayName(linked.provider)} link`} onClick={() => void remove(linked)} />
+          {!readOnly && <Button variant="ghost" size="icon" icon={Trash2} disabled={busy}
+            aria-label={`Remove ${displayName(linked.provider)} link`} onClick={() => void remove(linked)} />}
           </li>;
         })}
       </ul> : <p className="m-0 text-sm text-muted">This series has no provider links yet.</p>}
-      <Button variant="secondary" icon={Search} className="justify-self-start" onClick={() => setSearchOpen(true)}>Search providers</Button>
-      {searchOpen && <ProviderLinkSearch title={title} links={links} onSignedOut={onSignedOut} onClose={() => setSearchOpen(false)}
+      {!readOnly && <Button variant="secondary" icon={Search} className="justify-self-start" onClick={() => setSearchOpen(true)}>Search providers</Button>}
+      {!readOnly && searchOpen && <ProviderLinkSearch title={title} links={links} onSignedOut={onSignedOut} onClose={() => setSearchOpen(false)}
         prepare={candidate => prepareProviderReview(url.slice(0, -'/provider-links'.length), true,
           [candidate], 'single', false, onSignedOut)}
         onPick={async (_, review, selected) => {

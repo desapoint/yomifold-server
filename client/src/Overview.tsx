@@ -33,14 +33,21 @@ function OverviewShelf({ title, children }: {
   </section>;
 }
 
-function OverviewCard({ series, coverKey, revision, children }: {
-  series: SeriesCard; coverKey?: string | null; revision: string; children: ReactNode;
+function OverviewCard({ series, coverKey, revision, linkSeries = false, children }: {
+  series: SeriesCard; coverKey?: string | null; revision: string; linkSeries?: boolean; children: ReactNode;
 }) {
-  return <li className="flex min-w-0 items-center gap-3 rounded-lg border border-line bg-inset p-3">
-    <SeriesCoverPreview title={series.title} available={series.hasCover} seriesKey={coverKey ?? series.seriesKey} rootId={series.rootId}
-      revision={revision} className="h-24 w-16 shrink-0 rounded-md" />
+  return <li className={`flex min-w-0 items-center gap-3 rounded-lg border border-line bg-inset p-3
+    ${linkSeries ? 'relative isolate hover:border-control' : ''}`}>
+    <div className={`shrink-0 ${linkSeries ? 'relative z-10' : ''}`}>
+      <SeriesCoverPreview title={series.title} available={series.hasCover} seriesKey={coverKey ?? series.seriesKey} rootId={series.rootId}
+        revision={revision} className="h-24 w-16 shrink-0 rounded-md" />
+    </div>
     <div className="grid min-w-0 flex-1 gap-1.5">
-      <strong className="line-clamp-2 wrap-anywhere" title={series.title}>{series.title}</strong>
+      {linkSeries ? <WebLink href={seriesHref(series.rootId, series.seriesKey)} title={series.title}
+        className="font-semibold text-ink no-underline before:absolute before:inset-0 before:rounded-lg
+          focus-visible:outline-none focus-visible:before:outline-2 focus-visible:before:outline-accent-readable">
+        <span className="line-clamp-2 wrap-anywhere">{series.title}</span>
+      </WebLink> : <strong className="line-clamp-2 wrap-anywhere" title={series.title}>{series.title}</strong>}
       {children}
     </div>
   </li>;
@@ -76,12 +83,12 @@ export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSigne
   return (
     <>
       {recentReads.length > 0 && <OverviewShelf title="Continue reading">
-        {recentReads.map(read => <OverviewCard key={read.contentId} series={read} revision={read.lastScannedAt ?? ''}>
+        {recentReads.map(read => <OverviewCard key={read.contentId} series={read} linkSeries revision={read.lastScannedAt ?? ''}>
           {read.atEnding ? <p className="m-0 text-sm text-muted">Gap before the next file</p> : <div className="grid gap-1 text-sm text-muted">
             <span>Page {read.pageIndex + 1} of {read.pageCount}</span>
             <ProgressBar aria-label="Reading position" value={read.pageIndex + 1} max={read.pageCount} />
           </div>}
-          <ActionLink size="compact" className="justify-self-start" icon={BookOpen}
+          <ActionLink size="compact" className="relative z-10 justify-self-start" icon={BookOpen}
             href={seriesReaderHref(read.contentId, read.rootId, read.seriesKey, false,
               { fileId: read.fileId, atEnding: read.atEnding })}>Resume reading</ActionLink>
         </OverviewCard>)}

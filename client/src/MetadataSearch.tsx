@@ -125,3 +125,30 @@ export async function prepareProviderReview(url: string, published: boolean, can
     remoteCovers: result.covers, references: candidates, providerLinks: result.links,
     sourceLabel: mode === 'combined' && candidates.length > 1 ? 'Combined metadata' : providerNames[lead.provider] ?? lead.provider } };
 }
+
+export function useProviderArtwork(url: string, published: boolean, links: ProviderIdentity[],
+  known: Metadata['remoteCovers'], onSignedOut: () => void, enabled: boolean) {
+  const unresolved = JSON.stringify(enabled ? links.filter(link =>
+    !known?.some(cover => cover.provider === link.provider && cover.id === link.id)) : []);
+  const [loaded, setLoaded] = useState<{ key: string; covers: NonNullable<Metadata['remoteCovers']>; failed: boolean }>();
+  useEffect(() => {
+    const targets = JSON.parse(unresolved) as ProviderIdentity[];
+    if (!targets.length) return;
+    let disposed = false;
+    void Promise.allSettled(targets.map(link => prepareProviderReview(url, published, [link], 'single', false, onSignedOut)))
+      .then(results => {
+        if (disposed) return;
+        const covers = results.flatMap(result => result.status === 'fulfilled' ? result.value?.covers ?? [] : []);
+        setLoaded({ key: unresolved, covers, failed: results.some(result => result.status === 'rejected') });
+      });
+    return () => { disposed = true; };
+  }, [url, published, unresolved, onSignedOut]);
+
+  const result = loaded?.key === unresolved ? loaded : undefined;
+  const covers = links.flatMap(link => {
+    const cover = known?.find(cover => cover.provider === link.provider && cover.id === link.id) ??
+      result?.covers.find(cover => cover.provider === link.provider && cover.id === link.id);
+    return cover ? [cover] : [];
+  });
+  return { covers, loading: unresolved !== '[]' && !result, failed: !!result?.failed };
+}

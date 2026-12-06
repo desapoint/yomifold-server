@@ -188,7 +188,10 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         <div className="mt-2 grid gap-2 rounded-xl border border-line bg-inset p-3 sm:grid-cols-2">
           <SelectionCheckbox label="Include cover artwork" checked={includeArtwork} showLabel onChange={() => setIncludeArtwork(value => !value)} />
           <SelectionCheckbox label="Run unattended" checked={unattended} showLabel onChange={() => setUnattended(value => !value)} />
-          <p className="m-0 text-xs text-muted sm:col-span-2">Apply recommended updates automatically and leave conflicting or protected values for review later.</p>
+          <p className="m-0 text-xs text-muted sm:col-span-2">
+            {unattended ? 'Apply recommended updates automatically and leave conflicting or protected values for review later.' :
+              'Compare proposed updates and choose which changes to apply.'}
+          </p>
         </div>
         {batch && (active || finished) && <Button variant="ghost" className="mt-1 justify-self-start" onClick={() => setReviewId(batch.id)}>
           {active ? 'View running update' : 'View last results'}

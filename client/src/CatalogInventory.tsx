@@ -19,7 +19,7 @@ import { DeleteSelectionAction, DeleteSelectionDialog } from './DeleteSelection'
 import { FileAssociationEditor } from './FileAssociationEditor';
 import { FileMove } from './FileOperations';
 import { IntakeChanges, IntakeGroupingDialog } from './IntakeGrouping';
-import { hasIntakeSuggestion, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
+import { hasIntakeSuggestion, intakeDraftMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
 import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
@@ -31,8 +31,8 @@ import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { LibraryRoot } from './library';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata, ReviewedFile } from './SeriesInfo';
-import { AniListSearchAction, RankedMetadataSearchDialog, MetadataDescription, MetadataDialogAction, MetadataDraftDialog,
-  publicationType, SeriesInfo, useSeriesDetails } from './SeriesInfo';
+import { AniListSearchAction, RankedMetadataSearchDialog, MetadataDialogAction, MetadataDraftDialog,
+  publicationType, SeriesInfo, SeriesMetadataDialog, useSeriesDetails } from './SeriesInfo';
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { CoverPreview, FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
@@ -644,8 +644,11 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
 
   const draft = inventory.intakeReview?.props(series.key) ?? {};
   const { coverDraft, intakeDraft } = draft;
-  const selectedMatch = intakeDraft ? intakeDraft.candidate : series.aniList?.metadata;
+  const selectedMatch = intakeDraft ? intakeDraftMatch(intakeDraft, series) : series.aniList?.metadata;
   const reviewed = () => { inventory.intakeReview?.clear(series.key); inventory.onDataChanged(); };
+  const remoteArtwork = coverDraft?.kind === 'provider' && coverDraft.sourceKey === selectedMatch?.sourceKey
+    ? selectedMatch.remoteCovers?.find(cover => cover.provider === coverDraft.source && (!coverDraft.id || cover.id === coverDraft.id)) ??
+      coverDraft.preview : undefined;
   const providerArtwork = coverDraft?.kind === 'anilist' && coverDraft.providerId === selectedMatch?.providerId
     ? selectedMatch.providerDetails : undefined;
   if (onInspect) return <li className="surface">
@@ -655,14 +658,14 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
           disabled={selection.disabled} onChange={selection.toggle} />
       </div>}
       <div className="intake-series-primary flex min-w-0 items-center gap-2">
-        {providerArtwork?.coverUrl ? <CoverPreview title={series.title} src={providerArtwork.coverUrl}
-          largeSrc={providerArtwork.coverLargeUrl ?? undefined} className="intake-series-thumbnail" /> :
+        {remoteArtwork || providerArtwork?.coverUrl ? <CoverPreview title={series.title} src={remoteArtwork?.thumbnail ?? providerArtwork?.coverUrl ?? undefined}
+          largeSrc={remoteArtwork?.large ?? providerArtwork?.coverLargeUrl ?? undefined} className="intake-series-thumbnail" /> :
           <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.key}
             available={coverDraft?.kind === 'automatic' ? !!series.hasLocalCover : series.hasCover || coverDraft?.kind === 'local'}
             localOnly={coverDraft?.kind === 'automatic' || !series.hasMetadata} candidateId={coverDraft?.kind === 'local' ? coverDraft.candidateId : undefined}
             revision={coverVersion} className="intake-series-thumbnail" />}
         <ChooseSeriesCover {...draft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
-          candidate={selectedMatch} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
+          candidate={selectedMatch} stage={!series.hasMetadata} published={series.hasMetadata} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
         <button type="button" className="intake-series-title flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg
           border-0 bg-transparent p-1 text-start text-ink hover:bg-nav-hover"
           title={series.title} aria-expanded={open} aria-controls={filesId} onClick={() => setOpen(value => !value)}>
@@ -905,13 +908,14 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
         </div>
       </section>}
       {series && published && <SeriesCollectionMembership rootId={rootId} seriesKey={seriesKey} onSignedOut={onSignedOut} />}
-      {dialog === 'info' && <Modal title="More info" onClose={() => setDialog(null)}>
-        <div className="grid gap-4">
-          <strong>{title}</strong>
-          {metadata ? <MetadataDescription metadata={metadata} /> : <p className="m-0 text-sm text-muted">No metadata has been assigned.</p>}
-          {rootPath && <p className="m-0 text-sm wrap-anywhere">Library folder <code>{rootPath}</code></p>}
-        </div>
-      </Modal>}
+      {dialog === 'info' && <SeriesMetadataDialog metadata={metadata} fallbackTitle={title}
+        cover={series?.hasCover ? {
+          src: seriesCoverUrl(rootId, series.coverSeriesKey ?? seriesKey) + '/cover?revision=' + encodeURIComponent(coverVersion),
+          source: published ? 'Library' : 'Import',
+        } : undefined}
+        providerLinkScope={published ? { rootId, seriesKey, onSignedOut } : undefined}
+        reviewActions={rootPath && <p className="me-auto text-sm text-muted wrap-anywhere">Library folder <code>{rootPath}</code></p>}
+        onClose={() => setDialog(null)} />}
       {dialog === 'cover' && <SeriesCoverDialog title={title} onClose={() => setDialog(null)}
         rootId={rootId} seriesKey={series?.coverSeriesKey ?? seriesKey} available revision={coverVersion} />}
       {dialog === 'cover-editor' && <Modal title="Change series cover" wide onClose={() => setDialog(null)}>
@@ -935,7 +939,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   );
 }
 
-type IntakeReviewDraft = { selected?: string; drafts?: Record<string, IntakeMetadataDraft>; cover?: CoverChoice };
+type IntakeReviewDraft = { selected?: string; selectionCleared?: boolean; drafts?: Record<string, IntakeMetadataDraft>; cover?: CoverChoice };
 type IntakeReviewState = Record<string, { revision: string; draft: IntakeReviewDraft }>;
 type IntakeReview = ReturnType<typeof useIntakeReview>;
 
@@ -1012,7 +1016,8 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
       importRevision, intakeDraft, draftRevision: reviews[key]?.revision,
       coverDraft: state?.cover,
       onCoverDraftChange: cover => setCover(key, cover),
-      onClearIntakeSelection: () => persist(key, { ...state, selected: undefined }),
+      selectionCleared: state?.selectionCleared,
+      onClearIntakeSelection: () => persist(key, { ...state, selected: undefined, selectionCleared: true }),
       readIntakeDraft: id => state?.drafts?.[id?.toString() ?? 'local'],
       onIntakeDraft: draft => {
         const id = draft.candidate?.sourceKey ?? draft.candidate?.providerId?.toString() ?? 'local';
@@ -1057,8 +1062,9 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   const coverSelections = selected.map(item => {
     const draft = intakeReview?.props(item.key).intakeDraft;
     if (!draft) return item;
+    const candidate = intakeDraftMatch(draft, item);
     return { ...item, hasMetadata: false,
-      aniList: draft.candidate ? { metadata: draft.candidate, close: false, revision: null } : undefined };
+      aniList: candidate ? { metadata: candidate, close: false, revision: null } : undefined };
   });
   const suggestionKeys = canSelect ? page?.items.filter(item => {
     const draft = intakeReview?.props(item.key).intakeDraft;

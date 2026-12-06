@@ -128,14 +128,14 @@ internal static class MetadataEndpoints
             }
         });
         series.MapPut("/metadata", async (Guid root, string seriesKey, bool? published, MetadataChange change, LibraryStore store,
-            MetadataAgent agent, IDataProtectionProvider protection, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+            MetadataAgent agent, RankedMetadataCatalog catalog, IDataProtectionProvider protection, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !SeriesFileReview.IsValid(change.ReviewFiles)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
             if (change.Kind is not (null or "manga" or "doujin") ||
                 change.RemoveAniListLink && (change.ProviderId is not null || change.UseProviderTags || change.ExpectedAniListId is <= 0) ||
                 !change.RemoveAniListLink && change.ExpectedAniListId is not null ||
-                change.Cover is { } invalidChoice && !invalidChoice.IsValid(change.ProviderId, change.ProviderReview is not null))
+                change.Cover is { } invalidChoice && !invalidChoice.IsValid(change.ProviderId, change.ProviderReview is not null || invalidChoice.Id is not null))
                 return Results.BadRequest();
 
             if (change.PublicationFacts is { IsValid: false }) return Results.BadRequest();
@@ -158,9 +158,7 @@ internal static class MetadataEndpoints
                 if (alternates.Length > 32 || alternates.Any(value => value?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl)))
                     return Results.BadRequest(new { message = "Enter up to 32 alternate titles with 1–300 characters each." });
 
-                var distinct = alternates.Select(value => value!.Trim())
-                    .Where(value => !string.Equals(value, title, StringComparison.OrdinalIgnoreCase))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var distinct = MetadataRefreshPlan.FilterAlternateTitles(title, alternates.Select(value => value!.Trim()));
                 if (change.Staff is { } staff && (staff.Length > 200 || staff.Any(credit =>
                     credit?.Name?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
                     credit.Role?.Trim().Length > 100 || credit.Role?.Any(char.IsControl) == true)))
@@ -294,6 +292,26 @@ internal static class MetadataEndpoints
                     _ => null,
                 };
                 if (coverSource is not null && !MetadataProviderSettings.IsEnabled(store, coverSource)) return Results.NotFound();
+                if (selection is { Kind: "provider", Source: { } provider, Id: { } coverId })
+                {
+                    var identity = new ProviderIdentity(provider, coverId);
+                    var edit = linkEdits?.FirstOrDefault(item => item.Provider == provider);
+                    var reviewLink = change.ProviderReview is { } reference ? tokens.GetValueOrDefault(reference)?.Links.GetValueOrDefault(provider)?.Id : null;
+                    var currentLink = store.ReadSeriesProviderLinks(root, key, published == true)?.Links
+                        .FirstOrDefault(item => item.Provider == provider)?.Id;
+                    var effective = edit is null ? linkEdits is null ? reviewLink ?? currentLink : currentLink : edit.Id;
+                    if (effective != coverId)
+                        return Results.Conflict(new { message = "The provider link for this cover changed. Choose a cover again." });
+                    var verified = reviewedCovers?.FirstOrDefault(item => item.Provider == provider && item.Id == coverId);
+                    if (verified is null && edit?.Review is { } linkReview)
+                        verified = tokens.GetValueOrDefault(linkReview)?.Covers?.FirstOrDefault(item => item.Provider == provider && item.Id == coverId);
+                    if (verified is null)
+                    {
+                        try { verified = await ProviderCoverEndpoints.Read(catalog, identity, cancellationToken); }
+                        catch (MetadataLookupException lookupError) { return MetadataProviderEndpoints.LookupFailure(lookupError); }
+                    }
+                    reviewedCovers = verified is null ? [] : [verified];
+                }
                 var preparation = await selection.Prepare(metadata, agent, cancellationToken, reviewedCovers);
                 if (preparation.Error is { } error) return error;
                 cover = preparation.Cover;

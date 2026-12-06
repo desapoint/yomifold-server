@@ -1894,10 +1894,16 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     works[142] = {**works[142], "volumes": 2}
     expire(142)
     browser.request(refresh, 202, method="POST", token=token, body=resolved)
-    (north_row,) = wait_batch("complete")["rows"]
+    batch = wait_batch("ready")
+    (north_row,) = batch["rows"]
+    volumes = fields(north_row)["volumes"]
+    assert volumes["recommended"] == "anilist" and not volumes["needsReview"]
+    assert details(0)["totalVolumes"] is None
+    (north_row,) = apply(batch, choices(batch))["rows"]
     assert north_row["status"] == "updated" and north_row["fieldsUpdated"] == 1 and details(0)["totalVolumes"] == 2
     browser.request(refresh, 202, method="POST", token=token, body=resolved)
-    assert wait_batch("complete")["rows"][0]["status"] == "unchanged"
+    batch = wait_batch("ready")
+    assert not choices(batch)[0]["fields"] and details(0)["totalVolumes"] == 2, batch
 
     browser.request(refresh, 202, method="POST", token=token, body={**resolved, "mode": "all", "includeArtwork": True})
     batch = wait_batch("ready")
@@ -5828,6 +5834,21 @@ def verify_metadata_providers(executable, fixture):
                 expected_ids = {"anilist": "42", "myanimelist": "17", "mangadex": dex_id,
                     "mangaupdates": str(int("53olqck", 36)), "bookwalker": "fixture-edition", "mangadexfuture": "future-entry"}
                 assert link_map(dex_links["links"]) == expected_ids
+                owner.request(links, 200, method="PATCH", token=owner.csrf(),
+                              body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None}]})
+                artwork_review = json.loads(owner.request(compose + "?published=true", 200, method="POST",
+                    token=owner.csrf(), body={"lead": dex_ref, "candidates": []}))
+                staged_cover = {"title": "Fixture Match", "alternateTitles": ["fixture  match", "Different", "DIFFERENT"], "providerLinks": [
+                    {"provider": "mangadex", "expected": None, "id": dex_id, "review": artwork_review["reference"]}],
+                    "cover": {"kind": "provider", "source": "mangadex", "id": dex_id}}
+                owner.request(series_url + "/metadata?published=true", 409, method="PUT", token=owner.csrf(),
+                              body={**staged_cover, "cover": {**staged_cover["cover"], "id": chapter_id}})
+                staged_result = json.loads(owner.request(series_url + "/metadata?published=true", 200,
+                    method="PUT", token=owner.csrf(), body=staged_cover))
+                assert staged_result["alternateTitles"] == ["Different"], staged_result
+                assert link_map(json.loads(owner.request(links, 200))) == expected_ids
+                cover_options = json.loads(owner.request(series_url + "/cover-options?published=true", 200))
+                assert cover_options["preferredLabel"] == "MangaDex cover"
                 provider_covers = series_url + "/provider-covers"
                 artwork, = json.loads(owner.request(provider_covers, 200))
                 assert (artwork["provider"], artwork["id"]) == ("mangadex", dex_id)

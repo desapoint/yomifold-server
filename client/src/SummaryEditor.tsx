@@ -1,6 +1,7 @@
 import { Bold, Italic, List, ListOrdered } from 'lucide-react';
 import { useId, useLayoutEffect, useRef } from 'react';
 import { cleanSummaryMarkup, formatSummary, summaryText } from './summaryMarkup';
+import type { ReactNode } from 'react';
 import { Button } from './ui';
 
 export const summaryStyle = 'wrap-anywhere [&_blockquote]:border-s-2 [&_blockquote]:border-control [&_blockquote]:ps-3 [&_b]:font-bold [&_strong]:font-bold [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:ps-6 [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:ps-6';
@@ -12,8 +13,8 @@ const commands = [
   { label: 'Numbered list', command: 'insertOrderedList', icon: ListOrdered },
 ];
 
-export function SummaryEditor({ summary, markup, onChange, disabled }: {
-  summary: string; markup: string; onChange: (plain: string, markup: string) => void; disabled?: boolean;
+export function SummaryEditor({ summary, markup, onChange, disabled, fieldAction }: {
+  summary: string; markup: string; onChange: (plain: string, markup: string) => void; disabled?: boolean; fieldAction?: ReactNode;
 }) {
   const id = useId();
   const entry = useRef<HTMLDivElement>(null);
@@ -53,8 +54,8 @@ export function SummaryEditor({ summary, markup, onChange, disabled }: {
     changed();
   }
 
-  return <div className="grid min-w-0 gap-1">
-    <span id={id} className="text-label">Summary</span>
+  return <div className={`grid min-w-0 gap-y-1 ${fieldAction ? 'grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2' : ''}`}>
+    <span id={id} className="col-span-full text-label">Summary</span>
     <div className="rounded-lg border border-control bg-field focus-within:border-accent-readable">
       <div role="group" aria-label="Summary formatting" className="flex flex-wrap gap-1 border-b border-line px-2 py-1">
         {commands.map(({ command, label, icon }) => <Button key={command} variant="ghost" size="compact" icon={icon}
@@ -72,5 +73,6 @@ export function SummaryEditor({ summary, markup, onChange, disabled }: {
           changed();
         }} />
     </div>
+    {fieldAction}
   </div>;
 }

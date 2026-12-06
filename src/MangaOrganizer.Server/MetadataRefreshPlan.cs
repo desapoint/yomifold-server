@@ -172,7 +172,7 @@ internal static class MetadataRefreshPlan
             current = field.Set(current, value.Metadata);
             origins[field.Key] = value.Metadata.FieldOrigins?.GetValueOrDefault(field.Key) ?? value.Origin;
         }
-        return current with { FieldOrigins = origins };
+        return NormalizeAlternateTitles(current with { FieldOrigins = origins });
     }
 
     public static SeriesMetadata Compose(MetadataSourceReading[] sources, bool combineLists)
@@ -231,6 +231,26 @@ internal static class MetadataRefreshPlan
             CoverLargeUrl = cover.Metadata.ProviderDetails?.CoverLargeUrl,
             CoverIntermediateUrl = cover.Metadata.ProviderDetails?.CoverIntermediateUrl,
         });
+    }
+
+    internal static string[] FilterAlternateTitles(string title, IEnumerable<string> alternates)
+    {
+        var primary = ValueKey(title);
+        return alternates.Where(value => ValueKey(value) != primary).DistinctBy(ValueKey).ToArray();
+    }
+
+    internal static SeriesMetadata NormalizeAlternateTitles(SeriesMetadata metadata)
+    {
+        var alternates = FilterAlternateTitles(metadata.Title, metadata.AlternateTitles);
+        if (alternates.SequenceEqual(metadata.AlternateTitles)) return metadata;
+        var origins = metadata.FieldOrigins;
+        if (origins?.GetValueOrDefault("alternateTitles") is { Items: { } items } origin)
+        {
+            var keys = alternates.Select(ValueKey).ToHashSet();
+            origins = new(origins) { ["alternateTitles"] = origin with
+                { Items = items.Where(item => keys.Contains(ValueKey(item.Value))).ToArray() } };
+        }
+        return metadata with { AlternateTitles = alternates, AlternateTitle = alternates.FirstOrDefault(), FieldOrigins = origins };
     }
 
     private static string ValueKey(string value) =>

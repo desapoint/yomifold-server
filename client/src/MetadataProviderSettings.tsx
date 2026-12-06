@@ -1,6 +1,6 @@
-import { ArrowDown, ArrowUp, Save } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import { ArrowDown, ArrowUp, GripVertical, Save } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent, PointerEvent } from 'react';
 import { getCsrfToken } from './api';
 import { GalleryMetadataDialog } from './ProviderReferenceDialogs';
 import { Button, SectionHeader } from './ui';
@@ -27,6 +27,8 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const priorities = useRef<HTMLOListElement>(null);
+  const [drag, setDrag] = useState<{ index: number; pointer: number; slot: number | null }>();
 
   useEffect(() => {
     const request = new AbortController();
@@ -53,12 +55,37 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
 
   function reorder(index: number, nextIndex: number) {
     const provider = providers?.[index];
-    const neighbor = providers?.[nextIndex];
-    if (!providers || !provider || !neighbor) return;
+    if (!providers || !provider || !providers[nextIndex] || index === nextIndex) return;
     const next = [...providers];
-    next[index] = neighbor;
-    next[nextIndex] = provider;
+    next.splice(index, 1);
+    next.splice(nextIndex, 0, provider);
     update(next);
+  }
+
+  function dropSlot({ clientX, clientY }: PointerEvent<HTMLButtonElement>) {
+    const list = priorities.current;
+    if (!list) return null;
+    const { top, bottom, left, right } = list.getBoundingClientRect();
+    if (clientX < left || clientX > right || clientY < top || clientY > bottom) return null;
+    const rows = Array.from(list.children);
+    const next = rows.findIndex(row => {
+      const bounds = row.getBoundingClientRect();
+      return clientY < bounds.top + bounds.height / 2;
+    });
+    return next < 0 ? rows.length : next;
+  }
+
+  function trackDrag(event: PointerEvent<HTMLButtonElement>) {
+    if (drag?.pointer !== event.pointerId) return;
+    const slot = dropSlot(event);
+    if (drag.slot !== slot) setDrag({ ...drag, slot });
+  }
+
+  function completeDrag(event: PointerEvent<HTMLButtonElement>) {
+    if (drag?.pointer !== event.pointerId) return;
+    const slot = dropSlot(event);
+    if (slot !== null) reorder(drag.index, slot > drag.index ? slot - 1 : slot);
+    setDrag(undefined);
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -88,6 +115,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
     }
   }
 
+  const placeholder = drag && drag.slot !== drag.index && drag.slot !== drag.index + 1 ? drag.slot : null;
   const main = providers?.find(provider => provider.usage !== 'disabled' && !provider.linkOnly);
   return (
     <section className="surface grid content-start gap-4 p-4 sm:p-5" aria-labelledby="metadata-providers-heading">
@@ -106,33 +134,58 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
           }} />
           <span>Automatically combine tags, alternate titles, genres, and credits from matched sources</span>
         </label>
-        <ol className="m-0 grid list-none gap-2 p-0" aria-label="Provider priority">
+        <ol ref={priorities} className="m-0 grid list-none gap-2 p-0" aria-label="Provider priority">
           {providers.map((provider, index) => (
-            <li key={provider.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-inset p-3">
-              <div className="grid min-w-0 gap-1">
-                <h3 className="m-0 text-sm font-semibold">{provider.label}</h3>
-                {main?.id === provider.id && <small className="text-muted">Main provider</small>}
-                {provider.linkOnly && <small className="text-muted">Gallery URL lookup</small>}
-                {provider.links.length > 0 && <small className="text-muted">Can link to {provider.links.map(id =>
-                  labelFor[id] + (providers.some(option => option.id === id && option.usage !== 'disabled') ? '' : ' (ID only)')).join(', ')}</small>}
-                <div className="flex flex-wrap gap-x-3 text-xs">
-                  <a className="underline" href={provider.website} target="_blank" rel="noreferrer">{provider.label} website</a>
-                  {provider.terms && <a className="underline" href={provider.terms} target="_blank" rel="noreferrer"
-                    aria-label={`${provider.label} terms`}>Terms</a>}
+            <li key={provider.id} className="relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-xl border border-line bg-inset p-3">
+              <Button variant="ghost" size="icon" className="size-11 touch-none select-none enabled:cursor-grab enabled:active:cursor-grabbing"
+                icon={GripVertical} tabIndex={-1} aria-label={`Drag ${provider.label} to reorder`} disabled={busy}
+                title={`Drag ${provider.label} to reorder`}
+                onPointerDown={event => {
+                  if (busy || !event.isPrimary || event.button !== 0) return;
+                  event.currentTarget.focus({ preventScroll: true });
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  setDrag({ index, pointer: event.pointerId, slot: null });
+                }}
+                onPointerMove={trackDrag} onPointerUp={completeDrag} onLostPointerCapture={() => setDrag(undefined)}
+                onKeyDown={event => {
+                  if (event.key !== 'Escape' || !drag) return;
+                  if (event.currentTarget.hasPointerCapture(drag.pointer))
+                    event.currentTarget.releasePointerCapture(drag.pointer);
+                  setDrag(undefined);
+                }} />
+              {(placeholder === index || placeholder === providers.length && index === providers.length - 1) &&
+                <span aria-hidden="true" data-drop-placeholder
+                  className={`pointer-events-none absolute inset-x-2 z-10 flex items-center gap-2 text-xs font-semibold text-accent-readable
+                    before:h-1 before:flex-1 before:rounded-full before:bg-accent after:h-1 after:flex-1 after:rounded-full after:bg-accent
+                    ${placeholder === index ? '-top-1 -translate-y-1/2' : '-bottom-1 translate-y-1/2'}`}>
+                  <span className="rounded-md border border-accent bg-elevated px-2 py-0.5">Drop here</span>
+                </span>}
+              <div className={`flex min-w-0 flex-wrap items-center justify-between gap-3 ${drag?.index === index ? 'opacity-55' : ''}`}>
+                <div className="grid min-w-0 gap-1">
+                  <h3 className="m-0 text-sm font-semibold">{provider.label}</h3>
+                  {main?.id === provider.id && <small className="text-muted">Main provider</small>}
+                  {provider.linkOnly && <small className="text-muted">Gallery URL lookup</small>}
+                  {provider.links.length > 0 && <small className="text-muted">Can link to {provider.links.map(id =>
+                    labelFor[id] + (providers.some(option => option.id === id && option.usage !== 'disabled') ? '' : ' (ID only)')).join(', ')}</small>}
+                  <div className="flex flex-wrap gap-x-3 text-xs">
+                    <a className="underline" href={provider.website} target="_blank" rel="noreferrer">{provider.label} website</a>
+                    {provider.terms && <a className="underline" href={provider.terms} target="_blank" rel="noreferrer"
+                      aria-label={`${provider.label} terms`}>Terms</a>}
+                  </div>
                 </div>
-              </div>
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="w-36">
-                  <Select label={provider.label + ' usage'} hideLabel value={provider.usage} disabled={busy} options={usageOptions}
-                    onChange={usage => update(providers.map(value => value.id === provider.id
-                      ? { ...value, usage: usage as ProviderUsage } : value))} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="w-36">
+                    <Select label={provider.label + ' usage'} hideLabel value={provider.usage} disabled={busy} options={usageOptions}
+                      onChange={usage => update(providers.map(value => value.id === provider.id
+                        ? { ...value, usage: usage as ProviderUsage } : value))} />
+                  </div>
+                  {provider.id === 'e-hentai' && <Button variant="secondary" type="button"
+                    disabled={busy || dirty || provider.usage === 'disabled'} onClick={() => setGalleryOpen(true)}>Look up gallery</Button>}
+                  <Button variant="secondary" size="icon" className="size-11" type="button" icon={ArrowUp}
+                    aria-label={`Move ${provider.label} up`} disabled={busy || index === 0} onClick={() => reorder(index, index - 1)} />
+                  <Button variant="secondary" size="icon" className="size-11" type="button" icon={ArrowDown}
+                    aria-label={`Move ${provider.label} down`} disabled={busy || index === providers.length - 1} onClick={() => reorder(index, index + 1)} />
                 </div>
-                {provider.id === 'e-hentai' && <Button variant="secondary" type="button"
-                  disabled={busy || dirty || provider.usage === 'disabled'} onClick={() => setGalleryOpen(true)}>Look up gallery</Button>}
-                <Button variant="secondary" size="icon" type="button" icon={ArrowUp}
-                  aria-label={`Move ${provider.label} up`} disabled={busy || index === 0} onClick={() => reorder(index, index - 1)} />
-                <Button variant="secondary" size="icon" type="button" icon={ArrowDown}
-                  aria-label={`Move ${provider.label} down`} disabled={busy || index === providers.length - 1} onClick={() => reorder(index, index + 1)} />
               </div>
             </li>
           ))}

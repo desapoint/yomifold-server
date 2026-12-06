@@ -1,10 +1,11 @@
 import { Plus, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button } from './ui';
 
-export function MultiValueField({ label, itemLabel, values, onChange, limit, maxLength, disabled }: {
+export function MultiValueField({ label, itemLabel, values, onChange, limit, maxLength, disabled, fieldAction }: {
   label: string; itemLabel: string; values: string[]; onChange: (values: string[]) => void;
-  limit: number; maxLength: number; disabled?: boolean;
+  limit: number; maxLength: number; disabled?: boolean; fieldAction?: ReactNode;
 }) {
   const id = useId();
   const entry = useRef<HTMLInputElement>(null);
@@ -31,8 +32,8 @@ export function MultiValueField({ label, itemLabel, values, onChange, limit, max
     setError('');
   }
 
-  return <div className="grid min-w-0 gap-1">
-    <label htmlFor={id}>{label}</label>
+  return <div className={`grid min-w-0 gap-y-1 ${fieldAction ? 'grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2' : ''}`}>
+    <label htmlFor={id} className="col-span-full">{label}</label>
     <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-control bg-field px-1.5 py-1
       focus-within:border-accent-readable focus-within:ring-1 focus-within:ring-accent-readable"
       onBlur={event => { if (!disabled && !event.currentTarget.contains(event.relatedTarget)) add(input); }}>
@@ -72,6 +73,7 @@ export function MultiValueField({ label, itemLabel, values, onChange, limit, max
           onClick={() => { entry.current?.focus(); add(input); }} />
       </div>
     </div>
-    {error && <p id={id + '-error'} role="alert" className="m-0 text-sm text-danger">{error}</p>}
+    {fieldAction}
+    {error && <p id={id + '-error'} role="alert" className="col-span-full m-0 text-sm text-danger">{error}</p>}
   </div>;
 }
