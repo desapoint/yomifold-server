@@ -219,21 +219,21 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     <div className="intake-series-match flex min-w-0 items-center">
       <div className="flex min-w-0 w-full items-center gap-2 px-1">
         {(visible || intakeDraft) ? <>
-          <button type="button" onClick={() => viewDraft(visible ?? local)}
-            aria-label={`Metadata details for ${visible?.title ?? localTitle}`} disabled={saving || disabled}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-start text-ink enabled:hover:bg-nav-hover">
+          <div className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1">
             {visible && !coverCandidateId ? <ProviderCoverPreview title={visible.title}
               source={chosenRemote?.label ?? visible.sourceLabel} src={chosenRemote?.thumbnail ?? visible.providerDetails?.coverUrl ?? undefined}
               largeSrc={chosenRemote?.large ?? visible.providerDetails?.coverLargeUrl ?? undefined} className="intake-series-thumbnail shrink-0" /> :
               <SeriesCoverPreview rootId={series.rootId} seriesKey={series.key} title={localTitle} revision={coverVersion} localOnly
                 available={!!series.hasLocalCover || !!coverCandidateId} candidateId={coverCandidateId} className="intake-series-thumbnail shrink-0" />}
-            <span className="min-w-0">
+            <button type="button" onClick={() => viewDraft(visible ?? local)}
+              aria-label={`Metadata details for ${visible?.title ?? localTitle}`} disabled={saving || disabled}
+              className="block min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-transparent px-1 py-1 text-start text-ink enabled:hover:bg-nav-hover disabled:cursor-default">
               <strong className="block truncate text-sm">{intakeDraft?.snapshot?.fields.title || visible?.title || localTitle}</strong>
               <span className="block truncate text-xs text-muted">{intakeDraft ? 'Selected for later' :
                 suggestion ? 'Suggested match' : 'Metadata provider match'}</span>
               <span className="block truncate text-xs text-accent-readable">{sourceLabel}</span>
-            </span>
-          </button>
+            </button>
+          </div>
           {!series.hasMetadata && <Button variant="ghost" icon={Pencil} size="icon" className="shrink-0"
             title="Edit metadata" aria-label="Edit metadata" disabled={saving || disabled}
             onClick={() => provider ? setCandidateEditor(provider) : setEditorOpen(true)} />}
