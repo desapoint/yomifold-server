@@ -5567,7 +5567,8 @@ def verify_metadata_providers(executable, fixture):
     dex = {"id": dex_id, "type": "manga", "attributes": {"title": {"en": "Fixture Match"},
            "altTitles": [{"ja-ro": "Alternate Dex"}], "description": {"en": "Fixture series"},
            "status": "ongoing", "links": {"al": "42", "mu": "53olqck", "bw": "fixture-edition", "future": "future-entry"},
-           "tags": [{"attributes": {"name": {"en": "Adventure"}, "group": "genre"}}]},
+           "tags": [{"attributes": {"name": {"en": "Adventure"}, "group": "genre"}},
+                    {"attributes": {"name": {"en": "fantasy"}, "group": "genre"}}]},
            "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}},
                              {"type": "cover_art", "attributes": {"fileName": "97d8f757-9bdc-4969-8bcb-1de862106f81.jpg"}}]}
     calls = []
@@ -5866,7 +5867,7 @@ def verify_metadata_providers(executable, fixture):
 
                 genre_items = combined["origins"]["genres"]["items"]
                 assert {item["value"]: [source["source"] for source in item["sources"]] for item in genre_items} == {
-                    "Fantasy": ["mangabaka", "mangadex"], "Adventure": ["mangadex"]}
+                    "Fantasy": ["mangabaka", "mangadex"], "Adventure": ["mangadex"]}, genre_items
                 body = {"edits": [{"provider": "mangaupdates", "id": None, "expected": "42"}]}
                 owner.request(other_links, 409, method="PATCH", token=owner.csrf(), body=body)
                 body["edits"][0]["expected"] = "5"
