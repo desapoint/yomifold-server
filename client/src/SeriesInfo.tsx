@@ -12,7 +12,7 @@ import { Select } from './Select';
 import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
 import { ChooseSeriesCover, coverForMatch, seriesCoverUrl } from './SeriesCoverPicker';
-import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
+import type { CoverChoice, CoverDraftProps, RemoteCoverOption } from './SeriesCoverPicker';
 import { SeriesStaffFields } from './SeriesStaffFields';
 import type { StaffCredit, StaffDraft } from './SeriesStaffFields';
 import { draftForTags, SeriesTagFields, tagsFromDraft } from './SeriesTags';
@@ -25,7 +25,7 @@ import { ActionLink, Button, Modal, ModalFooter, SearchField, SectionHeader } fr
 type BookKind = 'manga' | 'doujin';
 export type ReviewedFile = { fileId: string; contentId: string };
 export type Metadata = {
-  sourceLabel?: string; sourceKey?: string; coverSource?: string;
+  sourceLabel?: string; sourceKey?: string; coverSource?: string; remoteCovers?: RemoteCoverOption[];
   title: string;
   kind: BookKind;
   alternateTitle: string | null;
@@ -194,6 +194,12 @@ export type IntakeDraftProps = {
   readIntakeDraft?: (candidateId: number | string | null) => IntakeMetadataDraft | undefined;
 };
 
+const metadataFieldNames: Record<string, string> = {
+  title: 'Title', alternateTitles: 'Alternate titles', kind: 'Publication type', summary: 'Synopsis', status: 'Status',
+  chapters: 'Chapters', volumes: 'Volumes', author: 'Writing credits', artist: 'Art credits', credits: 'Other credits',
+  format: 'Format', country: 'Country of origin', startYear: 'Start year', endYear: 'End year',
+  genres: 'Genres', tags: 'Tags', cover: 'Cover',
+};
 type ReviewOrigins = Record<string, { source: string }>;
 
 function AniListFieldReview({ saved, candidate, fields, origins }: {
@@ -432,11 +438,13 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
         onChange={value => update('status', value === unsetStatus ? '' : value)} />
       {providerReview && context.reviewOrigins && <details className="rounded-lg border border-line p-3">
         <summary className="cursor-pointer font-semibold">Metadata sources</summary>
-        <ul className="mb-0 pl-5 text-sm text-muted">
-          {Object.entries(context.reviewOrigins).map(([field, origin]) => <li key={field}>
-            {field.replace(/([A-Z])/g, ' $1')} · {sourceNames[origin.source] ?? origin.source}
-          </li>)}
-        </ul>
+        <dl className="m-0 mt-3 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-4">
+          {Object.entries(context.reviewOrigins).map(([field, origin]) => <div key={field}
+            className="min-w-0 rounded-lg border border-line bg-inset px-3 py-2">
+            <dt className="text-xs font-medium text-muted">{metadataFieldNames[field] ?? field}</dt>
+            <dd className="m-0 mt-0.5 wrap-anywhere text-sm font-medium">{sourceNames[origin.source] ?? origin.source}</dd>
+          </div>)}
+        </dl>
       </details>}
       {!providerReview && linkSuggestion && suggestion && <AniListFieldReview saved={metadata} candidate={suggestion}
         fields={fields} origins={context.reviewOrigins} />}
@@ -634,9 +642,10 @@ function metadataUrl({ rootId, seriesKey }: Pick<EditorProps, 'rootId' | 'series
 
 type RankedCandidate = { provider: string; id: string | null; metadata: Metadata };
 export type RankedGroup = { members: RankedCandidate[] };
-type ProviderReview = { metadata: Metadata; origins: ReviewOrigins; reference: string; coverSource?: string };
+type ProviderReview = { metadata: Metadata; origins: ReviewOrigins; reference: string; coverSource?: string; covers?: RemoteCoverOption[] };
 const sourceNames: Record<string, string> = {
   anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex', comicinfo: 'ComicInfo',
+  combined: 'Combined metadata', manual: 'Manual',
 };
 
 export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchProps & { onClose: () => void }) {
@@ -711,7 +720,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
       }
       const result = await response.json() as ProviderReview;
       setReview({ ...result, metadata: { ...result.metadata, sourceLabel: sourceNames[primary.provider] ?? primary.provider,
-        sourceKey, coverSource: result.coverSource } });
+        sourceKey, coverSource: result.coverSource, remoteCovers: result.covers } });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not prepare the metadata review.');
     } finally { setBusy(false); }
@@ -732,8 +741,8 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
       <Select label="Metadata mode" value={mode} disabled={busy}
           options={[{ value: 'combined', label: 'Combined metadata' }, { value: 'single', label: 'Single source' }]}
           onChange={value => setMode(value as 'combined' | 'single')} />
-        {mode === 'combined' && <label className="flex items-center gap-2">
-          <input type="checkbox" checked={combineLists} disabled={busy} onChange={event => setCombineLists(event.target.checked)} />
+        {mode === 'combined' && <label className="flex min-h-12 items-center gap-3 rounded-lg border border-line bg-inset px-3 py-2">
+          <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={combineLists} disabled={busy} onChange={event => setCombineLists(event.target.checked)} />
           Combine tags, alternate titles, genres, and credits
         </label>}
       <Button disabled={busy} onClick={() => void compose()}>{busy ? 'Preparing…' : 'Review in editor'}</Button>

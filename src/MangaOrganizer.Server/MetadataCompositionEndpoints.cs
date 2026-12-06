@@ -23,7 +23,7 @@ internal static class MetadataCompositionEndpoints
             var configuration = store.ReadMetadataProviderConfiguration();
             var mode = request.Mode ?? configuration.Mode;
             var preferences = configuration.Providers.Where(preference => preference.Enabled).ToArray();
-            var requested = mode == "single" ? new[] { lead } : candidates.Prepend(lead).OfType<MetadataCandidateRef>().Distinct().ToArray();
+            var requested = candidates.Prepend(lead).OfType<MetadataCandidateRef>().Distinct().ToArray();
             if (requested.Any(reference => reference.Provider is not { Length: > 0 and <= 32 } ||
                 !preferences.Any(preference => preference.Id == reference.Provider) ||
                 (reference.Provider == "comicinfo" ? reference.Id is not null :
@@ -40,12 +40,21 @@ internal static class MetadataCompositionEndpoints
                 var matches = await Task.WhenAll(requested.Select(async reference =>
                 {
                     if (reference.Provider != "comicinfo")
-                        return await catalog.Find(reference.Provider)!.Read(reference.Id!, cancellationToken);
+                    {
+                        try { return await catalog.Find(reference.Provider)!.Read(reference.Id!, cancellationToken); }
+                        catch (MetadataLookupException) when (mode == "single" && reference != lead) { return null; }
+                    }
                     var local = LibraryComicInfoMetadata.ReadArchives(archives, cancellationToken);
                     return local is null ? null : new CatalogMetadataMatch("comicinfo", null, null, local.Metadata, local.Origin);
                 }));
-                if (matches.Any(match => match is null)) return Results.NotFound(new { message = "A selected metadata source is no longer available." });
+                if (matches[0] is not { } primary || mode == "combined" && matches.Any(match => match is null))
+                    return Results.NotFound(new { message = "A selected metadata source is no longer available." });
                 var usable = matches.OfType<CatalogMetadataMatch>().ToList();
+                if (mode == "single")
+                {
+                    var group = MetadataCandidateGroups.Group(usable.ToArray()).First(item => item.Members.Contains(primary));
+                    usable = group.Members.ToList();
+                }
                 if (includeLocal && !requested.Any(reference => reference.Provider == "comicinfo") &&
                     LibraryComicInfoMetadata.ReadArchives(archives, cancellationToken) is { } local)
                     usable.Add(new("comicinfo", null, null, local.Metadata, local.Origin));
@@ -53,42 +62,42 @@ internal static class MetadataCompositionEndpoints
                 if (!MetadataCandidateGroups.Compatible(online.SelectMany(MetadataCandidateGroups.Identities)) ||
                     (online.Length > 1 && MetadataCandidateGroups.Group(online).Length != 1))
                     return Results.Conflict(new { message = "The providers do not identify the same work." });
-                if (mode == "combined")
+                var attempted = usable.Select(match => match.Provider).ToHashSet();
+                for (var index = 0; index < usable.Count; index++)
                 {
-                    var attempted = usable.Select(match => match.Provider).ToHashSet();
-                    for (var index = 0; index < usable.Count; index++)
+                    foreach (var identity in MetadataCandidateGroups.Identities(usable[index]))
                     {
-                        foreach (var identity in MetadataCandidateGroups.Identities(usable[index]))
+                        if (!preferences.Any(item => item.Id == identity.Provider) || catalog.Find(identity.Provider) is not { } provider ||
+                            !provider.IsValidId(identity.Id) || !attempted.Add(identity.Provider)) continue;
+                        try
                         {
-                            if (!preferences.Any(item => item.Id == identity.Provider) || catalog.Find(identity.Provider) is not { } provider ||
-                                !provider.IsValidId(identity.Id) || !attempted.Add(identity.Provider)) continue;
-                            try
-                            {
-                                var linked = await provider.Read(identity.Id, cancellationToken);
-                                if (linked?.Id is not { } id || ProviderIdentities.Normalize(linked.Provider, id) != identity ||
-                                    !MetadataCandidateGroups.Compatible(usable.SelectMany(MetadataCandidateGroups.Identities)
-                                        .Concat(MetadataCandidateGroups.Identities(linked)))) continue;
-                                usable.Add(linked);
-                            }
-                            catch (MetadataLookupException) { /* An optional linked source may be unavailable. */ }
+                            var linked = await provider.Read(identity.Id, cancellationToken);
+                            if (linked?.Id is not { } id || ProviderIdentities.Normalize(linked.Provider, id) != identity ||
+                                !MetadataCandidateGroups.Compatible(usable.SelectMany(MetadataCandidateGroups.Identities)
+                                    .Concat(MetadataCandidateGroups.Identities(linked)))) continue;
+                            usable.Add(linked);
                         }
+                        catch (MetadataLookupException) { /* An optional linked source may be unavailable. */ }
                     }
-                    online = usable.Where(match => match.Id is not null).ToArray();
                 }
+                online = usable.Where(match => match.Id is not null).ToArray();
 
                 int Priority(CatalogMetadataMatch item) => Array.FindIndex(preferences, preference => preference.Id == item.Provider);
                 var ordered = usable.Take(1).Concat(usable.Skip(1).OrderBy(Priority)).ToArray();
-                var metadata = MetadataRefreshPlan.Compose(ordered.Select(match => new MetadataSourceReading(match.Metadata, match.Origin)).ToArray(),
+                var metadataSources = mode == "single" ? ordered.Take(1) : ordered;
+                var metadata = MetadataRefreshPlan.Compose(metadataSources.Select(match => new MetadataSourceReading(match.Metadata, match.Origin)).ToArray(),
                     mode == "combined" && (request.CombineLists ?? configuration.CombineLists));
                 var links = online.SelectMany(MetadataCandidateGroups.Identities).Distinct().ToDictionary(identity => identity.Provider,
                     identity => new MetadataSourceIdentity(identity.Id, null));
                 if (links.TryGetValue("anilist", out var aniList))
                     metadata = metadata with { ProviderId = int.Parse(aniList.Id, CultureInfo.InvariantCulture) };
-                var document = new MetadataReviewDocument(root, key, metadata, metadata.FieldOrigins!, metadata.Staff, links);
+                var covers = ordered.Select(ReviewedProviderCover.From).OfType<ReviewedProviderCover>().ToArray();
+                var document = new MetadataReviewDocument(root, key, metadata, metadata.FieldOrigins!, metadata.Staff, links, covers);
                 return Results.Ok(new
                 {
                     Metadata = metadata with { ProviderId = null },
                     Origins = document.Origins,
+                    Covers = covers.Select(cover => cover.Option),
                     CoverSource = document.Origins.GetValueOrDefault("cover") is { } artwork &&
                         MetadataAgent.ReviewedArtworkUrl(artwork.Source, metadata.ProviderDetails?.CoverUrl) is not null ? artwork.Source : null,
                     Reference = Protector(protection).Protect(JsonSerializer.Serialize(document)),

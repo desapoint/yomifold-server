@@ -93,19 +93,19 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
         <Select label="Default metadata mode" value={mode} disabled={busy}
           options={[{ value: 'combined', label: 'Combined' }, { value: 'single', label: 'Single source' }]}
           onChange={value => { setMode(value as Mode); update(providers); }} />
-        <label className="flex items-start gap-2">
-          <input type="checkbox" checked={combineLists} disabled={busy} onChange={event => {
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-line bg-inset px-3 py-2 hover:border-control">
+          <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={combineLists} disabled={busy} onChange={event => {
             setCombineLists(event.target.checked);
             update(providers);
           }} />
           <span>Combine tags, alternate titles, genres, and credits from matched sources</span>
         </label>
-        <ol className="m-0 grid list-none gap-2 p-0" aria-label="Provider priority">
+        <ol className="m-0 grid list-none gap-2 p-0 md:grid-cols-2" aria-label="Provider priority">
           {providers.map((provider, index) => (
-            <li key={provider.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3">
+            <li key={provider.id} className="flex min-w-0 flex-col items-start justify-between gap-3 rounded-xl border border-line bg-inset p-3">
               <div className="grid min-w-0 gap-1">
                 <label className="flex min-h-8 items-center gap-2">
-                  <input type="checkbox" checked={provider.enabled} disabled={busy} onChange={event =>
+                  <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={provider.enabled} disabled={busy} onChange={event =>
                     update(providers.map(value => value.id === provider.id ? { ...value, enabled: event.target.checked } : value))} />
                   <span>{provider.label}</span>
                 </label>
@@ -119,7 +119,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
                     aria-label={`${provider.label} terms`}>Terms</a>}
                 </div>
               </div>
-              <div className="flex flex-wrap gap-1">
+              <div className="flex flex-wrap justify-end gap-1 self-end">
                 {provider.id === 'e-hentai' && <Button variant="secondary" type="button"
                   disabled={busy || dirty || !provider.enabled} onClick={() => setGalleryOpen(true)}>Look up gallery</Button>}
                 <Button variant="secondary" size="icon" type="button" icon={ArrowUp}

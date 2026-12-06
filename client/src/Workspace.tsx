@@ -165,9 +165,9 @@ function SettingsDetails({ appearance, appearanceSaving, onAppearanceChange, ser
           </div>
           <SoftwareUpdates onSignedOut={onSignedOut} />
           <ReaderAccessSettings onSignedOut={onSignedOut} />
-          <MetadataProviderSettings onSignedOut={onSignedOut} />
         </div>
       </div>
+      <MetadataProviderSettings onSignedOut={onSignedOut} />
       <ReaderProfilesSetting onSignedOut={onSignedOut} />
     </>
   );

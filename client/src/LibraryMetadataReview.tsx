@@ -111,7 +111,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         const ranked = enabled.flatMap(provider => available.filter(source => source.id === provider.id));
         const combined = available.filter(source => source.id === 'combined');
         setSources(preferences ? [...combined, ...ranked] : available);
-        if (preferences) setAllowed(preferences.mode === 'combined' ? ['combined'] : ranked.slice(0, 1).map(source => source.id));
+        if (preferences) setAllowed(preferences.mode === 'combined' ? [...combined, ...ranked].map(source => source.id) : ranked.slice(0, 1).map(source => source.id));
       }
     }).catch(() => { if (!request.signal.aborted) setError('Could not load metadata sources.'); });
     return () => request.abort();
@@ -158,7 +158,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     onClose?.();
   }
 
-  function start(mode: Mode) { void send('', {mode, sources: allowed, seriesKeys: keys, includeArtwork, unattended, lead: allowed.includes('combined') ? lead || null : null}); }
+  function start(mode: Mode) { void send('', {mode, sources: allowed, seriesKeys: keys, includeArtwork, unattended, lead: allowed.includes('combined') && lead && (allowed.length === 1 || allowed.includes(lead)) ? lead : null}); }
   const reviewCount = review?.rows.flatMap(row => row.fields).filter(field => field.needsReview).length ?? 0;
   const allowStart = !sending && !active && keys.length > 0 && sources?.some(source => allowed.includes(source.id));
   const finished = batch?.state === 'complete' || batch?.state === 'failed';
@@ -174,19 +174,21 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
       {!review ? <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
         <legend className="mb-2 font-semibold">Metadata sources <span className="ms-2 text-sm font-normal text-muted">{keys.length} selected series</span></legend>
         {!sources && !error && <p role="status" className="m-0 text-sm text-muted">Loading sources…</p>}
+        <div className="grid min-w-0 gap-2 sm:grid-cols-2">
         {sources?.map(source => <SelectionCheckbox key={source.id} label={source.label} checked={allowed.includes(source.id)} showLabel
           onChange={() => setAllowed(ids => ids.includes(source.id) ? ids.filter(id => id !== source.id) :
-            source.id === 'combined' ? ['combined'] : [...ids.filter(id => id !== 'combined'), source.id])}
+            [...ids, source.id])}
           className="grid min-h-12 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 rounded-lg border border-line bg-inset px-3 py-2 hover:border-control">
           <span className="col-start-2 text-xs text-muted">{source.description}</span>
         </SelectionCheckbox>)}
-        {allowed.includes('combined') && <Select label="Lead provider" value={lead} onChange={setLead}
-          options={[{ value: '', label: 'Settings priority' }, ...(sources ?? []).filter(source => source.id !== 'combined')
+        </div>
+        {allowed.includes('combined') && <Select label="Lead provider" value={lead && (allowed.length === 1 || allowed.includes(lead)) ? lead : 'priority'} onChange={value => setLead(value === 'priority' ? '' : value)}
+          options={[{ value: 'priority', label: 'Settings priority' }, ...(sources ?? []).filter(source => source.id !== 'combined' && (allowed.length === 1 || allowed.includes(source.id)))
             .map(source => ({ value: source.id, label: source.label }))]} />}
-        <div className="mt-2 grid gap-1 border-t border-line pt-2">
+        <div className="mt-2 grid gap-2 rounded-xl border border-line bg-inset p-3 sm:grid-cols-2">
           <SelectionCheckbox label="Include cover artwork" checked={includeArtwork} showLabel onChange={() => setIncludeArtwork(value => !value)} />
           <SelectionCheckbox label="Run unattended" checked={unattended} showLabel onChange={() => setUnattended(value => !value)} />
-          <p className="m-0 text-xs text-muted">Apply recommended updates automatically and leave conflicting or protected values for review later.</p>
+          <p className="m-0 text-xs text-muted sm:col-span-2">Apply recommended updates automatically and leave conflicting or protected values for review later.</p>
         </div>
         {batch && (active || finished) && <Button variant="ghost" className="mt-1 justify-self-start" onClick={() => setReviewId(batch.id)}>
           {active ? 'View running update' : 'View last results'}
@@ -308,7 +310,7 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
       <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{minWidth: `${9 + columns.length * 11}rem`}}>
         <thead className="sticky top-0 z-10 bg-elevated text-start">
           <tr>
-            <th scope="col" className="w-36 border-b border-line px-3 py-2 text-start">Field</th>
+            <th scope="col" className="sticky start-0 z-20 w-36 border-e border-b border-line bg-elevated px-3 py-2 text-start">Field</th>
             {columns.map(column => {
               const eligible = visible.filter(({field}) => column.id === currentValue || field.candidates[column.id]);
               const selected = eligible.filter(({row, field}) => selectedSource(choices, row, field) === column.id).length;
@@ -329,7 +331,7 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
           <tr className="bg-nav-active/75">
             <th scope="rowgroup" colSpan={columns.length + 1} className="border-b border-line px-3 py-1.5 text-start">
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                <div className="grid min-w-0 gap-0.5">
+                <div className="sticky start-3 grid min-w-0 max-w-64 gap-0.5 rounded bg-nav-active px-1">
                   <strong className="wrap-anywhere">{row.title ?? 'Series unavailable'}</strong>
                   <span className="text-xs font-normal text-muted" role={row.status === 'failed' ? 'status' : undefined}>
                     {row.message ?? (row.status === 'updated' ? 'Updated' : row.fields.length ? `${row.fields.length} fields to compare` : 'No field differences')}
@@ -341,7 +343,7 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
             </th>
           </tr>
           {fieldsFor(row).map(field => <tr key={field.key} className="bg-panel hover:bg-inset/70">
-            <th scope="row" className="border-b border-line px-3 py-2 text-start align-top">
+            <th scope="row" className="sticky start-0 z-1 border-e border-b border-line bg-panel px-3 py-2 text-start align-top">
               {field.label}{field.needsReview && <span className="block text-xs font-normal text-warning">Needs review</span>}
             </th>
             {columns.map(column => {
