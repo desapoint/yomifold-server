@@ -80,7 +80,7 @@ internal sealed partial class LibraryStore
             command.Parameters.AddWithValue("$reviewFiles", JsonSerializer.Serialize(files.Select(file =>
                 new SeriesFileReview(file.FileId, file.ContentId!))));
             if (existing is null)
-                WriteMetadata(command, new(groupTitle, group.Kind, null, null, null, null, null, null, null, group.Tags), scoped: true);
+                WriteMetadata(command, new(groupTitle, group.Kind, null, null, null, null, null, null, group.Tags), scoped: true);
             else
             {
                 command.Parameters.AddWithValue("$id", targetMetadata!);

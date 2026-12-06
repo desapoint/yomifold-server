@@ -6,7 +6,7 @@ internal sealed record SeriesCoverCandidate(string Id, string Label);
 internal sealed record SeriesCoverChoices(long Total, IReadOnlyList<SeriesCoverCandidate> Items, string? PreferredLabel,
     string? PreferredCandidateId, bool HasLocalCover, bool HasMetadata,
     SeriesCoverCandidate? GuessedCover, SeriesCoverCandidate? ReleaseCover);
-internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null, byte[]? SourceSha256 = null);
+internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null, byte[]? SourceSha256 = null, string? Provider = null);
 internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPicture? Picture, MetadataFieldOrigin? Origin = null);
 
 internal sealed partial class LibraryStore
@@ -18,8 +18,8 @@ internal sealed partial class LibraryStore
         if (!rows.Read()) return null;
 
         var data = rows.IsDBNull(0) ? null : rows.GetFieldValue<byte[]>(0);
-        var url = MetadataAgent.CoverUrl(ReadText(rows, 1));
-        return data is null && url is null ? null : new(data, url, rows.GetString(2));
+        var artwork = MetadataAgent.ResolveSavedArtwork(ReadText(rows, 1));
+        return data is null && artwork is null ? null : new(data, artwork?.Url, rows.GetString(2), Provider: artwork?.Provider);
     }
 
     private static string CoverCandidates(bool published) => "WITH linked_files AS MATERIALIZED (" + """
@@ -79,7 +79,7 @@ internal sealed partial class LibraryStore
         }
 
         string? preferredCandidateId = null;
-        if (preferred is { Data: not null, Label: not ("Uploaded image" or "AniList cover") })
+        if (preferred is { Data: not null, Label: not "Uploaded image" })
         {
             command.CommandText = candidates + """
                  SELECT lower(hex(c.image_sha)) FROM candidates c JOIN artwork.image i ON i.sha256 = c.image_sha

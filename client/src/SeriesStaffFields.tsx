@@ -7,7 +7,7 @@ export type OriginLink = { source: string; reference?: string | null };
 export type CreditOrigin = { source: string; observedAt?: string; reference?: string;
   sources?: OriginLink[]; items?: { value: string; sources: OriginLink[] }[] };
 export type StaffCredit = { name: string; role: string | null; origin: CreditOrigin };
-export type StaffDraft = StaffCredit & { id: number; custom?: boolean; fromAniList?: boolean };
+export type StaffDraft = StaffCredit & { id: number; custom?: boolean };
 
 export function creditSourceName(source: string) {
   switch (source) {
@@ -49,12 +49,12 @@ export function SeriesStaffFields({ rows, disabled, onChange, onAdd, onRemove }:
           sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_6rem_2rem]">
           <label htmlFor={nameId} className="sr-only">Staff name {index + 1}</label>
           <input id={nameId} required maxLength={300} value={row.name} placeholder="Name"
-            onChange={event => onChange({ ...row, name: event.target.value, origin: manual, fromAniList: false })} />
+            onChange={event => onChange({ ...row, name: event.target.value, origin: manual })} />
           <div className="grid min-w-0 gap-2">
             <Select label={`Staff job ${index + 1}`} hideLabel value={selected}
               options={[...options, { value: customJob, label: 'Custom job…' }]} disabled={disabled}
               onChange={value => onChange({ ...row, role: value === noJob || value === customJob ? null : value,
-                custom: value === customJob, origin: manual, fromAniList: false })} />
+                custom: value === customJob, origin: manual })} />
             {row.custom && <input aria-label={`Custom staff job ${index + 1}`} required maxLength={100} value={row.role ?? ''}
               onChange={event => onChange({ ...row, role: event.target.value, origin: manual })} />}
           </div>

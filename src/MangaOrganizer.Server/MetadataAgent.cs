@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataMatch(int ProviderId, string Title, string? AlternateTitle, string Kind,
-    string? Summary, string? Status, int? TotalChapters, int? TotalVolumes, AniListDetails ProviderDetails)
+    string? Summary, string? Status, int? TotalChapters, int? TotalVolumes, MetadataDetails ProviderDetails)
 {
     public string[] AlternateTitles { get; init; } = AlternateTitle is null ? [] : [AlternateTitle];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -18,15 +18,15 @@ internal sealed record MetadataMatch(int ProviderId, string Title, string? Alter
     [JsonIgnore]
     public IEnumerable<string> LookupTitles => AlternateTitles.Prepend(Title);
 
-    internal SeriesMetadata ToMetadata(string? kind = null) => new(Title, kind ?? Kind, AlternateTitle, Summary,
-        Status, TotalChapters, TotalVolumes, ProviderId, ProviderDetails) { AlternateTitles = AlternateTitles, SummaryMarkup = SummaryMarkup, ProviderIdentities = Upstream };
+    internal SeriesMetadata ToMetadata() => new(Title, Kind, AlternateTitle, Summary,
+        Status, TotalChapters, TotalVolumes, ProviderDetails) { AlternateTitles = AlternateTitles, SummaryMarkup = SummaryMarkup, ProviderIdentities = Upstream };
 }
 
-internal sealed record AniListDetails(string? CoverUrl, string? Format, string? CountryOfOrigin, int? StartYear, int? EndYear,
-    string[] Genres, SeriesTag[] Tags, AniListCredit[] Credits,
+internal sealed record MetadataDetails(string? CoverUrl, string? Format, string? CountryOfOrigin, int? StartYear, int? EndYear,
+    string[] Genres, SeriesTag[] Tags, MetadataCredit[] Credits,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverLargeUrl = null,
     string? CoverIntermediateUrl = null);
-internal sealed record AniListCredit(string Name, string? Role);
+internal sealed record MetadataCredit(string Name, string? Role);
 internal sealed record AniListReleaseProgress(int ProviderId, string? Status, int? TotalChapters, int? TotalVolumes);
 
 internal sealed class MetadataLookupException(string message, DateTimeOffset? retryAt = null) : Exception(message)
@@ -199,7 +199,7 @@ internal sealed partial class MetadataAgent : IDisposable
             .Select(tag => new SeriesTag(Truncate(tag.Name, 100)!, tag.IsMediaSpoiler == true || tag.IsGeneralSpoiler == true))
             .DistinctBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase).Take(64).ToArray();
         var credits = (media.Staff?.Edges ?? []).OfType<ProviderCredit>().Where(credit => !string.IsNullOrWhiteSpace(credit.Node?.Name?.Full))
-            .Select(credit => new AniListCredit(Truncate(credit.Node?.Name?.Full, 150)!, Truncate(credit.Role, 100)))
+            .Select(credit => new MetadataCredit(Truncate(credit.Node?.Name?.Full, 150)!, Truncate(credit.Role, 100)))
             .Distinct().Take(12).ToArray();
         var genres = (media.Genres ?? []).Select(name => Truncate(name, 100)).OfType<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToArray();
@@ -207,7 +207,7 @@ internal sealed partial class MetadataAgent : IDisposable
         var intermediate = CoverUrl(media.CoverImage?.Large);
         var largerCover = CoverUrl(media.CoverImage?.ExtraLarge) ?? intermediate;
         var thumbnail = CoverUrl(media.CoverImage?.Medium) ?? intermediate ?? largerCover;
-        var details = new AniListDetails(thumbnail, Truncate(media.Format, 40), country,
+        var details = new MetadataDetails(thumbnail, Truncate(media.Format, 40), country,
             ValidYear(media.StartDate), ValidYear(media.EndDate), genres, tags, credits,
             largerCover != thumbnail ? largerCover : null,
             intermediate != largerCover && intermediate != thumbnail ? intermediate : null);

@@ -133,7 +133,6 @@ internal sealed partial class LibraryStore
                     WHERE pref.series_id = m.id
                 ) AS has_cover, m.id IS NOT NULL AS has_metadata,
                 m.kind, m.summary, m.summary_markup, m.status, m.total_chapters, m.total_volumes,
-                (SELECT CAST(external_id AS INTEGER) FROM series_metadata_provider WHERE series_id = m.id AND provider = 'anilist') AS provider_id,
                 g.linked_metadata AS shared_work,
                 m.id AS work_key,
                 binding.metadata_id IS NULL AND NOT EXISTS (
@@ -238,11 +237,10 @@ internal sealed partial class LibraryStore
             _ => ""
         };
         const string matchFields = """
-            , alternate_title, kind, summary, status, total_chapters, total_volumes, provider_id, provider_details,
-                (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
+            , (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 (SELECT candidates FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
-                COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0), can_confirm_match, manual_tags, review_files,
-                alternate_titles, summary_markup, has_local_cover, local_cover_id, candidate.work_key,
+                COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0),
+                can_confirm_match, review_files, has_local_cover, local_cover_id, candidate.work_key,
                 COALESCE((SELECT lookup_failed FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0)
             """;
         var readingFields = includeReading ? ", " + CoverReadingResultFields : "";
@@ -253,7 +251,7 @@ internal sealed partial class LibraryStore
                  WHERE root_id = candidate.root_id AND series_key = candidate.cover_key))
             """ : "";
         command.CommandText = query + " SELECT candidate.root_id, candidate.series_key, title, file_count, suggested, has_cover, has_metadata"
-            + (includeMatches ? matchFields : ", cover_key") + readingFields + coverRevision + filter +
+            + ", cover_key" + (includeMatches ? matchFields : "") + readingFields + coverRevision + filter +
             " ORDER BY " + order + "title COLLATE NOCASE" + (sort == "title-desc" ? " DESC" : "") +
             ", candidate.series_key, candidate.root_id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
@@ -265,7 +263,7 @@ internal sealed partial class LibraryStore
         while (rows.Read())
         {
             var title = rows.GetString(2);
-            var proposals = includeMatches && rows.GetBoolean(18) ? ReadMetadataProposals(ReadText(rows, 16)) : null;
+            var proposals = includeMatches && rows.GetBoolean(11) ? ReadMetadataProposals(ReadText(rows, 9)) : null;
             var suggested = rows.GetBoolean(4);
             var hasMetadata = rows.GetBoolean(6);
             string? lookupTitle = null;
@@ -275,18 +273,19 @@ internal sealed partial class LibraryStore
                     : DoujinFilename.Parse(Path.GetFileNameWithoutExtension(title))?.Title ?? "";
             }
             var displayTitle = lookupTitle switch { null => title, "" => "Unidentified series", _ => lookupTitle };
-            var progress = includeReading ? ReadCoverReadingSummary(rows, 8) : null;
-            if (includeReading && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, 12)));
-            if (includeMatches && hasMetadata && ReadText(rows, 25) is { } work) savedWorks.Add((items.Count, work));
+            var readingOffset = includeMatches ? 17 : 8;
+            var progress = includeReading ? ReadCoverReadingSummary(rows, readingOffset) : null;
+            if (includeReading && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, readingOffset + 4)));
+            if (includeMatches && hasMetadata && ReadText(rows, 15) is { } work) savedWorks.Add((items.Count, work));
             items.Add(new(rows.GetGuid(0), rows.GetString(1), displayTitle, rows.GetInt64(3), suggested, rows.GetBoolean(5),
-                hasMetadata, includeMatches && rows.GetBoolean(18) && rows.GetBoolean(17),
+                hasMetadata, includeMatches && rows.GetBoolean(11) && rows.GetBoolean(10),
                 published ? ReadText(rows, 7) : null, lookupTitle,
-                includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
-                includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null,
+                includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(12)) ?? [] : null,
+                includeMatches && rows.GetBoolean(13), includeMatches ? ReadText(rows, 14) : null,
                 ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null,
-                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, settled: !rows.GetBoolean(17) && !rows.GetBoolean(26)),
-                MetadataSuggestionRevision: proposals is null ? null : ReadText(rows, 15),
-                AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, automaticOnly: true, settled: !rows.GetBoolean(17) && !rows.GetBoolean(26))?.FirstOrDefault()));
+                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, settled: !rows.GetBoolean(10) && !rows.GetBoolean(16)),
+                MetadataSuggestionRevision: proposals is null ? null : ReadText(rows, 8),
+                AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, automaticOnly: true, settled: !rows.GetBoolean(10) && !rows.GetBoolean(16))?.FirstOrDefault()));
         }
         rows.Close();
 

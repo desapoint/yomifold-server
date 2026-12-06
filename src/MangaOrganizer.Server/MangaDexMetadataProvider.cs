@@ -24,10 +24,10 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
             .Select(result => Map(result, response.ObservedAt)).OfType<CatalogMetadataMatch>().ToArray();
     }
 
-    public override async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
+    protected override async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
     {
         var key = Guid.Parse(id).ToString("D");
-        var response = await Request($"manga/{key}?{Includes}", cancellationToken);
+        var response = await Request($"manga/{key}?{Includes}", cancellationToken, refresh: refresh);
         if (response is null) return null;
         var result = Map(response.Json.Get("data"), response.ObservedAt);
         return result?.Id == key ? result : throw new MetadataLookupException("MangaDex did not return the requested series.");
@@ -71,7 +71,7 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
         var credits = relationships.Select(entry =>
             (Name: entry.Get("attributes").Text("name", 200), Type: entry.Text("type", 20)))
             .Where(entry => entry.Name is not null && entry.Type is "author" or "artist")
-            .Select(entry => new AniListCredit(entry.Name!, entry.Type == "author" ? "Story" : "Art")).ToArray();
+            .Select(entry => new MetadataCredit(entry.Name!, entry.Type == "author" ? "Story" : "Art")).ToArray();
         var filename = relationships.FirstOrDefault(entry => entry.Text("type", 20) == "cover_art")
             .Get("attributes").Text("fileName", 200);
         var cover = filename is not null && filename.Length <= 50 &&

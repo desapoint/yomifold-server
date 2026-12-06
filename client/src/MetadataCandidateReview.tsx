@@ -1,6 +1,6 @@
 import { Bookmark, Check } from 'lucide-react';
 import { useState } from 'react';
-import { AniListCandidatePager, AniListComparison } from './AniListComparison';
+import { MetadataCandidatePager, MetadataComparison } from './MetadataComparison';
 import type { ComponentProps } from 'react';
 import type { CoverChoice } from './SeriesCoverPicker';
 import { SeriesMetadataDialog } from './SeriesInfo';
@@ -9,8 +9,8 @@ import { Button } from './ui';
 
 export type CandidateReview = { index: number; view: 'details' | 'compare' };
 
-export function AniListCandidateReview({ matches, review, onClose, onConfirm, canConfirm, onSelectForLater, confirmLabel = 'Confirm match',
-  reviewedFileCount, ...comparison }: Omit<ComponentProps<typeof AniListComparison>, 'candidate' | 'navigation' | 'onConfirm' | 'onSelectForLater'> & {
+export function MetadataCandidateReview({ matches, review, onClose, onConfirm, canConfirm, onSelectForLater, confirmLabel = 'Confirm match',
+  reviewedFileCount, ...comparison }: Omit<ComponentProps<typeof MetadataComparison>, 'candidate' | 'navigation' | 'onConfirm' | 'onSelectForLater'> & {
   matches: Metadata[]; review: CandidateReview; reviewedFileCount?: number;
   onConfirm?: (candidate: Metadata, cover?: CoverChoice) => void | Promise<void>;
   canConfirm?: (candidate: Metadata) => boolean;
@@ -41,7 +41,7 @@ export function AniListCandidateReview({ matches, review, onClose, onConfirm, ca
   return <>
     {review.view === 'details' && <SeriesMetadataDialog metadata={candidate} onClose={() => { if (!confirming) onClose(); }}
       reviewActions={<>
-        <AniListCandidatePager {...navigation} disabled={confirming} />
+        <MetadataCandidatePager {...navigation} disabled={confirming} />
         {reviewedFileCount !== undefined && <p className="m-0 text-end text-sm text-muted">
           Confirmation applies to {reviewedFileCount.toLocaleString()} reviewed {reviewedFileCount === 1 ? 'file' : 'files'}.
         </p>}
@@ -52,7 +52,7 @@ export function AniListCandidateReview({ matches, review, onClose, onConfirm, ca
           {confirming ? 'Confirming…' : confirmLabel}
         </Button>}
       </>} />}
-    {comparing && <AniListComparison {...comparison} candidate={candidate} navigation={navigation} confirmLabel={confirmLabel}
+    {comparing && <MetadataComparison {...comparison} candidate={candidate} navigation={navigation} confirmLabel={confirmLabel}
       onClose={review.view === 'details' ? () => setComparing(false) : onClose}
       onSelectForLater={deferMatch}
       onConfirm={confirmMatch ? cover => confirmMatch(candidate, cover) : undefined} />}

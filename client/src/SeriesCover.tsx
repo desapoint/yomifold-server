@@ -63,7 +63,7 @@ export function FileCoverDialog({ title, onClose, ...artwork }: Omit<FileCoverPr
   </Modal>;
 }
 
-export function ProviderCoverPreview({ source = 'AniList', ...props }: Parameters<typeof CoverPreview>[0]) {
+export function ProviderCoverPreview({ source = 'Metadata provider', ...props }: Parameters<typeof CoverPreview>[0]) {
   return <CoverPreview {...props} source={source} />;
 }
 

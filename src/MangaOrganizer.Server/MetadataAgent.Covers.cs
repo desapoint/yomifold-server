@@ -9,7 +9,7 @@ internal sealed partial class MetadataAgent
     private const int MaxProviderCoverBytes = 8 * 1024 * 1024;
 
     public async Task<ProviderCoverDownload?> DownloadCover(string? large, string thumbnail, CancellationToken cancellationToken,
-        string? intermediate = null, string provider = "anilist")
+        string? intermediate, string provider)
     {
         var attempted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (variant, source) in new[] { ("largest", large), ("intermediate", intermediate), ("thumbnail", thumbnail) })
@@ -70,6 +70,13 @@ internal sealed partial class MetadataAgent
         }
         return null;
     }
+    internal static (string Provider, string Url)? ResolveSavedArtwork(string? address)
+    {
+        foreach (var provider in MetadataProviderSettings.Providers)
+            if (ReviewedArtworkUrl(provider.Id, address) is { } url) return (provider.Id, url);
+        return null;
+    }
+
     internal static string? ReviewedArtworkUrl(string provider, string? value)
     {
         if (provider == "anilist") return CoverUrl(value);

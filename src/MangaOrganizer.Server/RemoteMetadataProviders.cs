@@ -38,11 +38,11 @@ internal abstract class MetadataProviderClient : IDisposable
     public abstract string Id { get; }
     protected virtual bool CacheResponses => true;
 
-    protected async Task<ProviderResponse?> Request(string path, CancellationToken cancellationToken, object? payload = null)
+    protected async Task<ProviderResponse?> Request(string path, CancellationToken cancellationToken, object? payload = null, bool refresh = false)
     {
         var body = payload is null ? null : JsonSerializer.Serialize(payload);
         var key = (path, body);
-        if (cache.TryGetValue<ProviderResponse>(key, out var cached)) return cached;
+        if (!refresh && cache.TryGetValue<ProviderResponse>(key, out var cached)) return cached;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
         try
@@ -50,7 +50,7 @@ internal abstract class MetadataProviderClient : IDisposable
             await requests.WaitAsync(deadline.Token);
             try
             {
-                if (cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
+                if (!refresh && cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
                 var now = DateTimeOffset.UtcNow;
                 if (cooldown > now) throw new MetadataLookupException($"{Id} is rate limited.", cooldown);
                 if (nextRequest > now) await Task.Delay(nextRequest - now, deadline.Token);
@@ -102,13 +102,13 @@ internal abstract class MetadataProviderClient : IDisposable
 
     protected CatalogMetadataMatch Candidate(string id, string url, DateTimeOffset observedAt, string title, string[] aliases,
         string? format, string? summary, string? status, int? chapters, int? volumes, int? startYear,
-        string? thumbnail, string? large, string[] genres, SeriesTag[] tags, AniListCredit[] credits,
+        string? thumbnail, string? large, string[] genres, SeriesTag[] tags, MetadataCredit[] credits,
         IReadOnlyDictionary<string, MetadataSourceIdentity>? upstream = null)
     {
         var origin = new MetadataFieldOrigin(Id, observedAt, id);
-        var details = new AniListDetails(thumbnail, format, null, startYear, null, genres, tags, credits, large);
+        var details = new MetadataDetails(thumbnail, format, null, startYear, null, genres, tags, credits, large);
         var metadata = new SeriesMetadata(title, format?.Equals("doujinshi", StringComparison.OrdinalIgnoreCase) == true ? "doujin" : "manga",
-            aliases.FirstOrDefault(), MetadataAgent.PlainDescription(summary), status, chapters, volumes, null, details)
+            aliases.FirstOrDefault(), MetadataAgent.PlainDescription(summary), status, chapters, volumes, details)
         {
             AlternateTitles = aliases,
             SavedStaff = credits.Select(credit => new SeriesStaffCredit(credit.Name, credit.Role, origin)).Distinct().ToArray(),
@@ -124,7 +124,10 @@ internal abstract class RemoteMetadataProvider(Uri endpoint, string? localEndpoi
         long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
 
     public abstract Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken);
-    public abstract Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken);
+    public Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken) => ReadListing(id, cancellationToken, false);
+    public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh) =>
+        ReadListing(id, cancellationToken, refresh);
+    protected abstract Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh);
 }
 
 internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
@@ -141,10 +144,10 @@ internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
             .OfType<CatalogMetadataMatch>().ToArray();
     }
 
-    public override async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
+    protected override async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
     {
         id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
-        var response = await Request($"v1/series/{id}", cancellationToken);
+        var response = await Request($"v1/series/{id}", cancellationToken, refresh: refresh);
         if (response is null) return null;
         var result = Map(response.Json, response.ObservedAt);
         return result?.Id == id ? result : throw new MetadataLookupException("MangaUpdates did not return the requested series.");
@@ -158,7 +161,7 @@ internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
         var genres = series.Items("genres").Select(genre => genre.Text("genre", 100)).Names();
         var tags = series.Items("categories").Select(tag => tag.Text("category", 100)).Names().Select(name => new SeriesTag(name, false)).ToArray();
         var credits = series.Items("authors").Select(author => (Name: author.Text("name", 200), Role: author.Text("type", 80)))
-            .Where(author => author.Name is not null).Select(author => new AniListCredit(author.Name!, author.Role)).ToArray();
+            .Where(author => author.Name is not null).Select(author => new MetadataCredit(author.Name!, author.Role)).ToArray();
         return Candidate(id, series.Link("url") ?? $"https://www.mangaupdates.com/series.html?id={id}", observedAt, title, aliases,
             series.Text("type", 50), series.Text("description", 6000),
             series.Get("completed").ValueKind == JsonValueKind.True ? "FINISHED" : null,
@@ -180,10 +183,10 @@ internal sealed class MangaBakaMetadataProvider(string? localEndpoint) :
             .Select(series => Map(series, response.ObservedAt)).OfType<CatalogMetadataMatch>().ToArray();
     }
 
-    public override async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
+    protected override async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
     {
         id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
-        var response = await Request($"v2/series/{id}?schema=full", cancellationToken);
+        var response = await Request($"v2/series/{id}?schema=full", cancellationToken, refresh: refresh);
         if (response is null) return null;
         var series = response.Json.Get("data");
         if (series.Identifier("id") == id && series.Text("state", 20) is "merged" or "deleted") return null;
@@ -207,8 +210,8 @@ internal sealed class MangaBakaMetadataProvider(string? localEndpoint) :
         var categories = tags.Where(tag => tag.Get("is_genre").ValueKind != JsonValueKind.True)
             .Select(tag => (Name: tag.Text("name", 100), Spoiler: tag.Get("is_spoiler").ValueKind == JsonValueKind.True))
             .Where(tag => tag.Name is not null).Distinct().Select(tag => new SeriesTag(tag.Name!, tag.Spoiler)).ToArray();
-        var credits = series.Items("authors").Select(name => name.TextValue(200)).Names().Select(name => new AniListCredit(name, "Story"))
-            .Concat(series.Items("artists").Select(name => name.TextValue(200)).Names().Select(name => new AniListCredit(name, "Art"))).ToArray();
+        var credits = series.Items("authors").Select(name => name.TextValue(200)).Names().Select(name => new MetadataCredit(name, "Story"))
+            .Concat(series.Items("artists").Select(name => name.TextValue(200)).Names().Select(name => new MetadataCredit(name, "Art"))).ToArray();
         var status = series.Text("status", 30) switch
         {
             "completed" => "FINISHED", "releasing" => "RELEASING", "upcoming" => "NOT_YET_RELEASED",

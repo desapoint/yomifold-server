@@ -6,9 +6,9 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record MetadataChange(int? ProviderId, string? Title, string? Kind, string? AlternateTitle, string? Summary,
-    string? Status, int? TotalChapters, int? TotalVolumes, bool UseEditedFields = false, SeriesTag?[]? Tags = null, bool UseProviderTags = false,
-    bool RemoveAniListLink = false, int? ExpectedAniListId = null, SeriesFileReview[]? ReviewFiles = null, string?[]? AlternateTitles = null,
+internal sealed record MetadataChange(string? Title, string? Kind, string? AlternateTitle, string? Summary,
+    string? Status, int? TotalChapters, int? TotalVolumes, SeriesTag?[]? Tags = null, bool UseProviderTags = false,
+    SeriesFileReview[]? ReviewFiles = null, string?[]? AlternateTitles = null,
     string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null,
     StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null, string? ProviderReview = null,
     bool ClearMetadata = false, ProviderLinkEdit?[]? ProviderLinks = null, Dictionary<string, string[]>? FieldReviews = null,
@@ -62,43 +62,6 @@ internal static class MetadataEndpoints
             var result = store.SplitIntakeFile(root, seriesKey.ToLowerInvariant(), change.FileId!.ToLowerInvariant(), change.ContentId!.ToLowerInvariant());
             return LibraryEndpoints.IntakeReviewResponse(result);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
-        series.MapGet("/metadata/search", async (Guid root, string seriesKey, string? title, LibraryStore store,
-            MetadataAgent agent, CancellationToken cancellationToken) =>
-        {
-            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
-            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
-            if (string.IsNullOrWhiteSpace(title) || title.Length > 300) return Results.BadRequest();
-            try
-            {
-                var query = title.Trim();
-                if (query.StartsWith("anilist:", StringComparison.OrdinalIgnoreCase)) query = query["anilist:".Length..].Trim();
-                if (int.TryParse(query, out var exactId) && exactId > 0)
-                {
-                    var exact = await agent.Read(exactId, cancellationToken);
-                    return Results.Ok(exact is null ? Array.Empty<SeriesMetadata>() : new[] { exact.ToMetadata() });
-                }
-                return Results.Ok((await agent.Search(query, cancellationToken)).Select(match => match.ToMetadata()).ToArray());
-            }
-            catch (MetadataLookupException error)
-            {
-                return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
-            }
-        });
-        series.MapGet("/metadata/anilist/{id:int:min(1)}", async (Guid root, string seriesKey, int id, LibraryStore store,
-            MetadataAgent agent, CancellationToken cancellationToken) =>
-        {
-            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
-            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
-            try
-            {
-                var match = await agent.Read(id, cancellationToken);
-                return match is null ? Results.NotFound() : Results.Ok(match.ToMetadata());
-            }
-            catch (MetadataLookupException error)
-            {
-                return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
-            }
-        });
         static IResult ProgressResponse(ProviderProgressResult result) => result switch
         {
             ProviderProgressResult.Refreshed => Results.NoContent(),
@@ -128,8 +91,6 @@ internal static class MetadataEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || !SeriesFileReview.IsValid(change.ReviewFiles)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
             if (change.Kind is not (null or "manga" or "doujin") ||
-                change.RemoveAniListLink && (change.ProviderId is not null || change.UseProviderTags || change.ExpectedAniListId is <= 0) ||
-                !change.RemoveAniListLink && change.ExpectedAniListId is not null ||
                 change.Cover is { } invalidChoice && !invalidChoice.IsValid())
                 return Results.BadRequest();
 
@@ -137,39 +98,35 @@ internal static class MetadataEndpoints
             if (!SeriesTag.TryNormalize(change.Tags, out var tags) || change.UseProviderTags && tags is not null)
                 return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
 
-            SeriesMetadata? edited = null;
-            if (change.ProviderId is null || change.UseEditedFields)
+            var title = change.Title?.Trim();
+            if (string.IsNullOrEmpty(title) || title.Length > 300 || change.AlternateTitle is { Length: > 300 } ||
+                change.Summary is { Length: > 6000 } || change.SummaryMarkup is { Length: > 24000 } || change.Status is { Length: > 40 } ||
+                change.TotalChapters is < 1 or > 100_000 || change.TotalVolumes is < 1 or > 100_000 ||
+                change.Author is { Length: > 300 } || change.Artist is { Length: > 300 } ||
+                change.Author?.Any(char.IsControl) == true || change.Artist?.Any(char.IsControl) == true)
             {
-                var title = change.Title?.Trim();
-                if (string.IsNullOrEmpty(title) || title.Length > 300 || change.AlternateTitle is { Length: > 300 } ||
-                    change.Summary is { Length: > 6000 } || change.SummaryMarkup is { Length: > 24000 } || change.Status is { Length: > 40 } ||
-                    change.TotalChapters is < 1 or > 100_000 || change.TotalVolumes is < 1 or > 100_000 ||
-                    change.Author is { Length: > 300 } || change.Artist is { Length: > 300 } ||
-                    change.Author?.Any(char.IsControl) == true || change.Artist?.Any(char.IsControl) == true)
-                {
-                    return Results.BadRequest(new { message = "Enter a title and valid totals before saving metadata." });
-                }
-                var alternates = change.AlternateTitles ?? (EmptyAsNull(change.AlternateTitle) is { } alternate ? [alternate] : []);
-                if (alternates.Length > 32 || alternates.Any(value => value?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl)))
-                    return Results.BadRequest(new { message = "Enter up to 32 alternate titles with 1–300 characters each." });
-
-                var distinct = MetadataRefreshPlan.FilterAlternateTitles(title, alternates.Select(value => value!.Trim()));
-                if (change.Staff is { } staff && (staff.Length > 200 || staff.Any(credit =>
-                    credit?.Name?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
-                    credit.Role?.Trim().Length > 100 || credit.Role?.Any(char.IsControl) == true)))
-                    return Results.BadRequest(new { message = "Enter up to 200 staff credits with a name and an optional job for each." });
-                edited = new(title, change.Kind ?? "manga", distinct.FirstOrDefault(), EmptyAsNull(change.Summary),
-                    EmptyAsNull(change.Status), change.TotalChapters, change.TotalVolumes, null, null)
-                {
-                    AlternateTitles = distinct,
-                    SummaryMarkup = EmptyAsNull(change.SummaryMarkup),
-                    ManualAuthor = change.Author?.Trim(),
-                    ManualArtist = change.Artist?.Trim(),
-                    StaffEdits = change.Staff?.Select(credit => credit! with
-                        { Name = credit.Name.Trim(), Role = EmptyAsNull(credit.Role) })
-                        .DistinctBy(credit => (credit.Name.ToUpperInvariant(), credit.Role?.ToUpperInvariant())).ToArray(),
-                };
+                return Results.BadRequest(new { message = "Enter a title and valid totals before saving metadata." });
             }
+            var alternates = change.AlternateTitles ?? (EmptyAsNull(change.AlternateTitle) is { } alternate ? [alternate] : []);
+            if (alternates.Length > 32 || alternates.Any(value => value?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl)))
+                return Results.BadRequest(new { message = "Enter up to 32 alternate titles with 1–300 characters each." });
+
+            var distinct = MetadataRefreshPlan.FilterAlternateTitles(title, alternates.Select(value => value!.Trim()));
+            if (change.Staff is { } staff && (staff.Length > 200 || staff.Any(credit =>
+                credit?.Name?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
+                credit.Role?.Trim().Length > 100 || credit.Role?.Any(char.IsControl) == true)))
+                return Results.BadRequest(new { message = "Enter up to 200 staff credits with a name and an optional job for each." });
+            var edited = new SeriesMetadata(title, change.Kind ?? "manga", distinct.FirstOrDefault(), EmptyAsNull(change.Summary),
+                EmptyAsNull(change.Status), change.TotalChapters, change.TotalVolumes, null)
+            {
+                AlternateTitles = distinct,
+                SummaryMarkup = EmptyAsNull(change.SummaryMarkup),
+                ManualAuthor = change.Author?.Trim(),
+                ManualArtist = change.Artist?.Trim(),
+                StaffEdits = change.Staff?.Select(credit => credit! with
+                    { Name = credit.Name.Trim(), Role = EmptyAsNull(credit.Role) })
+                    .DistinctBy(credit => (credit.Name.ToUpperInvariant(), credit.Role?.ToUpperInvariant())).ToArray(),
+            };
 
             var key = seriesKey.ToLowerInvariant();
             var tokens = new Dictionary<string, MetadataReviewDocument>();
@@ -217,14 +174,13 @@ internal static class MetadataEndpoints
                 return Results.BadRequest(new { message = "Reopen the provider review before saving this draft." });
             }
 
-            SeriesMetadata metadata;
-            SeriesMetadata? providerReference = null;
+            var metadata = edited;
             ReviewedProviderCover[]? reviewedCovers = null;
             MetadataReviewDocument? cachedReview = null;
-            var linkOnly = change.ProviderId is not null && !change.UseEditedFields;
+            var attachExisting = false;
             if (change.ProviderReview is { } review)
             {
-                if (review.Length > 256 * 1024 || edited is null || change.RemoveAniListLink || change.ProviderId is not null)
+                if (review.Length > 256 * 1024)
                     return Results.BadRequest();
                 try
                 {
@@ -233,48 +189,20 @@ internal static class MetadataEndpoints
                     var preferences = store.ReadMetadataProviderPreferences();
                     if (!MetadataProviderSettings.AllowsSources(preferences, reviewed.Origins.Values.Concat(reviewed.Staff.Select(credit => credit.Origin))))
                         return Results.Conflict(new { message = "A provider in this draft is disabled. Review metadata again to choose active sources." });
-                    metadata = MetadataRefreshPlan.EditComposition(reviewed.Restore(), edited, tags);
+                    var planned = reviewed.Restore();
+                    metadata = MetadataRefreshPlan.EditComposition(planned, edited, tags);
+                    attachExisting = published != true && linkEdits is null && fieldReviews.Count == 0 &&
+                        !change.ClearMetadata && change.PublicationFacts is null && genres is null &&
+                        MetadataRefreshPlan.SameReading(planned, metadata);
                     reviewedCovers = reviewed.Covers;
                     if (linkEdits is not null)
-                        metadata = metadata with { ProviderId = null, ProviderIdentities = null };
-                    linkOnly = false;
+                        metadata = metadata with { ProviderIdentities = null };
                 }
                 catch (Exception error) when (error is JsonException or CryptographicException)
                 {
                     return Results.BadRequest(new { message = "Reopen the provider review before saving this draft." });
                 }
             }
-            else if (change.ProviderId is { } providerId)
-            {
-                if (providerId <= 0 || change.DraftRevision is not null) return Results.BadRequest();
-                if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
-                var linked = linkOnly ? store.ReadLinkedProviderMetadata(providerId) : null;
-                if (linked is not null)
-                {
-                    metadata = linked;
-                }
-                else try
-                {
-                    var match = await agent.Read(providerId, cancellationToken);
-                    if (match is null) return Results.NotFound();
-                    providerReference = match.ToMetadata();
-                    metadata = edited is null ? match.ToMetadata(change.Kind)
-                        : edited with { ProviderId = match.ProviderId, ProviderDetails = match.ProviderDetails, ProviderIdentities = match.Upstream };
-                }
-                catch (MetadataLookupException error)
-                {
-                    return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
-                }
-            }
-            else
-            {
-                metadata = edited!;
-            }
-
-            if (metadata.StaffEdits?.Any(credit => credit.FromAniList &&
-                providerReference?.ProviderDetails?.Credits.Any(value => value.Name == credit.Name && value.Role == credit.Role) != true) == true)
-                return Results.Conflict(new { message = "The AniList staff credits changed. Reload them before saving." });
-
             PreparedSeriesCover? cover = null;
             if (change.Cover is { } selection)
             {
@@ -309,18 +237,16 @@ internal static class MetadataEndpoints
                 return Results.BadRequest(new { message = "Review the changed fields in the metadata editor before saving." });
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
-                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
+                change.ReviewFiles, cover, change.ImportRevision, change.DraftRevision, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
                 linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts,
                 suggestionRevision: cachedReview?.SuggestionRevision, suggestionProviders: cachedReview?.SuggestionProviders,
-                confirmSuggestion: change.ConfirmSuggestion) is { } saved
+                attachExisting: change.ConfirmSuggestion || attachExisting) is { } saved
                 ? Results.Ok(saved) : change.ProviderReview is not null || linkEdits is { Length: > 0 }
                     ? Results.Conflict(new { message = "The series changed or a provider ID is already linked to another Library series." })
                     : change.ImportRevision is not null
                     ? Results.Conflict(new { message = "Import or the reviewed files changed. Refresh Import and review the draft again." })
                     : cover is not null
                     ? Results.Conflict(new { message = "The reviewed files or cover changed. Refresh the inventory and review again." })
-                    : change.RemoveAniListLink
-                    ? Results.Conflict(new { message = "The series or its AniList link changed. Reopen the editor to review the current link." })
                     : change.ReviewFiles is not null
                         ? Results.Conflict(new { message = "The reviewed files changed. Refresh the inventory and review the files again." })
                         : Results.NotFound();

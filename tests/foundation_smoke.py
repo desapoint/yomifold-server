@@ -1385,6 +1385,16 @@ def verify_series_metadata(owner, root_id, path):
     assert dict(after, reading=details["reading"]) == details
 
 
+def reviewed_provider_values(browser, series_url, provider, identifier):
+    proof = json.loads(browser.request(series_url + "/metadata/compose", 200, method="POST", token=browser.csrf(),
+        body={"lead": {"provider": provider, "id": str(identifier)}, "candidates": [], "mode": "single"}))
+    return {**proof["metadata"], "providerReview": proof["reference"]}
+
+
+def provider_links(browser, series_url):
+    return {link["provider"]: link["id"] for link in json.loads(browser.request(series_url + "/provider-links", 200))}
+
+
 def verify_external_metadata(executable, fixture):
     media = fixture / "metadata-media"
     (media / "primary").mkdir(parents=True)
@@ -1493,9 +1503,11 @@ def verify_external_metadata(executable, fixture):
                 (series,) = browser.series(root_id, "?search=Issue+01")["items"]
                 url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
                 local_cover = browser.request(url + "/cover", 200)
-                result, fallback = json.loads(browser.request(f"{url}/metadata/search?title=Issue+01", 200))
-                assert result["providerId"] == 123 and result["kind"] == "doujin" and result["totalChapters"] == 12
-                assert result["providerUrl"] == "https://anilist.co/manga/123"
+                search_url = "/api/metadata/providers/search?title=Issue+01&provider=anilist"
+                primary_result, fallback_result = json.loads(browser.request(search_url, 200))["matches"]
+                result, fallback = primary_result["metadata"], fallback_result["metadata"]
+                assert primary_result["id"] == "123" and result["kind"] == "doujin" and result["totalChapters"] == 12
+                assert primary_result["url"] == "https://anilist.co/manga/123"
                 assert result["alternateTitle"] == "Hon"
                 assert result["alternateTitles"] == ["Hon", "本", "Fixture Alias", "Legacy Alternate"]
                 assert result["summary"] == "Metadata & tags\n\nSecond paragraph"
@@ -1507,9 +1519,7 @@ def verify_external_metadata(executable, fixture):
                 }
                 assert fallback["providerDetails"]["coverUrl"] is None and fallback["providerDetails"]["tags"] == []
                 endpoint = f"{url}/metadata"
-                proof = json.loads(browser.request(endpoint + "/compose", 200, method="POST", token=browser.csrf(),
-                    body={"lead": {"provider": "anilist", "id": "123"}, "candidates": [], "mode": "single"}))
-                reviewed = {**proof["metadata"], "providerId": None, "providerReview": proof["reference"]}
+                reviewed = reviewed_provider_values(browser, url, "anilist", 123)
                 cover_choice = {"kind": "provider", "source": "anilist", "id": "123"}
                 browser.request(endpoint, 400, method="PUT", token=browser.csrf(),
                                 body={**reviewed, "cover": {"kind": "anilist", "providerId": 123}})
@@ -1530,7 +1540,7 @@ def verify_external_metadata(executable, fixture):
                 cover_requests.clear()
                 saved = json.loads(browser.request(endpoint, 200, method="PUT", token=browser.csrf(),
                     body={**reviewed, "cover": cover_choice}))
-                assert saved["title"] == result["title"] and saved["providerId"] == result["providerId"]
+                assert saved["title"] == result["title"] and provider_links(browser, url)["anilist"] == "123"
                 assert json.loads(browser.request(f"{url}/details", 200))["metadata"] == saved
                 assert saved["author"] == saved["artist"] == "Fixture Author"
                 (provider_credit,) = saved["staff"]
@@ -1551,20 +1561,21 @@ def verify_external_metadata(executable, fixture):
                         "alternateTitles": [*aliases, "CUSTOM SHORTHAND"]}
                 browser.request(f"{url}/metadata", 400, method="PUT", token=browser.csrf(),
                                 body={**edit, "alternateTitles": [" "]})
-                assert json.loads(browser.request(f"{url}/metadata/anilist/123", 200)) == result
+                browser.request(f"{url}/metadata/anilist/123", 404)
+                browser.request(f"{url}/metadata/search?title=Issue+01", 404)
+                assert json.loads(browser.request("/api/metadata/providers/anilist/123", 200))["id"] == "123"
                 corrected = json.loads(browser.request(f"{url}/metadata", 200, method="PUT", token=browser.csrf(),
-                    body={**edit, "providerId": 123, "useEditedFields": True, "summary": result["summary"]}))
-                assert corrected["title"] == edit["title"] and corrected["providerUrl"] == result["providerUrl"]
-                assert corrected["providerDetails"] == result["providerDetails"] and corrected["summary"] == result["summary"]
+                    body={**edit, "summary": result["summary"]}))
+                assert corrected["title"] == edit["title"] and provider_links(browser, url)["anilist"] == "123"
+                assert corrected["providerDetails"] == saved["providerDetails"] and corrected["summary"] == result["summary"]
                 assert corrected["summaryMarkup"] == result["summaryMarkup"]
                 assert corrected["alternateTitles"] == aliases and corrected["alternateTitle"] == aliases[0]
                 assert browser.series(root_id, "?search=fixture+alias")["total"] == 0
                 (association_target,) = json.loads(browser.request("/api/file-associations/series?search=different%2C+local", 200))["items"]
                 assert association_target["alternateTitles"] == aliases
+                assert any(link == {"provider": "anilist", "id": "123"} for link in association_target["providerLinks"])
                 assert json.loads(browser.request(f"{url}/details", 200))["metadata"] == corrected
                 browser.request(endpoint, 400, method="PUT", token=browser.csrf(), body={**edit, "staff": [{"name": " "}]})
-                browser.request(endpoint, 409, method="PUT", token=browser.csrf(), body={**edit, "providerId": 123,
-                    "useEditedFields": True, "staff": [{"name": "Unverified provider credit", "fromAniList": True}]})
                 staff = [{"name": "Fixture Author", "role": "Story & Art"}, {"name": "Local letterer", "role": "Lettering"}]
                 updated_staff = json.loads(browser.request(endpoint, 200, method="PUT", token=browser.csrf(),
                     body={**edit, "staff": staff}))["staff"]
@@ -1598,7 +1609,7 @@ def verify_external_metadata(executable, fixture):
                 assert browser.series(root_id, "?includeTag=slow+burn&view=library")["total"] == 1
                 assert browser.series(root_id, "?search=My+corrected+title&excludeTag=Slow+burn&view=library")["total"] == 0
                 refreshed = json.loads(browser.request(url + "/metadata", 200, method="PUT", token=browser.csrf(),
-                    body={**edit, "providerId": 123, "useEditedFields": True, "summary": result["summary"], "status": "RELEASING"}))
+                    body={**edit, "summary": result["summary"], "status": "RELEASING"}))
                 assert refreshed["tags"] == expected_tags
                 sync = url + "/metadata/refresh-progress?published=true"
                 Browser(address).request(sync, 401, method="POST")
@@ -1681,7 +1692,7 @@ def verify_external_metadata(executable, fixture):
                 saved_review = json.loads(browser.request(pending_url + "/metadata", 200, method="PUT",
                                                           token=browser.csrf(), body=reviewed))
                 assert saved_review["title"] == reviewed["title"] and saved_review["summary"] == reviewed["summary"]
-                assert saved_review["providerId"] is None
+                assert "providerId" not in saved_review
                 with closing(sqlite3.connect(fixture / "metadata-data" / "organizer.sqlite")) as database:
                     (origins,) = database.execute("SELECT field_origins FROM series_metadata WHERE title = ?", (reviewed["title"],)).fetchone()
                     assert json.loads(origins)["title"]["Source"] == "manual"
@@ -1712,15 +1723,15 @@ def verify_external_metadata(executable, fixture):
                 assert restored["tags"] == original_tags and not restored.get("hasManualTags")
                 status = {"chapter": "1", "completed": True}
                 browser.request(url + "/chapter-progress?published=true", 204, method="PUT", token=browser.csrf(), body=status)
-                unlink = {**edit, "removeAniListLink": True, "expectedAniListId": 123}
-                browser.request(url + "/metadata", 400, method="PUT", body=unlink)
-                browser.request(url + "/metadata", 409, method="PUT", token=browser.csrf(),
-                                body={**unlink, "expectedAniListId": 456})
-                removed = json.loads(browser.request(url + "/metadata", 200, method="PUT", token=browser.csrf(), body=unlink))
-                assert removed["providerId"] is None and removed["providerDetails"] is None
-                assert removed["tags"] == original_tags and removed["title"] == edit["title"]
-                assert removed["alternateTitles"] == aliases
-                assert removed["staff"] == [updated_staff[1]]
+                links_url = url + "/provider-links"
+                unlink = {"edits": [{"provider": "anilist", "id": None, "expected": "123"}]}
+                browser.request(links_url, 400, method="PATCH", body=unlink)
+                browser.request(links_url, 409, method="PATCH", token=browser.csrf(),
+                                body={"edits": [{**unlink["edits"][0], "expected": "456"}]})
+                browser.request(links_url, 200, method="PATCH", token=browser.csrf(), body=unlink)
+                assert "anilist" not in provider_links(browser, url)
+                removed = json.loads(browser.request(url + "/details", 200))["metadata"]
+                assert removed == restored and removed["tags"] == original_tags
                 browser.scan(root_id)
                 (published,) = browser.series(root_id, "?view=library&search=My+corrected+title")["items"]
                 assert published["fileCount"] == 1 and "aniList" not in published
@@ -1736,12 +1747,12 @@ def verify_external_metadata(executable, fixture):
             with closing(sqlite3.connect(database_path)) as database, database:
                 database.execute("UPDATE provider_metadata_cache SET fetched_at = ? WHERE external_id = '142'",
                                  (int(time.time() * 1000) - 8 * 60 * 60 * 1000,))
-                assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '142'").fetchone()[0] > 1
+                assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '142'").fetchone()[0] >= 1
             with start_app(executable, fixture / "metadata-data", media, None) as address:
                 wait_for_server(address)
                 with closing(sqlite3.connect(database_path)) as database:
                     assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '142'").fetchone() == (0,)
-                    assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '144'").fetchone()[0] > 1
+                    assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '144'").fetchone()[0] >= 1
         finally:
             service.shutdown()
             server.join(timeout=5)
@@ -1763,7 +1774,7 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     urls = [f"{base}/series/{key}" for key in keys]
     token = browser.csrf()
     for url, identifier in zip(urls, (142, 143)):
-        browser.request(url + "/metadata", 200, method="PUT", token=token, body={"providerId": identifier})
+        browser.request(url + "/metadata", 200, method="PUT", token=token, body=reviewed_provider_values(browser, url, "anilist", identifier))
     browser.request(urls[2] + "/metadata", 200, method="PUT", token=token, body={"title": titles[2], "kind": "manga"})
     north_edit = {"title": "Reviewed northern title", "kind": "manga", "author": "Manual author",
                   "summary": "Reviewed synopsis", "tags": [{"name": "Local tag", "spoiler": False}]}
@@ -1843,7 +1854,7 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     assert [row["status"] for row in apply(batch, selected)["rows"]] == ["updated", "updated", "skipped"]
     north = details(0)
     assert north["totalChapters"] == 8 and north["author"] == north_edit["author"] and north["tags"] == north_edit["tags"]
-    assert north["providerDetails"]["genres"] == [] and details(1)["author"] == "Embedded writer"
+    assert not (north["providerDetails"] or {}).get("genres") and details(1)["author"] == "Embedded writer"
     assert {credit["role"]: credit["origin"]["source"] for credit in details(1)["staff"]} == {
         "Story": "comicinfo", "Translator (English)": "anilist"}
 
@@ -1872,17 +1883,18 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     assert "already linked" in wait_batch("ready")["error"]
     browser.request(match, 202, method="POST", token=token, body={"provider": "anilist", "id": "144"})
     batch = wait_batch("ready")
-    assert batch["rows"][2]["link"]["pending"] and details(2)["providerId"] is None
+    assert batch["rows"][2]["link"]["pending"] and not provider_links(browser, urls[2])
     assert fields(batch["rows"][2])["title"]["candidates"]["anilist"]["text"] == works[144]["title"]["english"]
     selected = choices(batch)
     selected[2]["fields"] = {}  # Link the listing and keep all current values.
     assert apply(batch, selected)["rows"][2]["status"] == "updated"
-    assert details(2)["providerId"] == 144 and details(2)["title"] == titles[2]
+    assert provider_links(browser, urls[2])["anilist"] == "144" and details(2)["title"] == titles[2]
     assert details(1)["summary"] == south_edit["summary"]
-    browser.request(urls[1] + "/metadata?published=true", 200, method="PUT", token=token,
-                    body={**south_edit, "removeAniListLink": True, "expectedAniListId": 143})
-    assert details(1)["providerId"] is None and details(1)["author"] == "Embedded writer"
-    assert [credit["origin"]["source"] for credit in details(1)["staff"]] == ["comicinfo"]
+    before_unlink = details(1)
+    browser.request(urls[1] + "/provider-links", 200, method="PATCH", token=token,
+                    body={"edits": [{"provider": "anilist", "id": None, "expected": "143"}]})
+    assert not provider_links(browser, urls[1]) and details(1) == before_unlink
+    assert any(credit["origin"]["source"] == "comicinfo" for credit in details(1)["staff"])
     assert details(1)["providerDetails"]["genres"] == ["Drama"]
     browser.request(urls[1] + "/metadata?published=true", 200, method="PUT", token=token, body=south_edit)
     assert details(1)["author"] == "Embedded writer"
@@ -1895,7 +1907,7 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     browser.request(refresh, 202, method="POST", token=token, body=unattended)
     north_row, south_row = wait_batch("complete")["rows"]
     assert north_row["status"] == "updated" and north_row["fieldsUpdated"] == 1 and north_row["fieldsHeld"] == 1, north_row
-    assert south_row["status"] == "skipped" and details(1)["providerId"] is None
+    assert south_row["status"] == "skipped" and not provider_links(browser, urls[1])
     assert details(0)["totalChapters"] == 15 and details(0)["summary"] == north_edit["summary"]
     assert details(0)["providerDetails"]["coverUrl"] is None and browser.request(urls[0] + "/cover", 200) == cover_before
 
@@ -1979,12 +1991,12 @@ def verify_same_provider_group(browser, root, path):
     urls = [f"{LIBRARY_ROOTS}/{root}/series/{key}" for key in keys]
     progress = {"chapter": "2", "volume": "2", "completed": True}
     browser.request(urls[1] + "/chapter-progress", 204, method="PUT", token=browser.csrf(), body=progress)
-    browser.request(urls[0] + "/metadata", 200, method="PUT", token=browser.csrf(), body={"providerId": 789})
+    browser.request(urls[0] + "/metadata", 200, method="PUT", token=browser.csrf(), body=reviewed_provider_values(browser, urls[0], "anilist", 789))
     customized = {"title": "Shared work fixture revised", "summary": "Preserved catalog description", "kind": "manga",
                   "totalChapters": 4, "totalVolumes": 2}
     saved = json.loads(browser.request(urls[0] + "/metadata", 200, method="PUT", token=browser.csrf(), body=customized))
-    attached = json.loads(browser.request(urls[1] + "/metadata", 200, method="PUT", token=browser.csrf(), body={"providerId": 789}))
-    assert attached == saved and attached["providerId"] == 789
+    attached = json.loads(browser.request(urls[1] + "/metadata", 200, method="PUT", token=browser.csrf(), body=reviewed_provider_values(browser, urls[1], "anilist", 789)))
+    assert attached == saved and provider_links(browser, urls[1])["anilist"] == "789"
     picker = json.loads(browser.request("/api/file-associations/series?search=Shared+work+fixture&limit=1", 200))
     assert picker["total"] == 1 and picker["items"][0]["title"] == customized["title"]
     (card,) = browser.series(root, "?view=library&search=Shared+work+fixture")["items"]
@@ -2093,7 +2105,7 @@ def verify_same_provider_group(browser, root, path):
     (peer,) = browser.series(secondary, "?search=Remote+folder+fixture")["items"]
     peer_url = f"{LIBRARY_ROOTS}/{secondary}/series/{peer['key']}"
     assert json.loads(browser.request(peer_url + "/metadata", 200, method="PUT", token=browser.csrf(),
-                                      body={"providerId": 789})) == saved
+                                      body=reviewed_provider_values(browser, peer_url, "anilist", 789))) == saved
     assert json.loads(browser.request(peer_url + chapter_url, 200)) == chapter_details
     gallery = json.loads(browser.request(canonical + "/cover-options?published=true", 200))
     (remote_cover,) = [item for item in gallery["items"] if item["label"] == name]
@@ -5126,10 +5138,10 @@ def verify_metadata_queue(executable, fixture):
                     publisher.execute("BEGIN IMMEDIATE")
                     busy = json.loads(browser.request(target, 503, method="POST", token=token, body=match))
                     assert "Try confirming again" in busy["message"]
-                generic_match = {key: value for key, value in match.items() if key != "providerId"}
+                generic_match = dict(match)
                 generic_match.update(lead={"provider": "anilist", "id": "21"}, candidates=[], mode="single")
                 saved = json.loads(browser.request(target, 200, method="POST", token=token, body=generic_match))
-                assert saved["title"] == "Alpha release" and saved["providerId"] == 21
+                assert saved["title"] == "Alpha release" and provider_links(browser, alpha_url)["anilist"] == "21"
                 choices = json.loads(browser.request(alpha_url + "/cover-options", 200))
                 assert choices["preferredCandidateId"] == chosen_cover["id"] and choices["preferredLabel"] != "AniList cover"
                 assert browser.request(alpha_url + "/cover", 200) == browser.request(alpha_url + "/cover-options/" + chosen_cover["id"], 200)
@@ -5212,8 +5224,8 @@ def verify_metadata_queue(executable, fixture):
                 def manual_search(query):
                     browser = Browser(address)
                     browser.sign_in(password)
-                    url = f"{LIBRARY_ROOTS}/{root}/series/{alpha['seriesKey']}/metadata/search?"
-                    assert json.loads(browser.request(url + urlencode({"title": query}), 200)) == []
+                    url = "/api/metadata/providers/search?"
+                    assert json.loads(browser.request(url + urlencode({"title": query, "provider": "anilist"}), 200))["matches"] == []
 
                 with ThreadPoolExecutor(max_workers=2) as requests:
                     list(requests.map(manual_search, ["User Lookup One", "User Lookup Two"]))
@@ -5433,7 +5445,7 @@ def verify_import_evidence_reset(executable, fixture):
         owner.request(metadata, 409, method="PUT", token=owner.csrf(), body={**edit, "importRevision": folder["importRevision"]})
         saved = json.loads(owner.request(metadata, 200, method="PUT", token=owner.csrf(),
                                          body={**edit, "importRevision": status["importRevision"]}))
-        assert saved["providerId"] is None and saved["summary"] == edit["summary"]
+        assert "providerId" not in saved and saved["summary"] == edit["summary"]
         assert owner.series(root, "?view=library&search=Dirty+Deeds")["total"] == 1
 
         published = json.loads(owner.request(coverage + f"?contentId={pending_file['contentId']}&published=true", 200))
@@ -5616,6 +5628,7 @@ def verify_metadata_providers(executable, fixture):
            "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}},
                              {"type": "cover_art", "attributes": {"fileName": "97d8f757-9bdc-4969-8bcb-1de862106f81.jpg"}}]}
     calls = []
+    dex_reads = []
     artwork_state = {"dex": synthetic_png(123, 180, 70)}
 
     class ProviderFixture(BaseHTTPRequestHandler):
@@ -5673,6 +5686,7 @@ def verify_metadata_providers(executable, fixture):
                 calls.append("mangadex")
                 self.respond({"data": [dex]})
             elif target.path == f"/manga/{dex_id}":
+                dex_reads.append(dex_id)
                 self.respond({"data": dex})
             elif target.path == f"/manga/{dex_id}/feed":
                 assert query["translatedLanguage[]"] == ["en"] and query["offset"] == ["50"], query
@@ -5877,7 +5891,7 @@ def verify_metadata_providers(executable, fixture):
                 local_title = series_url + "/metadata/local-title"
                 assert json.loads(owner.request(local_title, 200))["title"] == "Fixture Match"
                 owner.request(local_title + "?published=true", 404)
-                owner.request(series_url + "/metadata", 404, method="PUT", token=owner.csrf(), body={"providerId": 42})
+                owner.request("/api/metadata/providers/anilist/42", 404)
                 owner.request(series_url + "/metadata/search?title=Fixture", 404)
                 owner.request(series_url + "/metadata/anilist/42", 404)
                 refresh = f"{LIBRARY_ROOTS}/{root_id}/metadata-refresh"
@@ -5908,7 +5922,7 @@ def verify_metadata_providers(executable, fixture):
                     return {link["provider"]: link["id"] for link in result}
                 assert link_map(json.loads(owner.request(links, 200))) == {"anilist": "42", "myanimelist": "17"}
                 details = json.loads(owner.request(series_url + "/details?published=true", 200))
-                assert details["metadata"]["providerId"] == 42
+                assert any(link == {"provider": "anilist", "id": "42"} for link in details["providerLinks"])
                 owner.request(links, 400, method="POST", body={"provider": "mangadex", "id": dex_id})
                 dex_links = json.loads(owner.request(links, 200, method="POST", token=owner.csrf(),
                     body={"provider": "mangadex", "id": dex_id}))
@@ -6035,6 +6049,27 @@ def verify_metadata_providers(executable, fixture):
                 assert all(after_progress[key] == value for key, value in before_progress["metadata"].items()
                            if key not in {"totalChapters", "totalVolumes", "status"})
                 assert owner.request(series_url + "/cover?published=true", 200) == latest_cover
+                cache_request = {"seriesKeys": [series["key"]], "mode": "all", "sources": ["mangadex"]}
+                owner.request(refresh, 202, method="POST", token=owner.csrf(), body=cache_request)
+                wait_for_provider_batch("ready")
+                reads = len(dex_reads)
+                with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+                    cached_at, = database.execute("""
+                        SELECT fetched_at FROM provider_metadata_cache
+                        WHERE provider = 'mangadex' AND external_id = ? AND field = 'Listing'
+                        """, (dex_id,)).fetchone()
+                owner.request(refresh, 202, method="POST", token=owner.csrf(), body=cache_request)
+                batch = wait_for_provider_batch("ready")
+                assert len(dex_reads) == reads
+                owner.request(f"{refresh}/{batch['id']}/sources/mangadex/refresh", 202, method="POST", token=owner.csrf())
+                wait_for_provider_batch("ready")
+                assert len(dex_reads) == reads + 1
+                with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+                    refreshed_at, = database.execute("""
+                        SELECT fetched_at FROM provider_metadata_cache
+                        WHERE provider = 'mangadex' AND external_id = ? AND field = 'Listing'
+                        """, (dex_id,)).fetchone()
+                    assert refreshed_at > cached_at
                 with ZipFile(primary / "Other Work Ch.02.cbz", "w") as archive:
                     archive.writestr("01.png", synthetic_png(91, 167, 200))
                 owner.scan(root_id)
@@ -6052,10 +6087,13 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(series_url + "/metadata?published=true", 400, method="PUT", token=owner.csrf(), body=edited)
                 other_saved = json.loads(owner.request(other_url + "/metadata?published=true", 200,
                     method="PUT", token=owner.csrf(), body=edited))
-                assert other_saved["title"] == "Edited local title" and other_saved["providerId"] is None
+                assert other_saved["title"] == "Edited local title" and "providerId" not in other_saved
                 assert {credit["name"]: credit["origin"]["source"] for credit in other_saved["staff"]} == {
                     "Fixture Artist": "mangaupdates", "Manual Writer": "manual"}
                 assert link_map(json.loads(owner.request(other_links, 200))) == {"mangaupdates": "5"}
+                (association_match,) = json.loads(owner.request(
+                    "/api/file-associations/series?search=Edited+local+title", 200))["items"]
+                assert association_match["providerLinks"] == [{"provider": "mangaupdates", "id": "5"}]
                 with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
                     identities, = database.execute("SELECT field_origins FROM series_metadata WHERE title = 'Edited local title'").fetchone()
                     fields = json.loads(identities)

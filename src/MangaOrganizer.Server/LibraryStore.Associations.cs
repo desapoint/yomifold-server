@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record AssociationSeries(string Id, string Title, string? AlternateTitle, string Kind, int? ProviderId, string[] AlternateTitles);
+internal sealed record AssociationSeries(string Id, string Title, string? AlternateTitle, string Kind, ProviderIdentity[] ProviderLinks, string[] AlternateTitles);
 internal sealed record AssociationLocation(Guid RootId, string Folder, string RelativePath);
 internal sealed record AssociationPreview(string? CurrentTitle, AssociationSeries Target, string SeriesKey, int Count,
     IReadOnlyList<AssociationLocation> Locations, string Revision);
@@ -12,7 +12,7 @@ internal sealed record AssociationScope(Guid Root, string FileId, string Content
 
 internal sealed partial class LibraryStore
 {
-    private const string AssociationProvider = "(SELECT CAST(external_id AS INTEGER) FROM series_metadata_provider WHERE series_id = m.id AND provider = 'anilist')";
+    private const string AssociationProviderLinks = "(SELECT json_group_array(json_object('Provider', provider, 'Id', external_id) ORDER BY provider) FROM series_metadata_provider WHERE series_id = m.id)";
     private const string AvailableAssociationSeries = """
          FROM series_metadata m WHERE (
             EXISTS(SELECT 1 FROM series_metadata_binding b JOIN library_folder folder ON folder.root_id = b.root_id WHERE b.metadata_id = m.id)
@@ -34,7 +34,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$search", search);
         command.CommandText = "SELECT COUNT(*)" + AvailableAssociationSeries + filter;
         var total = (long)command.ExecuteScalar()!;
-        command.CommandText = "SELECT m.id, m.title, m.alternate_title, m.kind, " + AssociationProvider + ", m.alternate_titles" + AvailableAssociationSeries +
+        command.CommandText = "SELECT m.id, m.title, m.alternate_title, m.kind, " + AssociationProviderLinks + ", m.alternate_titles" + AvailableAssociationSeries +
             filter + " ORDER BY m.title COLLATE NOCASE, m.id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
@@ -123,7 +123,7 @@ internal sealed partial class LibraryStore
         }
 
         command.CommandText = $$"""
-            SELECT m.id, m.title, m.alternate_title, m.kind, {{AssociationProvider}}, m.alternate_titles, m.series_key, m.updated_at
+            SELECT m.id, m.title, m.alternate_title, m.kind, {{AssociationProviderLinks}}, m.alternate_titles, m.series_key, m.updated_at
             """ + AvailableAssociationSeries + " AND m.id = COALESCE((SELECT series_id FROM series_identity_alias WHERE previous_id = $metadata), $metadata);";
         AssociationSeries target;
         string key;
@@ -192,5 +192,5 @@ internal sealed partial class LibraryStore
     }
 
     private static AssociationSeries ReadAssociationSeries(SqliteDataReader rows) =>
-        new(rows.GetString(0), rows.GetString(1), ReadText(rows, 2), rows.GetString(3), ReadInt(rows, 4), ReadAlternateTitles(rows, 5));
+        new(rows.GetString(0), rows.GetString(1), ReadText(rows, 2), rows.GetString(3), JsonSerializer.Deserialize<ProviderIdentity[]>(rows.GetString(4)) ?? [], ReadAlternateTitles(rows, 5));
 }

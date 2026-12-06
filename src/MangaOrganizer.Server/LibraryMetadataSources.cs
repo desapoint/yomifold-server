@@ -7,31 +7,6 @@ internal interface ILibraryMetadataSource
     ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false);
 }
 
-internal sealed class LibraryAniListMetadata(MetadataAgent agent, LibraryStore store) : ILibraryMetadataSource
-{
-    public LibraryMetadataSourceInfo Info { get; } = new("anilist", "AniList", "Use the linked AniList listing or choose a match during review.",
-        CanLink: true, CanRefresh: true);
-
-    public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false)
-    {
-        if (!int.TryParse(current.ProviderLinks?.FirstOrDefault(link => link.Provider == Info.Id)?.Id, out var id)) return null;
-        if (!refresh && store.ReadRecentAniListMetadata(current.Id, id, DateTimeOffset.UtcNow) is { } cached)
-            return ToReading(cached.Match, cached.FetchedAt);
-        var match = await agent.Read(id, cancellationToken);
-        if (match is null || match.ProviderId != id) throw new MetadataLookupException("AniList did not return the selected series.");
-        var fetchedAt = store.CacheAniListMetadata(current.Id, match, DateTimeOffset.UtcNow);
-        return ToReading(match, fetchedAt);
-    }
-
-    private static MetadataSourceReading ToReading(MetadataMatch match, DateTimeOffset fetchedAt)
-    {
-        var metadata = match.ToMetadata();
-        if (match.ProviderDetails.Tags.Length == 0) metadata = metadata with { Kind = "" };
-        var candidate = AniListCatalogProvider.ToCandidate(match) with { Origin = MetadataRefreshPlan.AniList(match.ProviderId, fetchedAt) };
-        return new(metadata, candidate.ListingOrigin, ReviewedProviderCover.From(candidate));
-    }
-}
-
 internal sealed class LibraryComicInfoMetadata : ILibraryMetadataSource
 {
     private const string Source = "comicinfo";
@@ -57,9 +32,9 @@ internal sealed class LibraryComicInfoMetadata : ILibraryMetadataSource
         var genre = Agreed(sample => sample.Genre);
         if (title is null && writer is null && artist is null && genre is null) return null;
         var credits = People(writer, "Story").Concat(People(artist, "Art")).ToArray();
-        var details = new AniListDetails(null, null, null, null, null, Split(genre), [], credits);
+        var details = new MetadataDetails(null, null, null, null, null, Split(genre), [], credits);
         var reference = samples.Length == 1 ? samples[0].Path : $"{samples.Length} sampled archives";
-        return new(new(title ?? "", "", null, null, null, null, null, null, details),
+        return new(new(title ?? "", "", null, null, null, null, null, details),
             new(Source, DateTimeOffset.UtcNow, reference));
     }
 
@@ -88,7 +63,7 @@ internal sealed class LibraryComicInfoMetadata : ILibraryMetadataSource
 
     private static string[] Split(string? value) => (value ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
         .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    private static IEnumerable<AniListCredit> People(string? value, string role) => Split(value).Select(name => new AniListCredit(name, role));
+    private static IEnumerable<MetadataCredit> People(string? value, string role) => Split(value).Select(name => new MetadataCredit(name, role));
 }
 
 internal sealed class LinkedCatalogMetadata(IRemoteMetadataProvider provider, string label, LibraryStore store) : ILibraryMetadataSource
@@ -98,11 +73,23 @@ internal sealed class LinkedCatalogMetadata(IRemoteMetadataProvider provider, st
     public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken,
         bool refresh = false)
     {
-        if (!MetadataProviderSettings.IsEnabled(store, provider.Id) || current.ProviderLinks?.FirstOrDefault(link => link.Provider == provider.Id) is not { } linked ||
-            !provider.IsValidId(linked.Id)) return null;
-        var candidate = await provider.Read(linked.Id, cancellationToken);
-        return candidate?.Id is { } id && ProviderIdentities.Normalize(candidate.Provider, id) == linked
-            ? ToReading(candidate) : null;
+        if (!MetadataProviderSettings.IsEnabled(store, provider.Id) ||
+            current.ProviderLinks?.FirstOrDefault(link => link.Provider == provider.Id) is not { } linked) return null;
+        return await ReadLinked(store, provider, current.Id, linked, refresh, cancellationToken);
+    }
+
+    internal static async Task<MetadataSourceReading?> ReadLinked(LibraryStore store, IRemoteMetadataProvider provider,
+        string seriesId, ProviderIdentity linked, bool refresh, CancellationToken cancellationToken)
+    {
+        if (!provider.IsValidId(linked.Id)) return null;
+        var observed = DateTimeOffset.UtcNow;
+        if (!refresh && store.ReadRecentProviderMetadata(seriesId, linked, observed) is { } cached) return cached;
+        if (await provider.ReadForRefresh(linked.Id, cancellationToken, refresh) is not { Id: { } id } candidate ||
+            ProviderIdentities.Normalize(candidate.Provider, id) != linked) return null;
+        var observedAt = candidate.ListingOrigin.ObservedAt ?? observed;
+        var reading = ToReading(candidate with { Origin = candidate.ListingOrigin with { ObservedAt = observedAt } });
+        store.CacheProviderMetadata(seriesId, linked, reading, observedAt);
+        return reading;
     }
 
     internal static MetadataSourceReading ToReading(CatalogMetadataMatch candidate) =>
@@ -115,9 +102,9 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
         new("combined", "Combined metadata", "Use the enabled linked providers in Settings order.", CanRefresh: true);
 
     public ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false) =>
-        ReadWithLead(current, null, cancellationToken);
+        ReadWithLead(current, null, cancellationToken, refresh);
 
-    internal async ValueTask<MetadataSourceReading?> ReadWithLead(LinkedMetadata current, string? lead, CancellationToken cancellationToken)
+    internal async ValueTask<MetadataSourceReading?> ReadWithLead(LinkedMetadata current, string? lead, CancellationToken cancellationToken, bool refresh = false)
     {
         var configuration = store.ReadMetadataProviderConfiguration();
         var sources = new List<MetadataSourceReading>();
@@ -133,9 +120,8 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
             if (link is null || catalog.Find(preference.Id) is not { } provider || !provider.IsValidId(link.Id)) continue;
             try
             {
-                if (await provider.Read(link.Id, cancellationToken) is { Id: { } id } resolved &&
-                    ProviderIdentities.Normalize(resolved.Provider, id) == link)
-                    sources.Add(LinkedCatalogMetadata.ToReading(resolved));
+                if (await LinkedCatalogMetadata.ReadLinked(store, provider, current.Id, link, refresh, cancellationToken) is { } reading)
+                    sources.Add(reading);
             }
             catch (MetadataLookupException error) { failure ??= error; }
         }

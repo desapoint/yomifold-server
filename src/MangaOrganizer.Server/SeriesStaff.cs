@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace MangaOrganizer.Server;
 
 internal sealed record SeriesStaffCredit(string Name, string? Role, MetadataFieldOrigin Origin);
-internal sealed record StaffCreditChange(string Name, string? Role, bool FromAniList = false);
+internal sealed record StaffCreditChange(string Name, string? Role);
 
 [Flags]
 internal enum StaffGroup
@@ -45,12 +45,8 @@ internal static class SeriesStaff
     private static bool HasRole(string role, string alternatives) =>
         Regex.IsMatch(role, $@"(?:^|&|/|\+|\band\b)\s*(?:{alternatives})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static MetadataFieldOrigin ProviderOrigin(SeriesMetadata metadata) =>
-        metadata.ProviderId is { } id ? MetadataRefreshPlan.AniList(id, null) : LegacyOrigin;
-
     public static SeriesStaffCredit[] Legacy(SeriesMetadata metadata)
     {
-        var provider = ProviderOrigin(metadata);
         var origins = metadata.FieldOrigins;
         var available = StaffGroup.All;
         if (metadata.ManualAuthor is not null) available &= ~StaffGroup.Author;
@@ -60,7 +56,7 @@ internal static class SeriesStaff
         {
             var groups = Group(credit.Role) & available;
             var matches = Fields.Where(field => (groups & field.Value) != 0)
-                .GroupBy(field => origins?.GetValueOrDefault(field.Key) ?? provider);
+                .GroupBy(field => origins?.GetValueOrDefault(field.Key) ?? LegacyOrigin);
             foreach (var match in matches)
                 staff.AddRange(Select([new(credit.Name, credit.Role, match.Key)], match.Aggregate((StaffGroup)0, (result, field) => result | field.Value)));
         }
@@ -80,33 +76,22 @@ internal static class SeriesStaff
         }
     }
 
-    public static SeriesMetadata PrepareWrite(SeriesMetadata? existing, SeriesMetadata metadata, SeriesMetadata? provider,
-        bool unlink, DateTimeOffset now)
+    public static SeriesMetadata PrepareWrite(SeriesMetadata? existing, SeriesMetadata metadata)
     {
         if (metadata.StaffEdits is { } edits)
         {
-            var original = (existing?.Staff ?? []).Where(credit => !unlink || credit.Origin.Source != "anilist").ToArray();
-            var incoming = provider?.ProviderId is { } id
-                ? (provider.ProviderDetails?.Credits ?? []).Select(credit =>
-                    new SeriesStaffCredit(credit.Name, credit.Role, MetadataRefreshPlan.AniList(id, now))).ToArray()
-                : [];
+            var original = existing?.Staff ?? [];
             return metadata with
             {
                 SavedStaff = edits.Select(edit =>
-                {
-                    var previous = original.FirstOrDefault(credit => Same(edit, credit));
-                    var fetched = edit.FromAniList ? incoming.FirstOrDefault(credit => Same(edit, credit)) : null;
-                    return fetched is not null && previous?.Origin.Reference != fetched.Origin.Reference ? fetched :
-                        previous ?? fetched ?? new(edit.Name, edit.Role, Manual);
-                }).ToArray(),
+                    original.FirstOrDefault(credit => Same(edit, credit)) ?? new(edit.Name, edit.Role, Manual)
+                ).ToArray(),
                 ManualAuthor = null,
                 ManualArtist = null,
             };
         }
         if (metadata.SavedStaff is not null || existing is null) return metadata;
-        if (!unlink && existing.ProviderId != metadata.ProviderId && existing.SavedStaff is null) return metadata;
         var saved = existing.Staff.AsEnumerable();
-        if (unlink) saved = saved.Where(credit => credit.Origin.Source != "anilist");
         var replaced = (metadata.ManualAuthor != existing.ManualAuthor ? StaffGroup.Author : 0) |
             (metadata.ManualArtist != existing.ManualArtist ? StaffGroup.Artist : 0);
         if (replaced != 0) saved = Select(saved, StaffGroup.All & ~replaced).Concat(Select(Legacy(metadata), replaced));

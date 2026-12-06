@@ -459,7 +459,9 @@ def verify_import_provider_draft_upgrade(app, data, target_version):
                 # Prove that the running app can open the token issued by the offline migrator.
                 result = json.loads(owner.request(f"{base}/series/{series['key']}/metadata", 200, method="PUT", token=owner.csrf(),
                     body={**choice["values"], "reviewFiles": series["reviewFiles"], "draftRevision": entry["revision"]}))
-                assert result["providerId"] == 42 and result["summary"] == "Keep my edits"
+                assert result["summary"] == "Keep my edits"
+                links = json.loads(owner.request(f"{base}/series/{series['key']}/provider-links", 200))
+                assert {"provider": "anilist", "id": "42"} in links
             else:
                 assert draft["selected"] == f"pending/anilist/{identifier}"
                 assert choice["pendingProvider"] == {"provider": "anilist", "id": str(identifier)}
