@@ -34,7 +34,7 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
         return match?.ProviderId == requested ? ToCandidate(match) : null;
     }
 
-    private static CatalogMetadataMatch ToCandidate(MetadataMatch match) => new("anilist",
+    internal static CatalogMetadataMatch ToCandidate(MetadataMatch match) => new("anilist",
         match.ProviderId.ToString(CultureInfo.InvariantCulture), match.ProviderUrl, match.ToMetadata(),
         MetadataRefreshPlan.AniList(match.ProviderId, DateTimeOffset.UtcNow), match.Upstream);
 }

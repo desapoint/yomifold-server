@@ -72,7 +72,7 @@ type CatalogEntry = {
   coverage?: FileCoverageState;
 };
 
-export type Series = { rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
+export type Series = { metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
   aniList?: IntakeAniListMatch; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
   lookupTitle?: string; reviewFiles?: ReviewedFile[]; readingProgress?: CoverReading };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };

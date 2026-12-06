@@ -558,7 +558,7 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
   </Modal>;
 }
 
-type AniListSearchProps = Omit<EditorProps, 'metadata'>;
+type AniListSearchProps = Omit<EditorProps, 'metadata'> & { initialGroups?: RankedGroup[] };
 
 export function AniListSearchAction({ iconOnly, compact, disabled, ...props }: AniListSearchProps & {
   iconOnly?: boolean; compact?: boolean; disabled?: boolean; onAssigningChange?: (assigning: boolean) => void;
@@ -633,7 +633,7 @@ function metadataUrl({ rootId, seriesKey }: Pick<EditorProps, 'rootId' | 'series
 
 
 type RankedCandidate = { provider: string; id: string | null; metadata: Metadata };
-type RankedGroup = { members: RankedCandidate[] };
+export type RankedGroup = { members: RankedCandidate[] };
 type ProviderReview = { metadata: Metadata; origins: ReviewOrigins; reference: string; coverSource?: string };
 const sourceNames: Record<string, string> = {
   anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex', comicinfo: 'ComicInfo',
@@ -641,7 +641,7 @@ const sourceNames: Record<string, string> = {
 
 export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchProps & { onClose: () => void }) {
   const [query, setQuery] = useState(props.lookupTitle ?? props.title);
-  const [groups, setGroups] = useState<RankedGroup[]>();
+  const [groups, setGroups] = useState<RankedGroup[] | undefined>(props.initialGroups);
   const [selected, setSelected] = useState<RankedGroup>();
   const [lead, setLead] = useState(0);
   const [mode, setMode] = useState<'single' | 'combined'>('combined');

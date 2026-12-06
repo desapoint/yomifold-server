@@ -20,7 +20,8 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasLocalCover = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalCoverCandidateId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverReadingProgress? ReadingProgress = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverRevision = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverRevision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup[]? MetadataSuggestions = null);
 
 internal sealed partial class LibraryStore
 {
@@ -253,12 +254,15 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogSeries>(limit);
+        var preferences = includeMatches ? ReadMetadataProviderPreferences() : [];
+        var showAniListSuggestions = preferences.Any(preference => preference.Id == "anilist" && preference.Enabled);
         var missingProgress = new List<(int Index, CoverReadingGroup Group)>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
             var title = rows.GetString(2);
-            var matched = includeMatches ? ReadCatalogAniList(rows, title) : null;
+            var proposals = includeMatches && rows.GetBoolean(18) ? ReadMetadataProposals(ReadText(rows, 16)) : null;
+            var matched = includeMatches ? ReadCatalogAniList(rows, title, showAniListSuggestions ? proposals : null) : null;
             var suggested = rows.GetBoolean(4);
             var hasMetadata = rows.GetBoolean(6);
             string? lookupTitle = null;
@@ -275,7 +279,8 @@ internal sealed partial class LibraryStore
                 published ? ReadText(rows, 7) : null, lookupTitle,
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
                 includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null,
-                ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null));
+                ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null,
+                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, preferences)));
         }
         rows.Close();
 
@@ -286,7 +291,7 @@ internal sealed partial class LibraryStore
         return new(total, items, lookupQueued);
     }
 
-    private static CatalogAniList? ReadCatalogAniList(SqliteDataReader rows, string title)
+    private static CatalogAniList? ReadCatalogAniList(SqliteDataReader rows, string title, MetadataProposal[]? proposals)
     {
         if (ReadInt(rows, 13) is { } provider)
         {
@@ -295,12 +300,12 @@ internal sealed partial class LibraryStore
                 ReadText(rows, 10), ReadInt(rows, 11), ReadInt(rows, 12), provider, details, ReadManualTags(rows, 19))
                 { AlternateTitles = ReadAlternateTitles(rows, 21), SummaryMarkup = ReadText(rows, 22) }, null, false);
         }
-        if (!rows.GetBoolean(18) || ReadText(rows, 15) is not { } revision || ReadText(rows, 16) is not { } candidates) return null;
-        if (JsonSerializer.Deserialize<MetadataProposal[]>(candidates) is not { Length: > 0 } proposals) return null;
-        var best = proposals[0];
-        var close = best.MatchingTitle is not null && proposals.Count(proposal => proposal.MatchingTitle is not null) == 1;
-        var alternatives = proposals.Length > 1 ? proposals.Skip(1).Select(proposal => proposal.Match.ToMetadata()).ToArray() : null;
-        return new(best.Match.ToMetadata(), revision, close, alternatives);
+        if (ReadText(rows, 15) is not { } revision ||
+            proposals?.Where(proposal => proposal.Match is not null).ToArray() is not { Length: > 0 } legacy) return null;
+        var best = legacy[0];
+        var close = best.MatchingTitle is not null && legacy.Count(proposal => proposal.MatchingTitle is not null) == 1;
+        var alternatives = legacy.Length > 1 ? legacy.Skip(1).Select(proposal => proposal.Match!.ToMetadata()).ToArray() : null;
+        return new(best.Match!.ToMetadata(), revision, close, alternatives);
     }
 
     public IReadOnlyList<string> ReadSeriesTags(Guid? root)

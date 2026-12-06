@@ -4,10 +4,12 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record MetadataProposal(MetadataMatch Match, string? MatchingTitle, DateTimeOffset? FetchedAt = null);
+internal sealed record MetadataProposal(MetadataMatch? Match, string? MatchingTitle, DateTimeOffset? FetchedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CatalogMetadataMatch? RankedMatch = null);
 internal sealed record MetadataQueueProposal(SeriesMetadata Match, string? MatchingTitle);
 internal sealed record MetadataQueueItem(Guid RootId, string SeriesKey, string Title, bool HasCover, bool Queued, string? Revision,
-    IReadOnlyList<MetadataQueueProposal>? Candidates, string? Message, bool ConflictingMetadata, bool PagePriority, IReadOnlyList<SeriesFileReview> ReviewFiles)
+    IReadOnlyList<MetadataQueueProposal>? Candidates, string? Message, bool ConflictingMetadata, bool PagePriority, IReadOnlyList<SeriesFileReview> ReviewFiles,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup[]? MetadataSuggestions = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LookupTitle => DoujinFilename.LookupOverride(Title);
@@ -83,6 +85,8 @@ internal sealed partial class LibraryStore
 
     public CatalogPage<MetadataQueueItem> ReadMetadataQueue(Guid? root, string search, int offset, int limit)
     {
+        var preferences = ReadMetadataProviderPreferences();
+        var showAniListSuggestions = preferences.Any(preference => preference.Id == "anilist" && preference.Enabled);
         using var database = OpenDatabase();
         RegisterTitleSearch(database);
         using var transaction = database.BeginTransaction(deferred: true);
@@ -109,12 +113,27 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
-            var candidates = ReadText(rows, 6) is { } json ? JsonSerializer.Deserialize<MetadataProposal[]>(json)?
-                .Select(proposal => new MetadataQueueProposal(proposal.Match.ToMetadata(), proposal.MatchingTitle)).ToArray() : null;
+            var proposals = ReadMetadataProposals(ReadText(rows, 6));
+            var candidates = proposals?.Where(proposal => showAniListSuggestions && proposal.Match is not null)
+                .Select(proposal => new MetadataQueueProposal(proposal.Match!.ToMetadata(), proposal.MatchingTitle)).ToArray();
             items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3), rows.GetBoolean(4),
-                ReadText(rows, 5), candidates, ReadText(rows, 7), rows.GetBoolean(8), rows.GetBoolean(9), JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(10)) ?? []));
+                ReadText(rows, 5), candidates, ReadText(rows, 7), rows.GetBoolean(8), rows.GetBoolean(9), JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(10)) ?? [],
+                RankedSuggestions(proposals, preferences)));
         }
         return new(total, items);
+    }
+
+    private static MetadataProposal[]? ReadMetadataProposals(string? json) =>
+        json is null ? null : JsonSerializer.Deserialize<MetadataProposal[]>(json);
+
+    private static MetadataCandidateGroup[]? RankedSuggestions(MetadataProposal[]? proposals, MetadataProviderPreference[] preferences)
+    {
+        if (proposals?.Any(proposal => proposal.RankedMatch is not null) != true) return null;
+        var ranked = proposals.Select(proposal => proposal.RankedMatch ??
+            (proposal.Match is { } legacy ? AniListCatalogProvider.ToCandidate(legacy) : null)).OfType<CatalogMetadataMatch>().ToArray();
+        var enabled = preferences.Where(preference => preference.Enabled)
+            .SelectMany(preference => ranked.Where(candidate => candidate.Provider == preference.Id)).ToArray();
+        return enabled.Any(candidate => candidate.Provider != "anilist") ? MetadataCandidateGroups.Group(enabled) : null;
     }
 
     public int RefreshMetadataSuggestions(IReadOnlyList<MetadataQueueLocation> visible)
@@ -199,7 +218,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, series);
-        return GroupExists(command) && ReadMetadata(command) is null ? ReadMetadataProposal(command, revision, providerId)?.Match.ToMetadata() : null;
+        return GroupExists(command) && ReadMetadata(command) is null ? ReadMetadataProposal(command, revision, providerId)?.Match?.ToMetadata() : null;
     }
 
     private static MetadataProposal? ReadMetadataProposal(SqliteCommand command, string revision, int providerId)
@@ -207,7 +226,7 @@ internal sealed partial class LibraryStore
         command.CommandText = "SELECT candidates FROM metadata_suggestion WHERE series_key = $series AND revision = $revision;";
         command.Parameters.AddWithValue("$revision", revision);
         if (command.ExecuteScalar() is not string json) return null;
-        return JsonSerializer.Deserialize<MetadataProposal[]>(json)?.FirstOrDefault(item => item.Match.ProviderId == providerId);
+        return JsonSerializer.Deserialize<MetadataProposal[]>(json)?.FirstOrDefault(item => item.Match?.ProviderId == providerId);
     }
 
     public SeriesMetadata? ConfirmMetadataSuggestion(Guid root, string series, string revision, int providerId,
@@ -224,12 +243,12 @@ internal sealed partial class LibraryStore
             WHERE f.root_id = $root AND f.series_key = $series LIMIT 1;
             """;
         if (command.ExecuteScalar() is not null) return null;
-        if (ReadMetadataProposal(command, revision, providerId) is not { } proposal) return null;
+        if (ReadMetadataProposal(command, revision, providerId) is not { Match: { } match } proposal) return null;
         var picture = cover?.Picture;
         if (cover?.CandidateId is { } candidate && (picture = ReadCoverCandidate(command, candidate, published: false)) is null)
             return null;
 
-        var saved = WriteMetadata(command, proposal.Match.ToMetadata(), linkOnly: true, scoped: reviewFiles is not null,
+        var saved = WriteMetadata(command, match.ToMetadata(), linkOnly: true, scoped: reviewFiles is not null,
             providerObservedAt: proposal.FetchedAt);
         if (!WriteReviewedCover(command, root, cover, picture, saved, verifiedSource: true)) return null;
         PublishImportDecisions(command);

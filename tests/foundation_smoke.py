@@ -5579,11 +5579,13 @@ def verify_metadata_providers(executable, fixture):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if self.path == "/v1/series/search" and body.get("search") == "Unavailable":
                 self.respond({}, 503)
-            elif self.path == "/v1/series/search":
+            elif self.path == "/v1/series/search" and body.get("search") == "Fixture Match":
                 calls.append("mangaupdates")
                 assert body == {"search": "Fixture Match", "perpage": 8}, body
                 self.respond({"results": [{"record": {**mu, "series_id": 5, "title": "Related Title"},
                                                    "hit_title": "Fixture Match"}, {"record": mu}]})
+            elif self.path == "/v1/series/search":
+                self.respond({"results": []})
             elif self.path == "/graphql":
                 if "id" in body["variables"]:
                     assert "idMal" in body["query"] and body["variables"]["id"] == 42, body
@@ -5701,6 +5703,15 @@ def verify_metadata_providers(executable, fixture):
                 assert preview == {"title": "Fixture Gallery", "alternateTitle": "Alternate Gallery", "category": "Doujinshi",
                     "tags": ["Parody: Example Work", "Character: Example Hero", "Artist: Example Artist",
                              "Group: Example Circle", "language:english"]}
+
+                for _ in range(80):
+                    cached, = owner.series(root_id, "?view=all")["items"]
+                    if cached.get("metadataSuggestions"):
+                        break
+                    time.sleep(0.25)
+                else:
+                    raise AssertionError(f"Provider suggestions were not queued by Import: {cached}")
+                assert cached["metadataSuggestions"][0]["members"][0]["provider"] == "mangabaka", cached
 
                 grouped = [[member["provider"] for member in group["members"]] for group in result["groups"]]
                 assert grouped == [["comicinfo"], ["mangabaka", "mangadex"], ["mangaupdates"], ["mangaupdates"]], grouped

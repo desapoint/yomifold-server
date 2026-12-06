@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed class MetadataSuggestionWorker(LibraryStore store, MetadataAgent agent, ILogger<MetadataSuggestionWorker> logger) : BackgroundService
+internal sealed class MetadataSuggestionWorker(LibraryStore store, MetadataAgent agent, RankedMetadataCatalog catalog, ILogger<MetadataSuggestionWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -22,7 +22,7 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, MetadataAgent
             }
             catch (SqliteException error)
             {
-                logger.LogWarning("Could not update the AniList suggestion queue (SQLite error {ErrorCode}).", error.SqliteErrorCode);
+                logger.LogWarning("Could not update the metadata suggestion queue (SQLite error {ErrorCode}).", error.SqliteErrorCode);
             }
 
             await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken);
@@ -31,19 +31,30 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, MetadataAgent
 
     private async Task LookUp(MetadataWork work, CancellationToken stoppingToken)
     {
+        var preferences = store.ReadMetadataProviderPreferences();
+        var alternatives = preferences.Where(preference => preference.Id is not ("anilist" or "comicinfo")).ToArray();
+        var ranked = await catalog.Search(work.Title, alternatives, [], stoppingToken);
+        var proposals = ranked.Matches.Select(match => new MetadataProposal(null, null, RankedMatch: match)).ToList();
         try
         {
-            var title = SeriesSuggestions.Key("", work.Title);
-            if (await agent.SearchQueued(work.Title, stoppingToken) is not { } matches) return;
-            var fetchedAt = DateTimeOffset.UtcNow;
-            var ranked = matches.DistinctBy(match => match.ProviderId).Select(match => new MetadataProposal(match,
-                match.LookupTitles.FirstOrDefault(candidate => SeriesSuggestions.Key("", candidate) == title), fetchedAt))
-                .OrderByDescending(candidate => candidate.MatchingTitle is not null).ToArray();
-            store.FinishMetadataSuggestion(work, ranked, null);
+            if (preferences.Any(preference => preference.Id == "anilist" && preference.Enabled))
+            {
+                var title = SeriesSuggestions.Key("", work.Title);
+                var matches = await agent.SearchQueued(work.Title, stoppingToken);
+                if (matches is null && proposals.Count == 0) return;
+                var fetchedAt = DateTimeOffset.UtcNow;
+                proposals.AddRange((matches ?? []).DistinctBy(match => match.ProviderId).Select(match => new MetadataProposal(match,
+                    match.LookupTitles.FirstOrDefault(candidate => SeriesSuggestions.Key("", candidate) == title), fetchedAt))
+                    .OrderByDescending(candidate => candidate.MatchingTitle is not null));
+            }
+            var retry = proposals.Count == 0 ? ranked.Failures.Select(failure => failure.RetryAt).Min() : null;
+            store.FinishMetadataSuggestion(work, proposals, proposals.Count == 0 && ranked.Failures.Length > 0
+                ? "A metadata provider is temporarily unavailable." : null, retry);
         }
         catch (MetadataLookupException error)
         {
-            store.FinishMetadataSuggestion(work, null, error.Message, error.RetryAt);
+            store.FinishMetadataSuggestion(work, proposals.Count == 0 ? null : proposals, error.Message,
+                proposals.Count == 0 ? error.RetryAt : null);
         }
     }
 }

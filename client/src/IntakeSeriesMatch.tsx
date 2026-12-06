@@ -9,7 +9,7 @@ import { linkedSeriesAction } from './library';
 import { ProviderCoverPreview, SeriesCoverPreview } from './SeriesCover';
 import { coverForMatch, saveSeriesCoverPreference, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
-import { AniListMatchEditor, AniListSearchAction, MetadataDraftDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
+import { AniListMatchEditor, AniListSearchAction, MetadataDraftDialog, RankedMetadataSearchDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata } from './SeriesInfo';
 import { useToast } from './Toast';
 import { Button, Modal } from './ui';
@@ -64,6 +64,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   metadata?: Metadata; disabled?: boolean; coverVersion: string;
 }) {
   const match = series.aniList;
+  const ranked = series.metadataSuggestions;
+  const rankedCandidate = !intakeDraft && ranked?.[0]?.members[0]?.metadata;
   const provider = intakeDraft ? intakeDraft.candidate : metadata;
   const suggested = match ? [match.metadata, ...(match.alternatives ?? [])] : [];
   const matches = provider ? [provider, ...suggested.filter(item => item.providerId !== provider.providerId)] : suggested;
@@ -72,6 +74,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     summary: null, status: null, totalChapters: null, totalVolumes: null, providerId: null,
     providerUrl: null, providerDetails: null, tags: [] };
   const options = [...matches, local];
+  const [rankedOpen, setRankedOpen] = useState(false);
   const [preview, setPreview] = useState<CandidateReview | null>(null);
   const [candidateEditor, setCandidateEditor] = useState<Metadata | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -140,6 +143,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       </div>
     </div>
     <div className="intake-series-confirm grid min-w-0 justify-items-end">
+      {rankedCandidate && !provider && <Button variant="ghost" size="compact" className="min-w-0 max-w-44"
+        title={rankedCandidate.title} onClick={() => setRankedOpen(true)}>Review provider matches</Button>}
       {(!series.hasMetadata || match?.revision || saving) && (provider || !series.hasMetadata || saving) &&
         <Button icon={Check} variant="secondary" className="w-full max-w-39 px-2"
           disabled={saving || disabled} aria-busy={saving}
@@ -148,9 +153,11 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
         </Button>}
     </div>
     <div className="intake-series-search">
-      <AniListSearchAction {...context} {...draft} onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} iconOnly
+      <AniListSearchAction {...context} {...draft} initialGroups={ranked} onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} iconOnly
         disabled={saving || disabled} onAssigningChange={setAssigning} />
     </div>
+    {rankedOpen && <RankedMetadataSearchDialog {...context} {...draft} initialGroups={ranked}
+      onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} onClose={() => setRankedOpen(false)} />}
     {candidateEditor?.sourceKey && intakeDraft?.providerReview && <MetadataDraftDialog {...context} {...draft}
       metadata={null} suggestion={candidateEditor} linkSuggestion intakeDraft={intakeDraft} providerReview={intakeDraft.providerReview}
       reviewOrigins={intakeDraft.reviewOrigins} onIntakeDraft={onIntakeDraft} onClose={() => setCandidateEditor(null)} />}
