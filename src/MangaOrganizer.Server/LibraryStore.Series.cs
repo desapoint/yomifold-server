@@ -247,7 +247,8 @@ internal sealed partial class LibraryStore
                 (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 (SELECT candidates FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0), can_confirm_match, manual_tags, review_files,
-                alternate_titles, summary_markup, has_local_cover, local_cover_id, candidate.work_key
+                alternate_titles, summary_markup, has_local_cover, local_cover_id, candidate.work_key,
+                COALESCE((SELECT lookup_failed FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0)
             """;
         var readingFields = includeReading ? ", " + CoverReadingResultFields : "";
         includeCoverRevision = includeCoverRevision && published;
@@ -289,9 +290,9 @@ internal sealed partial class LibraryStore
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
                 includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null,
                 ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null,
-                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, settled: !rows.GetBoolean(17)),
+                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, settled: !rows.GetBoolean(17) && !rows.GetBoolean(26)),
                 MetadataSuggestionRevision: proposals is null ? null : ReadText(rows, 15),
-                AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, automaticOnly: true, settled: !rows.GetBoolean(17))?.FirstOrDefault()));
+                AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, automaticOnly: true, settled: !rows.GetBoolean(17) && !rows.GetBoolean(26))?.FirstOrDefault()));
         }
         rows.Close();
 

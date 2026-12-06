@@ -229,7 +229,8 @@ internal sealed partial class LibraryStore
                 EXISTS(SELECT 1 FROM library_series_cover c WHERE c.root_id = f.root_id AND c.series_key = f.series_key),
                 COALESCE(s.queued, 0), s.revision, s.candidates, s.message, f.conflict, COALESCE(s.priority, 0),
                 (SELECT json_group_array(json_object('FileId', peer.id, 'ContentId', peer.content_id) ORDER BY peer.id)
-                    FROM library_file peer WHERE peer.root_id = f.root_id AND peer.series_key = f.series_key AND peer.content_id IS NOT NULL)
+                    FROM library_file peer WHERE peer.root_id = f.root_id AND peer.series_key = f.series_key AND peer.content_id IS NOT NULL),
+                COALESCE(s.lookup_failed, 0)
             FROM filtered f LEFT JOIN metadata_suggestion s ON s.series_key = f.series_key
             ORDER BY f.title COLLATE NOCASE, f.root_id, f.series_key LIMIT $limit OFFSET $offset;
             """;
@@ -243,7 +244,7 @@ internal sealed partial class LibraryStore
             items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3), rows.GetBoolean(4),
                 ReadText(rows, 5), candidates, ReadText(rows, 7), rows.GetBoolean(8), rows.GetBoolean(9), JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(10)) ?? [],
                 RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), rows.GetString(2),
-                    settled: !rows.GetBoolean(4))));
+                    settled: !rows.GetBoolean(4) && !rows.GetBoolean(11))));
         }
         return new(total, items);
     }

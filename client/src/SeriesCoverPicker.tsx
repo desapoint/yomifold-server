@@ -158,7 +158,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const remote = remoteCovers.find(cover => cover.provider === (remotePreview ?? remoteKey)) ??
     (selected?.kind === 'provider' && !remotePreview ? selected.preview : undefined) ?? remoteCovers[0];
   const latestCover = checkedCover && remote?.provider === checkedCover.provider && remote.id === checkedCover.id ? checkedCover : undefined;
-  const providerSrc = hideProvider ? undefined : latestCover?.src ?? remote?.thumbnail ?? cachedProvider ??
+  const providerSrc = hideProvider ? undefined : latestCover?.src ?? remote?.thumbnail ?? (published && !staging ? undefined : cachedProvider) ??
     (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);
   const providerLarge = latestCover?.src ?? (remote ? remote.large ?? remote.thumbnail :
     cachedProvider ?? (candidate ? candidate.providerDetails?.coverLargeUrl : options?.aniListCoverLargeUrl));
@@ -169,7 +169,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       { kind: 'remote', source: cover.provider, id: cover.id };
   }
 
-  const provider: CoverChoice | undefined = hideProvider ? undefined : remote ? remoteChoice(remote) : candidate?.sourceKey ?
+  const provider: CoverChoice | undefined = hideProvider ? undefined : remote ? remoteChoice(remote) : published && !staging ? undefined : candidate?.sourceKey ?
     candidate.coverSource && providerSrc ? { kind: 'provider', sourceKey: candidate.sourceKey } : undefined :
     providerId && providerSrc ? { kind: 'anilist', providerId } : undefined;
   const canLoadRemote = !!published && !staging && !candidate?.sourceKey && !hideProvider;
