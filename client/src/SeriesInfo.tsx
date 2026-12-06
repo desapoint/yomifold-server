@@ -191,7 +191,7 @@ export type IntakeMetadataDraft = {
 export type IntakeDraftProps = {
   importRevision?: number; draftRevision?: string; intakeDraft?: IntakeMetadataDraft;
   onIntakeDraft?: (draft: IntakeMetadataDraft) => void | Promise<boolean>;
-  readIntakeDraft?: (providerId: number | null) => IntakeMetadataDraft | undefined;
+  readIntakeDraft?: (candidateId: number | string | null) => IntakeMetadataDraft | undefined;
 };
 
 type ReviewOrigins = Record<string, { source: string }>;
@@ -692,6 +692,13 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
     setError('');
     setBusy(true);
     try {
+      const sourceKey = [primary.provider, primary.id ?? 'local', mode, String(mode === 'combined' && combineLists)].join('/');
+      const saved = props.readIntakeDraft?.(sourceKey);
+      if (saved?.candidate && saved.providerReview && saved.reviewOrigins) {
+        setReview({ metadata: saved.candidate, reference: saved.providerReview, origins: saved.reviewOrigins,
+          coverSource: saved.candidate.coverSource });
+        return;
+      }
       const references = selected.members.map(({ provider, id }) => ({ provider, id }));
       const response = await fetch(metadataUrl(props) + '/metadata/compose?published=' + String(!!props.published), {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
@@ -704,14 +711,15 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
       }
       const result = await response.json() as ProviderReview;
       setReview({ ...result, metadata: { ...result.metadata, sourceLabel: sourceNames[primary.provider] ?? primary.provider,
-        sourceKey: primary.provider + '/' + (primary.id ?? 'local'), coverSource: result.coverSource } });
+        sourceKey, coverSource: result.coverSource } });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not prepare the metadata review.');
     } finally { setBusy(false); }
   }
 
   if (review) return <MetadataDraftDialog {...props} metadata={null} suggestion={review.metadata} linkSuggestion
-    providerReview={review.reference} reviewOrigins={review.origins} onClose={onClose} />;
+    providerReview={review.reference} reviewOrigins={review.origins}
+    intakeDraft={review.metadata.sourceKey ? props.readIntakeDraft?.(review.metadata.sourceKey) : undefined} onClose={onClose} />;
   if (local) return <MetadataDraftDialog {...props} metadata={null} intakeDraft={props.readIntakeDraft?.(null)} onClose={onClose} />;
 
   return <Modal title={selected ? 'Choose metadata sources' : 'Find metadata'} wide

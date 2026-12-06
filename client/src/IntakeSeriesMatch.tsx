@@ -84,8 +84,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     importRevision, draftRevision, reviewFiles: series.reviewFiles, onSignedOut, onChange: onSaved };
 
   async function select(candidate: Metadata, cover?: CoverChoice) {
-    const saved = readIntakeDraft?.(candidate.providerId);
-    return onIntakeDraft?.({ ...saved, candidate: candidate.providerId === null ? undefined : candidate,
+    const saved = readIntakeDraft?.(candidate.sourceKey ?? candidate.providerId);
+    return onIntakeDraft?.({ ...saved, candidate: candidate.providerId === null && !candidate.sourceKey ? undefined : candidate,
       suggestionRevision: suggested.includes(candidate) ? match?.revision ?? undefined : saved?.suggestionRevision,
       reviewFiles: saved?.reviewFiles ?? series.reviewFiles,
       cover: coverForMatch(cover, candidate.providerId, candidate.sourceKey) ?? saved?.cover ?? coverForMatch(draft.coverDraft, candidate.providerId) });
@@ -130,9 +130,13 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
         {provider && !series.hasMetadata && <Button variant="ghost" icon={Pencil} size="icon" className="shrink-0"
           title="Review in editor" aria-label="Review in editor" disabled={saving || disabled}
           onClick={() => setCandidateEditor(provider)} />}
-        {!!matches.length && !provider?.sourceKey && !series.hasMetadata && <AniListSuggestionMenu matches={options} selected={provider ? 0 : matches.length}
+        {!!matches.length && !series.hasMetadata && <AniListSuggestionMenu matches={options} selected={provider ? 0 : matches.length}
           disabled={saving || disabled} localCover={series.hasLocalCover ? `${seriesCoverUrl(series.rootId, series.key)}/cover?localOnly=true` : undefined}
-          onSelect={select} onReview={setPreview} />}
+          onSelect={select} onReview={view => {
+            const reviewed = matches[view.index];
+            if (reviewed?.sourceKey) setCandidateEditor(reviewed);
+            else setPreview(view);
+          }} />}
       </div>
     </div>
     <div className="intake-series-confirm grid min-w-0 justify-items-end">

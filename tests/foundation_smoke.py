@@ -1776,7 +1776,8 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
 
     Browser(browser.url).request(refresh, 401)
     browser.request(refresh, 204)
-    assert [source["id"] for source in json.loads(browser.request(refresh + "/sources", 200))] == ["anilist", "comicinfo"]
+    assert {source["id"] for source in json.loads(browser.request(refresh + "/sources", 200))} == {
+        "anilist", "comicinfo", "combined", "mangaupdates", "mangabaka", "mangadex"}
     preview_request = {"seriesKeys": keys, "mode": "missing", "sources": ["anilist", "comicinfo"]}
     browser.request(refresh, 400, method="POST", token=token, body={**preview_request, "sources": ["unknown"]})
     browser.request(refresh, 400, method="POST", body=preview_request)

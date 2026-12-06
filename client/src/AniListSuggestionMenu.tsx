@@ -55,28 +55,28 @@ export function AniListSuggestionMenu({ matches, selected, disabled, onSelect, o
 
   return <>
     <Button variant="ghost" icon={ChevronDown} ref={trigger} className="size-11 shrink-0 px-0 py-0"
-      aria-label="Show AniList matches" title="Show AniList matches" popoverTarget={id} disabled={disabled} />
-    <div id={id} ref={popover} popover="auto" role="group" aria-label="AniList suggestions"
+      aria-label="Show metadata matches" title="Show metadata matches" popoverTarget={id} disabled={disabled} />
+    <div id={id} ref={popover} popover="auto" role="group" aria-label="Metadata suggestions"
       onToggle={event => { setOpen(event.newState === 'open'); if (event.newState === 'open') onOpen?.(); }}
       className="fixed inset-auto m-0 max-h-[50dvh] w-72 overflow-auto overscroll-contain rounded-xl
         border border-control bg-elevated p-1.5 text-ink shadow-lg">
       <ul className="m-0 grid list-none gap-1 p-0" role="list">
-        {matches.map((candidate, index) => <li key={candidate.providerId}
+        {matches.map((candidate, index) => <li key={candidate.sourceKey ?? candidate.providerId ?? 'local'}
           className={`flex min-w-0 items-center gap-1 rounded-md pe-0.5 ${index === selected ? 'bg-nav-active' : ''}`}>
           <Button variant="ghost" align="start" className="min-w-0 flex-1 gap-2 p-1.5 text-start text-ink"
             aria-pressed={index === selected} title={`Select ${candidate.title}`} disabled={disabled}
             onClick={() => act(() => onSelect(candidate))}>
-            <CoverImage src={candidate.providerId === null ? localCover : candidate.providerDetails?.coverUrl ?? undefined} className="h-12 w-8 shrink-0 rounded" />
+            <CoverImage src={candidate.providerId === null && !candidate.sourceKey ? localCover : candidate.providerDetails?.coverUrl ?? undefined} className="h-12 w-8 shrink-0 rounded" />
             <span className="min-w-0 flex-1">
               <strong className="block truncate">{candidate.title}</strong>
-              <span className="block text-xs text-muted">{candidate.providerId === null ? 'Local metadata' : publicationSummary(candidate)}</span>
+              <span className="block text-xs text-muted">{candidate.sourceLabel ?? (candidate.providerId === null ? 'Local metadata' : publicationSummary(candidate))}</span>
             </span>
             {index === selected && <Check className="size-3.5 shrink-0 text-accent-readable" aria-hidden="true" />}
           </Button>
-          {onReview && candidate.providerId !== null && <><Button variant="ghost" icon={Columns2} className="size-11 shrink-0 px-0 py-0" aria-label={`Compare ${candidate.title}`}
-            title="Compare match" disabled={disabled} onClick={() => act(() => onReview({ index, view: 'compare' }))} />
+          {onReview && (candidate.providerId !== null || candidate.sourceKey) && <>{!candidate.sourceKey && <Button variant="ghost" icon={Columns2} className="size-11 shrink-0 px-0 py-0" aria-label={`Compare ${candidate.title}`}
+            title="Compare match" disabled={disabled} onClick={() => act(() => onReview({ index, view: 'compare' }))} />}
           <Button variant="ghost" icon={Eye} className="size-11 shrink-0 px-0 py-0" aria-label={`View details for ${candidate.title}`}
-            title="View AniList details" disabled={disabled} onClick={() => act(() => onReview({ index, view: 'details' }))} /></>}
+            title="View metadata details" disabled={disabled} onClick={() => act(() => onReview({ index, view: 'details' }))} /></>}
         </li>)}
       </ul>
       {loading && <p className="m-2 text-xs text-muted" role="status">Looking up matches…</p>}

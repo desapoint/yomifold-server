@@ -31,7 +31,9 @@ internal static class MetadataCompositionEndpoints
                 return Results.BadRequest(new { message = "Choose an enabled metadata source." });
 
             var key = seriesKey.ToLowerInvariant();
-            var archives = store.ReadProviderArchives(root, key, published == true, requested.Any(reference => reference.Provider == "comicinfo"));
+            var includeLocal = mode == "combined" && preferences.Any(item => item.Id == "comicinfo");
+            var archives = store.ReadProviderArchives(root, key, published == true,
+                includeLocal || requested.Any(reference => reference.Provider == "comicinfo"));
             if (archives is null) return Results.NotFound();
             try
             {
@@ -44,6 +46,9 @@ internal static class MetadataCompositionEndpoints
                 }));
                 if (matches.Any(match => match is null)) return Results.NotFound(new { message = "A selected metadata source is no longer available." });
                 var usable = matches.OfType<CatalogMetadataMatch>().ToList();
+                if (includeLocal && !requested.Any(reference => reference.Provider == "comicinfo") &&
+                    LibraryComicInfoMetadata.ReadArchives(archives, cancellationToken) is { } local)
+                    usable.Add(new("comicinfo", null, null, local.Metadata, local.Origin));
                 var online = usable.Where(match => match.Id is not null).ToArray();
                 if (!MetadataCandidateGroups.Compatible(online.SelectMany(MetadataCandidateGroups.Identities)) ||
                     (online.Length > 1 && MetadataCandidateGroups.Group(online).Length != 1))
