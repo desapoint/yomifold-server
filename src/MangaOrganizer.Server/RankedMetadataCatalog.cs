@@ -6,7 +6,10 @@ internal sealed record CatalogMetadataMatch(string Provider, string? Id, string?
     MetadataFieldOrigin Origin, IReadOnlyDictionary<string, MetadataSourceIdentity>? Upstream = null);
 internal sealed record MetadataSourceIdentity(string Id, string? Url);
 internal sealed record MetadataProviderFailure(string Provider, DateTimeOffset? RetryAt);
-internal sealed record RankedMetadataResult(CatalogMetadataMatch[] Matches, MetadataProviderFailure[] Failures);
+internal sealed record RankedMetadataResult(CatalogMetadataMatch[] Matches, MetadataProviderFailure[] Failures)
+{
+    public MetadataCandidateGroup[] Groups => MetadataCandidateGroups.Group(Matches);
+}
 
 internal interface IRemoteMetadataProvider
 {
@@ -31,7 +34,7 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
         return match?.ProviderId == requested ? ToCandidate(match) : null;
     }
 
-    private static CatalogMetadataMatch ToCandidate(MetadataMatch match) => new("anilist",
+    internal static CatalogMetadataMatch ToCandidate(MetadataMatch match) => new("anilist",
         match.ProviderId.ToString(CultureInfo.InvariantCulture), match.ProviderUrl, match.ToMetadata(),
         MetadataRefreshPlan.AniList(match.ProviderId, DateTimeOffset.UtcNow), match.Upstream);
 }

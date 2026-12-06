@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record LinkedMetadata(string Id, string Revision, SeriesMetadata Metadata, MetadataCoverSnapshot? Cover,
-    ReaderDetectionSource[] Archives);
+    ReaderDetectionSource[] Archives, ProviderIdentity[]? ProviderLinks = null);
 
 internal sealed partial class LibraryStore
 {
@@ -37,7 +37,8 @@ internal sealed partial class LibraryStore
             revision = rows.GetString(1);
         }
         if (ReadMetadata(command) is not { } metadata) return null;
-        return new(id, revision, metadata, readArtwork ? ReadMetadataCover(command) : null, readArchives ? ReadMetadataArchives(command) : []);
+        return new(id, revision, metadata, readArtwork ? ReadMetadataCover(command) : null, readArchives ? ReadMetadataArchives(command) : [],
+            ReadProviderLinks(command.Connection!, command.Transaction!, id));
     }
 
     private static MetadataCoverSnapshot ReadMetadataCover(SqliteCommand command)

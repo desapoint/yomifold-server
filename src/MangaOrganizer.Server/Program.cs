@@ -111,6 +111,10 @@ builder.Services.AddSingleton<IRemoteMetadataProvider>(services => services.GetR
 builder.Services.AddSingleton(_ =>
     new GalleryMetadataProvider(builder.Configuration["MANGA_ORGANIZER_GALLERY_SERVICE_URL"]));
 builder.Services.AddSingleton<RankedMetadataCatalog>();
+foreach (var (provider, label) in new[] { ("mangaupdates", "MangaUpdates"), ("mangabaka", "MangaBaka"), ("mangadex", "MangaDex") })
+    builder.Services.AddSingleton<ILibraryMetadataSource>(services => new LinkedCatalogMetadata(
+        services.GetRequiredService<RankedMetadataCatalog>().Find(provider)!, label, services.GetRequiredService<LibraryStore>()));
+builder.Services.AddSingleton<ILibraryMetadataSource, CombinedLibraryMetadata>();
 builder.Services.AddSingleton<LibraryMetadataRefresh>();
 builder.Services.AddSingleton<AniListProgressSync>();
 builder.Services.AddSingleton<GitHubReleaseFeed>();

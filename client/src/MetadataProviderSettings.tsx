@@ -4,14 +4,19 @@ import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { GalleryMetadataDialog } from './ProviderReferenceDialogs';
 import { Button, SectionHeader } from './ui';
+import { Select } from './Select';
 
-type Provider = { id: string; label: string; enabled: boolean; website: string; terms: string | null; linkOnly: boolean };
-type Settings = { providers: Provider[] };
+type Provider = { id: string; label: string; enabled: boolean; website: string; terms: string | null; linkOnly: boolean; links: string[] };
+type Mode = "single" | "combined";
+type Settings = { providers: Provider[]; mode: Mode; combineLists: boolean };
+const labelFor: Record<string, string> = { anilist: "AniList", mangaupdates: "MangaUpdates", mangabaka: "MangaBaka", mangadex: "MangaDex", myanimelist: "MyAnimeList", kitsu: "Kitsu", animeplanet: "Anime-Planet", shikimori: "Shikimori", bookwalker: "BookWalker" };
 const endpoint = '/api/metadata/providers';
 
 export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => void }) {
   const [providers, setProviders] = useState<Provider[]>();
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<Mode>('combined');
+  const [combineLists, setCombineLists] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -24,7 +29,11 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const settings = await response.json() as Settings;
-      if (!request.signal.aborted) setProviders(settings.providers);
+      if (!request.signal.aborted) {
+        setProviders(settings.providers);
+        setMode(settings.mode);
+        setCombineLists(settings.combineLists);
+      }
     }
     void load().catch(() => { if (!request.signal.aborted) setError('Could not load metadata providers.'); });
     return () => request.abort();
@@ -56,12 +65,14 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
       const response = await fetch(endpoint, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ providers: providers.map(({ id, enabled }) => ({ id, enabled })) }),
+        body: JSON.stringify({ providers: providers.map(({ id, enabled }) => ({ id, enabled })), mode, combineLists }),
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const settings = await response.json() as Settings;
       setProviders(settings.providers);
+      setMode(settings.mode);
+      setCombineLists(settings.combineLists);
       setDirty(false);
       setSaved(true);
     } catch {
@@ -79,6 +90,16 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
       {error && <p className="m-0 text-sm" role="alert">{error}</p>}
       {!providers && !error && <p className="m-0 text-sm text-muted" role="status">Loading metadata providers…</p>}
       {providers && <form className="grid gap-3" onSubmit={event => void save(event)}>
+        <Select label="Default metadata mode" value={mode} disabled={busy}
+          options={[{ value: 'combined', label: 'Combined' }, { value: 'single', label: 'Single source' }]}
+          onChange={value => { setMode(value as Mode); update(providers); }} />
+        <label className="flex items-start gap-2">
+          <input type="checkbox" checked={combineLists} disabled={busy} onChange={event => {
+            setCombineLists(event.target.checked);
+            update(providers);
+          }} />
+          <span>Combine tags, alternate titles, genres, and credits from matched sources</span>
+        </label>
         <ol className="m-0 grid list-none gap-2 p-0" aria-label="Provider priority">
           {providers.map((provider, index) => (
             <li key={provider.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3">
@@ -90,6 +111,8 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
                 </label>
                 {main?.id === provider.id && <small className="text-muted">Main provider</small>}
                 {provider.linkOnly && <small className="text-muted">Gallery URL lookup</small>}
+                {provider.links.length > 0 && <small className="text-muted">Can link to {provider.links.map(id =>
+                  labelFor[id] + (providers.some(option => option.id === id && option.enabled) ? '' : ' (ID only)')).join(', ')}</small>}
                 <div className="flex flex-wrap gap-x-3 text-xs">
                   <a className="underline" href={provider.website} target="_blank" rel="noreferrer">{provider.label} website</a>
                   {provider.terms && <a className="underline" href={provider.terms} target="_blank" rel="noreferrer"

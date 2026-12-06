@@ -18,7 +18,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     private sealed record SaveChoice(string Key, Dictionary<string, string> Fields, bool Link);
 
     private sealed class Batch(Guid owner, Guid root, string mode, string[] keys, ILibraryMetadataSource[] selected,
-        bool includeArtwork, bool unattended)
+        bool includeArtwork, bool unattended, string? lead)
     {
         public readonly Guid Id = Guid.NewGuid();
         public readonly Guid Owner = owner;
@@ -28,6 +28,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         public readonly ILibraryMetadataSource[] Sources = selected;
         public readonly bool IncludeArtwork = includeArtwork;
         public readonly bool Unattended = unattended;
+        public readonly string? Lead = lead;
         public readonly Dictionary<string, MetadataRefreshRow> Rows = [];
         public readonly Dictionary<string, Proposal> Proposals = [];
         public SaveChoice[] Selections = [];
@@ -44,8 +45,10 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     private readonly Channel<Batch> pending = Channel.CreateUnbounded<Batch>(new() { SingleReader = true });
 
     public LibraryMetadataSourceInfo[] Sources => registry.Values.Select(source => source.Info).ToArray();
-    public bool ValidSources(string?[]? ids) => ids is { Length: > 0 } && ids.Length <= registry.Count &&
-        ids.Distinct().Count() == ids.Length && ids.All(id => id is not null && registry.ContainsKey(id));
+    public bool ValidSources(string?[]? ids, string? lead) => ids is { Length: > 0 } && ids.Length <= registry.Count &&
+        ids.Distinct().Count() == ids.Length && ids.All(id => id is not null && registry.ContainsKey(id)) &&
+        (lead is null || ids.Contains("combined") && lead != "combined" && registry.ContainsKey(lead) &&
+            MetadataProviderSettings.IsEnabled(store, lead));
 
     public MetadataRefreshStatus? Read(Guid owner, Guid root)
     {
@@ -54,12 +57,12 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     }
 
     public MetadataRefreshStatus? Start(Guid owner, Guid root, string mode, string[] keys, string[] sourceIds,
-        bool includeArtwork, bool unattended)
+        bool includeArtwork, bool unattended, string? lead)
     {
         lock (gate)
         {
             if (batches.GetValueOrDefault(root) is { State: "checking" or "applying" }) return null;
-            var batch = new Batch(owner, root, mode, keys, sourceIds.Select(id => registry[id]).ToArray(), includeArtwork, unattended);
+            var batch = new Batch(owner, root, mode, keys, sourceIds.Select(id => registry[id]).ToArray(), includeArtwork, unattended, lead);
             batches[root] = batch;
             pending.Writer.TryWrite(batch);
             return Snapshot(batch);
@@ -166,7 +169,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     private async Task Check(Batch batch, CancellationToken cancellationToken)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var useArchives = batch.Sources.Any(source => source.Info.Id == "comicinfo");
+        var useArchives = batch.Sources.Any(source => source.Info.Id is "comicinfo" or "combined");
         foreach (var key in batch.Keys)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -182,7 +185,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                 {
                     try
                     {
-                        if (await ReadSource(source, original, null, cancellationToken) is { } reading) readings[source.Info.Id] = reading;
+                        if (await ReadSource(source, original, null, cancellationToken, lead: batch.Lead) is { } reading) readings[source.Info.Id] = reading;
                     }
                     catch (MetadataLookupException error) { errors.Add(error.Message); }
                 }
@@ -216,14 +219,16 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     }
 
     private static async ValueTask<MetadataSourceReading?> ReadSource(ILibraryMetadataSource source, LinkedMetadata original, int? id,
-        CancellationToken cancellationToken, bool refresh = false)
+        CancellationToken cancellationToken, bool refresh = false, string? lead = null)
     {
-        try { return await source.Read(original, id, cancellationToken, refresh); }
+        ValueTask<MetadataSourceReading?> Read() => source is CombinedLibraryMetadata combined
+            ? combined.ReadWithLead(original, lead, cancellationToken) : source.Read(original, id, cancellationToken, refresh);
+        try { return await Read(); }
         catch (MetadataLookupException error) when (error.RetryAt is { } resume)
         {
             var delay = resume - DateTimeOffset.UtcNow;
             if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken);
-            return await source.Read(original, id, cancellationToken, refresh);
+            return await Read();
         }
     }
 
@@ -281,7 +286,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         CancellationToken cancellationToken, bool refresh = false)
     {
         var id = source.Info.Id == "anilist" ? proposal.AniListId : null;
-        var reading = await ReadSource(source, proposal.Original, id, cancellationToken, refresh);
+        var reading = await ReadSource(source, proposal.Original, id, cancellationToken, refresh, batch.Lead);
         var readings = new Dictionary<string, MetadataSourceReading>(proposal.Sources);
         if (reading is null) readings.Remove(source.Info.Id);
         else readings[source.Info.Id] = reading;

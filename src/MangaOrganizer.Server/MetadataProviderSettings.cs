@@ -5,7 +5,9 @@ namespace MangaOrganizer.Server;
 
 internal sealed record MetadataProviderInfo(string Id, string Label, string Website, string? Terms, bool LinkOnly = false);
 internal sealed record MetadataProviderPreference(string Id, [property: JsonRequired] bool Enabled);
-internal sealed record MetadataProviderSettingsChange(MetadataProviderPreference?[]? Providers);
+internal sealed record MetadataProviderSettingsChange(MetadataProviderPreference?[]? Providers,
+    string? Mode = null, bool? CombineLists = null);
+internal sealed record MetadataProviderConfiguration(MetadataProviderPreference[] Providers, string Mode = "combined", bool CombineLists = false);
 
 internal static class MetadataProviderSettings
 {
@@ -32,25 +34,30 @@ internal static class MetadataProviderSettings
 
 internal sealed partial class LibraryStore
 {
-    internal MetadataProviderPreference[] ReadMetadataProviderPreferences()
+    internal MetadataProviderPreference[] ReadMetadataProviderPreferences() => ReadMetadataProviderConfiguration().Providers;
+
+    internal MetadataProviderConfiguration ReadMetadataProviderConfiguration()
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = "SELECT metadata_providers FROM library_settings WHERE singleton = 1;";
-        if (command.ExecuteScalar() is not string saved) return MetadataProviderSettings.Defaults();
-        var preferences = JsonSerializer.Deserialize<MetadataProviderPreference[]>(saved);
-        if (preferences is null) return MetadataProviderSettings.Defaults();
-        return preferences.Where(entry => entry is not null && MetadataProviderSettings.Providers.Any(provider => provider.Id == entry.Id))
+        if (command.ExecuteScalar() is not string saved) return new(MetadataProviderSettings.Defaults());
+        var configuration = saved.StartsWith('[')
+            ? new(JsonSerializer.Deserialize<MetadataProviderPreference[]>(saved) ?? [])
+            : JsonSerializer.Deserialize<MetadataProviderConfiguration>(saved) ?? new([]);
+        var preferences = configuration.Providers;
+        var order = preferences.Where(entry => entry is not null && MetadataProviderSettings.Providers.Any(provider => provider.Id == entry.Id))
             .DistinctBy(entry => entry.Id).Concat(MetadataProviderSettings.Defaults()
                 .Where(entry => !preferences.Any(saved => saved?.Id == entry.Id))).ToArray();
+        return configuration with { Providers = order };
     }
 
-    internal void SaveMetadataProviderPreferences(MetadataProviderPreference[] preferences)
+    internal void SaveMetadataProviderConfiguration(MetadataProviderConfiguration configuration)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = "UPDATE library_settings SET metadata_providers = $preferences WHERE singleton = 1;";
-        command.Parameters.AddWithValue("$preferences", JsonSerializer.Serialize(preferences));
+        command.Parameters.AddWithValue("$preferences", JsonSerializer.Serialize(configuration));
         command.ExecuteNonQuery();
     }
 }

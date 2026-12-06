@@ -12,7 +12,7 @@ import type { LibraryRoot } from './library';
 import { Select } from './Select';
 import { ProviderCoverPreview, SeriesCoverPreview } from './SeriesCover';
 import { AniListSearchAction, MetadataDialogAction, MetadataStatus } from './SeriesInfo';
-import type { Metadata, ReviewedFile } from './SeriesInfo';
+import type { Metadata, RankedGroup, ReviewedFile } from './SeriesInfo';
 import { ActionLink, Button, Modal, SearchField, SegmentedControl } from './ui';
 
 const endpoint = '/api/metadata-suggestions';
@@ -22,7 +22,7 @@ type ToolProps = { roots: LibraryRoot[] | null; version: string; onSignedOut: ()
 type Proposal = { match: Metadata & { providerId: number }; matchingTitle: string | null };
 type QueueRow = {
   rootId: string; seriesKey: string; title: string; hasCover: boolean; queued: boolean; revision: string | null;
-  lookupTitle?: string; candidates: Proposal[] | null; message: string | null; conflictingMetadata: boolean; pagePriority: boolean; reviewFiles: ReviewedFile[];
+  metadataSuggestions?: RankedGroup[]; lookupTitle?: string; candidates: Proposal[] | null; message: string | null; conflictingMetadata: boolean; pagePriority: boolean; reviewFiles: ReviewedFile[];
 };
 
 export function MetadataQueue(props: ToolProps) {
@@ -158,9 +158,10 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
   }
 
   const display = item.conflictingMetadata ? 'Existing metadata assignments conflict. Review them manually.' :
-    item.message ?? (item.queued ? item.pagePriority ? 'AniList lookup prioritized from this page.' : 'AniList lookup queued.' :
-      item.candidates?.length === 0 ? 'No AniList matches found.' :
-      item.candidates ? suggestion ? 'One exact title match' : 'Choose a candidate or search manually.' : 'No AniList lookup yet.');
+    item.message ?? (item.queued ? item.pagePriority ? 'Metadata lookup prioritized from this page.' : 'Metadata lookup queued.' :
+      item.metadataSuggestions?.length ? 'Provider matches ready to review.' :
+      item.candidates?.length === 0 ? 'No metadata matches found.' :
+      item.candidates ? suggestion ? 'One exact title match' : 'Choose a candidate or search manually.' : 'No metadata lookup yet.');
 
   return <li className="surface grid min-w-0 gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] sm:items-center sm:p-4">
     <div className="flex min-w-0 items-center gap-3">
@@ -180,7 +181,7 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
           onClick={() => void confirm(suggestion.match)}>Confirm match</Button>}
         {!item.conflictingMetadata && !!item.candidates?.length && (item.candidates.length > 1 || !suggestion) &&
           <Button variant="secondary" disabled={busy} onClick={() => setReview(item)}>Review matches ({item.candidates.length})</Button>}
-        <AniListSearchAction {...draft} rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} reviewFiles={item.reviewFiles}
+        <AniListSearchAction {...draft} initialGroups={item.metadataSuggestions} rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} reviewFiles={item.reviewFiles}
           onSignedOut={onSignedOut} onChange={onSaved} />
         <MetadataDialogAction {...draft} rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} metadata={null} reviewFiles={item.reviewFiles}
           onSignedOut={onSignedOut} onChange={onSaved} actionLabel="Assign manually" />

@@ -89,3 +89,51 @@ internal sealed class LibraryComicInfoMetadata : ILibraryMetadataSource
         .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     private static IEnumerable<AniListCredit> People(string? value, string role) => Split(value).Select(name => new AniListCredit(name, role));
 }
+
+internal sealed class LinkedCatalogMetadata(IRemoteMetadataProvider provider, string label, LibraryStore store) : ILibraryMetadataSource
+{
+    public LibraryMetadataSourceInfo Info { get; } = new(provider.Id, label, "Refresh metadata from the linked listing.", CanRefresh: true);
+
+    public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, int? linkedId, CancellationToken cancellationToken,
+        bool refresh = false)
+    {
+        if (!MetadataProviderSettings.IsEnabled(store, provider.Id) || current.ProviderLinks?.FirstOrDefault(link => link.Provider == provider.Id) is not { } linked ||
+            !provider.IsValidId(linked.Id)) return null;
+        var candidate = await provider.Read(linked.Id, cancellationToken);
+        return candidate is null ? null : new(candidate.Metadata, candidate.Origin);
+    }
+}
+
+internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadataCatalog catalog) : ILibraryMetadataSource
+{
+    public LibraryMetadataSourceInfo Info { get; } =
+        new("combined", "Combined metadata", "Use the enabled linked providers in Settings order.", CanRefresh: true);
+
+    public ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, int? linkedId, CancellationToken cancellationToken, bool refresh = false) =>
+        ReadWithLead(current, null, cancellationToken);
+
+    internal async ValueTask<MetadataSourceReading?> ReadWithLead(LinkedMetadata current, string? lead, CancellationToken cancellationToken)
+    {
+        var configuration = store.ReadMetadataProviderConfiguration();
+        var sources = new List<MetadataSourceReading>();
+        MetadataLookupException? failure = null;
+        foreach (var preference in configuration.Providers.Where(item => item.Enabled).OrderByDescending(item => item.Id == lead))
+        {
+            if (preference.Id == "comicinfo")
+            {
+                if (LibraryComicInfoMetadata.ReadArchives(current.Archives, cancellationToken) is { } local) sources.Add(local);
+                continue;
+            }
+            var link = current.ProviderLinks?.FirstOrDefault(link => link.Provider == preference.Id);
+            if (link is null || catalog.Find(preference.Id) is not { } provider || !provider.IsValidId(link.Id)) continue;
+            try
+            {
+                if (await provider.Read(link.Id, cancellationToken) is { } resolved)
+                    sources.Add(new(resolved.Metadata, resolved.Origin));
+            }
+            catch (MetadataLookupException error) { failure ??= error; }
+        }
+        if (sources.Count == 0 && failure is not null) throw failure;
+        return sources.Count == 0 ? null : new(MetadataRefreshPlan.Compose(sources.ToArray(), configuration.CombineLists), new("combined"));
+    }
+}

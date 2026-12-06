@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.DataProtection;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
@@ -7,7 +10,7 @@ internal sealed record MetadataChange(int? ProviderId, string? Title, string? Ki
     string? Status, int? TotalChapters, int? TotalVolumes, bool UseEditedFields = false, SeriesTag?[]? Tags = null, bool UseProviderTags = false,
     bool RemoveAniListLink = false, int? ExpectedAniListId = null, SeriesFileReview[]? ReviewFiles = null, string?[]? AlternateTitles = null,
     string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null,
-    StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null);
+    StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null, string? ProviderReview = null);
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
@@ -19,6 +22,7 @@ internal static class MetadataEndpoints
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
         series.MapSeriesProviderLinks();
+        series.MapMetadataComposition();
         series.MapGet("/details", (Guid root, string seriesKey, bool? published, LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
@@ -102,14 +106,14 @@ internal static class MetadataEndpoints
             }
         });
         series.MapPut("/metadata", async (Guid root, string seriesKey, bool? published, MetadataChange change, LibraryStore store,
-            MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+            MetadataAgent agent, IDataProtectionProvider protection, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !SeriesFileReview.IsValid(change.ReviewFiles)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
             if (change.Kind is not (null or "manga" or "doujin") ||
                 change.RemoveAniListLink && (change.ProviderId is not null || change.UseProviderTags || change.ExpectedAniListId is <= 0) ||
                 !change.RemoveAniListLink && change.ExpectedAniListId is not null ||
-                change.Cover is { } invalidChoice && !invalidChoice.IsValid(change.ProviderId))
+                change.Cover is { } invalidChoice && !invalidChoice.IsValid(change.ProviderId, change.ProviderReview is not null))
                 return Results.BadRequest();
 
             if (!SeriesTag.TryNormalize(change.Tags, out var tags) || change.UseProviderTags && tags is not null)
@@ -155,7 +159,28 @@ internal static class MetadataEndpoints
             SeriesMetadata? providerReference = null;
             DateTimeOffset? providerObservedAt = null;
             var linkOnly = change.ProviderId is not null && !change.UseEditedFields;
-            if (change.ProviderId is { } providerId)
+            if (change.ProviderReview is { } review)
+            {
+                if (review.Length > 256 * 1024 || edited is null || change.RemoveAniListLink || change.ProviderId is not null)
+                    return Results.BadRequest();
+                try
+                {
+                    var reviewed = JsonSerializer.Deserialize<MetadataReviewDocument>(MetadataCompositionEndpoints.Protector(protection).Unprotect(review));
+                    if (reviewed is null || reviewed.Root != root || reviewed.Key != seriesKey.ToLowerInvariant())
+                        return Results.BadRequest();
+                    metadata = MetadataRefreshPlan.EditComposition(reviewed.Restore(), edited, tags);
+                    if (published == true && store.ReadSeriesProviderLinks(root, seriesKey.ToLowerInvariant()) is { } work &&
+                        work.Links.FirstOrDefault(link => link.Provider == "anilist") is { } linked &&
+                        metadata.ProviderId is { } proposed && linked.Id != proposed.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                        return Results.Conflict(new { message = "Review the existing AniList link before selecting a different entry." });
+                    linkOnly = false;
+                }
+                catch (Exception error) when (error is JsonException or CryptographicException)
+                {
+                    return Results.BadRequest(new { message = "Reopen the provider review before saving this draft." });
+                }
+            }
+            else if (change.ProviderId is { } providerId)
             {
                 if (providerId <= 0) return Results.BadRequest();
                 var linked = linkOnly && change.Cover?.Kind != "anilist" ? store.ReadLinkedProviderMetadata(providerId) : null;
@@ -198,8 +223,10 @@ internal static class MetadataEndpoints
 
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
-                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, providerObservedAt) is { } saved
-                ? Results.Ok(saved) : change.ImportRevision is not null
+                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, providerObservedAt, composedReview: change.ProviderReview is not null) is { } saved
+                ? Results.Ok(saved) : change.ProviderReview is not null
+                    ? Results.Conflict(new { message = "The series changed or a provider ID is already linked to another Library series." })
+                    : change.ImportRevision is not null
                     ? Results.Conflict(new { message = "Import or the reviewed files changed. Refresh Import and review the draft again." })
                     : cover is not null
                     ? Results.Conflict(new { message = "The reviewed files or cover changed. Refresh the inventory and review again." })
