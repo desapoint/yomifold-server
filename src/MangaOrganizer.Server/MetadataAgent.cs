@@ -102,6 +102,8 @@ internal sealed partial class MetadataAgent : IDisposable
     {
         client.Dispose();
         requestGate.Dispose();
+        providerArtwork.Dispose();
+        artworkRequests.Dispose();
     }
 
     public static string ListingUrl(int id) => $"https://anilist.co/manga/{id}";

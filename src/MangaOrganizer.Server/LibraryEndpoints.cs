@@ -214,9 +214,9 @@ internal static class LibraryEndpoints
             !IsSeriesKey(seriesKey) ? Results.BadRequest() : store.FindPublishedSeries(id, seriesKey.ToLowerInvariant()) is { } location
                 ? Results.Ok(location) : Results.NoContent());
 
-        library.MapGet("/{id:guid}/series/{seriesKey}/cover", (Guid id, string seriesKey, bool? highResolution, bool? localOnly, LibraryStore store, HttpContext context) =>
+        library.MapGet("/{id:guid}/series/{seriesKey}/cover", async (Guid id, string seriesKey, bool? highResolution, bool? localOnly, LibraryStore store, MetadataAgent artwork, HttpContext context) =>
             IsSeriesKey(seriesKey)
-                ? SeriesCoverResult(context, store.ReadCover(id, seriesKey.ToLowerInvariant(), highResolution == true, localOnly == true))
+                ? await SeriesCoverResult(context, artwork, store.ReadCover(id, seriesKey.ToLowerInvariant(), highResolution == true, localOnly == true))
                 : Results.NotFound());
 
         library.MapGet("/{id:guid}/files/{fileId}/cover", (Guid id, string fileId, LibraryStore store, HttpContext context) =>
@@ -262,12 +262,12 @@ internal static class LibraryEndpoints
     internal static bool IsFileId(string value) => value.Length == 32 && value.All(char.IsAsciiHexDigit);
     private static bool IsCatalogView(string? view) => view is null or "library" or "unassociated" || LibraryStore.IsIntakeView(view);
 
-    private static IResult SeriesCoverResult(HttpContext context, SeriesCoverPicture? cover)
+    private static async Task<IResult> SeriesCoverResult(HttpContext context, MetadataAgent artwork, SeriesCoverPicture? cover)
     {
-        if (cover?.ProviderUrl is not { } url) return CoverResult(context, cover?.Data);
-        context.Response.Headers.CacheControl = "private, no-cache";
-        context.Response.Headers["Referrer-Policy"] = "no-referrer";
-        return Results.Redirect(url);
+        if (cover?.ProviderUrl is not { } url || MetadataAgent.ResolveSavedArtwork(url) is not { } source)
+            return CoverResult(context, cover?.Data);
+        var image = await artwork.DownloadCover(null, source.Url, context.RequestAborted, null, source.Provider);
+        return CoverResult(context, image?.Encoded);
     }
 
     internal static IResult IntakeReviewResponse(IntakeReviewResult result)

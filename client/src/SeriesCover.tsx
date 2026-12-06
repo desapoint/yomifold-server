@@ -71,8 +71,8 @@ export function CoverPreview({ src, largeSrc, title, className, source }: {
   src?: string; largeSrc?: string; title: string; className: string; source?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const image = <CoverImage src={src} className={className} />;
-  if (!src) return image;
+  const image = <CoverImage src={src} fallbackSrc={largeSrc} className={className} />;
+  if (!src && !largeSrc) return image;
 
   return <>
     <CoverZoomButton label={`Enlarge ${source ? source + ' ' : ''}cover for ${title}`} onClick={() => setOpen(true)}>{image}</CoverZoomButton>
@@ -92,11 +92,17 @@ function Cover({ rootId, path, available, revision, className, title, highResolu
     fallbackSrc={highResolution ? src : undefined} className={className} title={title} gridThumbnail={gridThumbnail} />;
 }
 
+function providerPreviewUrl(src?: string) {
+  return src && /^(?:https?:)?\/\//i.test(src)
+    ? '/api/metadata/providers/cover-preview?url=' + encodeURIComponent(src)
+    : src;
+}
+
 export function CoverImage({ src, fallbackSrc, className, title, gridThumbnail = false }: {
   src?: string; fallbackSrc?: string; className?: string; title?: string; gridThumbnail?: boolean;
 }) {
   const [failed, setFailed] = useState<string[]>([]);
-  const image = [src, fallbackSrc].find(url => url && !failed.includes(url));
+  const image = [src, fallbackSrc].map(providerPreviewUrl).find(url => url && !failed.includes(url));
   return (
     <span title={title} className={`${gridThumbnail ? 'relative ' : ''}grid place-items-center overflow-hidden bg-nav-active text-nav-icon ${className ?? ''}`}>
       {image ? <img src={image} alt="" loading="lazy" decoding={gridThumbnail ? 'sync' : 'async'} referrerPolicy="no-referrer"

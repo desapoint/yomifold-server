@@ -328,7 +328,12 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     {
         proposal = proposal with { Sources = new(proposal.Sources) };
         await ReadProposalSource(batch, proposal, source, cancellationToken, refresh);
-        await PublishProposal(batch, key, proposal, cancellationToken);
+        if (refresh && proposal.Sources.GetValueOrDefault(source.Info.Id)?.Cover is { } cover)
+        {
+            await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true);
+            await agent.DownloadCover(null, cover.Thumbnail, cancellationToken, null, cover.Provider);
+        }
+        await PublishProposal(batch, key, proposal, cancellationToken, refresh);
     }
 
     private async Task<bool> ReadProposalSource(Batch batch, Proposal proposal, ILibraryMetadataSource source,
@@ -344,11 +349,11 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         return reading is not null;
     }
 
-    private async Task PublishProposal(Batch batch, string key, Proposal proposal, CancellationToken cancellationToken)
+    private async Task PublishProposal(Batch batch, string key, Proposal proposal, CancellationToken cancellationToken, bool refreshed = false)
     {
         ComposeSelectedSources(batch, proposal.Sources);
         var comparable = proposal.Sources.Where(item => batch.Sources.Any(source => source.Info.Id == item.Key)).ToDictionary();
-        var (artwork, errors) = await CompareArtwork(proposal.Original, comparable, cancellationToken);
+        var (artwork, errors) = await CompareArtwork(proposal.Original, comparable, cancellationToken, refreshed);
         proposal = proposal with { Artwork = artwork };
         lock (gate)
         {
@@ -370,7 +375,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     }
 
     private async Task<(Dictionary<string, MetadataArtworkProposal> Candidates, string[] Errors)> CompareArtwork(
-        LinkedMetadata original, IReadOnlyDictionary<string, MetadataSourceReading> sources, CancellationToken cancellationToken)
+        LinkedMetadata original, IReadOnlyDictionary<string, MetadataSourceReading> sources, CancellationToken cancellationToken, bool refreshed = false)
     {
         var candidates = new Dictionary<string, MetadataArtworkProposal>();
         if (original.Cover is not { } current) return (candidates, []);
@@ -381,7 +386,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             if (reading.Cover is not { } cover) continue;
             if (!reviewed.TryGetValue(cover, out var artwork))
             {
-                artwork = await ReadArtwork(original.Id, cover, cancellationToken);
+                artwork = await ReadArtwork(original.Id, cover, cancellationToken, refreshed);
                 reviewed.Add(cover, artwork);
                 if (artwork is null) errors.Add($"Could not compare the {cover.Label} cover.");
             }
@@ -400,11 +405,11 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         return (candidates, errors.ToArray());
     }
 
-    private async Task<CachedProviderArtwork?> ReadArtwork(string work, ReviewedProviderCover cover, CancellationToken cancellationToken)
+    private async Task<CachedProviderArtwork?> ReadArtwork(string work, ReviewedProviderCover cover, CancellationToken cancellationToken, bool refreshed)
     {
         var identity = new ProviderIdentity(cover.Provider, cover.Id);
         var observed = cover.Origin.ObservedAt;
-        if (observed is { } fetchedAt && store.ReadCachedProviderArtwork(work, identity, fetchedAt) is { } cached) return cached;
+        if (!refreshed && observed is { } fetchedAt && store.ReadCachedProviderArtwork(work, identity, fetchedAt) is { } cached) return cached;
         var image = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider);
         if (image is null || CoverCache.Fingerprint(image.Encoded) is not { } fingerprint) return null;
         var result = new CachedProviderArtwork(Convert.ToHexStringLower(image.SourceSha256), fingerprint);
@@ -460,7 +465,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                 {
                     var approved = proposal.Artwork[artworkSource];
                     var cover = approved.Cover;
-                    var image = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider);
+                    var image = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true);
                     if (image is null) throw new MetadataLookupException("Could not save the selected cover. Try again.");
                     if (CoverCache.Fingerprint(image.Encoded)?.Sha256 != approved.Fingerprint.Sha256)
                         throw new MetadataLookupException("The provider cover changed after the scan. Run the update again to review it.");

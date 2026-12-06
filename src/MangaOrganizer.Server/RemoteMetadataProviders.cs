@@ -37,6 +37,8 @@ internal abstract class MetadataProviderClient : IDisposable
 
     public abstract string Id { get; }
     protected virtual bool CacheResponses => true;
+    protected virtual ValueTask<string?> Authorize(Uri apiOrigin, string? rejected, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<string?>(null);
 
     protected async Task<ProviderResponse?> Request(string path, CancellationToken cancellationToken, object? payload = null, bool refresh = false)
     {
@@ -55,13 +57,16 @@ internal abstract class MetadataProviderClient : IDisposable
                 if (cooldown > now) throw new MetadataLookupException($"{Id} is rate limited.", cooldown);
                 if (nextRequest > now) await Task.Delay(nextRequest - now, deadline.Token);
                 nextRequest = DateTimeOffset.UtcNow.AddSeconds(3);
-                using var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, path);
-                if (body is not null)
-                {
-                    request.Content = new StringContent(body, System.Text.Encoding.UTF8);
-                    request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                }
-                using var response = await client.SendAsync(request, deadline.Token);
+                var origin = client.BaseAddress!;
+                var destination = new Uri(origin, path);
+                if (destination.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority))
+                    throw new MetadataLookupException($"Invalid {Id} request destination.");
+                var token = await Authorize(origin, null, deadline.Token);
+                using var first = await Send(destination, body, token, deadline.Token);
+                using var retry = first.StatusCode == HttpStatusCode.Unauthorized && token is not null
+                    ? await Send(destination, body, await Authorize(origin, token, deadline.Token), deadline.Token)
+                    : null;
+                var response = retry ?? first;
                 if (response.StatusCode == HttpStatusCode.NotFound && body is null) return null;
                 if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 {
@@ -90,6 +95,14 @@ internal abstract class MetadataProviderClient : IDisposable
         {
             throw new MetadataLookupException($"{Id} returned an unreadable response.");
         }
+    }
+
+    private async Task<HttpResponseMessage> Send(Uri destination, string? body, string? token, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, destination);
+        if (body is not null) request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await client.SendAsync(request, cancellationToken);
     }
 
     protected sealed record ProviderResponse(JsonElement Json, DateTimeOffset ObservedAt);

@@ -82,6 +82,16 @@ internal static class MetadataProviderEndpoints
             return Results.Ok(await catalog.Search(query, preferences, archives, cancellationToken));
         });
 
+        group.MapGet("/cover-preview", async (string? url, LibraryStore store, MetadataAgent artwork,
+            HttpContext context, CancellationToken cancellationToken) =>
+        {
+            if (url is null or { Length: > 2048 } || MetadataAgent.ResolveSavedArtwork(url) is not { } source)
+                return Results.BadRequest();
+            if (!MetadataProviderSettings.IsEnabled(store, source.Provider)) return Results.NotFound();
+            var image = await artwork.DownloadCover(null, source.Url, cancellationToken, null, source.Provider);
+            return LibraryEndpoints.CoverResult(context, image?.Encoded);
+        });
+
         group.MapGet("/mangadex/{id:guid}/chapters", async (Guid id, string? language, int? offset, LibraryStore store,
             MangaDexMetadataProvider provider, CancellationToken cancellationToken) =>
         {
