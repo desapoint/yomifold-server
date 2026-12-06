@@ -31,41 +31,15 @@ internal sealed record ReviewedProviderCover(string Provider, string Id, string 
 
 internal static class ProviderCoverEndpoints
 {
-    private sealed record ReviewedArtwork(string? Revision, string? Digest);
+    internal sealed record ReviewedArtwork(string? Revision, string? Digest);
     private sealed record CoverReview(LinkedMetadata Work, ProviderIdentity Identity, string Revision,
         ReviewedProviderCover Cover, ProviderCoverDownload Download, EncodedCoverFingerprint Fingerprint);
 
     internal static void MapProviderCovers(this RouteGroupBuilder series)
     {
         var refresh = series.MapGroup("/provider-covers/{provider}/{id}/refresh");
-        refresh.MapPost("", async (Guid root, string seriesKey, string provider, string id, LibraryStore store,
-            RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
-        {
-            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
-            var (review, error) = await ReadLatest(root, seriesKey.ToLowerInvariant(), provider, id, store, catalog, agent, cancellationToken);
-            if (review is null) return error!;
-            context.Response.Headers.CacheControl = "no-store";
-            context.Response.Headers["X-Cover-Revision"] = review.Revision;
-            context.Response.Headers["X-Cover-Digest"] = review.Fingerprint.Sha256;
-            context.Response.Headers["X-Cover-Width"] = review.Fingerprint.Width.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            context.Response.Headers["X-Cover-Height"] = review.Fingerprint.Height.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            context.Response.Headers["X-Cover-Matches"] = review.Work.Cover?.Matches(review.Download, review.Fingerprint) == true ? "true" : "false";
-            return Results.Bytes(review.Download.Encoded, CoverCache.MediaType(review.Download.Encoded));
-        });
-        refresh.MapPut("", async (Guid root, string seriesKey, string provider, string id, ReviewedArtwork reviewed,
-            LibraryStore store, RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
-        {
-            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
-                reviewed.Revision is null || !LibraryEndpoints.IsSeriesKey(reviewed.Revision) ||
-                reviewed.Digest is null || !LibraryEndpoints.IsSeriesKey(reviewed.Digest)) return Results.BadRequest();
-            var key = seriesKey.ToLowerInvariant();
-            var (review, error) = await ReadLatest(root, key, provider, id, store, catalog, agent, cancellationToken, reviewed.Revision);
-            if (review is null) return error!;
-            if (review.Fingerprint.Sha256 != reviewed.Digest) return Changed();
-            var picture = new SeriesCoverPicture(review.Download.Encoded, null, review.Cover.Label + " cover", review.Download.SourceSha256);
-            return store.ApplyReviewedProviderCover(root, key, review.Work, review.Identity, picture, review.Cover.Origin)
-                ? Results.NoContent() : Changed();
-        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+        refresh.MapPost("", CheckArtwork);
+        refresh.MapPut("", ConfirmArtwork).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         series.MapGet("/provider-covers", async (Guid root, string seriesKey, LibraryStore store, RankedMetadataCatalog catalog,
             CancellationToken cancellationToken) =>
@@ -103,6 +77,36 @@ internal static class ProviderCoverEndpoints
             }
             catch (MetadataLookupException error) { return MetadataProviderEndpoints.LookupFailure(error); }
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
+    }
+
+    internal static async Task<IResult> CheckArtwork(Guid root, string seriesKey, string provider, string id, LibraryStore store,
+        RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
+    {
+        if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
+        var (review, error) = await ReadLatest(root, seriesKey.ToLowerInvariant(), provider, id, store, catalog, agent, cancellationToken);
+        if (review is null) return error!;
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers["X-Cover-Revision"] = review.Revision;
+        context.Response.Headers["X-Cover-Digest"] = review.Fingerprint.Sha256;
+        context.Response.Headers["X-Cover-Width"] = review.Fingerprint.Width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        context.Response.Headers["X-Cover-Height"] = review.Fingerprint.Height.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        context.Response.Headers["X-Cover-Matches"] = review.Work.Cover?.Matches(review.Download, review.Fingerprint) == true ? "true" : "false";
+        return Results.Bytes(review.Download.Encoded, CoverCache.MediaType(review.Download.Encoded));
+    }
+
+    internal static async Task<IResult> ConfirmArtwork(Guid root, string seriesKey, string provider, string id, ReviewedArtwork reviewed,
+        LibraryStore store, RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
+    {
+        if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
+            reviewed.Revision is null || !LibraryEndpoints.IsSeriesKey(reviewed.Revision) ||
+            reviewed.Digest is null || !LibraryEndpoints.IsSeriesKey(reviewed.Digest)) return Results.BadRequest();
+        var key = seriesKey.ToLowerInvariant();
+        var (review, error) = await ReadLatest(root, key, provider, id, store, catalog, agent, cancellationToken, reviewed.Revision);
+        if (review is null) return error!;
+        if (review.Fingerprint.Sha256 != reviewed.Digest) return Changed();
+        var picture = new SeriesCoverPicture(review.Download.Encoded, null, review.Cover.Label + " cover", review.Download.SourceSha256);
+        return store.ApplyReviewedProviderCover(root, key, review.Work, review.Identity, picture, review.Cover.Origin)
+            ? Results.NoContent() : Changed();
     }
 
     private static IResult Changed() => Results.Conflict(new { message = "The cover, provider link or series changed. Check for updated artwork again." });

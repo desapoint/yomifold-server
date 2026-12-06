@@ -879,7 +879,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
           <CollectionTotal label="Indexed chapters · released" value={details.availableChapters} total={metadata?.totalChapters ?? null} />
           <CollectionTotal label="Indexed volumes · released" value={details.indexedVolumes} total={metadata?.totalVolumes ?? null} />
         </div>
-        {!!details.providerLinks?.some(link => ['anilist', 'mangabaka', 'mangaupdates', 'mangadex'].includes(link.provider)) && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
+        {details.canRefreshPublicationProgress && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
           className={`size-11 shrink-0 px-0 py-0 ${refreshingProgress ? '[&>svg]:motion-safe:animate-spin' : ''}`}
           aria-label="Refresh release totals and status from linked providers" title="Refresh release totals and status from linked providers"
           aria-busy={refreshingProgress} onClick={() => void refreshProgress()} />}

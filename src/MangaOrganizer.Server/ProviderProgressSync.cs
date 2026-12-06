@@ -5,10 +5,10 @@ internal enum ProviderProgressResult { Refreshed, Unlinked, NoValues, Unavailabl
 
 internal sealed class ProviderProgressSync(LibraryStore store, RankedMetadataCatalog catalog)
 {
-    public async Task<ProviderProgressResult> Refresh(Guid root, string key, bool published, CancellationToken cancellationToken)
+    public async Task<ProviderProgressResult> Refresh(Guid root, string key, bool published, CancellationToken cancellationToken, string? onlyProvider = null)
     {
         if (store.ReadReleaseProgressWork(root, key, published) is not { } original) return ProviderProgressResult.Unlinked;
-        var preferences = store.ReadMetadataProviderPreferences().Where(item => item.AllowsManual).ToArray();
+        var preferences = store.ReadMetadataProviderPreferences().Where(item => item.AllowsManual && (onlyProvider is null || item.Id == onlyProvider)).ToArray();
         var identities = preferences.Select(preference => original.ProviderLinks?.FirstOrDefault(link => link.Provider == preference.Id))
             .OfType<ProviderIdentity>().Where(identity => catalog.Find(identity.Provider) is not null).ToArray();
         if (identities.Length == 0) return ProviderProgressResult.Unlinked;
@@ -34,9 +34,7 @@ internal sealed class ProviderProgressSync(LibraryStore store, RankedMetadataCat
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
             try
             {
-                if (await adapter.Read(identity.Id, deadline.Token) is not { Id: { } id } match ||
-                    ProviderIdentities.Normalize(match.Provider, id) != identity) return (null, false);
-                return (new(match.Metadata, match.ListingOrigin), false);
+                return (await adapter.ReadProgress(identity.Id, deadline.Token), false);
             }
             catch (MetadataLookupException) { return (null, true); }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return (null, true); }

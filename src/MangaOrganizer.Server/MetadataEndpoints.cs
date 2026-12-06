@@ -105,44 +105,30 @@ internal static class MetadataEndpoints
                 return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
         });
+        static IResult ProgressResponse(ProviderProgressResult result) => result switch
+        {
+            ProviderProgressResult.Refreshed => Results.NoContent(),
+            ProviderProgressResult.Unlinked => Results.NotFound(new { message = "This series has no enabled linked metadata provider." }),
+            ProviderProgressResult.NoValues => Results.NotFound(new { message = "The linked providers did not supply publication progress." }),
+            ProviderProgressResult.Unavailable => Results.Json(new { message = "Could not read publication progress from linked providers." }, statusCode: 502),
+            _ => Results.Conflict(new { message = "The series or its provider links changed. Reload and try again." }),
+        };
         series.MapPost("/metadata/refresh-progress", async (Guid root, string seriesKey, bool? published,
             ProviderProgressSync sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
-            var result = await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken);
-            return result switch
-            {
-                ProviderProgressResult.Refreshed => Results.NoContent(),
-                ProviderProgressResult.Unlinked => Results.NotFound(new { message = "This series has no enabled linked metadata provider." }),
-                ProviderProgressResult.NoValues => Results.NotFound(new { message = "The linked providers did not supply publication progress." }),
-                ProviderProgressResult.Unavailable => Results.Json(new { message = "Could not read publication progress from linked providers." }, statusCode: 502),
-                _ => Results.Conflict(new { message = "The series or its provider links changed. Reload and try again." }),
-            };
+            return ProgressResponse(await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken));
         });
-        // Keep the original endpoint for legacy clients.
+        // Compatibility alias: use the same provider progress implementation with an explicit filter.
         series.MapPost("/metadata/anilist/refresh-progress", async (Guid root, string seriesKey, bool? published,
-            AniListProgressSync sync, LibraryStore store, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+            ProviderProgressSync sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
-            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
-            try
-            {
-                var result = await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken);
-                return result switch
-                {
-                    AniListProgressSyncResult.Refreshed => Results.NoContent(),
-                    AniListProgressSyncResult.Unlinked => Results.NotFound(new { message = "This series has no linked AniList entry." }),
-                    AniListProgressSyncResult.EntryMissing => Results.NotFound(new { message = "AniList did not return the linked entry." }),
-                    _ => Results.Conflict(new { message = "The series or its AniList link changed. Reload and try again." }),
-                };
-            }
-            catch (MetadataLookupException error)
-            {
-                return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
-            }
+            return ProgressResponse(await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken, onlyProvider: "anilist"));
         });
+
         series.MapPut("/metadata", async (Guid root, string seriesKey, bool? published, MetadataChange change, LibraryStore store,
             MetadataAgent agent, RankedMetadataCatalog catalog, IDataProtectionProvider protection, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {

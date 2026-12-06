@@ -56,7 +56,8 @@ internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChap
     IReadOnlyDictionary<string, VolumeCoverage> VolumeCoverage, IReadOnlyDictionary<string, bool> VolumeStatus,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DefaultInventoryView,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? ProviderLinks = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? ProviderLinks = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanRefreshPublicationProgress = false);
 
 internal sealed partial class LibraryStore
 {
@@ -257,12 +258,16 @@ internal sealed partial class LibraryStore
         {
             while (rows.Read()) volumeTitles.Add(rows.GetString(0), rows.GetString(1));
         }
+        var providerLinks = metadata is null ? null : ReadDetailsProviderLinks(command);
+        var progressProviders = ReadMetadataProviderConfiguration(database, transaction).Providers.Where(item => item.AllowsManual).ToArray();
+        var canRefreshProgress = providerLinks?.Any(link => progressProviders.Any(item => item.Id == link.Provider) &&
+            MetadataProviderSettings.Providers.Any(item => item.Id == link.Provider && !item.LinkOnly && item.Id != "comicinfo")) == true;
         return new(metadata, chapters.Count, readChapters, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
             ReadSeriesReading(command, root, owner, published, catalogRead > 0 || volumeStatus.Values.Any(completed => completed)),
             indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
             published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null, workId,
-            metadata is null ? null : ReadDetailsProviderLinks(command));
+            providerLinks, canRefreshProgress);
     }
 
     private static ProviderIdentity[] ReadDetailsProviderLinks(SqliteCommand command)

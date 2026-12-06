@@ -65,6 +65,7 @@ export type Details = {
   defaultInventoryView?: 'chapters' | 'volumes' | 'files';
   metadata: Metadata | null;
   providerLinks?: ProviderIdentity[];
+  canRefreshPublicationProgress?: boolean;
   availableChapters: number;
   readChapters: number;
   readCatalogChapters: number;
