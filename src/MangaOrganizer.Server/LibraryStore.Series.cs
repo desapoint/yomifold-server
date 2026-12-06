@@ -23,7 +23,9 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverRevision = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup[]? MetadataSuggestions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MetadataSuggestionRevision = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup? AutomaticSuggestion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup? AutomaticSuggestion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesMetadata? SavedMetadata = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? SavedProviderLinks = null);
 
 internal sealed partial class LibraryStore
 {
@@ -245,7 +247,7 @@ internal sealed partial class LibraryStore
                 (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 (SELECT candidates FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0), can_confirm_match, manual_tags, review_files,
-                alternate_titles, summary_markup, has_local_cover, local_cover_id
+                alternate_titles, summary_markup, has_local_cover, local_cover_id, candidate.work_key
             """;
         var readingFields = includeReading ? ", " + CoverReadingResultFields : "";
         includeCoverRevision = includeCoverRevision && published;
@@ -262,6 +264,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogSeries>(limit);
         var missingProgress = new List<(int Index, CoverReadingGroup Group)>();
+        var savedWorks = new List<(int Index, string Work)>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
@@ -279,6 +282,7 @@ internal sealed partial class LibraryStore
             var displayTitle = lookupTitle switch { null => title, "" => "Unidentified series", _ => lookupTitle };
             var progress = includeReading ? ReadCoverReadingSummary(rows, 8) : null;
             if (includeReading && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, 12)));
+            if (includeMatches && hasMetadata && ReadText(rows, 25) is { } work) savedWorks.Add((items.Count, work));
             items.Add(new(rows.GetGuid(0), rows.GetString(1), displayTitle, rows.GetInt64(3), suggested, rows.GetBoolean(5),
                 hasMetadata, matched, includeMatches && rows.GetBoolean(18) && rows.GetBoolean(17),
                 published ? ReadText(rows, 7) : null, lookupTitle,
@@ -290,6 +294,19 @@ internal sealed partial class LibraryStore
                 AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), automaticOnly: true)?.FirstOrDefault()));
         }
         rows.Close();
+
+        if (savedWorks.Count > 0)
+        {
+            using var saved = database.CreateCommand();
+            saved.Transaction = transaction;
+            var idParameter = saved.Parameters.Add("$savedWork", SqliteType.Text);
+            foreach (var (index, work) in savedWorks)
+            {
+                idParameter.Value = work;
+                items[index] = items[index] with { SavedMetadata = ReadMetadataById(saved, "$savedWork"),
+                    SavedProviderLinks = ReadProviderLinks(database, transaction, work) };
+            }
+        }
 
         foreach (var (index, group) in missingProgress)
             items[index] = items[index] with { ReadingProgress = readingCache!.Get(command, group) };

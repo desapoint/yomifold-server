@@ -7,8 +7,8 @@ import { ChapterMappingEditor } from './ChapterMappingEditor';
 import type { ComparisonFile } from './AniListComparison';
 import { getCsrfToken } from './api';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
-import { MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders, useProviderArtwork } from './MetadataSearch';
-import type { MetadataCandidate, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
+import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders, useProviderArtwork } from './MetadataSearch';
+import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
 import { MultiValueField } from './MultiValueField';
@@ -30,6 +30,7 @@ type BookKind = 'manga' | 'doujin';
 export type ReviewedFile = { fileId: string; contentId: string };
 export type Metadata = {
   sourceLabel?: string; sourceKey?: string; references?: ProviderReference[]; providerLinks?: ProviderIdentity[]; coverSource?: string; remoteCovers?: RemoteCoverOption[];
+  cachedSuggestion?: CachedSuggestion;
   title: string;
   kind: BookKind;
   alternateTitle: string | null;
@@ -765,7 +766,7 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
   </Modal>;
 }
 
-type AniListSearchProps = Omit<EditorProps, 'metadata'> & { initialGroups?: RankedGroup[] };
+type AniListSearchProps = Omit<EditorProps, 'metadata'> & { initialGroups?: RankedGroup[]; suggestionRevision?: string | null };
 
 export function AniListSearchAction({ iconOnly, compact, disabled, ...props }: AniListSearchProps & {
   iconOnly?: boolean; compact?: boolean; disabled?: boolean; onAssigningChange?: (assigning: boolean) => void;
@@ -840,7 +841,7 @@ function metadataUrl({ rootId, seriesKey }: Pick<EditorProps, 'rootId' | 'series
 
 
 type RankedCandidate = MetadataCandidate;
-export type RankedGroup = { members: RankedCandidate[] };
+export type RankedGroup = { members: RankedCandidate[]; preview?: MetadataGroupPreview };
 const sourceNames: Record<string, string> = {
   anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex', comicinfo: 'ComicInfo',
   combined: 'Combined metadata', manual: 'Manual',
@@ -849,6 +850,7 @@ const sourceNames: Record<string, string> = {
 export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchProps & { onClose: () => void }) {
   const [query, setQuery] = useState(props.lookupTitle ?? props.title);
   const [groups, setGroups] = useState<RankedGroup[] | undefined>(props.initialGroups);
+  const [cachedRevision, setCachedRevision] = useState(props.suggestionRevision);
   const [preferences, setPreferences] = useState<{ mode: 'single' | 'combined'; combineLists: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -873,6 +875,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
     setError('');
     setWarning('');
     setGroups(undefined);
+    setCachedRevision(undefined);
     try {
       const result = await searchProviders(query, provider,
         { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact);
@@ -886,20 +889,21 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
 
   async function choose(group: RankedGroup, primary: RankedCandidate | undefined, action: 'review' | 'defer' | 'confirm') {
     if (busy || !primary || !preferences) return;
-    const { mode, combineLists } = preferences;
+    const { mode, combineLists } = group.preview ?? preferences;
     setError('');
     setBusy(true);
-    const sourceMode = group.members.length > 1 ? mode : 'single';
+    const sourceMode = mode;
     try {
       const references = [primary, ...group.members.filter(item => item !== primary)]
         .map(({ provider, id }) => ({ provider, id }));
-      const sourceKey = [primary.provider, primary.id ?? 'local', sourceMode, String(sourceMode === 'combined' && combineLists)].join('/');
+      const sourceKey = metadataSourceKey(references, sourceMode, combineLists);
+      const cached = cachedRevision && group.preview ? { revision: cachedRevision, mode: sourceMode, combineLists, automaticOnly: group.preview.automaticOnly } : undefined;
       const saved = props.readIntakeDraft?.(sourceKey);
       const prepared = saved?.candidate && saved.providerReview && saved.reviewOrigins
         ? { metadata: saved.candidate, reference: saved.providerReview, origins: saved.reviewOrigins }
-        : await prepareProviderReview(metadataUrl(props), !!props.published, references, sourceMode, combineLists, props.onSignedOut);
+        : await prepareProviderReview(metadataUrl(props), !!props.published, references, sourceMode, combineLists, props.onSignedOut, false, cached);
       if (!prepared) return;
-      const metadata = { ...prepared.metadata, sourceKey, references: sourceMode === 'single' ? references.slice(0, 1) : references, providerUrl: primary.url ?? primary.metadata.providerUrl };
+      const metadata = { ...prepared.metadata, sourceKey, references, providerUrl: primary.url ?? primary.metadata.providerUrl };
       if (action === 'review') {
         setReview({ ...prepared, links: prepared.metadata.providerLinks ?? [], metadata });
         return;
@@ -909,7 +913,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
         title: metadata.title, kind: metadata.kind, alternateTitles: metadata.alternateTitles,
         summary: metadata.summary, summaryMarkup: metadata.summaryMarkup, status: metadata.status,
         totalChapters: metadata.totalChapters, totalVolumes: metadata.totalVolumes,
-        providerReview: prepared.reference,
+        providerReview: prepared.reference, confirmSuggestion: !!cached,
       }), cover };
       const reviewFiles = saved?.reviewFiles ?? props.reviewFiles;
       if (action === 'defer') {
@@ -942,7 +946,8 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
         {groups.map((group, index) => {
           const first = group.members[0];
           if (!first) return null;
-          return <MetadataResultCard key={`${first.provider}/${first.id ?? index}`} candidate={first}
+          const preview = group.preview ? cachedGroupMetadata(group, cachedRevision) : undefined;
+          return <MetadataResultCard key={`${first.provider}/${first.id ?? index}`} candidate={preview ? { ...first, metadata: preview } : first}
             providers={group.members.map(item => item.provider)} actions={<>
               <Button variant="secondary" disabled={busy || !preferences} onClick={() => void choose(group, first, 'review')}>
                 {group.members.length > 1 ? 'Review sources' : 'Review in editor'}

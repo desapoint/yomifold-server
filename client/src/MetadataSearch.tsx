@@ -11,6 +11,11 @@ export type ProviderReference = { provider: string; id: string | null };
 export type MetadataCandidate = ProviderReference & {
   metadata: Metadata; url?: string | null; upstream?: Record<string, { id: string; url?: string | null }>;
 };
+export type CachedSuggestion = { revision: string; mode: 'single' | 'combined'; combineLists: boolean; automaticOnly: boolean };
+export type MetadataGroupPreview = {
+  metadata: Metadata; links: ProviderIdentity[]; covers: NonNullable<Metadata['remoteCovers']>;
+  coverSource?: string | null; mode: 'single' | 'combined'; combineLists: boolean; automaticOnly: boolean;
+};
 export type MetadataSearchResults = {
   matches: MetadataCandidate[]; groups: { members: MetadataCandidate[] }[]; failures: { provider: string }[];
 };
@@ -104,14 +109,35 @@ export type ProviderReview = {
   covers?: Metadata['remoteCovers']; links: ProviderIdentity[];
 };
 
+export function metadataSourceKey(candidates: ProviderReference[], mode: 'single' | 'combined', combineLists: boolean) {
+  return candidates.map(item => item.provider + '/' + (item.id ?? 'local')).join('+') +
+    '/' + mode + '/' + String(mode === 'combined' && combineLists);
+}
+
+export function cachedGroupMetadata(group: { members: MetadataCandidate[]; preview?: MetadataGroupPreview }, revision?: string | null): Metadata | undefined {
+  const lead = group.members[0];
+  if (!lead) return undefined;
+  const references = group.members.map(({ provider, id }) => ({ provider, id }));
+  const mode = group.preview?.mode ?? 'single';
+  const combineLists = group.preview?.combineLists ?? false;
+  const preview = group.preview;
+  return { ...(preview?.metadata ?? lead.metadata), providerId: null, providerUrl: lead.url ?? lead.metadata.providerUrl,
+    sourceKey: metadataSourceKey(references, mode, combineLists), references,
+    providerLinks: preview?.links ?? references.flatMap(item => item.id === null ? [] : [{ provider: item.provider, id: item.id }]),
+    remoteCovers: preview?.covers, coverSource: preview?.coverSource ?? undefined,
+    sourceLabel: mode === 'combined' && references.length > 1 ? 'Combined metadata' : providerNames[lead.provider] ?? lead.provider,
+    cachedSuggestion: revision ? { revision, mode, combineLists, automaticOnly: preview?.automaticOnly ?? false } : undefined };
+}
+
 export async function prepareProviderReview(url: string, published: boolean, candidates: ProviderReference[],
-  mode: 'single' | 'combined', combineLists: boolean, onSignedOut: () => void, ordered = false) {
+  mode: 'single' | 'combined', combineLists: boolean, onSignedOut: () => void, ordered = false, cached?: CachedSuggestion) {
   const references = candidates.map(({ provider, id }) => ({ provider, id }));
   const lead = references[0];
   if (!lead) throw new Error('Choose a metadata source.');
   const response = await fetch(url + '/metadata/compose?published=' + published, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-    body: JSON.stringify({ lead, candidates: references, mode, combineLists, ordered }),
+    body: JSON.stringify({ lead, candidates: references, mode, combineLists, ordered,
+      suggestionRevision: cached?.revision, automaticOnly: cached?.automaticOnly }),
   });
   if (response.status === 401) { onSignedOut(); return null; }
   if (!response.ok) {
@@ -119,10 +145,9 @@ export async function prepareProviderReview(url: string, published: boolean, can
     throw new Error(error?.message ?? 'Could not prepare the metadata review.');
   }
   const result = await response.json() as ProviderReview;
-  const sourceKey = candidates.map(item => item.provider + '/' + (item.id ?? 'local')).join('+') +
-    '/' + mode + '/' + String(mode === 'combined' && combineLists);
+  const sourceKey = metadataSourceKey(references, mode, combineLists);
   return { ...result, metadata: { ...result.metadata, sourceKey, coverSource: result.coverSource,
-    remoteCovers: result.covers, references: candidates, providerLinks: result.links,
+    remoteCovers: result.covers, references, providerLinks: result.links, cachedSuggestion: cached,
     sourceLabel: mode === 'combined' && candidates.length > 1 ? 'Combined metadata' : providerNames[lead.provider] ?? lead.provider } };
 }
 
