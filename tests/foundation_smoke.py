@@ -282,6 +282,7 @@ def verify_web_setup(executable, fixture, media):
             ALTER TABLE library_settings DROP COLUMN update_channel;
             ALTER TABLE library_settings DROP COLUMN theme;
             ALTER TABLE library_settings DROP COLUMN accent;
+            ALTER TABLE library_settings DROP COLUMN metadata_providers;
             ALTER TABLE library_root DROP COLUMN last_scan;
             DROP TABLE series_cover_preference;
             DROP TABLE yomi_reader_token;
