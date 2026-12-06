@@ -23,7 +23,7 @@ internal sealed partial class LibraryStore
         var groupTitle = existing?.Title ?? group.Title;
         if (group.PendingMatch is { } pending)
         {
-            if (existing is not null || pending.Candidate is not { } reference ||
+            if (existing is not null || pending.Reference is not { } reference ||
                 !ReadMetadataProviderConfiguration(database, transaction).Providers.Any(
                     preference => preference.Id == reference.Provider && preference.AllowsManual) ||
                 !HasCachedSuggestion(command, pending.Revision, reference))

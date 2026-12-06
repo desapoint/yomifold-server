@@ -4,12 +4,10 @@ namespace MangaOrganizer.Server;
 
 internal sealed record SeriesCoverCandidate(string Id, string Label);
 internal sealed record SeriesCoverChoices(long Total, IReadOnlyList<SeriesCoverCandidate> Items, string? PreferredLabel,
-    string? PreferredCandidateId, bool HasCachedAniListCover, bool HasLocalCover, bool HasMetadata,
-    int? AniListProviderId, string? AniListCoverUrl, string? AniListCoverLargeUrl, SeriesCoverCandidate? GuessedCover, SeriesCoverCandidate? ReleaseCover);
+    string? PreferredCandidateId, bool HasLocalCover, bool HasMetadata,
+    SeriesCoverCandidate? GuessedCover, SeriesCoverCandidate? ReleaseCover);
 internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null, byte[]? SourceSha256 = null);
-internal sealed record ProviderCoverSource(string SeriesId, int ProviderId, string Thumbnail, string? Large, string? Intermediate);
-internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPicture? Picture, int? ProviderId = null,
-    string? Thumbnail = null, string? Large = null, string? Intermediate = null, MetadataFieldOrigin? Origin = null);
+internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPicture? Picture, MetadataFieldOrigin? Origin = null);
 
 internal sealed partial class LibraryStore
 {
@@ -64,7 +62,6 @@ internal sealed partial class LibraryStore
 
         var preferred = ReadPreferredCover(command);
         var metadata = ReadMetadata(command);
-        var provider = metadata?.ProviderDetails;
         var candidates = CoverCandidates(published);
         command.CommandText = candidates + """
              SELECT lower(hex(c.image_sha)), c.label, cover.sha256 IS NOT NULL
@@ -120,12 +117,8 @@ internal sealed partial class LibraryStore
         var items = new List<SeriesCoverCandidate>(limit);
         using var rows = command.ExecuteReader();
         while (rows.Read()) items.Add(new(rows.GetString(0), rows.GetString(1)));
-        var allowAniList = MetadataProviderSettings.IsEnabled(this, "anilist");
-        var thumbnail = allowAniList ? MetadataAgent.CoverUrl(provider?.CoverUrl) : null;
-        var hasCachedAniListCover = preferred is { Data: not null, Label: "AniList cover" };
-        return new(total, items, preferred?.Label, preferredCandidateId, hasCachedAniListCover,
-            hasLocalCover, metadata is not null, allowAniList ? metadata?.ProviderId : null, thumbnail,
-            allowAniList ? MetadataAgent.CoverUrl(provider?.CoverLargeUrl) : null, guessedCover, releaseCover);
+        return new(total, items, preferred?.Label, preferredCandidateId,
+            hasLocalCover, metadata is not null, guessedCover, releaseCover);
     }
 
     private static SeriesCoverPicture? ReadCoverCandidate(SqliteCommand command, string id, bool published)
@@ -147,27 +140,7 @@ internal sealed partial class LibraryStore
         return GroupExists(command, published) ? ReadCoverCandidate(command, candidate, published)?.Data : null;
     }
 
-    public ProviderCoverSource? ReadProviderCoverSource(Guid root, string seriesKey, bool published)
-    {
-        using var database = OpenDatabase();
-        using var transaction = database.BeginTransaction(deferred: true);
-        using var command = GroupCommand(database, transaction, root, seriesKey, published);
-        if (!GroupExists(command, published)) return null;
-        command.CommandText = "SELECT " + MetadataIdForGroup;
-        return command.ExecuteScalar() is string seriesId ? ReadProviderCoverSource(command, seriesId) : null;
-    }
-
-    private static ProviderCoverSource? ReadProviderCoverSource(SqliteCommand command, string seriesId)
-    {
-        var metadata = ReadMetadata(command);
-        var details = metadata?.ProviderDetails;
-        return metadata?.ProviderId is { } id && MetadataAgent.CoverUrl(details?.CoverUrl) is { } thumbnail
-            ? new(seriesId, id, thumbnail, MetadataAgent.CoverUrl(details?.CoverLargeUrl),
-                MetadataAgent.CoverUrl(details?.CoverIntermediateUrl)) : null;
-    }
-
-    public bool SetSeriesCover(Guid root, string seriesKey, bool published, string? candidate = null, byte[]? upload = null,
-        ProviderCoverSource? expectedProvider = null, byte[]? sourceSha256 = null)
+    public bool SetSeriesCover(Guid root, string seriesKey, bool published, string? candidate = null, byte[]? upload = null)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -175,13 +148,11 @@ internal sealed partial class LibraryStore
         if (!GroupExists(command, published)) return false;
         command.CommandText = "SELECT " + MetadataIdForGroup;
         if (command.ExecuteScalar() is not string seriesId) return false;
-        if (expectedProvider is not null && ReadProviderCoverSource(command, seriesId) != expectedProvider) return false;
-        var picture = upload is not null ? new SeriesCoverPicture(upload, null, expectedProvider is null ? "Uploaded image" : "AniList cover", sourceSha256)
+        var picture = upload is not null ? new SeriesCoverPicture(upload, null, "Uploaded image")
             : candidate is not null ? ReadCoverCandidate(command, candidate, published) : null;
         if (candidate is not null && picture is null) return false;
 
-        WriteCoverPreference(command, seriesId, picture,
-            expectedProvider is { } source ? MetadataRefreshPlan.AniList(source.ProviderId, DateTimeOffset.UtcNow) : null);
+        WriteCoverPreference(command, seriesId, picture);
         if (picture is null) RefreshAutomaticCovers(command, root);
         transaction.Commit();
         return true;
@@ -217,20 +188,11 @@ internal sealed partial class LibraryStore
             RefreshManagedArchiveCover(group.Connection!, group.Transaction!, root, series);
     }
 
-    private static bool WriteReviewedCover(SqliteCommand command, Guid root, PreparedSeriesCover? choice,
-        SeriesCoverPicture? picture, SeriesMetadata saved, bool verifiedSource = false)
+    private static void WriteReviewedCover(SqliteCommand command, Guid root, PreparedSeriesCover? choice, SeriesCoverPicture? picture)
     {
-        if (choice is null) return true;
-        if (choice.ProviderId is { } provider && (saved.ProviderId != provider ||
-            !verifiedSource && (MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverUrl) != choice.Thumbnail ||
-            MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverLargeUrl) != choice.Large ||
-            MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverIntermediateUrl) != choice.Intermediate)))
-            return false;
-
-        WriteCoverPreference(command, (string)command.Parameters["$id"].Value!, picture,
-            choice.Origin ?? (choice.ProviderId is { } id ? MetadataRefreshPlan.AniList(id, DateTimeOffset.UtcNow) : null));
+        if (choice is null) return;
+        WriteCoverPreference(command, (string)command.Parameters["$id"].Value!, picture, choice.Origin);
         if (picture is null) RefreshAutomaticCovers(command, root);
-        return true;
     }
 
     private static void WriteCoverPreference(SqliteCommand command, string seriesId, SeriesCoverPicture? picture,

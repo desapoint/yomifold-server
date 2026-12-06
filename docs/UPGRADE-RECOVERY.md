@@ -30,4 +30,12 @@ Stop the running server before installing an update or invoking the packaged `--
 
 An upgrade with pending migrations creates a verified snapshot in `upgrade-backups` under the server data directory. The folder contains `organizer.sqlite`, existing ASP.NET key XML files, and `manifest.json` with schema versions, record counts and file checksums. Keep the folder private to the server or recovery operator. The server retains snapshots for manual management. Backup creation failure aborts migration. Fresh and already current databases skip snapshot creation.
 
+Migration 0073 converts saved Import drafts to provider-qualified reviews using the original server snapshots and local protection keys. Drafts without a verified snapshot, or whose provider link belongs to another Library work, keep their edits in Import with the link marked for review.
+
 To rehearse a database restore, verify the saved checksums and SQLite integrity, then copy the database and keys into a separate offline data directory. Reuse the former deployment's external configuration and binary, and avoid copying WAL sidecars into the staged directory. Check the saved identity, library metadata and progress before switching data directories. Keep the original media and recovery paths available, and reconcile journaled file operations before using restored data for file management. The verified snapshot covers database and key state. The cover cache can be rebuilt during scanning.
+
+## Canonical reading state and provider suggestions
+
+Migration 0074 copies chapter completion and preferred releases into canonical chapter state. It preserves evidence attached to older chapter references so the reader can still surface disagreements after the old tables are dropped. Migration 0075 keeps usable provider suggestions and queues fresh lookups for obsolete cached candidates. Saved Library metadata, provider links, and artwork remain available.
+
+The duplicate workflow uses the file-operation journal to restore older quarantined copies. A quarantine record can still be the only reference to recoverable media on disk. Verify those records and copies before changing their recovery or retention policy.

@@ -9,7 +9,7 @@ import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import type { Metadata } from './SeriesInfo';
 import { Button, Modal, ModalFooter } from './ui';
 
-export type CoverChoice = { kind: 'automatic' } | { kind: 'local'; candidateId: string } | { kind: 'anilist'; providerId: number } | { kind: 'provider'; sourceKey: string; source?: string; id?: string; preview?: RemoteCoverOption } | { kind: 'remote'; source: string; id: string };
+export type CoverChoice = { kind: 'automatic' } | { kind: 'local'; candidateId: string } | { kind: 'provider'; sourceKey: string; source: string; id: string; preview?: RemoteCoverOption } | { kind: 'remote'; source: string; id: string };
 export type CoverDraftProps = {
   coverDraft?: CoverChoice;
   onCoverDraftChange?: (choice: CoverChoice | undefined) => void | Promise<boolean>;
@@ -19,8 +19,7 @@ export type RemoteCoverOption = { provider: string; id: string; label: string; t
 type Candidate = { id: string; label: string };
 type Options = {
   total: number; items: Candidate[]; preferredLabel: string | null; preferredCandidateId: string | null;
-  hasCachedAniListCover: boolean; hasLocalCover: boolean; hasMetadata: boolean; aniListProviderId: number | null;
-  aniListCoverUrl: string | null; aniListCoverLargeUrl: string | null; guessedCover: Candidate | null; releaseCover: Candidate | null;
+  hasLocalCover: boolean; hasMetadata: boolean; guessedCover: Candidate | null; releaseCover: Candidate | null;
 };
 type LatestCover = { src: string; revision: string; digest: string; width: string | null; height: string | null; matches: boolean;
   provider: string; id: string; label: string };
@@ -47,15 +46,8 @@ export function saveSeriesCoverPreference(url: string, choice: CoverChoice, toke
     : {
         method: 'PUT',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify(choice.kind === 'anilist'
-          ? { useProvider: true, providerId: choice.providerId }
-          : { candidateId: choice.candidateId }),
+        body: JSON.stringify({ candidateId: choice.candidateId }),
       });
-}
-
-export function coverForMatch(draft: CoverChoice | undefined, providerId: number | null | undefined, sourceKey?: string) {
-  if (draft?.kind === 'provider') return draft.sourceKey === sourceKey ? draft : undefined;
-  return draft?.kind === 'anilist' && draft.providerId !== providerId ? undefined : draft;
 }
 
 // A remote cover belongs to a provider-qualified identity, not a title or a numeric ID alone.
@@ -69,13 +61,12 @@ export function coverForMetadata(choice: CoverChoice | undefined, metadata?: Met
     if (choice.sourceKey !== metadata.sourceKey && !linked) return undefined;
     return { ...choice, sourceKey: metadata.sourceKey };
   }
-  return coverForMatch(choice, metadata?.providerId, metadata?.sourceKey);
+  return choice;
 }
 
 function sameChoice(left?: CoverChoice, right?: CoverChoice) {
   if (!left || !right || left.kind !== right.kind) return false;
   if (left.kind === 'local') return right.kind === 'local' && left.candidateId === right.candidateId;
-  if (left.kind === 'anilist') return right.kind === 'anilist' && left.providerId === right.providerId;
   if (left.kind === 'provider') return right.kind === 'provider' && left.sourceKey === right.sourceKey && left.source === right.source && left.id === right.id;
   if (left.kind === 'remote') return right.kind === 'remote' && left.source === right.source && left.id === right.id;
   return true;
@@ -135,18 +126,12 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     return () => request.abort();
   }, [url, query, version, revision, onSignedOut, offset, pageSize, setOffset]);
 
-  const providerId = candidate?.providerId ?? options?.aniListProviderId;
-  const selection = candidate ? coverForMetadata(coverSelection, candidate) : coverForMatch(coverSelection, providerId);
-  const cachedProvider = !candidate?.sourceKey && options?.hasCachedAniListCover && providerId === options.aniListProviderId
-    ? url + '/cover?revision=' + version : undefined;
-  const staging = !!onCoverDraftChange && (stage || !options?.hasMetadata ||
-    !!candidate?.providerId && candidate.providerId !== options?.aniListProviderId);
+  const selection = coverForMetadata(coverSelection, candidate);
+  const staging = !!onCoverDraftChange && (stage || !options?.hasMetadata);
   const saved: CoverChoice | undefined = !options ? undefined : options.preferredCandidateId
     ? { kind: 'local', candidateId: options.preferredCandidateId }
-    : options.hasCachedAniListCover && options.aniListProviderId
-      ? { kind: 'anilist', providerId: options.aniListProviderId }
-      : options.preferredLabel ? undefined : automatic;
-  const draft = staging ? candidate ? coverForMetadata(coverDraft, candidate) : coverForMatch(coverDraft, providerId) : undefined;
+    : options.preferredLabel ? undefined : automatic;
+  const draft = staging ? coverForMetadata(coverDraft, candidate) : undefined;
   const selected = selection ?? draft ?? saved;
   const linkedArtwork = useProviderArtwork(url, !!published, candidate?.providerLinks ?? [], candidate?.remoteCovers,
     onSignedOut, staging && !hideProvider);
@@ -158,20 +143,16 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const remote = remoteCovers.find(cover => cover.provider === (remotePreview ?? remoteKey)) ??
     (selected?.kind === 'provider' && !remotePreview ? selected.preview : undefined) ?? remoteCovers[0];
   const latestCover = checkedCover && remote?.provider === checkedCover.provider && remote.id === checkedCover.id ? checkedCover : undefined;
-  const providerSrc = hideProvider ? undefined : latestCover?.src ?? remote?.thumbnail ?? (published && !staging ? undefined : cachedProvider) ??
-    (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);
-  const providerLarge = latestCover?.src ?? (remote ? remote.large ?? remote.thumbnail :
-    cachedProvider ?? (candidate ? candidate.providerDetails?.coverLargeUrl : options?.aniListCoverLargeUrl));
-  const sourceLabel = latestCover?.label ?? remote?.label ?? (candidate?.coverSource ? providerNames[candidate.coverSource] ?? candidate.coverSource : 'AniList');
+  const providerSrc = hideProvider ? undefined : latestCover?.src ?? remote?.thumbnail;
+  const providerLarge = latestCover?.src ?? remote?.large ?? remote?.thumbnail;
+  const sourceLabel = latestCover?.label ?? remote?.label ?? 'Metadata provider';
 
   function remoteChoice(cover: RemoteCoverOption): CoverChoice {
     return staging && candidate?.sourceKey ? { kind: 'provider', sourceKey: candidate.sourceKey, source: cover.provider, id: cover.id, preview: cover } :
       { kind: 'remote', source: cover.provider, id: cover.id };
   }
 
-  const provider: CoverChoice | undefined = hideProvider ? undefined : remote ? remoteChoice(remote) : published && !staging ? undefined : candidate?.sourceKey ?
-    candidate.coverSource && providerSrc ? { kind: 'provider', sourceKey: candidate.sourceKey } : undefined :
-    providerId && providerSrc ? { kind: 'anilist', providerId } : undefined;
+  const provider = remote && !hideProvider ? remoteChoice(remote) : undefined;
   const canLoadRemote = !!published && !staging && !candidate?.sourceKey && !hideProvider;
   useEffect(() => {
     if (!canLoadRemote) return;
@@ -265,8 +246,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       const selectedRemote = selection.kind === 'remote' ? remoteCovers.find(item => item.provider === selection.source) : undefined;
       setOptions(current => current && { ...current,
         preferredCandidateId: selection.kind === 'local' ? selection.candidateId : null,
-        hasCachedAniListCover: selection.kind === 'anilist',
-        preferredLabel: selectedRemote ? selectedRemote.label + ' cover' : selection.kind === 'anilist' ? 'AniList cover' : selection.kind === 'local' ? localCandidate?.label ?? 'Local cover' : null,
+        preferredLabel: selectedRemote ? selectedRemote.label + ' cover' : selection.kind === 'local' ? localCandidate?.label ?? 'Local cover' : null,
       });
       setSelection(undefined);
       setLatestCover(undefined);

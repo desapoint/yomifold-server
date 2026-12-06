@@ -5,19 +5,18 @@ import type { CandidateReview } from './AniListCandidateReview';
 import { AniListSuggestionMenu } from './AniListSuggestionMenu';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
-import { cachedGroupMetadata, metadataSourceKey, prepareProviderReview, providerNames } from './MetadataSearch';
+import { cachedGroupMetadata, prepareProviderReview, providerNames } from './MetadataSearch';
 import type { ProviderReference } from './MetadataSearch';
 import { linkedSeriesAction } from './library';
 import { ProviderCoverPreview, SeriesCoverPreview } from './SeriesCover';
 import { coverForMetadata, saveSeriesCoverPreference, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps, RemoteCoverOption } from './SeriesCoverPicker';
-import { AniListMatchEditor, MetadataSearchAction, MetadataDraftDialog, RankedMetadataSearchDialog, SeriesMetadataDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
+import { MetadataSearchAction, MetadataDraftDialog, RankedMetadataSearchDialog, SeriesMetadataDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata } from './SeriesInfo';
 import { draftForTags, tagsFromDraft } from './SeriesTags';
 import { useToast } from './Toast';
 import { Button, Modal } from './ui';
 
-export type IntakeAniListMatch = { metadata: Metadata; revision: string | null; close: boolean; alternatives?: Metadata[] };
 type Props = { series: Series; onSignedOut: () => void; onSaved: () => void };
 
 export function hasIntakeSuggestion(series: Series) {
@@ -28,25 +27,13 @@ export function intakeSuggestion(series: Series) {
   return series.automaticSuggestion && cachedGroupMetadata(series.automaticSuggestion, series.metadataSuggestionRevision);
 }
 
-// Numeric identities occur only in legacy saved drafts, not newly selected suggestions.
 function metadataReferences(item: Metadata): ProviderReference[] {
-  return item.references ?? item.providerLinks ?? (item.providerId ? [{ provider: 'anilist', id: String(item.providerId) }] : []);
-}
-
-function legacyDraftCandidate(metadata: Metadata): Metadata {
-  if (metadata.sourceKey || !metadata.providerId) return metadata;
-  const references = metadataReferences(metadata);
-  const artwork = metadata.providerDetails?.coverUrl ? [{ provider: 'anilist', id: String(metadata.providerId),
-    label: providerNames.anilist ?? 'AniList', thumbnail: metadata.providerDetails.coverUrl, large: metadata.providerDetails.coverLargeUrl }] : [];
-  return { ...metadata, references, providerLinks: [{ provider: 'anilist', id: String(metadata.providerId) }],
-    sourceKey: metadataSourceKey(references, 'single', false), sourceLabel: providerNames.anilist,
-    remoteCovers: artwork, coverSource: artwork[0]?.provider };
+  return item.references ?? item.providerLinks ?? [];
 }
 
 export function resolveIntakeMatch(series: Series, review: IntakeDraftProps = {}): Metadata | undefined {
   if (review.intakeDraft) {
-    const candidate = intakeDraftMatch(review.intakeDraft, series);
-    return candidate && legacyDraftCandidate(candidate);
+    return intakeDraftMatch(review.intakeDraft, series);
   }
   if (review.selectionCleared) return undefined;
   if (series.hasMetadata) return series.savedMetadata ? { ...series.savedMetadata, providerLinks: series.savedProviderLinks,
@@ -68,37 +55,28 @@ export function intakeDraftMatch(draft: IntakeMetadataDraft | undefined, series:
   return { ...(metadata ?? { title: fields.title || series.title, kind: fields.kind, alternateTitle: null, alternateTitles: fields.alternateTitles,
     summary: fields.summary, status: fields.status, totalChapters: null, totalVolumes: null, providerId: null, providerUrl: null,
     providerDetails: null, tags: tagsFromDraft(draft.snapshot.tagDraft) }),
-    sourceKey: metadata?.sourceKey ?? (metadata?.providerId ? undefined : 'links/' + series.key), providerLinks: links };
+    sourceKey: metadata?.sourceKey ?? 'links/' + series.key, providerLinks: links };
 }
 
 async function confirmMatch(series: Series, candidate: Metadata | undefined, onSignedOut: () => void,
   reviewed?: IntakeMetadataDraft, cover?: CoverChoice, importRevision?: number, draftRevision?: string) {
   const reviewFiles = reviewed?.reviewFiles ?? series.reviewFiles;
-  const metadataCandidate = candidate && legacyDraftCandidate(candidate);
-  const choice = coverForMetadata(cover ?? reviewed?.cover, metadataCandidate);
+  if (reviewed?.pendingProvider) throw new Error('Review the pending provider link before confirming.');
+  const choice = coverForMetadata(cover ?? reviewed?.cover, candidate);
   const context = { rootId: series.rootId, seriesKey: series.key, onSignedOut, reviewFiles, importRevision, draftRevision };
-  if (reviewed?.values) {
-    // Preserve existing pre-migration edited drafts; all new reviews use provider-qualified cover choices.
-    const legacyCover = !reviewed.providerReview && candidate?.providerId && choice?.kind === 'provider' &&
-      choice.source === 'anilist' && choice.id === String(candidate.providerId)
-      ? { kind: 'anilist', providerId: candidate.providerId } : choice;
-    return saveMetadata(context, { ...reviewed.values, cover: legacyCover });
-  }
+  if (reviewed?.values) return saveMetadata(context, { ...reviewed.values, cover: choice });
 
-  if (!metadataCandidate) throw new Error('Review the metadata before confirming.');
-  const references = metadataReferences(metadataCandidate);
+  if (!candidate) throw new Error('Review the metadata before confirming.');
+  const references = metadataReferences(candidate);
   if (!references.length) throw new Error('Review the metadata before confirming.');
-  const cached = metadataCandidate.cachedSuggestion ?? (reviewed?.suggestionRevision
-    ? { revision: reviewed.suggestionRevision, mode: 'single' as const, combineLists: false, automaticOnly: false } : undefined);
+  const cached = candidate.cachedSuggestion;
   const mode = cached?.mode ?? 'single';
   const combineLists = cached?.combineLists ?? false;
   const prepared = await prepareProviderReview(seriesCoverUrl(series.rootId, series.key), false, references,
     mode, combineLists, onSignedOut, false, cached);
   if (!prepared) return null;
   const metadata = prepared.metadata;
-  const reviewedCover = choice?.kind === 'anilist'
-    ? { kind: 'provider', source: 'anilist', id: String(choice.providerId), sourceKey: metadata.sourceKey }
-    : coverForMetadata(choice, metadata);
+  const reviewedCover = coverForMetadata(choice, metadata);
   return saveMetadata(context, { title: metadata.title, kind: metadata.kind, alternateTitles: metadata.alternateTitles,
     summary: metadata.summary, summaryMarkup: metadata.summaryMarkup, status: metadata.status,
     totalChapters: metadata.totalChapters, totalVolumes: metadata.totalVolumes, providerReview: prepared.reference,
@@ -124,13 +102,15 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   const candidates = (ranked ?? []).map(group => cachedGroupMetadata(group, series.metadataSuggestionRevision))
     .filter((item): item is Metadata => !!item);
   const leading = provider ?? suggestion;
-  const canConfirm = !!(suggestion || provider || intakeDraft?.values);
+  const canConfirm = !intakeDraft?.pendingProvider && !!(suggestion || provider || intakeDraft?.values);
   const matches = leading ? [leading, ...candidates.filter(item => item.sourceKey !== leading.sourceKey)] : candidates;
   const localTitle = readIntakeDraft?.(null)?.snapshot?.fields.title.trim() || series.title;
   const local: Metadata = { title: localTitle, kind: 'manga', alternateTitle: null, alternateTitles: [],
     summary: null, status: null, totalChapters: null, totalVolumes: null, providerId: null,
     providerUrl: null, providerDetails: null, tags: [] };
   const options = [...matches, local];
+  const storedFields = intakeDraft?.values as Partial<Metadata> | undefined;
+  const draftTitle = intakeDraft?.snapshot?.fields.title || storedFields?.title;
 
   const sourceLabel = visible?.providerLinks?.length ? visible.providerLinks.map(link => providerNames[link.provider] ?? link.provider).join(' · ') :
     visible?.sourceLabel ?? (visible ? 'Metadata match' : 'Local metadata');
@@ -201,7 +181,15 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
 
   function viewDraft(candidate: Metadata) {
     const snapshot = intakeDraft?.snapshot;
-    if (!snapshot) { setReadOnly(candidate); return; }
+    if (!snapshot) {
+      if (!storedFields || candidate !== leading && candidate !== local) {
+        setReadOnly(candidate);
+        return;
+      }
+      const { title, kind, alternateTitles, summary, summaryMarkup, totalChapters, totalVolumes, status } = { ...candidate, ...storedFields };
+      setReadOnly({ ...candidate, title, kind, alternateTitles, summary, summaryMarkup, totalChapters, totalVolumes, status });
+      return;
+    }
     const { fields } = snapshot;
     setReadOnly({ ...candidate, title: fields.title, kind: fields.kind, alternateTitles: fields.alternateTitles,
       summary: fields.summary, summaryMarkup: fields.summaryMarkup, totalChapters: Number(fields.totalChapters) || null,
@@ -212,7 +200,9 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   async function apply(candidate: Metadata = provider ?? suggestion ?? local, cover = draft.coverDraft) {
     setBusy(true);
     try {
-      const saved = await confirmMatch(series, candidate, onSignedOut, candidate === provider || !provider && intakeDraft ? intakeDraft ?? readIntakeDraft?.(candidate.sourceKey ?? candidate.providerId) : readIntakeDraft?.(candidate.sourceKey ?? candidate.providerId), cover, importRevision, draftRevision);
+      const selectedDraft = candidate === provider || !provider && intakeDraft
+        ? intakeDraft : readIntakeDraft?.(candidate.sourceKey ?? null);
+      const saved = await confirmMatch(series, candidate, onSignedOut, selectedDraft, cover, importRevision, draftRevision);
       if (saved) {
         setPreview(null);
         notify('success', `Confirmed metadata for ${saved.title}.`,
@@ -237,10 +227,10 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
               <SeriesCoverPreview rootId={series.rootId} seriesKey={series.key} title={localTitle} revision={coverVersion} localOnly
                 available={!!series.hasLocalCover} className="intake-series-thumbnail shrink-0" />}
             <button type="button" onClick={() => viewDraft(visible ?? local)}
-              aria-label={`Metadata details for ${visible?.title ?? localTitle}`} disabled={saving || disabled}
+              aria-label={`Metadata details for ${draftTitle || visible?.title || localTitle}`} disabled={saving || disabled}
               className="block min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-transparent px-1 py-1 text-start text-ink enabled:hover:bg-nav-hover disabled:cursor-default">
-              <strong className="block truncate text-sm">{intakeDraft?.snapshot?.fields.title || visible?.title || localTitle}</strong>
-              <span className="block truncate text-xs text-muted">{intakeDraft ? 'Selected for later' :
+              <strong className="block truncate text-sm">{draftTitle || visible?.title || localTitle}</strong>
+              <span className="block truncate text-xs text-muted">{intakeDraft?.pendingProvider ? 'Provider link needs review' : intakeDraft ? 'Selected for later' :
                 suggestion ? 'Suggested match' : 'Metadata provider match'}</span>
               <span className="block truncate text-xs text-accent-readable">{sourceLabel}</span>
             </button>
@@ -257,7 +247,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
           onClear={() => { void onClearIntakeSelection?.(); }}
           onSelect={item => {
             if (item.sourceKey && item === provider) setCandidateEditor(item);
-            else if (item.sourceKey || item.providerId) void reviewProvider(item);
+            else if (item.sourceKey) void reviewProvider(item);
             else setEditorOpen(true);
           }}
           onAdd={provider ? item => void reviewProvider(item, true) : undefined}
@@ -294,12 +284,10 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       intakeDraft={composed} providerReview={composed.providerReview} reviewOrigins={composed.reviewOrigins}
       onCoverDraftChange={choice => setComposed(current => current ? { ...current, cover: choice } : current)}
       onIntakeDraft={onIntakeDraft} onClose={() => setComposed(undefined)} />}
-    {candidateEditor?.sourceKey && intakeDraft && (intakeDraft.providerReview || !candidateEditor.providerId) && <MetadataDraftDialog {...context} {...draft}
+    {candidateEditor?.sourceKey && intakeDraft && <MetadataDraftDialog {...context} {...draft}
       metadata={null} suggestion={candidateEditor} linkSuggestion intakeDraft={intakeDraft} providerReview={intakeDraft.providerReview}
       reviewOrigins={intakeDraft.reviewOrigins} onIntakeDraft={onIntakeDraft} onClose={() => setCandidateEditor(null)} />}
-    {candidateEditor && !intakeDraft?.providerReview && !!candidateEditor.providerId && <AniListMatchEditor {...context} {...draft} candidate={intakeDraft?.candidate ?? candidateEditor}
-      onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} onClose={() => setCandidateEditor(null)} />}
-    {editorOpen && <LocalIntakeEditor {...context} {...draft} version={coverVersion} metadata={null} intakeDraft={readIntakeDraft?.(null)}
+    {editorOpen && <LocalIntakeEditor {...context} {...draft} version={coverVersion} metadata={null} intakeDraft={intakeDraft?.pendingProvider ? intakeDraft : readIntakeDraft?.(null)}
       onIntakeDraft={onIntakeDraft} onClose={() => setEditorOpen(false)} />}
     {preview && <AniListCandidateReview {...context} {...draft} review={preview} matches={matches}
       stage={!series.hasMetadata} reviewedFileCount={!series.hasMetadata ? series.reviewFiles?.length : undefined}
@@ -325,7 +313,7 @@ export function LinkIntakeMatches({
     const review = reviewFor?.(item.key);
     const draft = review?.intakeDraft;
     const candidate = resolveIntakeMatch(item, review);
-    return !item.hasMetadata && (candidate || draft?.values) ? [{ item, candidate, review }] : [];
+    return !item.hasMetadata && !draft?.pendingProvider && (candidate || draft?.values) ? [{ item, candidate, review }] : [];
   });
   const skipped = series.length - matches.length;
 

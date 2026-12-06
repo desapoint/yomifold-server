@@ -6,13 +6,10 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record CoverReadingProgress(string Status, string? Unit, long Read, long Total);
-internal sealed record CatalogAniList(SeriesMetadata Metadata, string? Revision, bool Close,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SeriesMetadata>? Alternatives = null);
 internal sealed record RecentlyAddedSeries(Guid RootId, string SeriesKey, string Title, bool HasCover,
     string? CoverSeriesKey, DateTimeOffset AddedAt);
 internal sealed record LibrarySeriesLocation(Guid RootId, string SeriesKey);
 internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long FileCount, bool Suggested, bool HasCover, bool HasMetadata,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CatalogAniList? AniList = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LookupQueued = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverSeriesKey = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LookupTitle = null,
@@ -203,8 +200,6 @@ internal sealed partial class LibraryStore
         var includeMatches = IsIntakeView(view);
         var configuration = includeMatches ? ReadMetadataProviderConfiguration(database, transaction) : new([]);
         var preferences = configuration.Providers;
-        var aniList = preferences.FirstOrDefault(preference => preference.Id == "anilist");
-        var showAniListSuggestions = aniList?.AllowsManual == true;
         if (view == "close") RegisterCloseMetadataSearch(database, preferences);
         filter += BindYomiCatalogFilters(command, readerFilters);
         var query = SeriesQuery(view, review: includeMatches,
@@ -271,7 +266,6 @@ internal sealed partial class LibraryStore
         {
             var title = rows.GetString(2);
             var proposals = includeMatches && rows.GetBoolean(18) ? ReadMetadataProposals(ReadText(rows, 16)) : null;
-            var matched = includeMatches ? ReadCatalogAniList(rows, title, showAniListSuggestions ? proposals : null, aniList?.AllowsAutomatic == true) : null;
             var suggested = rows.GetBoolean(4);
             var hasMetadata = rows.GetBoolean(6);
             string? lookupTitle = null;
@@ -285,7 +279,7 @@ internal sealed partial class LibraryStore
             if (includeReading && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, 12)));
             if (includeMatches && hasMetadata && ReadText(rows, 25) is { } work) savedWorks.Add((items.Count, work));
             items.Add(new(rows.GetGuid(0), rows.GetString(1), displayTitle, rows.GetInt64(3), suggested, rows.GetBoolean(5),
-                hasMetadata, matched, includeMatches && rows.GetBoolean(18) && rows.GetBoolean(17),
+                hasMetadata, includeMatches && rows.GetBoolean(18) && rows.GetBoolean(17),
                 published ? ReadText(rows, 7) : null, lookupTitle,
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
                 includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null,
@@ -314,25 +308,6 @@ internal sealed partial class LibraryStore
 
         readingCache?.Save(transaction);
         return new(total, items, lookupQueued);
-    }
-
-    private static CatalogAniList? ReadCatalogAniList(SqliteDataReader rows, string title, MetadataProposal[]? proposals, bool automaticCover)
-    {
-        if (ReadInt(rows, 13) is { } provider)
-        {
-            var details = ReadText(rows, 14) is { } json ? JsonSerializer.Deserialize<AniListDetails>(json) : null;
-            if (!automaticCover && details is not null)
-                details = details with { CoverUrl = null, CoverLargeUrl = null, CoverIntermediateUrl = null };
-            return new(new(title, rows.GetString(8), ReadText(rows, 7), MetadataAgent.PlainDescription(ReadText(rows, 9)),
-                ReadText(rows, 10), ReadInt(rows, 11), ReadInt(rows, 12), provider, details, ReadManualTags(rows, 19))
-                { AlternateTitles = ReadAlternateTitles(rows, 21), SummaryMarkup = ReadText(rows, 22) }, null, false);
-        }
-        if (ReadText(rows, 15) is not { } revision ||
-            proposals?.Where(proposal => proposal.Match is not null).ToArray() is not { Length: > 0 } legacy) return null;
-        var best = legacy[0];
-        var close = best.MatchingTitle is not null && legacy.Count(proposal => proposal.MatchingTitle is not null) == 1;
-        var alternatives = legacy.Length > 1 ? legacy.Skip(1).Select(proposal => proposal.Match!.ToMetadata()).ToArray() : null;
-        return new(best.Match!.ToMetadata(), revision, close, alternatives);
     }
 
     public IReadOnlyList<string> ReadSeriesTags(Guid? root)

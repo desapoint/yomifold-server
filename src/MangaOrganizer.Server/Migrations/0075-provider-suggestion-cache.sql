@@ -1,0 +1,1 @@
+-- The migration callback normalizes cached candidates and queues entries without usable provider evidence.

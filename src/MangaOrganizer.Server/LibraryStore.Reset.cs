@@ -55,8 +55,8 @@ internal sealed partial class LibraryStore
     [
         new("reading_progress_event", "Reading progress events", "owner_id = $owner", "content_id, update_id"),
         new("reading_progress", "Saved reading positions and file completion", "owner_id = $owner", "content_id"),
-        new("canonical_chapter_state", "Canonical chapter reading status", "owner_id = $owner AND completed IS NOT NULL", "chapter_id", "completed = NULL, completion_members = NULL"),
-        new("chapter_completion", "Chapter reading status", "owner_id = $owner", "work_key, volume, chapter"),
+        new("canonical_chapter_state", "Canonical chapter reading status", "owner_id = $owner AND (completed IS NOT NULL OR imported_completed IS NOT NULL)", "chapter_id",
+            "completed = NULL, completion_members = NULL, imported_completed = NULL"),
         new("volume_completion", "Volume reading status", "owner_id = $owner", "work_key, volume"),
     ];
 

@@ -26,7 +26,7 @@ import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame
 import type { CoverReading } from './LibraryCoverSettings';
 import { LibrarySeriesActions } from './LibrarySeriesActions';
 import { MetadataRefreshAction } from './LibraryMetadataReview';
-import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
+import type { IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { LibraryRoot } from './library';
@@ -73,7 +73,7 @@ type CatalogEntry = {
 };
 
 export type Series = { metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
-  aniList?: IntakeAniListMatch; metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
+  metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
   savedMetadata?: Metadata; savedProviderLinks?: import("./MetadataSearch").ProviderIdentity[]; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
   lookupTitle?: string; reviewFiles?: ReviewedFile[]; readingProgress?: CoverReading };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
@@ -650,8 +650,6 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
   const remoteArtwork = coverDraft?.kind === 'provider' && coverDraft.sourceKey === selectedMatch?.sourceKey
     ? selectedMatch?.remoteCovers?.find(cover => cover.provider === coverDraft.source && (!coverDraft.id || cover.id === coverDraft.id)) ??
       coverDraft.preview : undefined;
-  const providerArtwork = coverDraft?.kind === 'anilist' && coverDraft.providerId === selectedMatch?.providerId
-    ? selectedMatch?.providerDetails : undefined;
   if (onInspect) return <li className="surface">
     <div className="intake-series-header" data-selecting={!!selection}>
       {selection && <div className="intake-series-selection">
@@ -659,8 +657,8 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
           disabled={selection.disabled} onChange={selection.toggle} />
       </div>}
       <div className="intake-series-primary flex min-w-0 items-center gap-2">
-        {remoteArtwork || providerArtwork?.coverUrl ? <CoverPreview title={series.title} src={remoteArtwork?.thumbnail ?? providerArtwork?.coverUrl ?? undefined}
-          largeSrc={remoteArtwork?.large ?? providerArtwork?.coverLargeUrl ?? undefined} className="intake-series-thumbnail" /> :
+        {remoteArtwork ? <CoverPreview title={series.title} src={remoteArtwork.thumbnail}
+          largeSrc={remoteArtwork.large ?? undefined} className="intake-series-thumbnail" /> :
           <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.key}
             available={coverDraft?.kind === 'automatic' ? !!series.hasLocalCover : series.hasCover || coverDraft?.kind === 'local'}
             localOnly={coverDraft?.kind === 'automatic' || !series.hasMetadata} candidateId={coverDraft?.kind === 'local' ? coverDraft.candidateId : undefined}
@@ -780,6 +778,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
 }) {
   const [revision, setRevision] = useState(0);
   const [refreshingProgress, setRefreshingProgress] = useState(false);
+  const [progressReview, setProgressReview] = useState<string>();
   const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'metadata-refresh' | 'anilist' | 'chapter-mappings' | 'provider-links' | 'reader-profile' | 'delete' | null>(null);
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
@@ -816,6 +815,12 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(failure?.message ?? 'Could not refresh release progress from linked providers.');
+      }
+      if (response.status === 202) {
+        const result = await response.json() as { reviewId: string };
+        setProgressReview(result.reviewId);
+        setDialog('metadata-refresh');
+        return;
       }
       onDataChanged();
       notify('success', 'Release totals and status refreshed from linked providers.');
@@ -923,8 +928,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
         <SeriesCoverEditor pinActions url={seriesUrl} title={title} published={published} onSaved={onDataChanged} onSignedOut={onSignedOut} />
       </Modal>}
       {dialog === 'metadata' && <MetadataDraftDialog {...editor} metadata={metadata} onClose={() => setDialog(null)} />}
-      {dialog === 'metadata-refresh' && <MetadataRefreshAction rootId={rootId} keys={[seriesKey]} visible
-        onSignedOut={onSignedOut} onChanged={onDataChanged} onClose={() => setDialog(null)} />}
+      {dialog === 'metadata-refresh' && <MetadataRefreshAction rootId={rootId} keys={[seriesKey]} visible initialReviewId={progressReview}
+        onSignedOut={onSignedOut} onChanged={onDataChanged} onClose={() => { setProgressReview(undefined); setDialog(null); }} />}
       {dialog === 'anilist' && <RankedMetadataSearchDialog {...editor} onClose={() => setDialog(null)} />}
       {dialog === 'provider-links' && <SeriesProviderLinks rootId={rootId} seriesKey={seriesKey} title={title}
         onSignedOut={onSignedOut} onClose={() => setDialog(null)} onChange={() => { setRevision(value => value + 1); onDataChanged?.(); }} />}
@@ -956,7 +961,7 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
     async function reload() {
       const current = version.current;
       try {
-        const response = await fetch(url + '?providerReviews=true', { signal: controller.signal });
+        const response = await fetch(url, { signal: controller.signal });
         if (response.status === 401) return onSignedOut();
         if (!response.ok) return;
         const next = await response.json() as IntakeReviewState;
@@ -1021,8 +1026,10 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
       onClearIntakeSelection: () => persist(key, { ...state, selected: undefined, selectionCleared: true }),
       readIntakeDraft: id => state?.drafts?.[id?.toString() ?? 'local'],
       onIntakeDraft: draft => {
-        const id = draft.candidate?.sourceKey ?? draft.candidate?.providerId?.toString() ?? 'local';
-        return persist(key, { selected: id, cover: draft.cover, drafts: { ...state?.drafts, [id]: draft } });
+        const id = draft.pendingProvider ? `pending/${draft.pendingProvider.provider}/${draft.pendingProvider.id}` : draft.candidate?.sourceKey ?? 'local';
+        const drafts = { ...state?.drafts, [id]: draft };
+        if (state?.selected && state.selected !== id && state.drafts?.[state.selected]?.pendingProvider) delete drafts[state.selected];
+        return persist(key, { selected: id, cover: draft.cover, drafts });
       },
     };
   }

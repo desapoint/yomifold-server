@@ -18,8 +18,10 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     private sealed record SaveChoice(string Key, Dictionary<string, string> Fields, bool Link);
 
     private sealed class Batch(Guid owner, Guid root, string mode, string[] keys, ILibraryMetadataSource[] selected,
-        bool includeArtwork, bool unattended, string? lead)
+        bool includeArtwork, bool unattended, string? lead, bool publicationOnly = false, bool published = true)
     {
+        public readonly bool PublicationOnly = publicationOnly;
+        public readonly bool Published = published;
         public readonly Guid Id = Guid.NewGuid();
         public readonly Guid Owner = owner;
         public readonly Guid Root = root;
@@ -71,6 +73,25 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         }
     }
 
+    public MetadataRefreshStatus? StartPublicationReview(Guid owner, Guid root, string key, bool published,
+        LinkedMetadata original, Dictionary<string, MetadataSourceReading> readings)
+    {
+        lock (gate)
+        {
+            if (batches.GetValueOrDefault(root) is { State: "checking" or "applying" } or
+                { State: "ready", PublicationOnly: false }) return null;
+            var selected = readings.Keys.Select(id => registry.GetValueOrDefault(id)).OfType<ILibraryMetadataSource>().ToArray();
+            if (selected.Length != readings.Count) return null;
+            var batch = new Batch(owner, root, "all", [key], selected, false, false, null, publicationOnly: true, published: published);
+            var proposal = new Proposal(original, readings, null, []);
+            batch.Proposals.Add(key, proposal);
+            batch.Rows.Add(key, Review(batch, key, proposal, null));
+            batch.State = "ready";
+            batches[root] = batch;
+            return Snapshot(batch);
+        }
+    }
+
     public MetadataRefreshStatus? ChangeMatch(Guid owner, Guid root, Guid id, string key, string provider, string? externalId)
     {
         lock (gate)
@@ -91,7 +112,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     {
         lock (gate)
         {
-            if (FindReady(owner, root, id) is not { } batch || !IsAvailable(sourceId) ||
+            if (FindReady(owner, root, id) is not { } batch || batch.PublicationOnly || !IsAvailable(sourceId) ||
                 batch.Sources.FirstOrDefault(source => source.Info.Id == sourceId && source.Info.CanRefresh &&
                     (sourceId != "combined" || !CompareCombined(batch))) is not { } selected) return null;
             batch.Error = null;
@@ -137,8 +158,9 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         batch.Sources.Length > 1 && batch.Sources.Any(source => source.Info.Id == "combined");
 
     private IEnumerable<ILibraryMetadataSource> MatchSources(Batch batch) =>
-        (batch.Sources.Length == 1 && batch.Sources[0].Info.Id == "combined" ? registry.Values.AsEnumerable() : batch.Sources)
-            .Where(source => source.Info.CanLink && IsAvailable(source.Info.Id));
+        batch.PublicationOnly ? [] :
+            (batch.Sources.Length == 1 && batch.Sources[0].Info.Id == "combined" ? registry.Values.AsEnumerable() : batch.Sources)
+                .Where(source => source.Info.CanLink && IsAvailable(source.Info.Id));
 
     private MetadataRefreshStatus Snapshot(Batch batch)
     {
@@ -150,7 +172,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             "applying" => new("apply", batch.Processed, batch.Selections.Length),
             _ => null,
         };
-        return new(batch.Id, batch.Mode, batch.State, batch.Keys.Length, batch.Sources.Select(source => source.Info.Id == "combined" && CompareCombined(batch)
+        return new(batch.Id, batch.Mode, batch.State, batch.Keys.Length, batch.Sources.Select(source => (batch.PublicationOnly || source.Info.Id == "combined" && CompareCombined(batch))
                 ? source.Info with { CanRefresh = false } : source.Info).ToArray(),
             progress is null ? batch.Rows.Values.ToArray() : [], MatchSources(batch).Select(source => source.Info).ToArray(), batch.Error, progress);
     }
@@ -397,6 +419,8 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         var coverKey = original.Cover?.LocalKey ?? key;
         var coverUrl = $"/api/library/roots/{batch.Root}/series/{coverKey}/cover";
         var fields = MetadataRefreshPlan.Compare(original, proposal.Sources.Values.ToArray(), batch.Mode == "missing", coverUrl, proposal.Artwork);
+        if (batch.PublicationOnly) fields = fields.Where(field => field.Key is "status" or "chapters" or "volumes")
+            .Select(field => field with { Recommended = "current" }).ToArray();
         MetadataRefreshLink? link = null;
         if (proposal.Link is { Id: { } id } pending)
         {
@@ -448,8 +472,10 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                     if (current is null || !MetadataRefreshPlan.SameReading(fromFiles.Metadata, current.Metadata))
                         throw new MetadataLookupException("The ComicInfo values changed. Prepare a new preview.");
                 }
-                applied = store.ApplyMetadataRefresh(batch.Root, selection.Key, proposal.Original, updated,
-                    choices.ContainsKey("tags"), artwork, fromFiles is not null, link);
+                applied = batch.PublicationOnly
+                    ? store.SaveProviderReleaseProgress(batch.Root, selection.Key, batch.Published, proposal.Original, choices)
+                    : store.ApplyMetadataRefresh(batch.Root, selection.Key, proposal.Original, updated,
+                        choices.ContainsKey("tags"), artwork, fromFiles is not null, link);
                 if (!applied) message = "The saved metadata, cover, files, or series association changed. Prepare a new preview.";
             }
             catch (MetadataLookupException error) { message = error.Message; }
