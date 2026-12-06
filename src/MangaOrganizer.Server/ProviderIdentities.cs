@@ -105,6 +105,16 @@ internal sealed partial class LibraryStore
         return links;
     }
 
+    internal bool IsProviderLinkOwnedByAnotherWork(string work, ProviderIdentity identity)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT series_id FROM series_metadata_provider WHERE provider = $provider AND external_id = $id;";
+        command.Parameters.AddWithValue("$provider", identity.Provider);
+        command.Parameters.AddWithValue("$id", identity.Id);
+        return command.ExecuteScalar() is string owner && owner != work;
+    }
+
     private static bool CanEditProviderLinks(SqliteCommand command, ProviderLinkEdit[] edits)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;

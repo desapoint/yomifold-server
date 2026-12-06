@@ -11,7 +11,7 @@ import { linkedSeriesAction } from './library';
 import { ProviderCoverPreview, SeriesCoverPreview } from './SeriesCover';
 import { coverForMetadata, saveSeriesCoverPreference, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps, RemoteCoverOption } from './SeriesCoverPicker';
-import { AniListMatchEditor, AniListSearchAction, MetadataDraftDialog, RankedMetadataSearchDialog, SeriesMetadataDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
+import { AniListMatchEditor, MetadataSearchAction, MetadataDraftDialog, RankedMetadataSearchDialog, SeriesMetadataDialog, publicationType, saveMetadata, useSeriesDetails } from './SeriesInfo';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata } from './SeriesInfo';
 import { draftForTags, tagsFromDraft } from './SeriesTags';
 import { useToast } from './Toast';
@@ -124,6 +124,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   const candidates = (ranked ?? []).map(group => cachedGroupMetadata(group, series.metadataSuggestionRevision))
     .filter((item): item is Metadata => !!item);
   const leading = provider ?? suggestion;
+  const canConfirm = !!(suggestion || provider || intakeDraft?.values);
   const matches = leading ? [leading, ...candidates.filter(item => item.sourceKey !== leading.sourceKey)] : candidates;
   const localTitle = readIntakeDraft?.(null)?.snapshot?.fields.title.trim() || series.title;
   const local: Metadata = { title: localTitle, kind: 'manga', alternateTitle: null, alternateTitles: [],
@@ -271,18 +272,18 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     </div>
     <div className="intake-series-confirm flex min-w-0 flex-wrap items-center justify-end gap-1">
       {!series.hasMetadata && <Button icon={Check} variant="ghost" size="icon" aria-label="Confirm match" title="Confirm match"
-        disabled={saving || disabled || !intakeDraft || !(provider || intakeDraft.values)}
+        disabled={saving || disabled || !canConfirm}
         onClick={() => void apply()} />}
       <Button variant="ghost" icon={ListChecks} size="icon" aria-label="Review metadata" title="Review metadata"
         disabled={saving || disabled} onClick={() => {
-          if (intakeDraft && provider) setPreview({ index: 0, view: 'compare' });
+          if (leading) setPreview({ index: 0, view: 'compare' });
           else if (intakeDraft) setEditorOpen(true);
           else if (ranked?.length) setRankedOpen(true);
           else setEditorOpen(true);
         }} />
     </div>
     <div className="intake-series-search">
-      <AniListSearchAction {...context} {...draft} initialGroups={ranked} suggestionRevision={series.metadataSuggestionRevision} onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} iconOnly
+      <MetadataSearchAction {...context} {...draft} initialGroups={ranked} suggestionRevision={series.metadataSuggestionRevision} onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} iconOnly
         disabled={saving || disabled} onAssigningChange={setAssigning} />
     </div>
     {rankedOpen && <RankedMetadataSearchDialog {...context} {...draft} initialGroups={ranked} suggestionRevision={series.metadataSuggestionRevision}
@@ -303,7 +304,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     {preview && <AniListCandidateReview {...context} {...draft} review={preview} matches={matches}
       stage={!series.hasMetadata} reviewedFileCount={!series.hasMetadata ? series.reviewFiles?.length : undefined}
       onClose={() => setPreview(null)}
-      canConfirm={candidate => !!intakeDraft && candidate === provider && !series.hasMetadata}
+      canConfirm={candidate => candidate === leading && canConfirm && !series.hasMetadata}
       onConfirm={apply}
       onSelectForLater={!series.hasMetadata ? async (candidate, cover) => {
         await reviewProvider(candidate, false, cover);
@@ -323,8 +324,8 @@ export function LinkIntakeMatches({
   const matches = series.flatMap(item => {
     const review = reviewFor?.(item.key);
     const draft = review?.intakeDraft;
-    const candidate = intakeDraftMatch(draft, item);
-    return draft && (candidate || draft.values) ? [{ item, candidate, review }] : [];
+    const candidate = resolveIntakeMatch(item, review);
+    return !item.hasMetadata && (candidate || draft?.values) ? [{ item, candidate, review }] : [];
   });
   const skipped = series.length - matches.length;
 

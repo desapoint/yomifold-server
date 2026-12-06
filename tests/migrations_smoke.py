@@ -282,6 +282,48 @@ def verify_work_crosswalk_upgrade(app, fresh, data, target_version, previous_app
         assert database.execute("SELECT id, canonical_id FROM chapter_reference WHERE id LIKE 'reference-%' ORDER BY id").fetchall() == mapped
 
 
+def verify_provider_coverage_upgrade(app, fresh, data, target_version):
+    data.mkdir()
+    root = str(uuid4())
+    previous_view = (MIGRATIONS / "0064-metadata-field-origins.sql").read_text(encoding="utf-8")
+    previous_view = previous_view.split("DROP VIEW canonical_legacy_coverage;", 1)[1].split("DROP INDEX", 1)[0]
+    with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
+          closing(sqlite3.connect(data / "organizer.sqlite")) as database):
+        source.backup(database)
+        database.executescript("DROP VIEW canonical_legacy_coverage;" + previous_view)
+        database.execute("DELETE FROM schema_migration WHERE version >= 72")
+        database.execute("INSERT INTO library_root (id, path_key) VALUES (?, ?)", (root, str(data)))
+        database.execute("INSERT INTO library_folder (root_id, path, kind) VALUES (?, ?, 'both')", (root, str(data)))
+        for work, provider in (("legacy", "anilist"), ("saved", "mangabaka"), ("manual", None)):
+            database.execute("""
+                INSERT INTO series_metadata(id, series_key, title, kind, status, total_chapters, updated_at)
+                VALUES (?, ?, ?, 'manga', 'FINISHED', 1, '2026-01-01')
+                """, (work, work, work))
+            if provider:
+                database.execute("INSERT INTO series_metadata_provider VALUES (?, ?, '321', NULL)", (work, provider))
+            database.execute("INSERT INTO library_content(id, sha256) VALUES (?, randomblob(32))", (work,))
+            database.execute("INSERT INTO content_metadata(content_id, metadata_id) VALUES (?, ?)", (work, work))
+            database.execute("INSERT INTO series_metadata_binding VALUES (?, ?, ?)", (root, work, work))
+            database.execute("""
+                INSERT INTO library_file(root_id, relative_path, extension, size, modified_at, series_key, content_id)
+                VALUES (?, ?, 'cbz', 1, '2026-01-01', ?, ?)
+                """, (root, work + ".cbz", work, work))
+        database.execute("INSERT INTO chapter_completion VALUES ('owner', 'legacy', '', '1', 1)")
+        database.commit()
+        assert database.execute("SELECT work_key, chapter FROM canonical_legacy_coverage").fetchall() == [("legacy", "1")]
+
+    run_migrations(app, data)
+    verified_snapshot(data, 71, target_version)
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        assert database.execute("SELECT work_key, chapter FROM canonical_legacy_coverage ORDER BY work_key").fetchall() == [
+            ("legacy", "1"), ("saved", "1")]
+        assert database.execute("SELECT work_key, label FROM canonical_chapter WHERE label = '1' ORDER BY work_key").fetchall() == [
+            ("legacy", "1"), ("saved", "1")]
+        assert database.execute("SELECT work_key, completed FROM chapter_completion").fetchall() == [("legacy", 1)]
+        assert database.execute("SELECT series_id, provider, external_id FROM series_metadata_provider ORDER BY series_id").fetchall() == [
+            ("legacy", "anilist", "321"), ("saved", "mangabaka", "321")]
+
+
 def verify(app, fixture, previous_app=None):
     fresh = fixture / "fresh"
     run_migrations(app, fresh)
@@ -291,6 +333,7 @@ def verify(app, fixture, previous_app=None):
     assert entries(fresh) == installed
     assert not (fresh / "upgrade-backups").exists()
     verify_canonical_upgrade(app, fresh, fixture / "pre-canonical", len(installed))
+    verify_provider_coverage_upgrade(app, fresh, fixture / "provider-coverage", len(installed))
     verify_work_crosswalk_upgrade(app, fresh, fixture / "work-crosswalk", len(installed), previous_app)
 
     # Exercise the exact schema from the previous managed-file preview with an AniList assignment.

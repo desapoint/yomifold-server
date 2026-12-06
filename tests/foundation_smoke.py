@@ -1858,10 +1858,10 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     assert details(1)["title"] == south_edit["title"]
 
     batch = preview("all")
-    match = f"{refresh}/{batch['id']}/series/{keys[2]}/anilist"
-    browser.request(match, 202, method="POST", token=token, body={"providerId": 142})
+    match = f"{refresh}/{batch['id']}/series/{keys[2]}/match"
+    browser.request(match, 202, method="POST", token=token, body={"provider": "anilist", "id": "142"})
     assert "already linked" in wait_batch("ready")["error"]
-    browser.request(match, 202, method="POST", token=token, body={"providerId": 144})
+    browser.request(match, 202, method="POST", token=token, body={"provider": "anilist", "id": "144"})
     batch = wait_batch("ready")
     assert batch["rows"][2]["link"]["pending"] and details(2)["providerId"] is None
     assert fields(batch["rows"][2])["title"]["candidates"]["anilist"]["text"] == works[144]["title"]["english"]
@@ -5095,8 +5095,13 @@ def verify_metadata_queue(executable, fixture):
                 newcomer.write_bytes(b"Unreviewed third volume")
                 copy.write_bytes(alpha_archive.read_bytes())
                 browser.scan(root)
+                rescanned = settled(browser, 3)["Alpha Shelf"]
                 updated = browser.series(root, f"?view=all&seriesKey={alpha['seriesKey']}")["items"][0]
-                assert len(updated["reviewFiles"]) == 4 and updated["aniList"]["revision"] == match["revision"]
+                assert len(updated["reviewFiles"]) == 4 and updated["aniList"]["revision"] == rescanned["revision"]
+                # The added archive changes embedded evidence, which invalidates the old suggestion.
+                assert rescanned["revision"] != match["revision"]
+                browser.request(target, 409, method="POST", token=browser.csrf(), body=match)
+                match["revision"] = rescanned["revision"]
                 alpha_url = f"{LIBRARY_ROOTS}/{root}/series/{alpha['seriesKey']}"
                 first_file = next(file for file in browser.files(root, "?search=Alpha+Shelf")["items"] if file["relativePath"] == alpha_archive.name)
                 options = json.loads(browser.request(alpha_url + f"/cover-options?fileId={first_file['id']}", 200))
@@ -5850,8 +5855,9 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(endpoint, 200, method="PUT", token=owner.csrf(),
                               body={"providers": [{**entry, "usage": "manual"} if entry["id"] == "anilist" else entry for entry in usage]})
                 # A legacy numeric Import draft must keep the actual server-observed snapshot.
-                folder = json.loads(owner.request(f"{LIBRARY_ROOTS}/{root_id}", 200, method="PUT", token=owner.csrf(),
-                    body={"path": root["path"], "kind": "both"}))
+                owner.request(f"{LIBRARY_ROOTS}/{root_id}", 200, method="PUT", token=owner.csrf(),
+                              body={"path": root["path"], "kind": "both"})
+                folder = next(item for item in owner.roots() if item["id"] == root_id)
                 draft_url = f"{LIBRARY_ROOTS}/{root_id}/import-drafts"
                 legacy_draft = {"selected": "42", "drafts": {"42": {"values": {
                     "providerId": 42, "useEditedFields": True, "title": "Fixture Match", "kind": "manga"}}}}
@@ -5885,6 +5891,47 @@ def verify_metadata_providers(executable, fixture):
                 assert link_map(dex_links["links"]) == expected_ids
                 owner.request(links, 200, method="PATCH", token=owner.csrf(),
                               body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None}]})
+                owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={
+                    "providers": [{**entry, "usage": "disabled"} if entry["id"] == "anilist" else entry for entry in usage]})
+                batch_request = {"seriesKeys": [series["key"]], "mode": "all", "sources": ["mangadex", "combined"],
+                                 "includeArtwork": True, "unattended": False}
+
+                def wait_for_provider_batch(state):
+                    deadline = time.monotonic() + 20
+                    while time.monotonic() < deadline:
+                        batch = json.loads(owner.request(refresh, 200))
+                        if batch["state"] == state:
+                            return batch
+                        assert batch["state"] != "failed", batch
+                        time.sleep(0.08)
+                    raise AssertionError(batch)
+
+                owner.request(refresh, 202, method="POST", token=owner.csrf(), body=batch_request)
+                batch = wait_for_provider_batch("ready")
+                assert {source["id"] for source in batch["matchSources"]} == {"mangadex"}
+                match_url = f"{refresh}/{batch['id']}/series/{series['key']}/match"
+                owner.request(match_url, 202, method="POST", token=owner.csrf(), body=dex_ref)
+                batch = wait_for_provider_batch("ready")
+                row, = batch["rows"]
+                assert row["link"]["provider"] == "mangadex" and row["link"]["id"] == dex_id and row["link"]["pending"]
+                assert "mangadex" not in link_map(json.loads(owner.request(links, 200)))
+                cover_field = next(field for field in row["fields"] if field["key"] == "cover")
+                assert cover_field["recommended"] == "current" and cover_field["needsReview"]
+                assert set(cover_field["candidates"]) == {"mangadex", "combined"}
+                assert cover_field["candidates"]["combined"]["origin"]["source"] == "mangadex"
+                apply_url = f"{refresh}/{batch['id']}/apply"
+                selection = {"seriesKey": series["key"], "fields": {"cover": "combined"}}
+                owner.request(apply_url, 409, method="POST", token=owner.csrf(), body={"selections": [selection]})
+                owner.request(apply_url, 202, method="POST", token=owner.csrf(), body={"selections": [{**selection, "link": True}]})
+                row, = wait_for_provider_batch("complete")["rows"]
+                assert row["status"] == "updated" and row["linkUpdated"] and row["fieldsUpdated"] == 1, row
+                assert link_map(json.loads(owner.request(links, 200))) == expected_ids
+                before_cover = json.loads(owner.request(series_url + "/cover-options?published=true", 200))
+                assert before_cover["preferredLabel"] == "MangaDex cover"
+                owner.request(links, 200, method="PATCH", token=owner.csrf(),
+                              body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None}]})
+                owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage})
+
                 artwork_review = json.loads(owner.request(compose + "?published=true", 200, method="POST",
                     token=owner.csrf(), body={"lead": dex_ref, "candidates": []}))
                 staged_cover = {"title": "Fixture Match", "alternateTitles": ["fixture  match", "Different", "DIFFERENT"], "providerLinks": [

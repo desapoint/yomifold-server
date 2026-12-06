@@ -31,7 +31,7 @@ import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { LibraryRoot } from './library';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata, ReviewedFile } from './SeriesInfo';
-import { AniListSearchAction, RankedMetadataSearchDialog, MetadataDialogAction, MetadataDraftDialog,
+import { MetadataSearchAction, RankedMetadataSearchDialog, MetadataDialogAction, MetadataDraftDialog,
   publicationType, SeriesInfo, SeriesMetadataDialog, useSeriesDetails } from './SeriesInfo';
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { CoverPreview, FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
@@ -259,7 +259,7 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake, in
       title={`Confirm association with ${title}`} aria-label={intake ? 'Confirm association' : undefined}
       disabled={busy} onClick={confirm}>{!intake && 'Confirm association'}</Button>
     : <>
-    <AniListSearchAction {...review} rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file} intake={intake}
+    <MetadataSearchAction {...review} rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file} intake={intake}
       iconOnly={intake} compact={intake} reviewFiles={reviewFiles} onSignedOut={onSignedOut} onChange={saved} />
     <MetadataDialogAction {...review} intakeDraft={review?.readIntakeDraft?.(null)} rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file}
     metadata={null} reviewFiles={reviewFiles} intake={intake} iconOnly={intake}

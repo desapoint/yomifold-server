@@ -75,7 +75,7 @@ internal sealed partial class LibraryStore
         f.chapter_hint IS NULL AND EXISTS (
             SELECT 1 FROM content_metadata association JOIN series_metadata metadata ON metadata.id = association.metadata_id
             WHERE association.content_id = f.content_id AND EXISTS(SELECT 1 FROM series_metadata_provider provider
-                WHERE provider.series_id = metadata.id AND provider.provider = 'anilist')
+                WHERE provider.series_id = metadata.id)
                 AND metadata.status = 'FINISHED' COLLATE NOCASE AND metadata.total_chapters = 1 AND
         """ + " " + LinkedSeriesScope("f", "metadata") + " AND " + ReviewedLocation("f", "association") + ")";
 

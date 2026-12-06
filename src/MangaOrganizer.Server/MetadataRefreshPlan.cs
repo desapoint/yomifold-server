@@ -11,7 +11,8 @@ internal sealed record MetadataFieldValue(string? Text, MetadataFieldOrigin Orig
     SeriesStaffCredit[]? Staff = null);
 internal sealed record MetadataRefreshField(string Key, string Label, MetadataFieldValue Current,
     Dictionary<string, MetadataFieldValue> Candidates, string Recommended, bool NeedsReview);
-internal sealed record MetadataSourceReading(SeriesMetadata Metadata, MetadataFieldOrigin Origin);
+internal sealed record MetadataSourceReading(SeriesMetadata Metadata, MetadataFieldOrigin Origin, ReviewedProviderCover? Cover = null);
+internal sealed record MetadataArtworkProposal(ReviewedProviderCover Cover, EncodedCoverFingerprint Fingerprint);
 internal sealed record MetadataCoverSnapshot(string? PreferenceRevision, string? Label, string? ProviderUrl,
     string? LocalKey, string? LocalRevision, EncodedCoverFingerprint? Image, string? SourceSha256, string? LocalFile = null)
 {
@@ -85,13 +86,13 @@ internal static class MetadataRefreshPlan
     }
 
     public static MetadataRefreshField[] Compare(LinkedMetadata original, IReadOnlyList<MetadataSourceReading> sources, bool fill,
-        string currentCoverUrl, EncodedCoverFingerprint? proposedArtwork)
+        string currentCoverUrl, IReadOnlyDictionary<string, MetadataArtworkProposal> proposedArtwork)
     {
         var current = original.Metadata;
         var changes = new List<MetadataRefreshField>();
         foreach (var field in Fields)
         {
-            if (field.Key == "cover" && proposedArtwork is null) continue;
+            if (field.Key == "cover" && proposedArtwork.Count == 0) continue;
             var before = field.Read(current);
             var currentStaff = SeriesStaff.Fields.TryGetValue(field.Key, out var staffGroup) ?
                 SeriesStaff.Select(current.Staff, staffGroup).ToArray() : null;
@@ -113,9 +114,13 @@ internal static class MetadataRefreshPlan
                 };
                 before = replacesArtwork ? original.Cover?.Label ?? "Automatic cover" : null;
             }
-            var candidates = sources.Where(source => field.Key != "cover" || source.Origin.Source == "anilist").Select(source => (Source: source.Origin.Source,
-                Origin: source.Metadata.FieldOrigins?.GetValueOrDefault(field.Key) ?? source.Origin, Value: field.Read(source.Metadata)))
-                .Where(item => item.Value is not null).ToArray();
+            var candidates = field.Key == "cover"
+                ? proposedArtwork.Select(item => (Source: item.Key, Origin: item.Value.Cover.Origin,
+                    Value: (object?)new MetadataArtwork(item.Value.Cover.Thumbnail, item.Value.Cover.Large,
+                        item.Value.Fingerprint.Width, item.Value.Fingerprint.Height))).ToArray()
+                : sources.Select(source => (Source: source.Origin.Source,
+                    Origin: source.Metadata.FieldOrigins?.GetValueOrDefault(field.Key) ?? source.Origin, Value: field.Read(source.Metadata)))
+                    .Where(item => item.Value is not null).ToArray();
             if (!candidates.Any(item => !Same(before, item.Value))) continue;
             var combined = candidates.FirstOrDefault(item => item.Source == "combined");
             var disagreement = combined.Source is null && candidates.Skip(1).Any(item => !Same(candidates[0].Value, item.Value));
@@ -137,9 +142,7 @@ internal static class MetadataRefreshPlan
                         original.Cover?.LocalFile is not null ? original.Cover.Label is null ? "Automatically selected" : "Manually selected" : null) : null)
                 : Display(before, origin) with { Staff = currentStaff };
             changes.Add(new(field.Key, field.Label, display,
-                candidates.ToDictionary(item => item.Source, item => Display(
-                    item.Value is MetadataArtwork artwork && proposedArtwork is not null
-                        ? artwork with { Width = proposedArtwork.Width, Height = proposedArtwork.Height } : item.Value, item.Origin)),
+                candidates.ToDictionary(item => item.Source, item => Display(item.Value, item.Origin)),
                 recommended, replacesArtwork || disagreement || differentSource || (protectedValue && (!fill || before is null))));
         }
         return changes.ToArray();
@@ -169,6 +172,13 @@ internal static class MetadataRefreshPlan
         foreach (var field in Fields)
         {
             if (!choices.TryGetValue(field.Key, out var value)) continue;
+            if (field.Key == "cover" && value.Cover is { } cover)
+            {
+                current = Details(current, details => details with
+                    { CoverUrl = cover.Thumbnail, CoverLargeUrl = cover.Large, CoverIntermediateUrl = cover.Intermediate });
+                origins[field.Key] = cover.Origin;
+                continue;
+            }
             current = field.Set(current, value.Metadata);
             origins[field.Key] = value.Metadata.FieldOrigins?.GetValueOrDefault(field.Key) ?? value.Origin;
         }

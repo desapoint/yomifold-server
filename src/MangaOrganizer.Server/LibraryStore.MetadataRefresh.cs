@@ -104,7 +104,7 @@ internal sealed partial class LibraryStore
     }
 
     public bool ApplyMetadataRefresh(Guid root, string key, LinkedMetadata expected, SeriesMetadata updated,
-        bool replaceTags, SeriesCoverPicture? artwork, bool usesArchives)
+        bool replaceTags, SeriesCoverPicture? artwork, bool usesArchives, ProviderLinkEdit? link = null)
     {
         using var database = artwork is not null ? OpenCoverDatabase() : OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -113,10 +113,13 @@ internal sealed partial class LibraryStore
         if (current is null || current.Id != expected.Id || current.Revision != expected.Revision ||
             artwork is not null && current.Cover != expected.Cover || usesArchives && !current.Archives.SequenceEqual(expected.Archives) ||
             GroupHasActiveIntakeTransfer(command) || GroupHasActiveDeletion(command)) return false;
-        if (updated.ProviderId != current.Metadata.ProviderId && updated.ProviderId is { } provider &&
-            FindProviderSeriesId(command, provider) is { } owner && owner != current.Id) return false;
+        if (current.ProviderLinks?.SequenceEqual(expected.ProviderLinks ?? []) != true ||
+            link is not null && (!CanEditProviderLinks(command, [link]) ||
+                !ReadMetadataProviderConfiguration(database, transaction).Providers.Any(item => item.Id == link.Provider && item.AllowsManual)))
+            return false;
 
         WriteMetadata(command, updated, attachFiles: false, useProviderTags: replaceTags);
+        if (link is not null) ApplyProviderLinkEdits(command, current.Id, [link]);
         if (artwork is not null) WriteCoverPreference(command, current.Id, artwork, updated.FieldOrigins?.GetValueOrDefault("cover"));
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
