@@ -7,6 +7,7 @@ import type { LibraryRoot } from './library';
 import { MaintenanceResets } from './MaintenanceResets';
 import { ScanStatus } from './ScanStatus';
 import { Select } from './Select';
+import { SoftwareUpdates } from './SoftwareUpdates';
 import { Button, Modal, ModalFooter, SectionHeader } from './ui';
 
 type ScanResult = { rootId: string; state: 'queued' | 'busy' | 'missing' };
@@ -96,6 +97,7 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
   }
 
   return <>
+    <SoftwareUpdates onSignedOut={onSignedOut} />
     <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-scans">
       <SectionHeader id="maintenance-scans" title="Library scans" />
       {!roots && <p role="status" className="m-0">Loading library folders…</p>}
