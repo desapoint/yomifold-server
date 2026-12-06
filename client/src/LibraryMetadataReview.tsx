@@ -173,7 +173,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     </Button>)}
     {open && <Modal title={complete ? 'Metadata update results' : 'Update series metadata'} wide
       className={reviewing ? 'w-[min(76rem,calc(100%-2rem))]' : undefined}
-      bodyClassName={reviewing ? 'flex flex-col overflow-y-hidden!' : undefined} onClose={close}>
+      bodyClassName={reviewing ? 'overflow-x-hidden' : undefined} onClose={close}>
       {(error || review?.error) && <p role="alert" className="my-1 shrink-0 text-sm text-danger">{error || review?.error}</p>}
       {!review ? <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
         <legend className="mb-2 font-semibold">Metadata sources <span className="ms-2 text-sm font-normal text-muted">{keys.length} selected series</span></legend>
@@ -317,12 +317,12 @@ function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSi
       <Button size="compact" variant="secondary" disabled={pageNumber === 0} onClick={() => setPage(pageNumber - 1)}>Previous</Button>
       <Button size="compact" variant="secondary" disabled={pageNumber === lastPage} onClick={() => setPage(pageNumber + 1)}>Next</Button>
     </nav>}
-    <div className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-line" tabIndex={0} aria-label="Metadata comparison table">
+    <div className="max-w-full contain-paint overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-lg border border-line" tabIndex={0} aria-label="Metadata comparison table">
       <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{minWidth: `${9 + columns.length * 14}rem`}}>
         <colgroup><col className="w-36" />{columns.map(column => <col key={column.id} className="w-56" />)}</colgroup>
-        <thead className="sticky top-0 z-10 bg-elevated text-start">
+        <thead className="bg-elevated text-start">
           <tr>
-            <th scope="col" className="sticky start-0 z-20 w-36 border-e border-b border-line bg-elevated px-3 py-2 text-start">Field</th>
+            <th scope="col" className="sticky start-0 z-2 w-36 border-e border-b border-line bg-elevated px-3 py-2 text-start">Field</th>
             {columns.map(column => {
               const eligible = visible.filter(({field}) => column.id === currentValue || field.candidates[column.id]);
               const selected = eligible.filter(({row, field}) => selectedSource(choices, row, field) === column.id).length;
@@ -474,9 +474,11 @@ function ReviewProviderMatch({ row, source, locked, onSignedOut, onPick, onClose
     }
   }
 
-  return <Modal title={`Find match on ${source.label}`} onClose={onClose}>
-    <ProviderSearchForm query={query} setQuery={setQuery} busy={loading}
-      onSubmit={(_, exact) => void load(exact)} onSignedOut={onSignedOut} fixedProvider={source.id} />
+  return <Modal title={`Find match on ${source.label}`} wide onClose={onClose}>
+    <div className="mb-3">
+      <ProviderSearchForm query={query} setQuery={setQuery} busy={loading}
+        onSubmit={(_, exact) => void load(exact)} onSignedOut={onSignedOut} fixedProvider={source.id} />
+    </div>
     {error && <p role="alert">{error}</p>}
     {matches && (matches.length ? <ul className="m-0 grid list-none gap-2 p-0">
       {matches.map(candidate => <MetadataResultCard key={candidate.provider + '/' + candidate.id} candidate={candidate}

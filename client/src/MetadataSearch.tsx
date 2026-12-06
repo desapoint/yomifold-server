@@ -33,6 +33,7 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
   const [provider, setProvider] = useState('all');
   const [exact, setExact] = useState(false);
   useEffect(() => {
+    if (fixedProvider) return;
     const request = new AbortController();
     void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
       if (response.status === 401) return onSignedOut();
@@ -42,20 +43,20 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
         !excluded.split(',').includes(item.id)).map(item => ({ value: item.id, label: item.label })));
     }).catch(() => {});
     return () => request.abort();
-  }, [excluded, onSignedOut]);
+  }, [excluded, fixedProvider, onSignedOut]);
 
   const selected = fixedProvider ?? (options.some(option => option.value === provider) ? provider : 'all');
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!busy && query.trim()) onSubmit(selected === 'all' ? '' : selected, exact);
   }
-  return <form className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_13rem_auto]" onSubmit={submit}>
+  return <form className={`grid min-w-0 items-end gap-2 ${fixedProvider
+    ? 'sm:grid-cols-[minmax(0,1fr)_auto]' : 'sm:grid-cols-[minmax(0,1fr)_13rem_auto]'}`} onSubmit={submit}>
     <SearchField aria-label="Metadata title or provider ID" placeholder="Title or provider ID" value={query} maxLength={300}
       onChange={event => setQuery(event.target.value)} />
-    {fixedProvider ? <span className="self-center text-sm text-muted">{providerNames[fixedProvider] ?? fixedProvider}</span> :
-      <Select label="Metadata provider" hideLabel value={selected} onChange={setProvider} disabled={busy}
+    {!fixedProvider && <Select label="Metadata provider" hideLabel value={selected} onChange={setProvider} disabled={busy}
         options={[{ value: 'all', label: 'All available providers' }, ...options]} />}
-    <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{busy ? 'Searching…' : 'Search providers'}</Button>
+    <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{busy ? 'Searching…' : fixedProvider ? 'Search' : 'Search providers'}</Button>
     <label className="flex items-center gap-2 text-sm text-muted sm:col-span-full">
       <input type="checkbox" checked={exact} disabled={busy} onChange={event => setExact(event.target.checked)} />
       Look up an exact ID
