@@ -149,6 +149,28 @@ internal sealed partial class LibraryStore
         }
     }
 
+    private static string? FindCompatibleSuggestionWork(SqliteConnection database, SqliteTransaction transaction,
+        IReadOnlyDictionary<string, MetadataSourceIdentity>? sources)
+    {
+        var links = ProviderIdentities.From(sources).ToArray();
+        using var lookup = database.CreateCommand();
+        lookup.Transaction = transaction;
+        lookup.CommandText = "SELECT series_id FROM series_metadata_provider WHERE provider = $provider AND external_id = $external;";
+        var provider = lookup.Parameters.Add("$provider", SqliteType.Text);
+        var external = lookup.Parameters.Add("$external", SqliteType.Text);
+        string? work = null;
+        foreach (var link in links)
+        {
+            provider.Value = link.Provider;
+            external.Value = link.Id;
+            if (lookup.ExecuteScalar() is not string linked) continue;
+            if (work is not null && work != linked) return null;
+            work = linked;
+        }
+        if (work is null || !MetadataCandidateGroups.Compatible(ReadProviderLinks(database, transaction, work).Concat(links))) return null;
+        return work;
+    }
+
     private static bool CanWriteReviewedProviderLinks(SqliteCommand command, IReadOnlyDictionary<string, MetadataSourceIdentity>? sources)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;

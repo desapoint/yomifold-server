@@ -5,7 +5,10 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataQueueRefresh(MetadataQueueLocation[]? Items);
-internal sealed record MetadataSuggestionConfirmation(string? Revision, int ProviderId, SeriesFileReview[]? ReviewFiles = null, ReviewedCoverChoice? Cover = null, long? ImportRevision = null, string? DraftRevision = null);
+internal sealed record MetadataSuggestionConfirmation(string? Revision, int? ProviderId = null, SeriesFileReview[]? ReviewFiles = null,
+    ReviewedCoverChoice? Cover = null, long? ImportRevision = null, string? DraftRevision = null,
+    MetadataCandidateRef? Lead = null, MetadataCandidateRef?[]? Candidates = null, string? Mode = null, bool? CombineLists = null,
+    bool AutomaticOnly = false);
 
 internal static class MetadataQueueEndpoints
 {
@@ -29,24 +32,38 @@ internal static class MetadataQueueEndpoints
         queue.MapPost("/{root:guid}/{series}", async (Guid root, string series, MetadataSuggestionConfirmation input,
             LibraryStore store, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
+            // Accept provider-qualified identities. Numeric IDs are accepted only for older clients.
+            var lead = input.Lead ?? (input.ProviderId is > 0 ? new MetadataCandidateRef("anilist",
+                input.ProviderId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)) : null);
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(series) ||
-                input.Revision is not { Length: 32 } revision || !revision.All(char.IsAsciiHexDigit) || input.ProviderId <= 0 || !SeriesFileReview.IsValid(input.ReviewFiles) ||
-                input.Cover is { } invalidChoice && !invalidChoice.IsValid(input.ProviderId))
+                input.Revision is not { Length: 32 } revision || !revision.All(char.IsAsciiHexDigit) ||
+                lead is null || input.Lead is not null && input.ProviderId is not null ||
+                input.Candidates is { Length: > 6 } || input.Mode is not (null or "single" or "combined") ||
+                !SeriesFileReview.IsValid(input.ReviewFiles))
                 return Results.BadRequest(new { message = "Could not verify this confirmation. Refresh the page and try again." });
-            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
             try
             {
                 var key = series.ToLowerInvariant();
                 var reviewedRevision = revision.ToLowerInvariant();
+                var request = new MetadataCompositionRequest(lead, input.Lead is null ? [] : input.Candidates,
+                    input.Lead is null ? "single" : input.Mode, input.CombineLists, AutomaticOnly: input.AutomaticOnly);
+                var review = store.ReadCachedSuggestionReview(root, key, reviewedRevision, request);
+                if (review is null) return Results.Conflict(new { message = "This match or series changed. Refresh the list and review the current suggestion." });
+                var metadata = review.Restore();
                 PreparedSeriesCover? cover = null;
                 if (input.Cover is { } selection)
                 {
-                    var metadata = selection.Kind == "anilist" ? store.ReadSuggestedMetadata(root, key, reviewedRevision, input.ProviderId) : null;
-                    var preparation = await selection.Prepare(metadata, agent, cancellationToken);
+                    if (!selection.IsValid(metadata.ProviderId, reviewed: true)) return Results.BadRequest();
+                    if (selection.Kind == "anilist")
+                        selection = new("provider", Source: "anilist", Id: selection.ProviderId!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    var preparation = await selection.Prepare(metadata, agent, cancellationToken, review.Covers);
                     if (preparation.Error is { } error) return error;
                     cover = preparation.Cover;
                 }
-                var saved = store.ConfirmMetadataSuggestion(root, key, reviewedRevision, input.ProviderId, input.ReviewFiles, cover, input.ImportRevision, input.DraftRevision);
+                var saved = store.SaveMetadata(root, key, metadata, published: false, useProviderTags: false, linkOnly: false,
+                    removeAniListLink: false, expectedAniListId: null, input.ReviewFiles, cover, providerReference: null,
+                    input.ImportRevision, input.DraftRevision, composedReview: true,
+                    suggestionRevision: reviewedRevision, suggestionProviders: review.SuggestionProviders, confirmSuggestion: true);
                 return saved is not null ? Results.Ok(saved) :
                     Results.Conflict(new { message = "This match or series changed. Refresh the list and review the current suggestion." });
             }

@@ -21,7 +21,9 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalCoverCandidateId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverReadingProgress? ReadingProgress = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverRevision = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup[]? MetadataSuggestions = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup[]? MetadataSuggestions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MetadataSuggestionRevision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup? AutomaticSuggestion = null);
 
 internal sealed partial class LibraryStore
 {
@@ -197,7 +199,8 @@ internal sealed partial class LibraryStore
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
         var includeMatches = IsIntakeView(view);
-        var preferences = includeMatches ? ReadMetadataProviderConfiguration(database, transaction).Providers : [];
+        var configuration = includeMatches ? ReadMetadataProviderConfiguration(database, transaction) : new([]);
+        var preferences = configuration.Providers;
         var aniList = preferences.FirstOrDefault(preference => preference.Id == "anilist");
         var showAniListSuggestions = aniList?.AllowsManual == true;
         if (view == "close") command.Parameters.AddWithValue("$allowAniList", showAniListSuggestions);
@@ -282,7 +285,9 @@ internal sealed partial class LibraryStore
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
                 includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null,
                 ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null,
-                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, preferences, rows.GetGuid(0))));
+                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1)),
+                MetadataSuggestionRevision: proposals is null ? null : ReadText(rows, 15),
+                AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), automaticOnly: true)?.FirstOrDefault()));
         }
         rows.Close();
 

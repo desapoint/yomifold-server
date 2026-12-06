@@ -6,15 +6,24 @@ namespace MangaOrganizer.Server;
 
 internal sealed record MetadataProposal(MetadataMatch? Match, string? MatchingTitle, DateTimeOffset? FetchedAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CatalogMetadataMatch? RankedMatch = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? RootId = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? RootId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesStaffCredit[]? Staff = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesTag[]? Tags = null)
 {
     internal string? Provider => RankedMatch?.Provider ?? (Match is null ? null : "anilist");
+    internal CatalogMetadataMatch? Candidate => RankedMatch is { } ranked ? ranked with
+    {
+        Metadata = ranked.Metadata with { SavedStaff = Staff ?? ranked.Metadata.SavedStaff, ManualTags = Tags ?? ranked.Metadata.ManualTags },
+    } : Match is { } legacy ? AniListCatalogProvider.ToCandidate(legacy) with
+    {
+        Origin = MetadataRefreshPlan.AniList(legacy.ProviderId, FetchedAt),
+    } : null;
 
     internal static MetadataProposal FromCandidate(CatalogMetadataMatch candidate, string title, Guid? rootId)
     {
         var legacy = candidate.LegacyMatch;
         return new(legacy, legacy?.LookupTitles.FirstOrDefault(alias => SeriesSuggestions.Key("", alias) == SeriesSuggestions.Key("", title)),
-            candidate.Origin.ObservedAt, candidate, rootId);
+            candidate.Origin.ObservedAt, candidate, rootId, candidate.Metadata.Staff, candidate.Metadata.Tags);
     }
 }
 internal sealed record MetadataQueueProposal(SeriesMetadata Match, string? MatchingTitle);
@@ -192,7 +201,8 @@ internal sealed partial class LibraryStore
 
     public CatalogPage<MetadataQueueItem> ReadMetadataQueue(Guid? root, string search, int offset, int limit)
     {
-        var preferences = ReadMetadataProviderPreferences();
+        var configuration = ReadMetadataProviderConfiguration();
+        var preferences = configuration.Providers;
         var showAniListSuggestions = preferences.Any(preference => preference.Id == "anilist" && preference.AllowsManual);
         using var database = OpenDatabase();
         RegisterTitleSearch(database);
@@ -225,7 +235,7 @@ internal sealed partial class LibraryStore
                 .Select(proposal => new MetadataQueueProposal(proposal.Match!.ToMetadata(), proposal.MatchingTitle)).ToArray();
             items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3), rows.GetBoolean(4),
                 ReadText(rows, 5), candidates, ReadText(rows, 7), rows.GetBoolean(8), rows.GetBoolean(9), JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(10)) ?? [],
-                RankedSuggestions(proposals, preferences, rows.GetGuid(0))));
+                RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1))));
         }
         return new(total, items);
     }
@@ -233,14 +243,102 @@ internal sealed partial class LibraryStore
     private static MetadataProposal[]? ReadMetadataProposals(string? json) =>
         json is null ? null : JsonSerializer.Deserialize<MetadataProposal[]>(json);
 
-    private static MetadataCandidateGroup[]? RankedSuggestions(MetadataProposal[]? proposals, MetadataProviderPreference[] preferences, Guid root)
+    private static CatalogMetadataMatch[] RankedCandidates(MetadataProposal[]? proposals, MetadataProviderPreference[] preferences,
+        Guid root, bool automaticOnly = false)
     {
         var ranked = (proposals ?? []).Where(proposal => proposal.RootId is null || proposal.RootId == root)
-            .Select(proposal => proposal.RankedMatch ??
-                (proposal.Match is { } legacy ? AniListCatalogProvider.ToCandidate(legacy) : null)).OfType<CatalogMetadataMatch>().ToArray();
-        var enabled = preferences.Where(preference => preference.AllowsManual)
+            .Select(proposal => proposal.Candidate).OfType<CatalogMetadataMatch>().ToArray();
+        return preferences.Where(preference => automaticOnly ? preference.AllowsAutomatic : preference.AllowsManual)
             .SelectMany(preference => ranked.Where(candidate => candidate.Provider == preference.Id)).ToArray();
-        return enabled.Length > 0 ? MetadataCandidateGroups.Group(enabled) : null;
+    }
+
+    private static CatalogMetadataMatch[] OrderCachedSources(CatalogMetadataMatch[] selected, CatalogMetadataMatch[] available,
+        MetadataProviderPreference[] preferences, string mode, bool ordered)
+    {
+        // ComicInfo is supplementary evidence in combined mode, as in interactive composition.
+        var sources = selected.ToList();
+        if (mode == "combined" && sources.All(item => item.Provider != "comicinfo") &&
+            available.FirstOrDefault(item => item.Provider == "comicinfo") is { } local)
+            sources.Add(local);
+        return ordered ? sources.ToArray() : sources.OrderBy(item =>
+            Array.FindIndex(preferences, preference => preference.Id == item.Provider)).ToArray();
+    }
+
+    private static MetadataCandidateGroup[]? RankedSuggestions(MetadataProposal[]? proposals, MetadataProviderConfiguration configuration,
+        Guid root, string key, bool automaticOnly = false)
+    {
+        var available = RankedCandidates(proposals, configuration.Providers, root, automaticOnly);
+        if (available.Length == 0) return null;
+        return MetadataCandidateGroups.Group(available).Select(group =>
+        {
+            var ordered = OrderCachedSources(group.Members, available, configuration.Providers, configuration.Mode, false);
+            // Keep the group's own lead first; unrelated local evidence can fill missing fields but must not replace the selected work.
+            if (group.Members.Length > 0 && ordered[0] != group.Members[0])
+                ordered = ordered.Where(item => item != group.Members[0]).Prepend(group.Members[0]).ToArray();
+            var document = MetadataCompositionEndpoints.CreateReview(root, key, ordered, configuration.Mode, configuration.CombineLists);
+            return group with { Preview = MetadataCompositionEndpoints.Preview(document, configuration.Mode, configuration.CombineLists, automaticOnly) };
+        }).ToArray();
+    }
+
+    internal MetadataReviewDocument? ReadCachedSuggestionReview(Guid root, string key, string revision, MetadataCompositionRequest request)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, key);
+        if (!GroupExists(command) || ReadMetadata(command) is not null) return null;
+        var proposals = ReadMetadataProposals(command, revision);
+        if (proposals is null || request.Lead is not { } lead) return null;
+        var configuration = ReadMetadataProviderConfiguration(database, transaction);
+        var available = RankedCandidates(proposals, configuration.Providers, root, request.AutomaticOnly);
+        var primary = available.FirstOrDefault(item => item.Provider == lead.Provider && item.Id == lead.Id);
+        if (primary is null) return null;
+        var references = (request.Candidates ?? []).Prepend(lead).OfType<MetadataCandidateRef>().Distinct().ToArray();
+        var selected = references.Select(reference => available.FirstOrDefault(item =>
+            item.Provider == reference.Provider && item.Id == reference.Id)).OfType<CatalogMetadataMatch>().ToArray();
+        if (selected.Length != references.Length) return null;
+        if (request.Candidates is null)
+            selected = MetadataCandidateGroups.Group(available).First(group => group.Members.Contains(primary)).Members;
+        if (!MetadataCandidateGroups.Compatible(selected.SelectMany(MetadataCandidateGroups.Identities))) return null;
+        var online = selected.Where(item => item.Id is not null).ToArray();
+        if (!request.Ordered && online.Length > 1 && MetadataCandidateGroups.Group(online).Length != 1) return null;
+        var mode = request.Mode ?? configuration.Mode;
+        var ordered = OrderCachedSources(selected, available, configuration.Providers, mode, request.Ordered);
+        if (!request.Ordered)
+        {
+            // Choose the highest-priority member of the selected group, not an unrelated local fallback.
+            var first = selected.OrderBy(item => Array.FindIndex(configuration.Providers, preference => preference.Id == item.Provider)).First();
+            ordered = ordered.Where(item => item != first).Prepend(first).ToArray();
+        }
+        return MetadataCompositionEndpoints.CreateReview(root, key, ordered, mode, request.CombineLists ?? configuration.CombineLists, revision);
+    }
+
+    private static MetadataProposal[]? ReadMetadataProposals(SqliteCommand command, string revision)
+    {
+        command.CommandText = "SELECT candidates FROM metadata_suggestion WHERE series_key = $series AND revision = $suggestionRevision;";
+        if (command.Parameters.Contains("$suggestionRevision")) command.Parameters["$suggestionRevision"].Value = revision;
+        else command.Parameters.AddWithValue("$suggestionRevision", revision);
+        return ReadMetadataProposals(command.ExecuteScalar() as string);
+    }
+
+    // The review token's revision is checked inside the same write transaction as file association and metadata.
+    private static bool MatchesSuggestionRevision(SqliteCommand command, string revision, string[]? sources)
+    {
+        var preferences = ReadMetadataProviderConfiguration(command.Connection!, command.Transaction).Providers;
+        if (sources is null || sources.Any(source => !preferences.Any(preference => preference.Id == source && preference.AllowsManual)) ||
+            ReadMetadataProposals(command, revision) is null || ReadMetadata(command) is not null) return false;
+        command.CommandText = """
+            SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
+            WHERE f.root_id = $root AND f.series_key = $series LIMIT 1;
+            """;
+        return command.ExecuteScalar() is null;
+    }
+
+    private static bool HasCachedSuggestion(SqliteCommand command, string revision, MetadataCandidateRef reference)
+    {
+        var proposals = ReadMetadataProposals(command, revision);
+        var root = Guid.Parse(command.Parameters["$root"].Value!.ToString()!);
+        return proposals?.Any(proposal => (proposal.RootId is null || proposal.RootId == root) &&
+            proposal.Candidate is { } candidate && candidate.Provider == reference.Provider && candidate.Id == reference.Id) == true;
     }
 
     public int RefreshMetadataSuggestions(IReadOnlyList<MetadataQueueLocation> visible)
@@ -326,49 +424,5 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
-    public SeriesMetadata? ReadSuggestedMetadata(Guid root, string series, string revision, int providerId)
-    {
-        using var database = OpenDatabase();
-        using var transaction = database.BeginTransaction(deferred: true);
-        using var command = GroupCommand(database, transaction, root, series);
-        return GroupExists(command) && ReadMetadata(command) is null ? ReadMetadataProposal(command, revision, providerId)?.Match?.ToMetadata() : null;
-    }
 
-    private static MetadataProposal? ReadMetadataProposal(SqliteCommand command, string revision, int providerId)
-    {
-        command.CommandText = "SELECT candidates FROM metadata_suggestion WHERE series_key = $series AND revision = $revision;";
-        command.Parameters.AddWithValue("$revision", revision);
-        if (command.ExecuteScalar() is not string json) return null;
-        return JsonSerializer.Deserialize<MetadataProposal[]>(json)?.FirstOrDefault(item => item.Match?.ProviderId == providerId);
-    }
-
-    public SeriesMetadata? ConfirmMetadataSuggestion(Guid root, string series, string revision, int providerId,
-        SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover, long? importRevision = null, string? draftRevision = null)
-    {
-        using var database = OpenCoverDatabase();
-        database.DefaultTimeout = 2;
-        using var transaction = database.BeginTransaction(deferred: false);
-        using var command = GroupCommand(database, transaction, root, series);
-        if (!MatchesImportRevision(command, importRevision) || !MatchesDraftRevision(command, draftRevision) || !GroupExists(command) || GroupHasActiveIntakeTransfer(command) || ReadMetadata(command) is not null
-            || !BindReviewedFiles(command, reviewFiles)) return null;
-        command.CommandText = """
-            SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
-            WHERE f.root_id = $root AND f.series_key = $series LIMIT 1;
-            """;
-        if (command.ExecuteScalar() is not null) return null;
-        if (ReadMetadataProposal(command, revision, providerId) is not { Match: { } match } proposal) return null;
-        var picture = cover?.Picture;
-        if (cover?.CandidateId is { } candidate && (picture = ReadCoverCandidate(command, candidate, published: false)) is null)
-            return null;
-
-        var saved = WriteMetadata(command, match.ToMetadata(), linkOnly: true, scoped: reviewFiles is not null,
-            providerObservedAt: proposal.FetchedAt);
-        if (!WriteReviewedCover(command, root, cover, picture, saved, verifiedSource: true)) return null;
-        PublishImportDecisions(command);
-        ClearImportDraft(command);
-        AddWorkKey(command, root);
-        RecordChapterIdentities(database, command, GroupWorkKeys);
-        transaction.Commit();
-        return saved;
-    }
 }

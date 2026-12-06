@@ -374,23 +374,39 @@ internal sealed partial class LibraryStore
         bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover,
         SeriesMetadata? providerReference, long? importRevision = null, string? draftRevision = null, DateTimeOffset? providerObservedAt = null,
         bool composedReview = false, bool clearMetadata = false, ProviderLinkEdit[]? linkEdits = null,
-        IReadOnlyDictionary<string, SeriesMetadata[]>? fieldReviews = null, string[]? genres = null, EditablePublicationFacts? publicationFacts = null)
+        IReadOnlyDictionary<string, SeriesMetadata[]>? fieldReviews = null, string[]? genres = null, EditablePublicationFacts? publicationFacts = null,
+        string? suggestionRevision = null, string[]? suggestionProviders = null, bool confirmSuggestion = false)
     {
         using var database = OpenCoverDatabase();
+        if (suggestionRevision is not null) database.DefaultTimeout = 2;
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
         if (!MatchesImportRevision(command, importRevision) || !MatchesDraftRevision(command, draftRevision) || !GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;
+        if (suggestionRevision is not null && (published || !MatchesSuggestionRevision(command, suggestionRevision, suggestionProviders))) return null;
         if (!published && !BindReviewedFiles(command, reviewFiles)) return null;
 
         if (removeAniListLink && ReadMetadata(command)?.ProviderId != expectedAniListId) return null;
+        var existingSuggestionWork = confirmSuggestion ? FindCompatibleSuggestionWork(database, transaction, metadata.ProviderIdentities) : null;
         if (linkEdits is not null && !CanEditProviderLinks(command, linkEdits) ||
-            composedReview && !CanWriteReviewedProviderLinks(command, metadata.ProviderIdentities)) return null;
+            composedReview && existingSuggestionWork is null && !CanWriteReviewedProviderLinks(command, metadata.ProviderIdentities)) return null;
 
         var picture = cover?.Picture;
         if (cover?.CandidateId is { } candidate && (picture = ReadCoverCandidate(command, candidate, published)) is null)
             return null;
 
-        var saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags, linkOnly: linkOnly,
+        SeriesMetadata saved;
+        if (existingSuggestionWork is { } existingWork)
+        {
+            // Confirming an identity already in the Library attaches reviewed files without overwriting saved edits.
+            command.Parameters.AddWithValue("$id", existingWork);
+            saved = ReadMetadataById(command, "$id")!;
+            using var insert = database.CreateCommand();
+            insert.Transaction = transaction;
+            if (WriteProviderLinks(insert, existingWork, ProviderIdentities.From(metadata.ProviderIdentities)).Length > 0) return null;
+            BindMetadataToGroup(command, null, attachFiles: true, scoped: reviewFiles is not null);
+            saved = ReadMetadataById(command, "$id")!;
+        }
+        else saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags, linkOnly: linkOnly,
             removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null, providerReference: providerReference,
             providerObservedAt: providerObservedAt, editLinkedProvider: !published && importRevision is not null && !linkOnly,
             clearMetadata: clearMetadata, fieldReviews: fieldReviews, genres: genres, publicationFacts: publicationFacts);

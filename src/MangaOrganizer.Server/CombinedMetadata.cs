@@ -1,9 +1,14 @@
+using System.Text.Json.Serialization;
+
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataCandidateRef(string Provider, string? Id);
 internal sealed record MetadataCompositionRequest(MetadataCandidateRef? Lead, MetadataCandidateRef?[]? Candidates,
-    string? Mode, bool? CombineLists, bool Ordered = false);
-internal sealed record MetadataCandidateGroup(CatalogMetadataMatch[] Members);
+    string? Mode, bool? CombineLists, bool Ordered = false, string? SuggestionRevision = null, bool AutomaticOnly = false);
+internal sealed record MetadataCandidateGroup(CatalogMetadataMatch[] Members,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataSuggestionPreview? Preview = null);
+internal sealed record MetadataSuggestionPreview(SeriesMetadata Metadata, ProviderIdentity[] Links, RemoteCoverOption[] Covers,
+    string? CoverSource, string Mode, bool CombineLists, bool AutomaticOnly);
 
 internal static class MetadataCandidateGroups
 {
@@ -44,7 +49,8 @@ internal static class MetadataCandidateGroups
 
 internal sealed record MetadataReviewDocument(Guid Root, string Key, SeriesMetadata Metadata,
     Dictionary<string, MetadataFieldOrigin> Origins, SeriesStaffCredit[] Staff,
-    Dictionary<string, MetadataSourceIdentity> Links, ReviewedProviderCover[]? Covers = null)
+    Dictionary<string, MetadataSourceIdentity> Links, ReviewedProviderCover[]? Covers = null,
+    string? SuggestionRevision = null, string[]? SuggestionProviders = null)
 {
     internal SeriesMetadata Restore() => Metadata with { FieldOrigins = Origins, SavedStaff = Staff, ProviderIdentities = Links };
 }
