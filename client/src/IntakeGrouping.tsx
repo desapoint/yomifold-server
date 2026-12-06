@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
+import { intakeSuggestion } from './IntakeSeriesMatch';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import { Select } from './Select';
@@ -114,7 +115,7 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
   const [pendingTargetKey, setPendingTargetKey] = useState(pendingTargets[0]?.key ?? 'new');
   const pendingTarget = saved.length === 0 ? pendingTargets.find(item => item.key === pendingTargetKey) : undefined;
   const target = saved.length === 1 ? saved[0] : pendingTarget;
-  const pendingMatch = pendingTarget?.aniList;
+  const pendingMatch = pendingTarget && intakeSuggestion(pendingTarget);
   const reviewed = series.flatMap(item => (item.reviewFiles ?? []).map(file => ({ ...file, seriesKey: item.key })));
   const canReview = series.every(item => item.fileCount > 0 && item.reviewFiles?.length === item.fileCount);
 
@@ -126,7 +127,8 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
       const token = await getCsrfToken();
       const group = { seriesKeys: series.map(item => item.key), reviewFiles: reviewed, title: title.trim(), kind,
         targetSeriesKey: target?.key, confirm: confirm && !pendingTarget,
-        pendingMatch: pendingMatch ? { revision: pendingMatch.revision, providerId: pendingMatch.metadata.providerId } : undefined,
+        pendingMatch: pendingMatch?.cachedSuggestion && pendingMatch.references?.[0] ? {
+          revision: pendingMatch.cachedSuggestion.revision, reference: pendingMatch.references[0] } : undefined,
         tags: manualTags.length > 0 ? manualTags : undefined };
       const send = async (options: { previewNumbering: true } | { numbering: Omit<IntakeNumbering, 'path' | 'inferred'>[] }) => {
         const response = await fetch(ROOTS_URL + '/' + rootId + '/group-series', {
@@ -185,7 +187,7 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
           <label className="grid gap-1">Series title<input required maxLength={300} value={title} disabled={busy}
             onChange={event => { setTitle(event.target.value); setNumbering(null); }} /></label>}
         {pendingMatch ? <p className="m-0 text-sm text-muted">
-          <strong>{pendingMatch.metadata.title}</strong> will stay selected for confirmation on the Import list.
+          <strong>{pendingMatch.title}</strong> will stay selected for confirmation on the Import list.
         </p> : <SelectionCheckbox label={target ? 'Confirm the selected files for this series' : 'Confirm with manual metadata'}
           checked={confirm} disabled={busy} showLabel onChange={() => setConfirm(!confirm)} />}
         {confirm && !target && <>

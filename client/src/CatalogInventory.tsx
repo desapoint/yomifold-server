@@ -19,7 +19,7 @@ import { DeleteSelectionAction, DeleteSelectionDialog } from './DeleteSelection'
 import { FileAssociationEditor } from './FileAssociationEditor';
 import { FileMove } from './FileOperations';
 import { IntakeChanges, IntakeGroupingDialog } from './IntakeGrouping';
-import { hasIntakeSuggestion, intakeDraftMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
+import { hasIntakeSuggestion, intakeCoverForMatch, resolveIntakeMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
 import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
@@ -73,7 +73,8 @@ type CatalogEntry = {
 };
 
 export type Series = { metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
-  aniList?: IntakeAniListMatch; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
+  aniList?: IntakeAniListMatch; metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
+  savedMetadata?: Metadata; savedProviderLinks?: import("./MetadataSearch").ProviderIdentity[]; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
   lookupTitle?: string; reviewFiles?: ReviewedFile[]; readingProgress?: CoverReading };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
 type InventoryProps = { rootId: string; version: string; onSignedOut: () => void };
@@ -643,14 +644,14 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
   const filesId = useId();
 
   const draft = inventory.intakeReview?.props(series.key) ?? {};
-  const { coverDraft, intakeDraft } = draft;
-  const selectedMatch = intakeDraft ? intakeDraftMatch(intakeDraft, series) : series.aniList?.metadata;
+  const selectedMatch = resolveIntakeMatch(series, draft);
+  const coverDraft = intakeCoverForMatch(draft.coverDraft, selectedMatch);
   const reviewed = () => { inventory.intakeReview?.clear(series.key); inventory.onDataChanged(); };
   const remoteArtwork = coverDraft?.kind === 'provider' && coverDraft.sourceKey === selectedMatch?.sourceKey
-    ? selectedMatch.remoteCovers?.find(cover => cover.provider === coverDraft.source && (!coverDraft.id || cover.id === coverDraft.id)) ??
+    ? selectedMatch?.remoteCovers?.find(cover => cover.provider === coverDraft.source && (!coverDraft.id || cover.id === coverDraft.id)) ??
       coverDraft.preview : undefined;
   const providerArtwork = coverDraft?.kind === 'anilist' && coverDraft.providerId === selectedMatch?.providerId
-    ? selectedMatch.providerDetails : undefined;
+    ? selectedMatch?.providerDetails : undefined;
   if (onInspect) return <li className="surface">
     <div className="intake-series-header" data-selecting={!!selection}>
       {selection && <div className="intake-series-selection">
@@ -664,7 +665,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
             available={coverDraft?.kind === 'automatic' ? !!series.hasLocalCover : series.hasCover || coverDraft?.kind === 'local'}
             localOnly={coverDraft?.kind === 'automatic' || !series.hasMetadata} candidateId={coverDraft?.kind === 'local' ? coverDraft.candidateId : undefined}
             revision={coverVersion} className="intake-series-thumbnail" />}
-        <ChooseSeriesCover {...draft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
+        <ChooseSeriesCover {...draft} coverDraft={coverDraft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
           candidate={selectedMatch} stage={!series.hasMetadata} published={series.hasMetadata} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
         <button type="button" className="intake-series-title flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg
           border-0 bg-transparent p-1 text-start text-ink hover:bg-nav-hover"
@@ -1059,16 +1060,10 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   const pageKeys = canSelect || librarySelection ? page?.items.map(item => item.key) ?? [] : [];
   const selection = useInventorySelection(String(offset), pageKeys, canSelect);
   const selected = (page?.items ?? []).filter(item => selection.selected.has(item.key));
-  const coverSelections = selected.map(item => {
-    const draft = intakeReview?.props(item.key).intakeDraft;
-    if (!draft) return item;
-    const candidate = intakeDraftMatch(draft, item);
-    return { ...item, hasMetadata: false,
-      aniList: candidate ? { metadata: candidate, close: false, revision: null } : undefined };
-  });
+  const coverSelections = selected;
   const suggestionKeys = canSelect ? page?.items.filter(item => {
     const draft = intakeReview?.props(item.key).intakeDraft;
-    return !!(draft?.candidate?.providerId || draft?.values);
+    return !!(draft?.candidate || draft?.values);
   }).map(item => item.key) ?? [] : [];
   const allSuggestionsSelected = suggestionKeys.length > 0 && suggestionKeys.every(key => selection.selected.has(key));
   const suggestionLabel = allSuggestionsSelected ? 'Deselect suggestions' : 'Select suggestions';
@@ -1098,7 +1093,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
         <Button icon={Group} variant="secondary" disabled={batchBusy || selected.length < 2} onClick={() => setGrouping(selected)}>
           Group selected
         </Button>
-        <IntakeCoverActions series={coverSelections} active={batchAction === 'link' ? null : batchAction}
+        <IntakeCoverActions series={coverSelections} reviewFor={intakeReview?.props} active={batchAction === 'link' ? null : batchAction}
           disabled={batchBusy} onChangeActive={setBatchAction} onCoverDraftChange={setCoverDraft}
           onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} />
         {inventory.allowDeletion && <DeleteSelectionAction rootId={rootId}

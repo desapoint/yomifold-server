@@ -137,7 +137,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     onSignedOut, staging && !hideProvider);
   const remoteCovers = hideProvider ? [] : staging && candidate?.providerLinks?.length ?
     linkedArtwork.covers : candidate?.remoteCovers ?? linkedCovers ?? [];
-  const remoteKey = selected?.kind === 'provider' || selected?.kind === 'remote' ? selected.source : candidate?.coverSource;
+  const remoteKey = selected?.kind === 'provider' || selected?.kind === 'remote' ? selected.source : remoteCovers[0]?.provider ?? candidate?.coverSource;
   const remote = remoteCovers.find(cover => cover.provider === (remotePreview ?? remoteKey)) ??
     (selected?.kind === 'provider' && !remotePreview ? selected.preview : undefined) ?? remoteCovers[0];
   const providerSrc = hideProvider ? undefined : latestCover?.src ?? remote?.thumbnail ?? cachedProvider ??
