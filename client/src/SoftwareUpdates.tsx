@@ -88,7 +88,7 @@ export function ContainerUpdateNotice() {
       if (!request.signal.aborted && result.available && result.available.tag !== lastTag.current) {
         lastTag.current = result.available.tag;
         notify('info', `Yomifold Server ${result.available.tag} is available for this container.`,
-          { href: '/settings', label: 'Open software updates' });
+          { href: '/tools/maintenance', label: 'Open software updates' });
       }
     }
     void start().catch(() => {});

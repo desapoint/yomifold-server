@@ -9,7 +9,6 @@ import { Reader } from './Reader';
 import { ReaderProfilesSetting } from './ReaderPreferences';
 import { ReaderAccessSettings } from './ReaderAccessSettings';
 import { MetadataProviderSettings } from './MetadataProviderSettings';
-import { SoftwareUpdates } from './SoftwareUpdates';
 import { intakeSeriesHref, readerLocation, seriesHref, seriesLocation, toolsLocation } from './library';
 import { toolsNavigation } from './toolsNavigation';
 import { Brand, Button, SectionHeader, SegmentedControl } from './ui';
@@ -163,7 +162,6 @@ function SettingsDetails({ appearance, appearanceSaving, onAppearanceChange, ser
               </dl>
             </section>
           </div>
-          <SoftwareUpdates onSignedOut={onSignedOut} />
           <ReaderAccessSettings onSignedOut={onSignedOut} />
         </div>
       </div>
