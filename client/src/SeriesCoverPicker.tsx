@@ -8,7 +8,7 @@ import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import type { Metadata } from './SeriesInfo';
 import { Button, Modal, ModalFooter } from './ui';
 
-export type CoverChoice = { kind: 'automatic' } | { kind: 'local'; candidateId: string } | { kind: 'anilist'; providerId: number };
+export type CoverChoice = { kind: 'automatic' } | { kind: 'local'; candidateId: string } | { kind: 'anilist'; providerId: number } | { kind: 'provider'; sourceKey: string };
 export type CoverDraftProps = {
   coverDraft?: CoverChoice;
   onCoverDraftChange?: (choice: CoverChoice | undefined) => void | Promise<boolean>;
@@ -36,6 +36,7 @@ export const seriesCoverUrl = (rootId: string, seriesKey: string) => `${ROOTS_UR
 
 export function saveSeriesCoverPreference(url: string, choice: CoverChoice, token: string, published = false) {
   const headers = { 'X-CSRF-Token': token };
+  if (choice.kind === 'provider') throw new Error('Save the metadata review to apply this cover.');
   return fetch(url + '/cover-preference?published=' + published, choice.kind === 'automatic'
     ? { method: 'DELETE', headers }
     : {
@@ -47,7 +48,8 @@ export function saveSeriesCoverPreference(url: string, choice: CoverChoice, toke
       });
 }
 
-export function coverForMatch(draft: CoverChoice | undefined, providerId: number | null | undefined) {
+export function coverForMatch(draft: CoverChoice | undefined, providerId: number | null | undefined, sourceKey?: string) {
+  if (draft?.kind === 'provider') return draft.sourceKey === sourceKey ? draft : undefined;
   return draft?.kind === 'anilist' && draft.providerId !== providerId ? undefined : draft;
 }
 
@@ -55,6 +57,7 @@ function sameChoice(left?: CoverChoice, right?: CoverChoice) {
   if (!left || !right || left.kind !== right.kind) return false;
   if (left.kind === 'local') return right.kind === 'local' && left.candidateId === right.candidateId;
   if (left.kind === 'anilist') return right.kind === 'anilist' && left.providerId === right.providerId;
+  if (left.kind === 'provider') return right.kind === 'provider' && left.sourceKey === right.sourceKey;
   return true;
 }
 
@@ -109,12 +112,16 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   }, [url, query, version, revision, onSignedOut, offset, pageSize, setOffset]);
 
   const providerId = candidate?.providerId ?? options?.aniListProviderId;
-  const selection = coverForMatch(coverSelection, providerId);
-  const cachedProvider = options?.hasCachedAniListCover && providerId === options.aniListProviderId
+  const selection = coverForMatch(coverSelection, providerId, candidate?.sourceKey);
+  const cachedProvider = !candidate?.sourceKey && options?.hasCachedAniListCover && providerId === options.aniListProviderId
     ? url + '/cover?revision=' + version : undefined;
   const providerSrc = hideProvider ? undefined : latestCover?.src ?? cachedProvider ?? (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);
   const providerLarge = latestCover?.src ?? cachedProvider ?? (candidate ? candidate.providerDetails?.coverLargeUrl : options?.aniListCoverLargeUrl);
-  const provider: CoverChoice | undefined = providerId && providerSrc ? { kind: 'anilist', providerId } : undefined;
+  const provider: CoverChoice | undefined = candidate?.sourceKey ?
+    candidate.coverSource && providerSrc ? { kind: 'provider', sourceKey: candidate.sourceKey } : undefined :
+    providerId && providerSrc ? { kind: 'anilist', providerId } : undefined;
+  const sourceLabel = candidate?.sourceKey ? candidate.coverSource === 'anilist' ? 'AniList' :
+    candidate.coverSource === 'mangadex' ? 'MangaDex' : candidate.sourceLabel ?? 'Provider' : 'AniList';
   const staging = !!onCoverDraftChange && (stage || !options?.hasMetadata ||
     !!candidate?.providerId && candidate.providerId !== options?.aniListProviderId);
   const saved: CoverChoice | undefined = !options ? undefined : options.preferredCandidateId
@@ -122,7 +129,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     : options.hasCachedAniListCover && options.aniListProviderId
       ? { kind: 'anilist', providerId: options.aniListProviderId }
       : options.preferredLabel ? undefined : automatic;
-  const draft = staging ? coverForMatch(coverDraft, providerId) : undefined;
+  const draft = staging ? coverForMatch(coverDraft, providerId, candidate?.sourceKey) : undefined;
   const selected = selection ?? draft ?? saved;
   const automaticCandidate = options?.guessedCover ?? (!options?.hasLocalCover ? options?.items[0] : undefined);
   const previewAutomatic = selection?.kind === 'automatic' || !selection && draft?.kind === 'automatic';
@@ -250,14 +257,14 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
           aria-expanded={browse} onClick={() => setBrowse(value => !value)}>{browse ? 'Hide local covers' : 'Browse local covers'}</Button>}
         {choiceStatus(localChoice) && <span className="text-xs font-medium text-accent-readable">{choiceStatus(localChoice)}</span>}
       </section>
-      <section aria-label="AniList candidate cover" className={card}>
-        <h3 className="m-0 text-sm font-semibold">AniList cover</h3>
+      <section aria-label={sourceLabel + " candidate cover"} className={card}>
+        <h3 className="m-0 text-sm font-semibold">{sourceLabel} cover</h3>
         <ProviderCoverPreview src={providerSrc ?? undefined} largeSrc={providerLarge ?? undefined}
           title={candidate?.title ?? title ?? 'Series'} className={frame} />
-        <p className="m-0 text-xs text-muted wrap-anywhere">{providerSrc ? candidate?.title ?? title ?? 'AniList artwork' : 'No AniList cover available'}</p>
+        <p className="m-0 text-xs text-muted wrap-anywhere">{providerSrc ? candidate?.title ?? title ?? 'Provider artwork' : 'No provider cover available'}</p>
         {latestCover?.width && latestCover.height && <p className="m-0 text-xs text-muted">{latestCover.width} × {latestCover.height}</p>}
         <Button variant="secondary" size="compact" className={`max-w-full whitespace-normal ${pressed}`} disabled={!provider || busy || checking}
-          aria-pressed={sameChoice(selected, provider)} onClick={() => { if (provider) select(provider); }}>Use AniList cover</Button>
+          aria-pressed={sameChoice(selected, provider)} onClick={() => { if (provider) select(provider); }}>Use {sourceLabel} cover</Button>
         {published && !hideProvider && !staging && !candidate && options?.aniListProviderId &&
           <Button variant="ghost" size="compact" icon={RefreshCw} className="max-w-full whitespace-normal" disabled={busy || checking}
             onClick={() => void checkLatest()}>{checking ? 'Checking AniList…' : 'Check for updated cover'}</Button>}

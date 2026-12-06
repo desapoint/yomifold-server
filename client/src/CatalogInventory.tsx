@@ -31,7 +31,7 @@ import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { LibraryRoot } from './library';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata, ReviewedFile } from './SeriesInfo';
-import { AniListSearchAction, AniListSearchDialog, MetadataDescription, MetadataDialogAction, MetadataDraftDialog,
+import { AniListSearchAction, RankedMetadataSearchDialog, MetadataDescription, MetadataDialogAction, MetadataDraftDialog,
   publicationType, SeriesInfo, useSeriesDetails } from './SeriesInfo';
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { CoverPreview, FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
@@ -850,7 +850,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               ...(metadata ? [{ label: 'Change cover', icon: ImagePlus, onSelect: () => setDialog('cover-editor') }] : []),
               { label: 'Edit metadata', icon: Pencil, onSelect: () => setDialog('metadata') },
               ...(published ? [{ label: 'Update metadata', icon: RefreshCw, onSelect: () => setDialog('metadata-refresh') }] : []),
-              { label: 'Find on AniList', icon: Search, onSelect: () => setDialog('anilist') },
+              { label: 'Find metadata', icon: Search, onSelect: () => setDialog('anilist') },
               ...(published && metadata ? [{ label: 'Provider links', icon: Link2, onSelect: () => setDialog('provider-links') }] : []),
               ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
               { label: 'Chapter mappings', icon: ListTree, onSelect: () => setDialog('chapter-mappings') },
@@ -920,7 +920,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'metadata' && <MetadataDraftDialog {...editor} metadata={metadata} onClose={() => setDialog(null)} />}
       {dialog === 'metadata-refresh' && <MetadataRefreshAction rootId={rootId} keys={[seriesKey]} visible
         onSignedOut={onSignedOut} onChanged={onDataChanged} onClose={() => setDialog(null)} />}
-      {dialog === 'anilist' && <AniListSearchDialog {...editor} onClose={() => setDialog(null)} />}
+      {dialog === 'anilist' && <RankedMetadataSearchDialog {...editor} onClose={() => setDialog(null)} />}
       {dialog === 'provider-links' && <SeriesProviderLinks rootId={rootId} seriesKey={seriesKey} title={title}
         onSignedOut={onSignedOut} onClose={() => setDialog(null)} onChange={() => { setRevision(value => value + 1); onDataChanged?.(); }} />}
       {dialog === 'chapter-mappings' && <ChapterMappingDialog {...editor} version={version} onClose={() => setDialog(null)} />}
@@ -1014,7 +1014,7 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
       onCoverDraftChange: cover => setCover(key, cover),
       readIntakeDraft: id => state?.drafts?.[id?.toString() ?? 'local'],
       onIntakeDraft: draft => {
-        const id = draft.candidate?.providerId?.toString() ?? 'local';
+        const id = draft.candidate?.sourceKey ?? draft.candidate?.providerId?.toString() ?? 'local';
         return persist(key, { selected: id, cover: draft.cover, drafts: { ...state?.drafts, [id]: draft } });
       },
     };

@@ -9,15 +9,15 @@ internal sealed partial class MetadataAgent
     private const int MaxProviderCoverBytes = 8 * 1024 * 1024;
 
     public async Task<ProviderCoverDownload?> DownloadCover(string? large, string thumbnail, CancellationToken cancellationToken,
-        string? intermediate = null)
+        string? intermediate = null, string provider = "anilist")
     {
         var attempted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (variant, source) in new[] { ("largest", large), ("intermediate", intermediate), ("thumbnail", thumbnail) })
         {
             if (source is null || !attempted.Add(source)) continue;
-            if (CoverUrl(source) is not { } validated)
+            if (ReviewedArtworkUrl(provider, source) is not { } validated)
             {
-                logger.LogDebug("Skipped AniList cover {Variant} with an invalid URL.", variant);
+                logger.LogDebug("Skipped {Provider} cover {Variant} with an invalid URL.", provider, variant);
                 continue;
             }
             var asset = new Uri(validated);
@@ -29,12 +29,12 @@ internal sealed partial class MetadataAgent
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
                 if (!response.IsSuccessStatusCode)
                 {
-                    logger.LogDebug("AniList cover {Variant} {Path} returned HTTP {StatusCode}.", variant, asset.AbsolutePath, (int)response.StatusCode);
+                    logger.LogDebug("{Provider} cover {Variant} {Path} returned HTTP {StatusCode}.", provider, variant, asset.AbsolutePath, (int)response.StatusCode);
                     continue;
                 }
                 if (response.Content.Headers.ContentLength is > MaxProviderCoverBytes)
                 {
-                    logger.LogDebug("AniList cover {Variant} {Path} exceeds the download limit.", variant, asset.AbsolutePath);
+                    logger.LogDebug("{Provider} cover {Variant} {Path} exceeds the download limit.", provider, variant, asset.AbsolutePath);
                     continue;
                 }
                 using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
@@ -49,25 +49,31 @@ internal sealed partial class MetadataAgent
                 data.Position = 0;
                 if (RasterImage.Read(data, data.Length, MaxProviderCoverBytes) is not { } image)
                 {
-                    logger.LogDebug("AniList cover {Variant} {Path} failed image validation ({Bytes} bytes).", variant, asset.AbsolutePath, data.Length);
+                    logger.LogDebug("{Provider} cover {Variant} {Path} failed image validation ({Bytes} bytes).", provider, variant, asset.AbsolutePath, data.Length);
                     continue;
                 }
                 if (CoverCache.Encode(image) is not { } encoded)
                 {
-                    logger.LogDebug("AniList cover {Variant} {Path} failed encoding.", variant, asset.AbsolutePath);
+                    logger.LogDebug("{Provider} cover {Variant} {Path} failed encoding.", provider, variant, asset.AbsolutePath);
                     continue;
                 }
                 var saved = RasterImage.Inspect(encoded) ?? image;
-                logger.LogDebug("Prepared AniList cover {Variant} {Path}, {Width} by {Height} pixels.", variant, asset.AbsolutePath, saved.Width, saved.Height);
+                logger.LogDebug("Prepared {Provider} cover {Variant} {Path}, {Width} by {Height} pixels.", provider, variant, asset.AbsolutePath, saved.Width, saved.Height);
                 return new(encoded, SHA256.HashData(image.Bytes));
             }
             catch (Exception error) when (error is HttpRequestException or IOException ||
                 error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
-                logger.LogDebug("AniList cover {Variant} {Path} request failed ({Failure}).", variant, asset.AbsolutePath,
+                logger.LogDebug("{Provider} cover {Variant} {Path} request failed ({Failure}).", provider, variant, asset.AbsolutePath,
                     error is OperationCanceledException ? "timeout" : error.GetType().Name);
             }
         }
         return null;
     }
+    internal static string? ReviewedArtworkUrl(string provider, string? value) =>
+        provider == "anilist" ? CoverUrl(value) :
+        provider == "mangadex" && Uri.TryCreate(value, UriKind.Absolute, out var url) &&
+        url.Scheme == "https" && url.Host == "uploads.mangadex.org" && url.IsDefaultPort && url.UserInfo.Length == 0 &&
+        url.Query.Length == 0 && url.Fragment.Length == 0 && url.AbsolutePath.StartsWith("/covers/", StringComparison.Ordinal)
+            ? url.AbsoluteUri : null;
 }

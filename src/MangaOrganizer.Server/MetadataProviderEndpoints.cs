@@ -10,15 +10,17 @@ internal static class MetadataProviderEndpoints
     public static void MapMetadataProviders(this RouteGroupBuilder api)
     {
         var group = api.MapGroup("/metadata/providers").RequireAuthorization();
-        group.MapGet("", (LibraryStore store) => Settings(store.ReadMetadataProviderPreferences()));
+        group.MapGet("", (LibraryStore store) => Settings(store.ReadMetadataProviderConfiguration()));
         group.MapPut("", async (MetadataProviderSettingsChange change, LibraryStore store, HttpContext context,
             IAntiforgery antiforgery) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context) || !MetadataProviderSettings.IsValid(change.Providers))
+            if (!await antiforgery.IsRequestValidAsync(context) || !MetadataProviderSettings.IsValid(change.Providers) || change.Mode is not (null or "single" or "combined"))
                 return Results.BadRequest();
             var preferences = change.Providers!.OfType<MetadataProviderPreference>().ToArray();
-            store.SaveMetadataProviderPreferences(preferences);
-            return Settings(preferences);
+            var current = store.ReadMetadataProviderConfiguration();
+            var configuration = new MetadataProviderConfiguration(preferences, change.Mode ?? current.Mode, change.CombineLists ?? current.CombineLists);
+            store.SaveMetadataProviderConfiguration(configuration);
+            return Settings(configuration);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         group.MapGet("/search", async (string? title, Guid? root, string? seriesKey, bool? published, string? exclude,
@@ -100,14 +102,23 @@ internal static class MetadataProviderEndpoints
     internal static IResult LookupFailure(MetadataLookupException error) =>
         Results.Json(new { message = error.Message, error.RetryAt }, statusCode: StatusCodes.Status502BadGateway);
 
-    private static IResult Settings(MetadataProviderPreference[] preferences) => Results.Ok(new
+    private static IResult Settings(MetadataProviderConfiguration configuration) => Results.Ok(new
     {
-        MainProvider = preferences.FirstOrDefault(preference => preference.Enabled &&
+        configuration.Mode,
+        configuration.CombineLists,
+        MainProvider = configuration.Providers.FirstOrDefault(preference => preference.Enabled &&
             MetadataProviderSettings.Providers.Any(provider => provider.Id == preference.Id && !provider.LinkOnly))?.Id,
-        Providers = preferences.Select(preference =>
+        Providers = configuration.Providers.Select(preference =>
         {
             var provider = MetadataProviderSettings.Providers.Single(provider => provider.Id == preference.Id);
-            return new { provider.Id, provider.Label, preference.Enabled, provider.Website, provider.Terms, provider.LinkOnly };
+                        string[] links = provider.Id switch
+            {
+                "anilist" => ["myanimelist"],
+                "mangabaka" => ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "shikimori"],
+                "mangadex" => ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "bookwalker"],
+                _ => [],
+            };
+            return new { provider.Id, provider.Label, preference.Enabled, provider.Website, provider.Terms, provider.LinkOnly, Links = links };
         }),
     });
 }

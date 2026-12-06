@@ -7,17 +7,30 @@ namespace MangaOrganizer.Server;
 internal sealed record SeriesCoverChange(string? CandidateId, bool UseProvider, int? ProviderId = null);
 internal sealed record ReviewedCoverChoice(string? Kind, string? CandidateId = null, int? ProviderId = null)
 {
-    public bool IsValid(int? providerId) => Kind switch
+    public bool IsValid(int? providerId, bool reviewed = false) => Kind switch
     {
         "automatic" => CandidateId is null && ProviderId is null,
         "local" => CandidateId is { } id && LibraryEndpoints.IsSeriesKey(id) && ProviderId is null,
         "anilist" => CandidateId is null && ProviderId is > 0 && ProviderId == providerId,
+        "provider" => reviewed && CandidateId is null && ProviderId is null,
         _ => false,
     };
 
     public async Task<(PreparedSeriesCover? Cover, IResult? Error)> Prepare(SeriesMetadata? metadata, MetadataAgent agent,
         CancellationToken cancellationToken)
     {
+        if (Kind == "provider")
+        {
+            var artwork = metadata?.ProviderDetails;
+            if (metadata?.FieldOrigins?.GetValueOrDefault("cover") is not { } origin ||
+                MetadataAgent.ReviewedArtworkUrl(origin.Source, artwork?.CoverUrl) is not { } source)
+                return (null, Results.Conflict(new { message = "The provider cover changed. Review the match again." }));
+            var image = await agent.DownloadCover(artwork?.CoverLargeUrl, source, cancellationToken, artwork?.CoverIntermediateUrl, origin.Source);
+            if (image is null)
+                return (null, Results.Json(new { message = "Could not save the reviewed provider cover. Try again." }, statusCode: 502));
+            var label = origin.Source == "anilist" ? "AniList cover" : "MangaDex cover";
+            return (new(null, new(image.Encoded, null, label, image.SourceSha256), Origin: origin), null);
+        }
         if (Kind != "anilist") return (new(CandidateId, null), null);
 
         var details = metadata?.ProviderDetails;

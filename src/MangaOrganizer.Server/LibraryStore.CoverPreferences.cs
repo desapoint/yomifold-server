@@ -9,7 +9,7 @@ internal sealed record SeriesCoverChoices(long Total, IReadOnlyList<SeriesCoverC
 internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null, byte[]? SourceSha256 = null);
 internal sealed record ProviderCoverSource(string SeriesId, int ProviderId, string Thumbnail, string? Large, string? Intermediate);
 internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPicture? Picture, int? ProviderId = null,
-    string? Thumbnail = null, string? Large = null, string? Intermediate = null);
+    string? Thumbnail = null, string? Large = null, string? Intermediate = null, MetadataFieldOrigin? Origin = null);
 
 internal sealed partial class LibraryStore
 {
@@ -214,7 +214,7 @@ internal sealed partial class LibraryStore
             return false;
 
         WriteCoverPreference(command, (string)command.Parameters["$id"].Value!, picture,
-            choice.ProviderId is { } id ? MetadataRefreshPlan.AniList(id, DateTimeOffset.UtcNow) : null);
+            choice.Origin ?? (choice.ProviderId is { } id ? MetadataRefreshPlan.AniList(id, DateTimeOffset.UtcNow) : null));
         if (picture is null) RefreshAutomaticCovers(command, root);
         return true;
     }

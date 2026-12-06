@@ -5618,6 +5618,8 @@ def verify_metadata_providers(executable, fixture):
                 self.respond({"data": [baka]})
             elif self.path == f"/v1/series/{mu_id}":
                 self.respond(mu)
+            elif self.path == "/v1/series/5":
+                self.respond({**mu, "series_id": 5, "title": "Related Title"})
             elif self.path == "/v2/series/23?schema=full":
                 self.respond({"data": baka})
             elif self.path == "/v2/series/search?limit=8&q=Unavailable":
@@ -5654,7 +5656,8 @@ def verify_metadata_providers(executable, fixture):
                 entries = [{"id": provider_id, "enabled": provider_id != "anilist"} for provider_id in ids]
                 owner.request(endpoint, 400, method="PUT", body={"providers": entries})
                 owner.request(endpoint, 400, method="PUT", token=owner.csrf(), body={"providers": entries[:-1] + [entries[0]]})
-                saved = json.loads(owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": entries}))
+                saved = json.loads(owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": entries, "mode": "single", "combineLists": True}))
+                assert saved["mode"] == "single" and saved["combineLists"] is True
                 assert saved["mainProvider"] == "comicinfo"
                 assert [entry["id"] for entry in saved["providers"]] == ids
 
@@ -5698,6 +5701,29 @@ def verify_metadata_providers(executable, fixture):
                     "tags": ["Parody: Example Work", "Character: Example Hero", "Artist: Example Artist",
                              "Group: Example Circle", "language:english"]}
 
+                grouped = [[member["provider"] for member in group["members"]] for group in result["groups"]]
+                assert grouped == [["comicinfo"], ["mangabaka", "mangadex"], ["mangaupdates"], ["mangaupdates"]], grouped
+
+                compose = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}/metadata/compose"
+                lead = {"provider": "mangabaka", "id": "23"}
+                dex_ref = {"provider": "mangadex", "id": dex_id}
+                local_ref = {"provider": "comicinfo"}
+                request = {"lead": lead, "candidates": [dex_ref, local_ref]}
+                single = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(), body=request))
+                assert single["metadata"]["title"] == "Another Title" and single["metadata"]["summary"] is None, single
+                combined = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(),
+                    body={**request, "mode": "combined"}))
+                assert combined["metadata"]["title"] == "Another Title" and combined["metadata"]["totalChapters"] == 12, combined
+                assert combined["metadata"]["summary"] == "Fixture series" and combined["metadata"]["author"] == "Local Writer", combined
+                assert combined["origins"]["title"]["source"] == "mangabaka" and combined["origins"]["summary"]["source"] == "mangadex"
+                assert combined["metadata"]["providerDetails"]["genres"] == ["Fantasy", "Adventure"], combined
+                assert "Alternate Dex" in combined["metadata"]["alternateTitles"], combined
+                first_only = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(),
+                    body={**request, "mode": "combined", "combineLists": False}))
+                assert first_only["metadata"]["providerDetails"]["genres"] == ["Fantasy"], first_only
+                owner.request(compose, 409, method="POST", token=owner.csrf(),
+                              body={"lead": lead, "candidates": [dex_ref, {"provider": "mangaupdates", "id": "5"}], "mode": "combined"})
+
                 partial = json.loads(owner.request(search + "?" + urlencode({"title": "Unavailable", "root": root_id,
                     "seriesKey": series["key"]}), 200))
                 assert partial["matches"][0]["provider"] == "comicinfo"
@@ -5738,6 +5764,23 @@ def verify_metadata_providers(executable, fixture):
                 other_links = other_url + "/provider-links"
                 owner.request(other_links, 409, method="POST", token=owner.csrf(), body={"provider": "mangadex", "id": dex_id})
                 assert json.loads(owner.request(other_links, 200)) == []
+                other_review = json.loads(owner.request(other_url + "/metadata/compose?published=true", 200,
+                    method="POST", token=owner.csrf(), body={"lead": {"provider": "mangaupdates", "id": "5"}, "candidates": []}))
+                edited = {"providerReview": other_review["reference"], "title": "Edited local title", "kind": "manga",
+                          "summary": other_review["metadata"]["summary"],
+                          "staff": [{"name": "Fixture Artist", "role": "Artist"}, {"name": "Manual Writer", "role": "Story"}]}
+                owner.request(series_url + "/metadata?published=true", 400, method="PUT", token=owner.csrf(), body=edited)
+                other_saved = json.loads(owner.request(other_url + "/metadata?published=true", 200,
+                    method="PUT", token=owner.csrf(), body=edited))
+                assert other_saved["title"] == "Edited local title" and other_saved["providerId"] is None
+                assert {credit["name"]: credit["origin"]["source"] for credit in other_saved["staff"]} == {
+                    "Fixture Artist": "mangaupdates", "Manual Writer": "manual"}
+                assert link_map(json.loads(owner.request(other_links, 200))) == {"mangaupdates": "5"}
+                with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+                    identities, = database.execute("SELECT field_origins FROM series_metadata WHERE title = 'Edited local title'").fetchone()
+                    fields = json.loads(identities)
+                    assert fields["title"]["Source"] == "manual" and fields["summary"]["Source"] == "mangaupdates", fields
+
 
             with start_app(executable, data, primary.parent, password, provider_service=provider_url) as url:
                 wait_for_server(url)

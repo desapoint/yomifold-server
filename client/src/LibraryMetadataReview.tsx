@@ -9,6 +9,7 @@ import { AniListMatchSearchDialog, type Metadata } from './SeriesInfo';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, ProgressBar } from './ui';
 import { creditSourceName } from './SeriesStaffFields';
+import { Select } from './Select';
 import type { CreditOrigin, StaffCredit } from './SeriesStaffFields';
 
 type Mode = 'missing' | 'all';
@@ -37,6 +38,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   const [batch, setBatch] = useState<Batch | null>(null);
   const [sources, setSources] = useState<Source[] | null>(null);
   const [allowed, setAllowed] = useState<string[]>(['anilist']);
+  const [lead, setLead] = useState('');
   const [includeArtwork, setIncludeArtwork] = useState(false);
   const [unattended, setUnattended] = useState(false);
   const [open, setOpen] = useState(!action);
@@ -99,7 +101,18 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const available = await response.json() as Source[];
-      if (!request.signal.aborted) setSources(available);
+      const preferenceResponse = await fetch('/api/metadata/providers', { signal: request.signal });
+      if (preferenceResponse.status === 401) return onSignedOut();
+      const preferences = preferenceResponse.ok ? await preferenceResponse.json() as {
+        mode: 'single' | 'combined'; providers: { id: string; enabled: boolean }[]
+      } : null;
+      if (!request.signal.aborted) {
+        const enabled = preferences?.providers.filter(provider => provider.enabled) ?? [];
+        const ranked = enabled.flatMap(provider => available.filter(source => source.id === provider.id));
+        const combined = available.filter(source => source.id === 'combined');
+        setSources(preferences ? [...combined, ...ranked] : available);
+        if (preferences) setAllowed(preferences.mode === 'combined' ? ['combined'] : ranked.slice(0, 1).map(source => source.id));
+      }
     }).catch(() => { if (!request.signal.aborted) setError('Could not load metadata sources.'); });
     return () => request.abort();
   }, [open, review, sources, url, onSignedOut]);
@@ -145,7 +158,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     onClose?.();
   }
 
-  function start(mode: Mode) { void send('', {mode, sources: allowed, seriesKeys: keys, includeArtwork, unattended}); }
+  function start(mode: Mode) { void send('', {mode, sources: allowed, seriesKeys: keys, includeArtwork, unattended, lead: allowed.includes('combined') ? lead || null : null}); }
   const reviewCount = review?.rows.flatMap(row => row.fields).filter(field => field.needsReview).length ?? 0;
   const allowStart = !sending && !active && keys.length > 0 && sources?.some(source => allowed.includes(source.id));
   const finished = batch?.state === 'complete' || batch?.state === 'failed';
@@ -162,10 +175,14 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         <legend className="mb-2 font-semibold">Metadata sources <span className="ms-2 text-sm font-normal text-muted">{keys.length} selected series</span></legend>
         {!sources && !error && <p role="status" className="m-0 text-sm text-muted">Loading sources…</p>}
         {sources?.map(source => <SelectionCheckbox key={source.id} label={source.label} checked={allowed.includes(source.id)} showLabel
-          onChange={() => setAllowed(ids => ids.includes(source.id) ? ids.filter(id => id !== source.id) : [...ids, source.id])}
+          onChange={() => setAllowed(ids => ids.includes(source.id) ? ids.filter(id => id !== source.id) :
+            source.id === 'combined' ? ['combined'] : [...ids.filter(id => id !== 'combined'), source.id])}
           className="grid min-h-12 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 rounded-lg border border-line bg-inset px-3 py-2 hover:border-control">
           <span className="col-start-2 text-xs text-muted">{source.description}</span>
         </SelectionCheckbox>)}
+        {allowed.includes('combined') && <Select label="Lead provider" value={lead} onChange={setLead}
+          options={[{ value: '', label: 'Settings priority' }, ...(sources ?? []).filter(source => source.id !== 'combined')
+            .map(source => ({ value: source.id, label: source.label }))]} />}
         <div className="mt-2 grid gap-1 border-t border-line pt-2">
           <SelectionCheckbox label="Include cover artwork" checked={includeArtwork} showLabel onChange={() => setIncludeArtwork(value => !value)} />
           <SelectionCheckbox label="Run unattended" checked={unattended} showLabel onChange={() => setUnattended(value => !value)} />

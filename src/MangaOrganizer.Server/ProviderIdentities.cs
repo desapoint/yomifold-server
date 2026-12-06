@@ -89,6 +89,28 @@ internal sealed partial class LibraryStore
         return result;
     }
 
+    private static bool CanWriteReviewedProviderLinks(SqliteCommand command, IReadOnlyDictionary<string, MetadataSourceIdentity>? sources)
+    {
+        command.CommandText = "SELECT " + MetadataIdForGroup;
+        var work = command.ExecuteScalar() as string;
+        using var lookup = command.Connection!.CreateCommand();
+        lookup.Transaction = command.Transaction;
+        lookup.CommandText = """
+            SELECT 1 FROM series_metadata_provider WHERE provider = $provider AND
+                ((external_id = $external AND series_id IS NOT $work) OR (series_id = $work AND external_id <> $external));
+            """;
+        lookup.Parameters.AddWithValue("$work", (object?)work ?? DBNull.Value);
+        var provider = lookup.Parameters.Add("$provider", SqliteType.Text);
+        var external = lookup.Parameters.Add("$external", SqliteType.Text);
+        foreach (var link in ProviderIdentities.From(sources))
+        {
+            provider.Value = link.Provider;
+            external.Value = link.Id;
+            if (lookup.ExecuteScalar() is not null) return false;
+        }
+        return true;
+    }
+
     private static void SaveDiscoveredProviderLinks(SqliteCommand command, string id,
         IReadOnlyDictionary<string, MetadataSourceIdentity>? sources)
     {

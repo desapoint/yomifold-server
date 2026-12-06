@@ -110,7 +110,8 @@ internal static class MetadataRefreshPlan
                 };
                 before = replacesArtwork ? original.Cover?.Label ?? "Automatic cover" : null;
             }
-            var candidates = sources.Select(source => (source.Origin, Value: field.Read(source.Metadata)))
+            var candidates = sources.Select(source => (Source: source.Origin.Source,
+                Origin: source.Metadata.FieldOrigins?.GetValueOrDefault(field.Key) ?? source.Origin, Value: field.Read(source.Metadata)))
                 .Where(item => item.Value is not null).ToArray();
             if (!candidates.Any(item => !Same(before, item.Value))) continue;
             var disagreement = candidates.Skip(1).Any(item => !Same(candidates[0].Value, item.Value));
@@ -123,15 +124,15 @@ internal static class MetadataRefreshPlan
             if (!replacesArtwork && !protectedValue && !disagreement && !differentSource && (before is null || !fill))
             {
                 // Prefer the source of the saved value when the selected sources agree.
-                recommended = candidates.FirstOrDefault(item => item.Origin.Source == origin.Source).Origin?.Source
-                    ?? candidates[0].Origin.Source;
+                recommended = candidates.FirstOrDefault(item => item.Origin.Source == origin.Source).Source
+                    ?? candidates[0].Source;
             }
             var display = field.Key == "cover"
                 ? new MetadataFieldValue((string?)before, origin, replacesArtwork
                     ? new(currentCoverUrl, currentCoverUrl + "?highResolution=true", original.Cover?.Image?.Width, original.Cover?.Image?.Height) : null)
                 : Display(before, origin) with { Staff = currentStaff };
             changes.Add(new(field.Key, field.Label, display,
-                candidates.ToDictionary(item => item.Origin.Source, item => Display(
+                candidates.ToDictionary(item => item.Source, item => Display(
                     item.Value is MetadataArtwork artwork && proposedArtwork is not null
                         ? artwork with { Width = proposedArtwork.Width, Height = proposedArtwork.Height } : item.Value, item.Origin)),
                 recommended, replacesArtwork || disagreement || differentSource || (protectedValue && (!fill || before is null))));
@@ -150,7 +151,8 @@ internal static class MetadataRefreshPlan
             foreach (var source in staffChoices.GroupBy(field => choices[field.Key]))
             {
                 var groups = source.Aggregate((StaffGroup)0, (selected, field) => selected | field.Value);
-                staff.AddRange(SeriesStaff.Select(source.Key.Metadata.Staff, groups).Select(credit => credit with { Origin = source.Key.Origin }));
+                staff.AddRange(SeriesStaff.Select(source.Key.Metadata.Staff, groups)
+                    .Select(credit => source.Key.Origin.Source == "combined" ? credit : credit with { Origin = source.Key.Origin }));
             }
             current = current with
             {
@@ -163,9 +165,78 @@ internal static class MetadataRefreshPlan
         {
             if (!choices.TryGetValue(field.Key, out var value)) continue;
             current = field.Set(current, value.Metadata);
-            origins[field.Key] = value.Origin;
+            origins[field.Key] = value.Metadata.FieldOrigins?.GetValueOrDefault(field.Key) ?? value.Origin;
         }
         return current with { FieldOrigins = origins };
+    }
+
+    public static SeriesMetadata Compose(MetadataSourceReading[] sources, bool combineLists)
+    {
+        var choices = new Dictionary<string, MetadataSourceReading>();
+        foreach (var field in Fields)
+        {
+            var available = sources.Where(source => field.Read(source.Metadata) is not null).ToArray();
+            if (available.Length > 0) choices[field.Key] = available[0];
+            if (!combineLists || available.Length < 2) continue;
+            var origin = new MetadataFieldOrigin("combined", Reference: string.Join(", ", available.Select(item => item.Origin.Source).Distinct()));
+            var primary = available[0].Metadata;
+            switch (field.Key)
+            {
+                case "alternateTitles":
+                    choices[field.Key] = new(primary with { AlternateTitles = available.SelectMany(item => item.Metadata.AlternateTitles)
+                        .Where(value => !value.Equals(sources[0].Metadata.Title, StringComparison.OrdinalIgnoreCase))
+                        .Distinct(StringComparer.OrdinalIgnoreCase).Take(32).ToArray() }, origin);
+                    break;
+                case "tags":
+                    var tags = available.SelectMany(item => item.Metadata.Tags).GroupBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase)
+                        .Select(group => new SeriesTag(group.First().Name, group.Any(tag => tag.Spoiler))).Take(100).ToArray();
+                    choices[field.Key] = new(Details(primary, details => details with { Tags = tags }) with { ManualTags = null }, origin);
+                    break;
+                case "genres":
+                    choices[field.Key] = new(Details(primary, details => details with { Genres = available
+                        .SelectMany(item => item.Metadata.ProviderDetails?.Genres ?? []).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray() }), origin);
+                    break;
+            }
+        }
+        var empty = new SeriesMetadata("", "manga", null, null, null, null, null, null, null);
+        var cover = sources.FirstOrDefault(source => source.Metadata.ProviderDetails?.CoverUrl is not null);
+        choices.Remove("cover");
+        var metadata = Apply(empty, choices);
+        if (combineLists)
+        {
+            var staff = sources.SelectMany(item => item.Metadata.Staff.Select(credit => credit with { Origin = item.Origin }))
+                .DistinctBy(credit => (credit.Name.ToUpperInvariant(), credit.Role?.ToUpperInvariant())).Take(200).ToArray();
+            var origins = metadata.FieldOrigins!;
+            foreach (var field in SeriesStaff.Fields)
+            {
+                var credits = SeriesStaff.Select(staff, field.Value).Select(credit => credit.Origin.Source).Distinct().ToArray();
+                if (credits.Length > 1) origins[field.Key] = new("combined", Reference: string.Join(", ", credits));
+            }
+            metadata = metadata with { SavedStaff = staff };
+        }
+        if (cover is null) return metadata;
+        metadata.FieldOrigins!["cover"] = cover.Origin;
+        return Details(metadata, details => details with
+        {
+            CoverUrl = cover.Metadata.ProviderDetails?.CoverUrl,
+            CoverLargeUrl = cover.Metadata.ProviderDetails?.CoverLargeUrl,
+            CoverIntermediateUrl = cover.Metadata.ProviderDetails?.CoverIntermediateUrl,
+        });
+    }
+
+    public static SeriesMetadata EditComposition(SeriesMetadata planned, SeriesMetadata edited, SeriesTag[]? tags)
+    {
+        var staff = edited.StaffEdits?.Select(edit => planned.Staff.FirstOrDefault(credit =>
+            credit.Name == edit.Name && credit.Role == edit.Role) ?? new(edit.Name, edit.Role, Manual)).ToArray();
+        var value = planned with
+        {
+            Title = edited.Title, Kind = edited.Kind, AlternateTitle = edited.AlternateTitle, AlternateTitles = edited.AlternateTitles,
+            Summary = edited.Summary, SummaryMarkup = edited.SummaryMarkup, Status = edited.Status,
+            TotalChapters = edited.TotalChapters, TotalVolumes = edited.TotalVolumes,
+            SavedStaff = staff ?? planned.Staff, ManualAuthor = edited.ManualAuthor, ManualArtist = edited.ManualArtist,
+            ManualTags = tags,
+        };
+        return value with { FieldOrigins = TrackWrite(planned, value, null, null) };
     }
 
     public static SeriesMetadata KeepOtherSourceDetails(SeriesMetadata original, SeriesMetadata edited)
