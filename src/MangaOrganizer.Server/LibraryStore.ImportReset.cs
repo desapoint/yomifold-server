@@ -41,7 +41,7 @@ internal sealed partial class LibraryStore
             GROUP BY series_key
             ON CONFLICT(series_key) DO UPDATE SET title = excluded.title, revision = excluded.revision,
                 queued = 1, requested_at = excluded.requested_at, candidates = NULL, retry_at = NULL,
-                message = NULL, priority = 0;
+                message = NULL, priority = 0, lookup_state = NULL, lookup_failed = 0;
             DELETE FROM import_series_draft WHERE lower(root_id) IN (SELECT value FROM json_each($roots));
             DELETE FROM import_release_draft WHERE file_id IN (
                 SELECT f.id FROM library_file f WHERE lower(f.root_id) IN (SELECT value FROM json_each($roots))

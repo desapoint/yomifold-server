@@ -82,6 +82,7 @@ internal static class DatabaseMigrations
         new("0068-import-revision"),
         new("0069-import-drafts"),
         new("0070-metadata-provider-settings"),
+        new("0071-provider-suggestion-state"),
     ];
 
     public static int Apply(string dataDirectory)

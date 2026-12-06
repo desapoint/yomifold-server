@@ -58,7 +58,7 @@ export type LibraryRoot = {
   allowDeletion: boolean;
   scanProgress: ScanSnapshot | null;
   lastScan: ScanSnapshot | null;
-  metadataProgress?: { total: number; completed: number } | null;
+  metadataProgress?: { total: number; completed: number; failed?: number } | null;
   intakeTargetId: string | null;
   intakeRuleCount?: number;
   importRevision?: number;

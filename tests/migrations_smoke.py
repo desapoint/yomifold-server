@@ -150,6 +150,8 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
             DROP INDEX content_metadata_series;
             ALTER TABLE series_metadata DROP COLUMN manual_tags;
             ALTER TABLE library_settings DROP COLUMN metadata_providers;
+            ALTER TABLE metadata_suggestion DROP COLUMN lookup_state;
+            ALTER TABLE metadata_suggestion DROP COLUMN lookup_failed;
             DELETE FROM schema_migration WHERE version > 23;
             INSERT INTO library_settings(singleton) VALUES (1);
             INSERT INTO series_metadata(id, series_key, title, kind, provider_id, updated_at)
@@ -227,6 +229,8 @@ def verify_work_crosswalk_upgrade(app, fresh, data, target_version, previous_app
             database.execute("ALTER TABLE series_cover_preference DROP COLUMN revision")
             database.execute("DROP TABLE yomi_reader_token")
             database.execute("ALTER TABLE library_settings DROP COLUMN metadata_providers")
+            database.execute("ALTER TABLE metadata_suggestion DROP COLUMN lookup_state")
+            database.execute("ALTER TABLE metadata_suggestion DROP COLUMN lookup_failed")
             database.execute("DELETE FROM schema_migration WHERE version >= 55")
         assert database.execute("SELECT MAX(version) FROM schema_migration").fetchone() == (54,)
         database.executescript("""

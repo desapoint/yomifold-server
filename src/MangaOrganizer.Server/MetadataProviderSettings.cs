@@ -84,9 +84,27 @@ internal sealed partial class LibraryStore
     internal void SaveMetadataProviderConfiguration(MetadataProviderConfiguration configuration)
     {
         using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        var previous = ReadMetadataProviderConfiguration(database, transaction);
         using var command = database.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "UPDATE library_settings SET metadata_providers = $preferences WHERE singleton = 1;";
         command.Parameters.AddWithValue("$preferences", JsonSerializer.Serialize(configuration));
         command.ExecuteNonQuery();
+        var before = previous.Providers.Where(item => item.AllowsAutomatic).Select(item => item.Id).ToHashSet();
+        var after = configuration.Providers.Where(item => item.AllowsAutomatic).Select(item => item.Id).ToHashSet();
+        if (!before.SetEquals(after))
+        {
+            // Invalidate in-flight policy snapshots and let pending jobs reconsider eligibility immediately.
+            command.CommandText = "UPDATE metadata_suggestion SET retry_at = NULL, revision = lower(hex(randomblob(16))) WHERE queued = 1;";
+            command.ExecuteNonQuery();
+            command.CommandText = "SELECT root_id FROM library_folder;";
+            var roots = new List<Guid>();
+            using (var rows = command.ExecuteReader())
+                while (rows.Read()) roots.Add(rows.GetGuid(0));
+            foreach (var root in roots) QueueMetadataSuggestions(database, transaction, root, trackScan: false);
+        }
+        transaction.Commit();
     }
+
 }

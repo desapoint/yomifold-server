@@ -282,7 +282,7 @@ internal sealed partial class LibraryStore
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
                 includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null,
                 ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null,
-                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, preferences)));
+                MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, preferences, rows.GetGuid(0))));
         }
         rows.Close();
 

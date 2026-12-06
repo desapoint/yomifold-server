@@ -1,14 +1,19 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
 
 internal sealed record CatalogMetadataMatch(string Provider, string? Id, string? Url, SeriesMetadata Metadata,
     MetadataFieldOrigin Origin, IReadOnlyDictionary<string, MetadataSourceIdentity>? Upstream = null)
 {
+    // Compatibility projection for previously saved AniList suggestions and older clients.
+    [JsonIgnore]
+    internal MetadataMatch? LegacyMatch { get; init; }
     internal MetadataFieldOrigin ListingOrigin => Origin with { Reference = Url ?? Origin.Reference };
 }
 internal sealed record MetadataSourceIdentity(string Id, string? Url);
-internal sealed record MetadataProviderFailure(string Provider, DateTimeOffset? RetryAt);
+internal sealed record MetadataProviderFailure(string Provider, DateTimeOffset? RetryAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Deferred = false);
 internal sealed record RankedMetadataResult(CatalogMetadataMatch[] Matches, MetadataProviderFailure[] Failures)
 {
     public MetadataCandidateGroup[] Groups => MetadataCandidateGroups.Group(Matches);
@@ -19,6 +24,8 @@ internal interface IRemoteMetadataProvider
     string Id { get; }
     bool IsValidId(string id);
     Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken);
+    async Task<IReadOnlyList<CatalogMetadataMatch>?> SearchQueued(string title, CancellationToken cancellationToken) =>
+        await Search(title, cancellationToken);
     Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken);
 }
 
@@ -30,6 +37,9 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
     public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken) =>
         (await agent.Search(title, cancellationToken)).Select(ToCandidate).ToArray();
 
+    public async Task<IReadOnlyList<CatalogMetadataMatch>?> SearchQueued(string title, CancellationToken cancellationToken) =>
+        await agent.SearchQueued(title, cancellationToken) is { } matches ? matches.Select(ToCandidate).ToArray() : null;
+
     public async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
     {
         var requested = int.Parse(id, CultureInfo.InvariantCulture);
@@ -39,7 +49,7 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
 
     internal static CatalogMetadataMatch ToCandidate(MetadataMatch match) => new("anilist",
         match.ProviderId.ToString(CultureInfo.InvariantCulture), match.ProviderUrl, match.ToMetadata(),
-        MetadataRefreshPlan.AniList(match.ProviderId, DateTimeOffset.UtcNow), match.Upstream);
+        MetadataRefreshPlan.AniList(match.ProviderId, DateTimeOffset.UtcNow), match.Upstream) { LegacyMatch = match };
 }
 
 internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters)
@@ -47,7 +57,7 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
     private readonly Dictionary<string, IRemoteMetadataProvider> remote = adapters.ToDictionary(adapter => adapter.Id);
 
     public async Task<RankedMetadataResult> Search(string title, MetadataProviderPreference[] preferences,
-        ReaderDetectionSource[] archives, CancellationToken cancellationToken)
+        ReaderDetectionSource[] archives, CancellationToken cancellationToken, bool queued = false)
     {
         var titleKey = SeriesSuggestions.Key("", title);
         var results = await Task.WhenAll(preferences.Where(preference => preference.AllowsManual &&
@@ -73,8 +83,9 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
             deadline.CancelAfter(TimeSpan.FromSeconds(13));
             try
             {
-                var matches = await remote[id].Search(title, deadline.Token);
-                return new(matches.OrderByDescending(match => MatchRank(match.Metadata, titleKey)).ToArray(), []);
+                var matches = queued ? await remote[id].SearchQueued(title, deadline.Token) : await remote[id].Search(title, deadline.Token);
+                if (matches is null) return new([], [new(id, DateTimeOffset.UtcNow.AddSeconds(3), Deferred: true)]);
+                return new(matches.DistinctBy(match => match.Id).OrderByDescending(match => MatchRank(match.Metadata, titleKey)).ToArray(), []);
             }
             catch (MetadataLookupException error)
             {
