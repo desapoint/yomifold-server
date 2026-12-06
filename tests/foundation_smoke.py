@@ -1894,10 +1894,15 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     works[142] = {**works[142], "volumes": 2}
     expire(142)
     browser.request(refresh, 202, method="POST", token=token, body=resolved)
-    (north_row,) = wait_batch("complete")["rows"]
+    batch = wait_batch("ready")
+    (north_row,) = batch["rows"]
+    volumes = fields(north_row)["volumes"]
+    assert volumes["recommended"] == "anilist" and not volumes["needsReview"]
+    assert details(0)["totalVolumes"] is None
+    (north_row,) = apply(batch, choices(batch))["rows"]
     assert north_row["status"] == "updated" and north_row["fieldsUpdated"] == 1 and details(0)["totalVolumes"] == 2
     browser.request(refresh, 202, method="POST", token=token, body=resolved)
-    assert wait_batch("complete")["rows"][0]["status"] == "unchanged"
+    assert wait_batch("ready")["rows"][0]["status"] == "unchanged"
 
     browser.request(refresh, 202, method="POST", token=token, body={**resolved, "mode": "all", "includeArtwork": True})
     batch = wait_batch("ready")

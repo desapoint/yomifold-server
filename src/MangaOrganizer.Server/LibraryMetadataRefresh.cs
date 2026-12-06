@@ -206,13 +206,9 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             }
             lock (gate) batch.Rows.Add(key, row);
         }
-        var canLink = batch.Sources.Any(source => source.Info.CanLink);
-        var needsReview = batch.Rows.Values.Any(row => row.Fields.Any(field => field.NeedsReview) ||
-            canLink && row.Link is null && batch.Proposals.ContainsKey(row.SeriesKey) ||
-            row.Status == "ready" && row.Message is not null);
         lock (gate)
         {
-            if (!batch.Unattended && needsReview)
+            if (!batch.Unattended)
             {
                 batch.State = "ready";
                 return;
