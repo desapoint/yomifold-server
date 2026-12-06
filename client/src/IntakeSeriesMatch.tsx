@@ -37,7 +37,7 @@ function legacyDraftCandidate(metadata: Metadata): Metadata {
   if (metadata.sourceKey || !metadata.providerId) return metadata;
   const references = metadataReferences(metadata);
   const artwork = metadata.providerDetails?.coverUrl ? [{ provider: 'anilist', id: String(metadata.providerId),
-    label: providerNames.anilist, thumbnail: metadata.providerDetails.coverUrl, large: metadata.providerDetails.coverLargeUrl }] : [];
+    label: providerNames.anilist ?? 'AniList', thumbnail: metadata.providerDetails.coverUrl, large: metadata.providerDetails.coverLargeUrl }] : [];
   return { ...metadata, references, providerLinks: [{ provider: 'anilist', id: String(metadata.providerId) }],
     sourceKey: metadataSourceKey(references, 'single', false), sourceLabel: providerNames.anilist,
     remoteCovers: artwork, coverSource: artwork[0]?.provider };
