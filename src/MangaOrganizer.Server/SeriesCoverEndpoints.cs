@@ -5,22 +5,28 @@ using Microsoft.AspNetCore.Mvc;
 namespace MangaOrganizer.Server;
 
 internal sealed record SeriesCoverChange(string? CandidateId, bool UseProvider, int? ProviderId = null);
-internal sealed record ReviewedCoverChoice(string? Kind, string? CandidateId = null, int? ProviderId = null)
+internal sealed record ReviewedCoverChoice(string? Kind, string? CandidateId = null, int? ProviderId = null, string? Source = null)
 {
-    public bool IsValid(int? providerId, bool reviewed = false) => Kind switch
+    public bool IsValid(int? providerId, bool reviewed = false) => (Source is null || Kind == "provider") && Kind switch
     {
         "automatic" => CandidateId is null && ProviderId is null,
         "local" => CandidateId is { } id && LibraryEndpoints.IsSeriesKey(id) && ProviderId is null,
         "anilist" => CandidateId is null && ProviderId is > 0 && ProviderId == providerId,
-        "provider" => reviewed && CandidateId is null && ProviderId is null,
+        "provider" => reviewed && CandidateId is null && ProviderId is null && (Source is null || Source.Length is > 0 and <= 32),
         _ => false,
     };
 
     public async Task<(PreparedSeriesCover? Cover, IResult? Error)> Prepare(SeriesMetadata? metadata, MetadataAgent agent,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ReviewedProviderCover[]? reviewedCovers = null)
     {
         if (Kind == "provider")
         {
+            if (Source is { } provider)
+            {
+                var selected = reviewedCovers?.FirstOrDefault(cover => cover.Provider == provider);
+                return selected is null ? (null, Results.Conflict(new { message = "The provider cover changed. Review the match again." })) :
+                    await selected.Prepare(agent, cancellationToken);
+            }
             var artwork = metadata?.ProviderDetails;
             if (metadata?.FieldOrigins?.GetValueOrDefault("cover") is not { } origin ||
                 MetadataAgent.ReviewedArtworkUrl(origin.Source, artwork?.CoverUrl) is not { } source)
@@ -53,6 +59,7 @@ internal static class SeriesCoverEndpoints
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
         series.MapAniListCoverRefresh();
+        series.MapProviderCovers();
         series.MapGet("/cover-options", (Guid root, string seriesKey, bool? published, int? offset, int? limit, string? fileId, LibraryStore store) =>
         {
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !LibraryEndpoints.IsValidPage(offset, limit) || (fileId is not null && !LibraryEndpoints.IsFileId(fileId))) return Results.BadRequest();

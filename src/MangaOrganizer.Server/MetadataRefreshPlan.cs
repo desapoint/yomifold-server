@@ -110,11 +110,12 @@ internal static class MetadataRefreshPlan
                 };
                 before = replacesArtwork ? original.Cover?.Label ?? "Automatic cover" : null;
             }
-            var candidates = sources.Select(source => (Source: source.Origin.Source,
+            var candidates = sources.Where(source => field.Key != "cover" || source.Origin.Source == "anilist").Select(source => (Source: source.Origin.Source,
                 Origin: source.Metadata.FieldOrigins?.GetValueOrDefault(field.Key) ?? source.Origin, Value: field.Read(source.Metadata)))
                 .Where(item => item.Value is not null).ToArray();
             if (!candidates.Any(item => !Same(before, item.Value))) continue;
-            var disagreement = candidates.Skip(1).Any(item => !Same(candidates[0].Value, item.Value));
+            var combined = candidates.FirstOrDefault(item => item.Source == "combined");
+            var disagreement = combined.Source is null && candidates.Skip(1).Any(item => !Same(candidates[0].Value, item.Value));
             var currentOrigins = staffOrigins.Length == 0 ? [origin] : staffOrigins;
             var differentSource = before is not null && currentOrigins.Any(saved => saved.Source is not ("manual" or "legacy" or "automatic") &&
                 !candidates.Any(item => item.Origin.Source == saved.Source &&
@@ -124,7 +125,7 @@ internal static class MetadataRefreshPlan
             if (!replacesArtwork && !protectedValue && !disagreement && !differentSource && (before is null || !fill))
             {
                 // Prefer the source of the saved value when the selected sources agree.
-                recommended = candidates.FirstOrDefault(item => item.Origin.Source == origin.Source).Source
+                recommended = combined.Source ?? candidates.FirstOrDefault(item => item.Origin.Source == origin.Source).Source
                     ?? candidates[0].Source;
             }
             var display = field.Key == "cover"

@@ -44,7 +44,7 @@ internal static class MetadataCandidateGroups
 
 internal sealed record MetadataReviewDocument(Guid Root, string Key, SeriesMetadata Metadata,
     Dictionary<string, MetadataFieldOrigin> Origins, SeriesStaffCredit[] Staff,
-    Dictionary<string, MetadataSourceIdentity> Links)
+    Dictionary<string, MetadataSourceIdentity> Links, ReviewedProviderCover[]? Covers = null)
 {
     internal SeriesMetadata Restore() => Metadata with { FieldOrigins = Origins, SavedStaff = Staff, ProviderIdentities = Links };
 }

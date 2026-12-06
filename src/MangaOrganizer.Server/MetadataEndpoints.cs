@@ -157,6 +157,7 @@ internal static class MetadataEndpoints
 
             SeriesMetadata metadata;
             SeriesMetadata? providerReference = null;
+            ReviewedProviderCover[]? reviewedCovers = null;
             DateTimeOffset? providerObservedAt = null;
             var linkOnly = change.ProviderId is not null && !change.UseEditedFields;
             if (change.ProviderReview is { } review)
@@ -169,6 +170,7 @@ internal static class MetadataEndpoints
                     if (reviewed is null || reviewed.Root != root || reviewed.Key != seriesKey.ToLowerInvariant())
                         return Results.BadRequest();
                     metadata = MetadataRefreshPlan.EditComposition(reviewed.Restore(), edited, tags);
+                    reviewedCovers = reviewed.Covers;
                     if (published == true && store.ReadSeriesProviderLinks(root, seriesKey.ToLowerInvariant()) is { } work &&
                         work.Links.FirstOrDefault(link => link.Provider == "anilist") is { } linked &&
                         metadata.ProviderId is { } proposed && linked.Id != proposed.ToString(System.Globalization.CultureInfo.InvariantCulture))
@@ -216,7 +218,7 @@ internal static class MetadataEndpoints
             PreparedSeriesCover? cover = null;
             if (change.Cover is { } selection)
             {
-                var preparation = await selection.Prepare(metadata, agent, cancellationToken);
+                var preparation = await selection.Prepare(metadata, agent, cancellationToken, reviewedCovers);
                 if (preparation.Error is { } error) return error;
                 cover = preparation.Cover;
             }

@@ -89,7 +89,8 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         lock (gate)
         {
             if (FindReady(owner, root, id) is not { } batch ||
-                batch.Sources.FirstOrDefault(source => source.Info.Id == sourceId && source.Info.CanRefresh) is not { } selected) return null;
+                batch.Sources.FirstOrDefault(source => source.Info.Id == sourceId && source.Info.CanRefresh &&
+                    (sourceId != "combined" || !CompareCombined(batch))) is not { } selected) return null;
             batch.Error = null;
             batch.SourceToRefresh = selected;
             batch.State = "checking";
@@ -112,7 +113,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                     !batch.Rows.TryGetValue(key, out var row) || item.Fields is null || item.Fields.Count > row.Fields.Length ||
                     item.Link && row.Link is not { Pending: true }) return null;
                 foreach (var (field, source) in item.Fields)
-                    if (source is null || row.Link is { Pending: true } && source == "anilist" && !item.Link ||
+                    if (source is null || row.Link is { Pending: true } && source is ("anilist" or "combined") && !item.Link ||
                         !row.Fields.Any(candidate => candidate.Key == field && candidate.Candidates.ContainsKey(source))) return null;
                 if (item.Fields.Count != 0 || item.Link) selections.Add(new(key, item.Fields, item.Link));
             }
@@ -129,6 +130,9 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
     private Batch? FindReady(Guid owner, Guid root, Guid id) => batches.GetValueOrDefault(root) is { State: "ready" } batch &&
         batch.Owner == owner && batch.Id == id ? batch : null;
 
+    private static bool CompareCombined(Batch batch) =>
+        batch.Sources.Length > 1 && batch.Sources.Any(source => source.Info.Id == "combined");
+
     private static MetadataRefreshStatus Snapshot(Batch batch)
     {
         var progress = batch.State switch
@@ -139,7 +143,8 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             "applying" => new("apply", batch.Processed, batch.Selections.Length),
             _ => null,
         };
-        return new(batch.Id, batch.Mode, batch.State, batch.Keys.Length, batch.Sources.Select(source => source.Info).ToArray(),
+        return new(batch.Id, batch.Mode, batch.State, batch.Keys.Length, batch.Sources.Select(source => source.Info.Id == "combined" && CompareCombined(batch)
+                ? source.Info with { CanRefresh = false } : source.Info).ToArray(),
             progress is null ? batch.Rows.Values.ToArray() : [], batch.Error, progress);
     }
 
@@ -183,12 +188,14 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                 var errors = new List<string>();
                 foreach (var source in batch.Sources)
                 {
+                    if (source.Info.Id == "combined" && CompareCombined(batch)) continue;
                     try
                     {
                         if (await ReadSource(source, original, null, cancellationToken, lead: batch.Lead) is { } reading) readings[source.Info.Id] = reading;
                     }
                     catch (MetadataLookupException error) { errors.Add(error.Message); }
                 }
+                ComposeSelectedSources(batch, readings);
                 var (artwork, artworkError) = await CompareArtwork(original, readings.GetValueOrDefault("anilist"), cancellationToken);
                 if (artworkError is not null) errors.Add(artworkError);
                 var proposal = new Proposal(original, readings, null, artwork);
@@ -290,6 +297,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         var readings = new Dictionary<string, MetadataSourceReading>(proposal.Sources);
         if (reading is null) readings.Remove(source.Info.Id);
         else readings[source.Info.Id] = reading;
+        ComposeSelectedSources(batch, readings);
         var (artwork, artworkError) = source.Info.Id == "anilist"
             ? await CompareArtwork(proposal.Original, reading, cancellationToken) : (proposal.Artwork, null);
         proposal = proposal with { Sources = readings, Artwork = artwork };
@@ -298,6 +306,18 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             batch.Proposals[key] = proposal;
             batch.Rows[key] = Review(batch, key, proposal, artworkError);
         }
+    }
+
+    private void ComposeSelectedSources(Batch batch, Dictionary<string, MetadataSourceReading> readings)
+    {
+        if (!CompareCombined(batch)) return;
+        readings.Remove("combined");
+        var configuration = store.ReadMetadataProviderConfiguration();
+        var ordered = configuration.Providers.Where(source => source.Enabled)
+            .OrderByDescending(source => source.Id == batch.Lead)
+            .Select(source => readings.GetValueOrDefault(source.Id)).OfType<MetadataSourceReading>().ToArray();
+        if (ordered.Length > 0)
+            readings["combined"] = new(MetadataRefreshPlan.Compose(ordered, configuration.CombineLists), new("combined"));
     }
 
     private async Task<(EncodedCoverFingerprint? Artwork, string? Error)> CompareArtwork(LinkedMetadata original,
@@ -373,7 +393,9 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                         throw new MetadataLookupException("The provider cover changed after the scan. Run the update again to review it.");
                     artwork = new(image.Encoded, null, "AniList cover", image.SourceSha256);
                 }
-                var fromFiles = choices.Values.FirstOrDefault(choice => choice.Origin.Source == "comicinfo");
+                var fromFiles = choices.Any(choice => choice.Value.Origin.Source == "comicinfo" ||
+                    choice.Value.Metadata.FieldOrigins?.GetValueOrDefault(choice.Key)?.Source == "comicinfo")
+                    ? proposal.Sources.GetValueOrDefault("comicinfo") : null;
                 if (fromFiles is not null)
                 {
                     var current = await registry["comicinfo"].Read(proposal.Original, null, cancellationToken);

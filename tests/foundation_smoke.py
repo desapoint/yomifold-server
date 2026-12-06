@@ -5547,7 +5547,7 @@ def verify_metadata_providers(executable, fixture):
           "image": {"url": {"thumb": "https://example.test/thumbnail.jpg", "original": "https://example.test/full.jpg"}}}
     baka = {"id": 23, "title": "Another Title", "titles": [{"title": "Fixture Match", "is_primary": True}],
             "total_chapters": "12", "final_volume": "2", "status": "completed", "canonical_url": "https://mangabaka.org/manga/23/Another-Title",
-            "cover": {"x250": {"x1": "https://example.test/baka.jpg"}, "raw": {"url": "https://example.test/baka-full.jpg"}},
+            "cover": {"x250": {"x1": "https://cdn.mangabaka.dev/baka.jpg"}, "raw": {"url": "https://example.test/baka-full.jpg"}},
             "tags_v2": [{"name": "Fantasy", "is_genre": True}], "source": {
                 "anilist": {"id": 42, "url": "https://anilist.co/manga/42"}, "my_anime_list": {"id": 99},
                 "anime_planet": {"id": "fixture-entry"}}}
@@ -5558,7 +5558,8 @@ def verify_metadata_providers(executable, fixture):
            "altTitles": [{"ja-ro": "Alternate Dex"}], "description": {"en": "Fixture series"},
            "status": "ongoing", "links": {"al": "42", "mu": "53olqck", "bw": "fixture-edition", "future": "future-entry"},
            "tags": [{"attributes": {"name": {"en": "Adventure"}, "group": "genre"}}]},
-           "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}}]}
+           "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}},
+                             {"type": "cover_art", "attributes": {"fileName": "97d8f757-9bdc-4969-8bcb-1de862106f81.jpg"}}]}
     calls = []
 
     class ProviderFixture(BaseHTTPRequestHandler):
@@ -5605,7 +5606,14 @@ def verify_metadata_providers(executable, fixture):
         def do_GET(self):
             target = urlsplit(self.path)
             query = parse_qs(target.query)
-            if target.path == "/manga" and query.get("title") == ["Fixture Match"]:
+            if target.path.startswith("/covers/"):
+                artwork = synthetic_png(123, 180, 70)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(artwork)))
+                self.end_headers()
+                self.wfile.write(artwork)
+            elif target.path == "/manga" and query.get("title") == ["Fixture Match"]:
                 calls.append("mangadex")
                 self.respond({"data": [dex]})
             elif target.path == f"/manga/{dex_id}":
@@ -5723,6 +5731,9 @@ def verify_metadata_providers(executable, fixture):
                 request = {"lead": lead, "candidates": [dex_ref, local_ref]}
                 single = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(), body=request))
                 assert single["metadata"]["title"] == "Another Title" and single["metadata"]["summary"] is None, single
+                assert [(cover["provider"], cover["id"]) for cover in single["covers"]] == [("mangabaka", "23"), ("mangadex", dex_id)]
+                assert single["covers"][0]["thumbnail"] == "https://cdn.mangabaka.dev/baka.jpg"
+                assert single["covers"][0]["large"] is None
                 combined = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(),
                     body={**request, "mode": "combined"}))
                 assert combined["metadata"]["title"] == "Another Title" and combined["metadata"]["totalChapters"] == 12, combined
@@ -5757,6 +5768,15 @@ def verify_metadata_providers(executable, fixture):
                 expected_ids = {"anilist": "42", "myanimelist": "17", "mangadex": dex_id,
                     "mangaupdates": str(int("53olqck", 36)), "bookwalker": "fixture-edition", "mangadexfuture": "future-entry"}
                 assert link_map(dex_links["links"]) == expected_ids
+                provider_covers = series_url + "/provider-covers"
+                artwork, = json.loads(owner.request(provider_covers, 200))
+                assert (artwork["provider"], artwork["id"]) == ("mangadex", dex_id)
+                owner.request(provider_covers, 404, method="PUT", token=owner.csrf(),
+                              body={"provider": "mangadex", "id": chapter_id})
+                owner.request(provider_covers, 204, method="PUT", token=owner.csrf(),
+                              body={"provider": "mangadex", "id": dex_id})
+                choices = json.loads(owner.request(series_url + "/cover-options?published=true", 200))
+                assert choices["preferredLabel"] == "MangaDex cover", choices
                 unlinked_only = json.loads(owner.request(search + "?title=Fixture+Match&exclude=mangadex,mangaupdates", 200))
                 assert [match["provider"] for match in unlinked_only["matches"]] == ["mangabaka"]
 

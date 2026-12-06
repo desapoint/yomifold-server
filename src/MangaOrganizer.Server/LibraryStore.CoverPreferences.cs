@@ -186,6 +186,19 @@ internal sealed partial class LibraryStore
         return true;
     }
 
+    internal bool SetLinkedProviderCover(Guid root, string seriesKey, string seriesId, ProviderIdentity identity, PreparedSeriesCover cover)
+    {
+        using var database = OpenCoverDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        using var command = GroupCommand(database, transaction, root, seriesKey, published: true);
+        if (!GroupExists(command, published: true) || GroupHasActiveIntakeTransfer(command) || GroupHasActiveDeletion(command)) return false;
+        command.CommandText = "SELECT " + MetadataIdForGroup;
+        if (command.ExecuteScalar() as string != seriesId || !ReadProviderLinks(database, transaction, seriesId).Contains(identity)) return false;
+        WriteCoverPreference(command, seriesId, cover.Picture, cover.Origin);
+        transaction.Commit();
+        return true;
+    }
+
     public bool RefreshSeriesAutomaticCover(Guid root, string seriesKey, bool published)
     {
         using var database = OpenCoverDatabase();

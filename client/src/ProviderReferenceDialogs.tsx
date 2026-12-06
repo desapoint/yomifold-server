@@ -60,7 +60,7 @@ export function GalleryMetadataDialog({ onSignedOut, onClose }: DialogProps) {
       {gallery.category && <p className="m-0 text-sm text-muted">{gallery.category}</p>}
       {gallery.tags.length > 0 ? <label className="grid gap-1">
         <span>Gallery tags</span>
-        <textarea rows={Math.min(10, gallery.tags.length)} value={gallery.tags.join('\n')} readOnly
+        <textarea className="min-h-28 w-full resize-y rounded-lg border border-control bg-inset px-3 py-2 font-mono text-sm leading-relaxed text-ink shadow-inner focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30" rows={Math.max(3, Math.min(10, gallery.tags.length))} value={gallery.tags.join('\n')} readOnly
           onFocus={event => event.target.select()} />
         <small className="text-muted">Copy tags to the series metadata editor to review and save them.</small>
       </label> : <p className="m-0 text-sm text-muted">The gallery returned no tags.</p>}

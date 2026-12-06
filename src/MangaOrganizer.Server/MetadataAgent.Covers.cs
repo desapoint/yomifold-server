@@ -70,10 +70,18 @@ internal sealed partial class MetadataAgent
         }
         return null;
     }
-    internal static string? ReviewedArtworkUrl(string provider, string? value) =>
-        provider == "anilist" ? CoverUrl(value) :
-        provider == "mangadex" && Uri.TryCreate(value, UriKind.Absolute, out var url) &&
-        url.Scheme == "https" && url.Host == "uploads.mangadex.org" && url.IsDefaultPort && url.UserInfo.Length == 0 &&
-        url.Query.Length == 0 && url.Fragment.Length == 0 && url.AbsolutePath.StartsWith("/covers/", StringComparison.Ordinal)
-            ? url.AbsoluteUri : null;
+    internal static string? ReviewedArtworkUrl(string provider, string? value)
+    {
+        if (provider == "anilist") return CoverUrl(value);
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || url.Scheme != "https" || !url.IsDefaultPort ||
+            url.UserInfo.Length != 0 || url.Fragment.Length != 0) return null;
+        var allowed = provider switch
+        {
+            "mangadex" => url.Host == "uploads.mangadex.org" && url.AbsolutePath.StartsWith("/covers/", StringComparison.Ordinal),
+            "mangaupdates" => url.Host == "cdn.mangaupdates.com",
+            "mangabaka" => url.Host is "cdn.mangabaka.dev" or "images.mangabaka.dev",
+            _ => false,
+        };
+        return allowed ? url.AbsoluteUri : null;
+    }
 }
