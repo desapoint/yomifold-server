@@ -20,8 +20,10 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
     {
         var response = await Request($"manga?limit=8&title={Uri.EscapeDataString(title)}&{Includes}", cancellationToken)
             ?? throw new MetadataLookupException("MangaDex search is unavailable.");
-        return response.Json.RequiredArray("data", Id).EnumerateArray().Take(8)
-            .Select(result => Map(result, response.ObservedAt)).OfType<CatalogMetadataMatch>().ToArray();
+        var matches = new List<CatalogMetadataMatch>();
+        foreach (var series in response.Json.RequiredArray("data", Id).EnumerateArray().Take(8))
+            if (await Map(series, response.ObservedAt, cancellationToken) is { } match) matches.Add(match);
+        return matches;
     }
 
     protected override async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
@@ -29,7 +31,7 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
         var key = Guid.Parse(id).ToString("D");
         var response = await Request($"manga/{key}?{Includes}", cancellationToken, refresh: refresh);
         if (response is null) return null;
-        var result = Map(response.Json.Get("data"), response.ObservedAt);
+        var result = await Map(response.Json.Get("data"), response.ObservedAt, cancellationToken, refresh);
         return result?.Id == key ? result : throw new MetadataLookupException("MangaDex did not return the requested series.");
     }
 
@@ -59,7 +61,7 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
             values.Text("translatedLanguage", 20), groups);
     }
 
-    private CatalogMetadataMatch? Map(JsonElement series, DateTimeOffset observedAt)
+    private async Task<CatalogMetadataMatch?> Map(JsonElement series, DateTimeOffset observedAt, CancellationToken cancellationToken, bool refresh = false)
     {
         if (ChapterOrSeriesId(series) is not { } id || series.Text("type", 20) != "manga") return null;
         var values = series.Get("attributes");
@@ -72,13 +74,8 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
             (Name: entry.Get("attributes").Text("name", 200), Type: entry.Text("type", 20)))
             .Where(entry => entry.Name is not null && entry.Type is "author" or "artist")
             .Select(entry => new MetadataCredit(entry.Name!, entry.Type == "author" ? "Story" : "Art")).ToArray();
-        var filename = relationships.FirstOrDefault(entry => entry.Text("type", 20) == "cover_art")
-            .Get("attributes").Text("fileName", 200);
-        var cover = filename is not null && filename.Length <= 50 &&
-            Guid.TryParseExact(Path.GetFileNameWithoutExtension(filename), "D", out _) &&
-            Path.GetExtension(filename) is ".jpg" or ".jpeg" or ".png" or ".webp" && filename == Path.GetFileName(filename) &&
-            !filename.Contains('\\')
-            ? $"https://uploads.mangadex.org/covers/{id}/{filename}" : null;
+        var coverArt = relationships.FirstOrDefault(entry => entry.Text("type", 20) == "cover_art");
+        var cover = await ReadCover(id, coverArt, cancellationToken, refresh);
         var tags = values.Items("tags").Select(entry => entry.Get("attributes")).ToArray();
         var genres = tags.Where(entry => entry.Text("group", 20) == "genre")
             .Select(entry => Localized(entry.Get("name"), 100)).Names();
@@ -88,10 +85,38 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint) :
         {
             "completed" => "FINISHED", "ongoing" => "RELEASING", "cancelled" => "CANCELLED", "hiatus" => "HIATUS", _ => null,
         };
-        return Candidate(id, $"{Site}/title/{id}", observedAt, title, aliases, "MANGA", Localized(values.Get("description"), 6000),
+        var candidate = Candidate(id, $"{Site}/title/{id}", observedAt, title, aliases, "MANGA", Localized(values.Get("description"), 6000),
             status, null, null, values.Number("year", 4000), cover is null ? null : cover + ".256.jpg", cover,
             genres, keywords, credits, Upstream(values.Get("links")));
+        return cover is not null && candidate.Metadata.ProviderDetails is { } details
+            ? candidate with { Metadata = candidate.Metadata with { ProviderDetails = details with { CoverIntermediateUrl = cover + ".512.jpg" } } }
+            : candidate;
     }
+
+    private async Task<string?> ReadCover(string mangaId, JsonElement relationship, CancellationToken cancellationToken, bool refresh)
+    {
+        var filename = relationship.Get("attributes").Text("fileName", 200);
+        if (!IsCoverFilename(filename) && ChapterOrSeriesId(relationship) is { } coverId)
+        {
+            try
+            {
+                var response = await Request($"cover/{coverId}", cancellationToken, refresh: refresh);
+                var cover = response?.Json.Get("data") ?? default;
+                if (ChapterOrSeriesId(cover) == coverId && cover.Text("type", 20) == "cover_art")
+                    filename = cover.Get("attributes").Text("fileName", 200);
+            }
+            catch (MetadataLookupException)
+            {
+                // The listing is usable when its optional cover lookup is unavailable.
+            }
+        }
+        return IsCoverFilename(filename) ? $"https://uploads.mangadex.org/covers/{mangaId}/{filename}" : null;
+    }
+
+    private static bool IsCoverFilename(string? filename) => filename is { Length: > 0 and <= 200 } &&
+        filename[0] != '.' && !filename.Contains("..", StringComparison.Ordinal) &&
+        filename.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_') &&
+        Path.GetExtension(filename).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";
 
     private static Dictionary<string, MetadataSourceIdentity> Upstream(JsonElement links)
     {

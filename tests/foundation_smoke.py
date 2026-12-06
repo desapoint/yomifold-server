@@ -1820,7 +1820,7 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
         return {field["key"]: field for field in row["fields"]}
 
     def choices(batch):
-        return [{"seriesKey": row["seriesKey"], "link": bool(row.get("link") and row["link"]["pending"]),
+        return [{"seriesKey": row["seriesKey"], "link": any(link["pending"] for link in row.get("links") or []),
                  "fields": {field["key"]: field["recommended"] for field in row["fields"] if field["recommended"] != "current"}}
                 for row in batch["rows"]]
 
@@ -1883,7 +1883,7 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     assert "already linked" in wait_batch("ready")["error"]
     browser.request(match, 202, method="POST", token=token, body={"provider": "anilist", "id": "144"})
     batch = wait_batch("ready")
-    assert batch["rows"][2]["link"]["pending"] and not provider_links(browser, urls[2])
+    assert any(link["pending"] for link in batch["rows"][2]["links"]) and not provider_links(browser, urls[2])
     assert fields(batch["rows"][2])["title"]["candidates"]["anilist"]["text"] == works[144]["title"]["english"]
     selected = choices(batch)
     selected[2]["fields"] = {}  # Link the listing and keep all current values.
@@ -5620,13 +5620,15 @@ def verify_metadata_providers(executable, fixture):
     dex_id = "617fe3c7-26e2-4258-afeb-ae6a66a04ed2"
     chapter_id = "9c4ef3a4-8cf5-4c91-a862-49f2c7d00192"
     gallery_url = "https://e-hentai.org/g/41/012345abcd/"
+    dex_cover_id = "1b4b22a4-44b6-4552-927d-c7209ea9c03b"
+    dex_filename = "centaur-cover_01.jpg"
     dex = {"id": dex_id, "type": "manga", "attributes": {"title": {"en": "Fixture Match"},
            "altTitles": [{"ja-ro": "Alternate Dex"}], "description": {"en": "Fixture series"},
            "status": "ongoing", "links": {"al": "42", "mu": "53olqck", "bw": "fixture-edition", "future": "future-entry"},
            "tags": [{"attributes": {"name": {"en": "Adventure"}, "group": "genre"}},
                     {"attributes": {"name": {"en": "fantasy"}, "group": "genre"}}]},
            "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}},
-                             {"type": "cover_art", "attributes": {"fileName": "97d8f757-9bdc-4969-8bcb-1de862106f81.jpg"}}]}
+                             {"type": "cover_art", "id": dex_cover_id, "attributes": {"fileName": dex_filename}}]}
     calls = []
     dex_reads = []
     artwork_state = {"dex": synthetic_png(123, 180, 70)}
@@ -5687,7 +5689,10 @@ def verify_metadata_providers(executable, fixture):
                 self.respond({"data": [dex]})
             elif target.path == f"/manga/{dex_id}":
                 dex_reads.append(dex_id)
-                self.respond({"data": dex})
+                self.respond({"data": {**dex, "relationships": [*dex["relationships"][:-1],
+                    {"type": "cover_art", "id": dex_cover_id}]}})
+            elif target.path == f"/cover/{dex_cover_id}":
+                self.respond({"data": {"type": "cover_art", "id": dex_cover_id, "attributes": {"fileName": dex_filename}}})
             elif target.path == f"/manga/{dex_id}/feed":
                 assert query["translatedLanguage[]"] == ["en"] and query["offset"] == ["50"], query
                 self.respond({"data": [{"id": chapter_id, "type": "chapter", "attributes": {"volume": "2",
@@ -5934,7 +5939,7 @@ def verify_metadata_providers(executable, fixture):
                               body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None}]})
                 owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={
                     "providers": [{**entry, "usage": "disabled"} if entry["id"] == "anilist" else entry for entry in usage]})
-                batch_request = {"seriesKeys": [series["key"]], "mode": "all", "sources": ["mangadex", "combined"],
+                batch_request = {"seriesKeys": [series["key"]], "mode": "all", "sources": ["mangadex", "mangabaka", "combined"],
                                  "includeArtwork": True, "unattended": False}
 
                 def wait_for_provider_batch(state):
@@ -5949,12 +5954,14 @@ def verify_metadata_providers(executable, fixture):
 
                 owner.request(refresh, 202, method="POST", token=owner.csrf(), body=batch_request)
                 batch = wait_for_provider_batch("ready")
-                assert {source["id"] for source in batch["matchSources"]} == {"mangadex"}
+                assert {source["id"] for source in batch["matchSources"]} == {"mangadex", "mangabaka"}
                 match_url = f"{refresh}/{batch['id']}/series/{series['key']}/match"
                 owner.request(match_url, 202, method="POST", token=owner.csrf(), body=dex_ref)
                 batch = wait_for_provider_batch("ready")
                 row, = batch["rows"]
-                assert row["link"]["provider"] == "mangadex" and row["link"]["id"] == dex_id and row["link"]["pending"]
+                match = next(link for link in row["links"] if link["provider"] == "mangadex")
+                assert match["id"] == dex_id and match["pending"]
+                assert match["artwork"]["thumbnail"].endswith(f"/{dex_filename}.256.jpg")
                 assert "mangadex" not in link_map(json.loads(owner.request(links, 200)))
                 cover_field = next(field for field in row["fields"] if field["key"] == "cover")
                 assert cover_field["recommended"] == "current" and cover_field["needsReview"]
@@ -5963,14 +5970,23 @@ def verify_metadata_providers(executable, fixture):
                 apply_url = f"{refresh}/{batch['id']}/apply"
                 selection = {"seriesKey": series["key"], "fields": {"cover": "combined"}}
                 owner.request(apply_url, 409, method="POST", token=owner.csrf(), body={"selections": [selection]})
+                for reference, pending in ((lead, {"mangadex", "mangabaka"}),
+                                           ({**dex_ref, "id": None}, {"mangabaka"}),
+                                           (dex_ref, {"mangadex", "mangabaka"})):
+                    owner.request(match_url, 202, method="POST", token=owner.csrf(), body=reference)
+                    row, = wait_for_provider_batch("ready")["rows"]
+                    assert {link["provider"] for link in row["links"] if link["pending"]} == pending
+                    assert not pending.intersection(link_map(json.loads(owner.request(links, 200))))
+                selection["fields"] = {"cover": "mangadex"}
                 owner.request(apply_url, 202, method="POST", token=owner.csrf(), body={"selections": [{**selection, "link": True}]})
                 row, = wait_for_provider_batch("complete")["rows"]
-                assert row["status"] == "updated" and row["linkUpdated"] and row["fieldsUpdated"] == 1, row
-                assert link_map(json.loads(owner.request(links, 200))) == expected_ids
+                assert row["status"] == "updated" and row["linksUpdated"] == 2 and row["fieldsUpdated"] == 1, row
+                assert link_map(json.loads(owner.request(links, 200))) == {**expected_ids, "mangabaka": "23"}
                 before_cover = json.loads(owner.request(series_url + "/cover-options?published=true", 200))
                 assert before_cover["preferredLabel"] == "MangaDex cover"
                 owner.request(links, 200, method="PATCH", token=owner.csrf(),
-                              body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None}]})
+                              body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None},
+                                              {"provider": "mangabaka", "expected": "23", "id": None}]})
                 owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage})
 
                 artwork_review = json.loads(owner.request(compose + "?published=true", 200, method="POST",

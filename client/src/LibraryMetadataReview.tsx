@@ -1,10 +1,10 @@
-import { ArrowLeft, Link2, RefreshCw, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ChevronDown, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
-import { CoverPreview } from './SeriesCover';
-import { MetadataResultCard, ProviderSearchForm, providerNames, searchProviders } from './MetadataSearch';
+import { CoverImage, CoverPreview } from './SeriesCover';
+import { MetadataResultCard, ProviderSearchForm, searchProviders } from './MetadataSearch';
 import type { MetadataCandidate, ProviderReference } from './MetadataSearch';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, ProgressBar } from './ui';
@@ -17,9 +17,10 @@ type Source = { id: string; label: string; description: string; canLink: boolean
 type Artwork = { thumbnail: string; large?: string; width?: number; height?: number; localFile?: string; selection?: string };
 type Value = { text: string | null; origin: CreditOrigin; artwork?: Artwork; staff?: StaffCredit[] };
 type Field = { key: string; label: string; current: Value; candidates: Record<string, Value>; recommended: string; needsReview: boolean };
+type Match = { provider: string; id: string; title: string; artwork?: Artwork; pending: boolean };
 type Row = { seriesKey: string; title?: string; status: 'skipped' | 'failed' | 'ready' | 'unchanged' | 'updated'; fields: Field[];
-  link?: { provider: string; id: string; title: string; artwork?: Artwork; pending: boolean }; message?: string;
-  fieldsUpdated: number; fieldsHeld: number; linkUpdated: boolean };
+  links?: Match[]; message?: string;
+  fieldsUpdated: number; fieldsHeld: number; linksUpdated: number };
 type Batch = { id: string; mode: Mode; state: 'checking' | 'ready' | 'applying' | 'complete' | 'failed'; total: number;
   sources: Source[]; matchSources: Source[]; rows: Row[]; error?: string;
   progress?: { stage: 'scan' | 'match' | 'source' | 'apply'; processed: number; total: number } };
@@ -57,10 +58,11 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
       const source = selectedSource(choices, row, field);
       return source !== currentValue && field.candidates[source] ? [[field.key, source]] : [];
     }));
-    return Object.keys(fields).length || row.link?.pending ? [{seriesKey: row.seriesKey, fields, link: !!row.link?.pending}] : [];
+    const link = !!row.links?.some(match => match.pending);
+    return Object.keys(fields).length || link ? [{seriesKey: row.seriesKey, fields, link}] : [];
   }) : [];
   const fieldCount = pending.reduce((sum, row) => sum + Object.keys(row.fields).length, 0);
-  const linkCount = pending.filter(row => row.link).length;
+  const linkCount = reviewing ? review.rows.reduce((sum, row) => sum + (row.links?.filter(match => match.pending).length ?? 0), 0) : 0;
   const refreshDone = useEffectEvent((status: Batch) => {
     const updated = status.rows.filter(row => row.status === 'updated').length;
     if (updated) onChanged();
@@ -118,7 +120,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     return () => request.abort();
   }, [open, review, sources, url, onSignedOut]);
 
-  async function send(path: string, data: object, target?: string, refreshedSource?: string) {
+  async function send(path: string, data: object, target?: {key: string; source: string}, refreshedSource?: string) {
     setSending(true);
     setError('');
     try {
@@ -130,7 +132,8 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         throw new Error(issue?.message ?? 'Could not update library metadata.');
       }
       const next = await response.json() as Batch;
-      if (target) setChoices(previous => { const updated = {...previous}; delete updated[target]; return updated; });
+      if (target) setChoices(previous => ({...previous, [target.key]: Object.fromEntries(
+        Object.entries(previous[target.key] ?? {}).filter(([, source]) => source !== target.source && source !== 'combined'))}));
       if (refreshedSource) setChoices(previous => Object.fromEntries(Object.entries(previous).map(([key, fields]) =>
         [key, Object.fromEntries(Object.entries(fields).filter(([, source]) => source !== refreshedSource))])));
       if (!path) { setChoices({}); setReviewOnly(false); }
@@ -207,7 +210,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         <MetadataComparison key={`${review.id}/${reviewOnly}`} batch={review} choices={choices} onChoose={setChoices}
           reviewOnly={reviewOnly} locked={sending} onSignedOut={onSignedOut}
           onRefresh={source => void send(`/${review.id}/sources/${source}/refresh`, {}, undefined, source)}
-          onMatch={(row, reference) => void send(`/${review.id}/series/${row.seriesKey}/match`, reference, row.seriesKey)} />
+          onMatch={(row, reference) => void send(`/${review.id}/series/${row.seriesKey}/match`, reference, {key: row.seriesKey, source: reference.provider})} />
       </> : complete ? <MetadataResults batch={review} /> : <MetadataProgress batch={review} />}
       <ModalFooter>
         <Button variant="ghost" disabled={sending || batch?.state === 'applying' && !action} onClick={close}>Close</Button>
@@ -244,7 +247,7 @@ function MetadataResults({ batch }: { batch: Batch }) {
     if (row.status !== 'ready') counts[row.status]++;
     fields += row.fieldsUpdated;
     held += row.fieldsHeld;
-    if (row.linkUpdated) links++;
+    links += row.linksUpdated;
   }
   const unprocessed = batch.total - Object.values(counts).reduce((sum, count) => sum + count, 0);
   const stats = [
@@ -285,14 +288,18 @@ function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSi
 }) {
   const [expanded, setExpanded] = useState<{ title: string; value: Value } | null>(null);
   const [page, setPage] = useState(0);
+  const [matchSearch, setMatchSearch] = useState<{ row: Row; source: Source }>();
   const columns = [{id: currentValue, label: 'Current value', canRefresh: false}, ...batch.sources];
-  const rows = reviewOnly ? batch.rows.filter(row => row.link?.pending || row.fields.some(field => field.needsReview)) : batch.rows;
+  const rows = reviewOnly ? batch.rows.filter(row => row.links?.some(match => match.pending) || row.fields.some(field => field.needsReview)) : batch.rows;
   const fieldsFor = (row: Row) => reviewOnly ? row.fields.filter(field => field.needsReview) : row.fields;
   const visible = rows.flatMap(row => fieldsFor(row).map(field => ({row, field})));
   const pageSize = 12;
   const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
   const pageNumber = Math.min(page, lastPage);
-  const canMatch = batch.matchSources.length > 0;
+  function matchingSources(column: string) {
+    if (column === 'combined' && batch.sources.length === 1) return batch.matchSources;
+    return batch.matchSources.filter(source => source.id === column);
+  }
 
   function choose(source: string, updates: {row: Row; field: Field}[], clear = false) {
     onChoose(previous => {
@@ -311,7 +318,8 @@ function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSi
       <Button size="compact" variant="secondary" disabled={pageNumber === lastPage} onClick={() => setPage(pageNumber + 1)}>Next</Button>
     </nav>}
     <div className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-line" tabIndex={0} aria-label="Metadata comparison table">
-      <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{minWidth: `${9 + columns.length * 11}rem`}}>
+      <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{minWidth: `${9 + columns.length * 14}rem`}}>
+        <colgroup><col className="w-36" />{columns.map(column => <col key={column.id} className="w-56" />)}</colgroup>
         <thead className="sticky top-0 z-10 bg-elevated text-start">
           <tr>
             <th scope="col" className="sticky start-0 z-20 w-36 border-e border-b border-line bg-elevated px-3 py-2 text-start">Field</th>
@@ -333,19 +341,35 @@ function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSi
         </thead>
         {rows.slice(pageNumber * pageSize, (pageNumber + 1) * pageSize).map(row => <tbody key={row.seriesKey}>
           <tr className="bg-nav-active/75">
-            <th scope="rowgroup" colSpan={columns.length + 1} className="border-b border-line px-3 py-1.5 text-start">
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                <div className="sticky start-3 grid min-w-0 max-w-64 gap-0.5 rounded bg-nav-active px-1">
-                  <strong className="wrap-anywhere">{row.title ?? 'Series unavailable'}</strong>
-                  <span className="text-xs font-normal text-muted" role={row.status === 'failed' ? 'status' : undefined}>
-                    {row.message ?? (row.status === 'updated' ? 'Updated' : row.fields.length ? `${row.fields.length} fields to compare` : 'No field differences')}
-                  </span>
-                </div>
-                {canMatch && row.title && row.message !== 'This series shares metadata with another selected entry.' &&
-                  <ReviewProviderMatch row={row} sources={batch.matchSources} locked={locked} onSignedOut={onSignedOut}
-                    onPick={reference => onMatch(row, reference)} />}
-              </div>
+            <th scope="rowgroup" className="sticky start-0 z-1 border-e border-b border-line bg-nav-active px-3 py-2 text-start align-top">
+              <strong className="wrap-anywhere">{row.title ?? 'Series unavailable'}</strong>
+              <span className="block text-xs font-normal text-muted" role={row.status === 'failed' ? 'status' : undefined}>
+                {row.message ?? (row.fields.length ? `${row.fields.length} fields to compare` : 'No field differences')}
+              </span>
             </th>
+            {columns.map(column => <td key={column.id} className="border-b border-s border-line px-2 py-1.5 align-top">
+              {row.links && <div className="grid gap-1">
+                {matchingSources(column.id).map(source => {
+                  const match = row.links?.find(item => item.provider === source.id);
+                  return <div key={source.id} className="flex gap-1">
+                    <Button variant="secondary" className="min-w-0 flex-1 justify-start gap-2 px-2 text-start" disabled={locked}
+                      aria-label={`Find ${source.label} match for ${row.title ?? 'series'}`} onClick={() => setMatchSearch({row, source})}>
+                      {match ? <CoverImage src={match.artwork?.thumbnail} fallbackSrc={match.artwork?.large} className="h-9 w-6 shrink-0 rounded" />
+                        : <Search className="size-4 shrink-0 text-muted" aria-hidden="true" />}
+                      <span className="grid min-w-0 flex-1 text-xs">
+                        <span className="truncate">{match?.title ?? 'Find match'}</span>
+                        <span className="truncate font-normal text-muted">{match?.pending ? `${source.label} · Link on apply`
+                          : match ? `Linked to ${source.label}` : source.label}</span>
+                      </span>
+                      {match && <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden="true" />}
+                    </Button>
+                    {match?.pending && <Button icon={RotateCcw} variant="ghost" size="icon"
+                      aria-label={`Undo ${source.label} match for ${row.title}`} title="Undo match change" disabled={locked}
+                      onClick={() => onMatch(row, {provider: source.id, id: null})} />}
+                  </div>;
+                })}
+              </div>}
+            </td>)}
           </tr>
           {fieldsFor(row).map(field => <tr key={field.key} className="bg-panel hover:bg-inset/70">
             <th scope="row" className="sticky start-0 z-1 border-e border-b border-line bg-panel px-3 py-2 text-start align-top">
@@ -387,6 +411,11 @@ function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSi
         </tbody>)}
       </table>
     </div>
+    {matchSearch && <ReviewProviderMatch {...matchSearch} locked={locked} onSignedOut={onSignedOut}
+      onClose={() => setMatchSearch(undefined)} onPick={reference => {
+        onMatch(matchSearch.row, reference);
+        setMatchSearch(undefined);
+      }} />}
     {expanded && <Modal title={expanded.title} onClose={() => setExpanded(null)}>
       {expanded.value.staff?.length ? <ul className="m-0 grid gap-2 ps-4">
         {expanded.value.staff.map((credit, index) => <li key={index}>{credit.name}{credit.role ? ` (${credit.role})` : ''}
@@ -418,58 +447,43 @@ function ValueOrigin({ origin, sources }: { origin: CreditOrigin; sources: Sourc
   </div>;
 }
 
-function ReviewProviderMatch({ row, sources, locked, onSignedOut, onPick }: {
-  row: Row; sources: Source[]; locked: boolean; onSignedOut: () => void; onPick: (reference: ProviderReference) => void;
+function ReviewProviderMatch({ row, source, locked, onSignedOut, onPick, onClose }: {
+  row: Row; source: Source; locked: boolean; onSignedOut: () => void;
+  onPick: (reference: ProviderReference) => void; onClose: () => void;
 }) {
   const [query, setQuery] = useState(row.title ?? '');
   const [matches, setMatches] = useState<MetadataCandidate[]>();
   const [loading, setLoading] = useState(false);
-  const [search, setSearch] = useState(false);
   const [error, setError] = useState('');
-  const allowed = sources.map(source => source.id);
-  const excluded = Object.keys(providerNames).filter(provider => !allowed.includes(provider)).join(',');
-  const label = row.link && (sources.find(source => source.id === row.link?.provider)?.label ?? row.link.provider);
+  const match = row.links?.find(item => item.provider === source.id);
 
-  async function load(provider: string, exact: boolean) {
+  async function load(exact: boolean) {
     setLoading(true);
     setError('');
     setMatches(undefined);
     try {
-      const result = await searchProviders(query, provider, { exclude: excluded }, onSignedOut, exact);
+      const result = await searchProviders(query, source.id, {}, onSignedOut, exact);
       if (result) {
-        setMatches(result.matches.filter(candidate => candidate.id && allowed.includes(candidate.provider)));
-        if (result.failures.length) setError('Some providers could not be reached.');
+        setMatches(result.matches.filter(candidate => candidate.id && candidate.provider === source.id));
+        if (result.failures.length) setError(`Could not reach ${source.label}.`);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not search metadata providers.');
+      setError(reason instanceof Error ? reason.message : `Could not search ${source.label}.`);
     } finally {
       setLoading(false);
     }
   }
 
-  return <div className="flex flex-wrap items-center gap-2">
-    {row.link && <>
-      {row.link.artwork && <CoverPreview title={row.link.title} source={label ?? row.link.provider}
-        src={row.link.artwork.thumbnail} largeSrc={row.link.artwork.large} className="h-9 w-6 rounded" />}
-      <span className="grid text-xs font-normal">
-        <strong>{row.link.title}</strong>
-        <span className="text-muted">{label} · Link on apply</span>
-      </span>
-      <Button icon={RotateCcw} variant="ghost" size="icon" aria-label="Undo match change" title="Undo match change" disabled={locked}
-        onClick={() => row.link && onPick({ provider: row.link.provider, id: null })} />
-    </>}
-    <Button icon={Link2} variant="secondary" size="compact" disabled={locked}
-      onClick={() => { setMatches(undefined); setError(''); setSearch(true); }}>Find provider match</Button>
-    {search && <Modal title="Find provider match" onClose={() => setSearch(false)}>
-      <ProviderSearchForm query={query} setQuery={setQuery} busy={loading}
-        onSubmit={(provider, exact) => void load(provider, exact)} onSignedOut={onSignedOut}
-        excluded={excluded} fixedProvider={allowed.length === 1 ? allowed[0] : undefined} />
-      {error && <p role="alert">{error}</p>}
-      {matches && (matches.length ? <ul className="m-0 grid list-none gap-2 p-0">
-        {matches.map(candidate => <MetadataResultCard key={candidate.provider + '/' + candidate.id} candidate={candidate}
-          actions={<Button disabled={locked || row.link?.provider === candidate.provider && row.link.id === candidate.id}
-            onClick={() => { setSearch(false); onPick({ provider: candidate.provider, id: candidate.id }); }}>Use in review</Button>} />)}
-      </ul> : <p role="status">No matches found.</p>)}
-    </Modal>}
-  </div>;
+  return <Modal title={`Find match on ${source.label}`} onClose={onClose}>
+    <ProviderSearchForm query={query} setQuery={setQuery} busy={loading}
+      onSubmit={(_, exact) => void load(exact)} onSignedOut={onSignedOut} fixedProvider={source.id} />
+    {error && <p role="alert">{error}</p>}
+    {matches && (matches.length ? <ul className="m-0 grid list-none gap-2 p-0">
+      {matches.map(candidate => <MetadataResultCard key={candidate.provider + '/' + candidate.id} candidate={candidate}
+        actions={<Button disabled={locked || match?.id === candidate.id}
+          onClick={() => onPick({ provider: candidate.provider, id: candidate.id })}>
+          {match?.id === candidate.id ? 'Current match' : 'Use in review'}
+        </Button>} />)}
+    </ul> : <p role="status">No matches found.</p>)}
+  </Modal>;
 }
