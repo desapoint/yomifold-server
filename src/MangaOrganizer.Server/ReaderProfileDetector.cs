@@ -19,7 +19,7 @@ internal sealed class ReaderProfileDetector(LibraryStore store)
 
     private static string? Classify(ReaderDetectionWork work, CancellationToken cancellationToken)
     {
-        var details = work.ProviderDetails is { } json ? JsonSerializer.Deserialize<AniListDetails>(json) : null;
+        var details = work.ProviderDetails is { } json ? JsonSerializer.Deserialize<MetadataDetails>(json) : null;
         var samples = work.Sources.Select(source => ReadSample(source, cancellationToken)).OfType<Sample>().ToArray();
         var labels = (details?.Tags ?? []).Select(tag => tag.Name).Append(details?.Format)
             .Select(DeclaredProfile).Concat(samples.Select(sample => sample.Profile)).OfType<string>().Distinct().ToArray();

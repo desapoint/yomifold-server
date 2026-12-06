@@ -2,7 +2,7 @@ import { Bookmark, Check, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ChapterMappingEditor } from './ChapterMappingEditor';
-import type { ComparisonFile } from './AniListComparison';
+import type { ComparisonFile } from './MetadataComparison';
 import { getCsrfToken } from './api';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
 import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders, useProviderArtwork } from './MetadataSearch';
@@ -41,13 +41,12 @@ export type Metadata = {
   status: string | null;
   totalChapters: number | null;
   totalVolumes: number | null;
-  providerId: number | null;
-  providerUrl: string | null;
-  providerDetails: AniListDetails | null;
+  providerUrl?: string | null;
+  providerDetails: MetadataDetails | null;
   tags: SeriesTag[];
   hasManualTags?: boolean;
 };
-type AniListDetails = {
+type MetadataDetails = {
   coverUrl: string | null;
   coverLargeUrl?: string | null;
   format: string | null;
@@ -93,7 +92,7 @@ function alternateTitles(metadata: Partial<Pick<Metadata, 'title' | 'alternateTi
   return distinctAlternateTitles(metadata?.title ?? '', metadata?.alternateTitles ?? (metadata?.alternateTitle ? [metadata.alternateTitle] : []));
 }
 
-function publicationYears({ startYear, endYear }: AniListDetails) {
+function publicationYears({ startYear, endYear }: MetadataDetails) {
   if (startYear && endYear && startYear !== endYear) return `${startYear}–${endYear}`;
   return startYear ?? endYear;
 }
@@ -187,7 +186,7 @@ function metadataFields(metadata: Partial<Metadata> | null, title: string) {
 
 function staffCredits(metadata: Metadata | null): StaffCredit[] {
   return metadata?.staff ?? (metadata?.providerDetails?.credits ?? []).map(credit => ({
-    ...credit, origin: { source: metadata?.providerId ? 'anilist' : 'legacy' },
+    ...credit, origin: { source: 'legacy' },
   }));
 }
 
@@ -332,9 +331,9 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const stageCover = !!context.intake || !!providerReview || !!linkEdits?.length || !metadata;
   const candidate: Metadata | undefined = stageCover && links.length ? {
     ...(original ?? { title: fields.title, kind: fields.kind, alternateTitle: null, alternateTitles: fields.alternateTitles,
-      summary: fields.summary, status: fields.status, totalChapters: null, totalVolumes: null, providerId: null,
+      summary: fields.summary, status: fields.status, totalChapters: null, totalVolumes: null,
       providerUrl: null, providerDetails: null, tags: tagsFromDraft(tagDraft) }),
-    sourceKey: original?.sourceKey ?? (!original?.providerId || linkEdits !== undefined ? 'links/' + context.seriesKey : undefined),
+    sourceKey: original?.sourceKey ?? 'links/' + context.seriesKey,
     providerLinks: links,
     sourceLabel: linkedProviders.length > 1 ? 'Linked providers' : providerNames[linkedProviders[0]?.provider ?? ''] ?? original?.sourceLabel,
     remoteCovers: artwork.covers,
@@ -976,7 +975,7 @@ export function SeriesMetadataDialog({ metadata, fallbackTitle = 'Series metadat
     <div className="grid gap-5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6">
       <aside aria-label="Cover and publication status" className="grid min-w-0 justify-items-start self-start gap-2.5">
         <CoverPreview title={title} src={cover?.src ?? metadata?.providerDetails?.coverUrl ?? undefined}
-          largeSrc={cover ? cover.largeSrc : metadata?.providerDetails?.coverLargeUrl ?? undefined} source={cover ? cover.source ?? 'Local file' : metadata?.sourceLabel ?? (metadata?.providerId ? 'AniList' : undefined)}
+          largeSrc={cover ? cover.largeSrc : metadata?.providerDetails?.coverLargeUrl ?? undefined} source={cover ? cover.source ?? 'Local file' : metadata?.sourceLabel}
           className="h-36 max-h-[45dvh] w-24 rounded-lg sm:h-54 sm:w-36 [&_img]:object-top" />
         {providerLinkScope && metadata ? <Button variant="secondary" icon={ExternalLink} onClick={() => setLinksOpen(true)}>
           Open externally
@@ -984,7 +983,7 @@ export function SeriesMetadataDialog({ metadata, fallbackTitle = 'Series metadat
           target="_blank" rel="noreferrer">Open externally</ActionLink>}
         {metadata && <MetadataStatus metadata={metadata} showProviderLink={false} />}
       </aside>
-      {metadata ? <MetadataDescription key={metadata.providerId} metadata={metadata} layout="preview" expandAlternateTitles /> :
+      {metadata ? <MetadataDescription key={metadata.sourceKey ?? metadata.title} metadata={metadata} layout="preview" expandAlternateTitles /> :
         <p className="m-0 text-sm text-muted">No series metadata has been assigned.</p>}
     </div>
     {reviewActions && <ModalFooter>{reviewActions}</ModalFooter>}
@@ -1016,7 +1015,7 @@ export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupT
       {details && <MetadataDialogAction {...context} intake metadata={metadata} suggestion={suggestion} linkSuggestion={!!context.intakeDraft?.candidate} reviewFiles={reviewFiles}
         coverDraft={coverDraft} onCoverDraftChange={onCoverDraftChange} lookupTitle={lookupTitle} onChange={onChange} />}
       <ChooseSeriesCover url={seriesCoverUrl(context.rootId, context.seriesKey)} title={context.title} candidate={suggestion ?? metadata ?? undefined}
-        stage={!!suggestion && !metadata?.providerId} coverDraft={coverDraft} onCoverDraftChange={onCoverDraftChange}
+        stage={!!suggestion} coverDraft={coverDraft} onCoverDraftChange={onCoverDraftChange}
         onSignedOut={context.onSignedOut} onSaved={onChange} />
       {actions}
       <ChapterMappingEditor rootId={context.rootId} seriesKey={context.seriesKey}

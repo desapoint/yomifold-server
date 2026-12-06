@@ -36,7 +36,7 @@ Different hashes with explicit links to the same chapter should appear together 
 
 ## Metadata and chapter availability
 
-Series details can search AniList by title and apply an owner-selected manga or doujin record. A match can show its AniList cover and opens the provider listing in a new tab for review. The catalog retains the chosen AniList ID and the associated genres, tags, format, publication years, country of origin and creator credits when supplied. The ID provides a stable link to the original record and survives manual edits to local fields. Preview artwork is loaded from AniList and local covers remain the library artwork. An existing AniList match can be selected again to populate newly supported fields. [AniList API guide](https://docs.anilist.co/guide/graphql/queries/media)
+Use **Find metadata** in Series details to search enabled providers by title or provider-qualified ID. Review the candidate’s cover and external listing before saving. The catalog keeps the chosen provider links and records the source of saved genres, tags, publication details, and credits. Review individual providers or combined metadata to fill missing fields or update previously saved values. Choose a local or remote cover separately. [Metadata search and review](TOOLS-AND-INTAKE.md)
 
 Owners can also enter titles, summaries, publication types and totals directly. Search matches local paths, inferred titles and saved titles and alternates. Metadata lookups are initiated from the WebUI. [Deferred metadata enhancements](ROADMAP.md#metadata-enhancements)
 

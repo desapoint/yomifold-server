@@ -1,12 +1,12 @@
 import { Check, ChevronDown, Columns2, Eye, Plus } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import type { CandidateReview } from './AniListCandidateReview';
+import type { CandidateReview } from './MetadataCandidateReview';
 import { CoverImage } from './SeriesCover';
 import { publicationSummary } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
 import { Button } from './ui';
 
-export function AniListSuggestionMenu({ matches, selected, disabled, onSelect, onReview, onOpen, onSearch, loading, localCover, onClear, onAdd, defaultLabel }: {
+export function MetadataSuggestionMenu({ matches, selected, disabled, onSelect, onReview, onOpen, onSearch, loading, localCover, onClear, onAdd, defaultLabel }: {
   matches: Metadata[]; selected: number; disabled: boolean; onClear?: () => void; onAdd?: (candidate: Metadata) => void; defaultLabel?: string; onSelect: (candidate: Metadata) => void;
   onReview?: (review: CandidateReview) => void;
   onOpen?: () => void; onSearch?: () => void; loading?: boolean; localCover?: string;
@@ -63,23 +63,23 @@ export function AniListSuggestionMenu({ matches, selected, disabled, onSelect, o
       <ul className="m-0 grid list-none gap-1 p-0" role="list">
         {onClear && <li><Button variant="ghost" align="start" className="w-full" aria-pressed={selected < 0}
           onClick={() => act(onClear)}>No selection</Button></li>}
-        {matches.map((candidate, index) => <li key={candidate.sourceKey ?? candidate.providerId ?? 'local'}
+        {matches.map((candidate, index) => <li key={candidate.sourceKey ?? 'local'}
           className={`flex min-w-0 items-center gap-1 rounded-md pe-0.5 ${index === selected ? 'bg-nav-active' : ''}`}>
           <Button variant="ghost" align="start" className="min-w-0 flex-1 gap-2 p-1.5 text-start text-ink"
             aria-pressed={index === selected} title={`Select ${candidate.title}`} disabled={disabled}
             onClick={() => act(() => onSelect(candidate))}>
-            <CoverImage src={candidate.providerId === null && !candidate.sourceKey ? localCover : candidate.providerDetails?.coverUrl ?? undefined} className="h-12 w-8 shrink-0 rounded" />
+            <CoverImage src={!candidate.sourceKey ? localCover : candidate.providerDetails?.coverUrl ?? undefined} className="h-12 w-8 shrink-0 rounded" />
             <span className="min-w-0 flex-1">
               <strong className="block truncate">{candidate.title}</strong>
-              <span className="block text-xs text-muted">{candidate.sourceLabel ?? (candidate.providerId === null ? 'Local metadata' : 'AniList')}</span>
-              {(candidate.providerId !== null || candidate.sourceKey) && <span className="block text-xs text-muted">{publicationSummary(candidate)}</span>}
+              <span className="block text-xs text-muted">{candidate.sourceLabel ?? (candidate.sourceKey ? 'Metadata provider' : 'Local metadata')}</span>
+              {candidate.sourceKey && <span className="block text-xs text-muted">{publicationSummary(candidate)}</span>}
             </span>
             {index === selected && <Check className="size-3.5 shrink-0 text-accent-readable" aria-hidden="true" />}
           </Button>
-          {onAdd && index !== selected && (candidate.sourceKey || candidate.providerId) && <Button variant="ghost" icon={Plus}
+          {onAdd && index !== selected && candidate.sourceKey && <Button variant="ghost" icon={Plus}
             size="icon" aria-label={`Add ${candidate.title} to match`} title="Add to match"
             disabled={disabled} onClick={() => act(() => onAdd(candidate))} />}
-          {onReview && (candidate.providerId !== null || candidate.sourceKey) && <><Button variant="ghost" icon={Columns2} className="size-11 shrink-0 px-0 py-0" aria-label={`Compare ${candidate.title}`}
+          {onReview && candidate.sourceKey && <><Button variant="ghost" icon={Columns2} className="size-11 shrink-0 px-0 py-0" aria-label={`Compare ${candidate.title}`}
             title="Compare match" disabled={disabled} onClick={() => act(() => onReview({ index, view: 'compare' }))} />
           <Button variant="ghost" icon={Eye} className="size-11 shrink-0 px-0 py-0" aria-label={`View details for ${candidate.title}`}
             title="View metadata details" disabled={disabled} onClick={() => act(() => onReview({ index, view: 'details' }))} /></>}

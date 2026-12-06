@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.DataProtection;
@@ -111,9 +110,6 @@ internal static class MetadataCompositionEndpoints
             mode == "combined" && combineLists);
         var links = ordered.SelectMany(MetadataCandidateGroups.Identities).Distinct().ToDictionary(identity => identity.Provider,
             identity => new MetadataSourceIdentity(identity.Id, null));
-        // The legacy AniList field is a projection of the general provider links, not a selection mechanism.
-        if (links.TryGetValue("anilist", out var aniList))
-            metadata = metadata with { ProviderId = int.Parse(aniList.Id, CultureInfo.InvariantCulture) };
         var covers = ordered.Select(ReviewedProviderCover.From).OfType<ReviewedProviderCover>()
             .OrderBy(cover => coverPriority is null ? 0 : Array.FindIndex(coverPriority, preference => preference.Id == cover.Provider)).ToArray();
         return new(root, key, metadata, metadata.FieldOrigins!, metadata.Staff, links, covers,
@@ -124,7 +120,7 @@ internal static class MetadataCompositionEndpoints
     {
         var coverSource = document.Origins.GetValueOrDefault("cover") is { } artwork &&
             MetadataAgent.ReviewedArtworkUrl(artwork.Source, document.Metadata.ProviderDetails?.CoverUrl) is not null ? artwork.Source : null;
-        return new(document.Metadata with { ProviderId = null },
+        return new(document.Metadata,
             document.Links.Select(link => new ProviderIdentity(link.Key, link.Value.Id)).ToArray(),
             (document.Covers ?? []).Select(cover => cover.Option).ToArray(), coverSource, mode, combineLists, automaticOnly);
     }

@@ -33,7 +33,7 @@ internal sealed partial class LibraryStore
                             var candidate = AniListCatalogProvider.ToCandidate(match);
                             if (item.TryGetProperty("FetchedAt", out var fetched) && fetched.ValueKind == JsonValueKind.String &&
                                 fetched.TryGetDateTimeOffset(out var observed))
-                                candidate = candidate with { Origin = MetadataRefreshPlan.AniList(match.ProviderId, observed) };
+                                candidate = candidate with { Origin = AniListCatalogProvider.Origin(match.ProviderId, observed) };
                             ranked.Add(MetadataProposal.FromCandidate(candidate, null));
                         }
                         else retry = true;

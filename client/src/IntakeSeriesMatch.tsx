@@ -1,8 +1,8 @@
 import { Check, ImageIcon, Link2, ListChecks, Pencil } from 'lucide-react';
 import { useState } from 'react';
-import { AniListCandidateReview } from './AniListCandidateReview';
-import type { CandidateReview } from './AniListCandidateReview';
-import { AniListSuggestionMenu } from './AniListSuggestionMenu';
+import { MetadataCandidateReview } from './MetadataCandidateReview';
+import type { CandidateReview } from './MetadataCandidateReview';
+import { MetadataSuggestionMenu } from './MetadataSuggestionMenu';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
 import { cachedGroupMetadata, prepareProviderReview, providerNames } from './MetadataSearch';
@@ -53,7 +53,7 @@ export function intakeDraftMatch(draft: IntakeMetadataDraft | undefined, series:
   const links = linkEdits?.flatMap(link => link.id ? [{ provider: link.provider, id: link.id }] : []) ?? [];
   if (!links.length) return metadata;
   return { ...(metadata ?? { title: fields.title || series.title, kind: fields.kind, alternateTitle: null, alternateTitles: fields.alternateTitles,
-    summary: fields.summary, status: fields.status, totalChapters: null, totalVolumes: null, providerId: null, providerUrl: null,
+    summary: fields.summary, status: fields.status, totalChapters: null, totalVolumes: null, providerUrl: null,
     providerDetails: null, tags: tagsFromDraft(draft.snapshot.tagDraft) }),
     sourceKey: metadata?.sourceKey ?? 'links/' + series.key, providerLinks: links };
 }
@@ -106,7 +106,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   const matches = leading ? [leading, ...candidates.filter(item => item.sourceKey !== leading.sourceKey)] : candidates;
   const localTitle = readIntakeDraft?.(null)?.snapshot?.fields.title.trim() || series.title;
   const local: Metadata = { title: localTitle, kind: 'manga', alternateTitle: null, alternateTitles: [],
-    summary: null, status: null, totalChapters: null, totalVolumes: null, providerId: null,
+    summary: null, status: null, totalChapters: null, totalVolumes: null,
     providerUrl: null, providerDetails: null, tags: [] };
   const options = [...matches, local];
   const storedFields = intakeDraft?.values as Partial<Metadata> | undefined;
@@ -241,7 +241,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
         </> : <span className="min-w-0 flex-1 truncate text-xs text-muted">
           No selection
         </span>}
-        {!series.hasMetadata && <AniListSuggestionMenu matches={options}
+        {!series.hasMetadata && <MetadataSuggestionMenu matches={options}
           selected={visible ? 0 : intakeDraft ? matches.length : -1} defaultLabel={candidates[0]?.title}
           disabled={saving || disabled} localCover={series.hasLocalCover ? `${seriesCoverUrl(series.rootId, series.key)}/cover?localOnly=true` : undefined}
           onClear={() => { void onClearIntakeSelection?.(); }}
@@ -278,7 +278,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     </div>
     {rankedOpen && <RankedMetadataSearchDialog {...context} {...draft} initialGroups={ranked} suggestionRevision={series.metadataSuggestionRevision}
       onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} onClose={() => setRankedOpen(false)} />}
-    {readOnly && <SeriesMetadataDialog metadata={readOnly} cover={!readOnly.providerId && !readOnly.sourceKey && series.hasLocalCover
+    {readOnly && <SeriesMetadataDialog metadata={readOnly} cover={!readOnly.sourceKey && series.hasLocalCover
       ? { src: `${seriesCoverUrl(series.rootId, series.key)}/cover?localOnly=true` } : undefined} onClose={() => setReadOnly(null)} />}
     {composed?.candidate && <MetadataDraftDialog {...context} {...draft} coverDraft={composed.cover} metadata={null} suggestion={composed.candidate} linkSuggestion
       intakeDraft={composed} providerReview={composed.providerReview} reviewOrigins={composed.reviewOrigins}
@@ -289,7 +289,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       reviewOrigins={intakeDraft.reviewOrigins} onIntakeDraft={onIntakeDraft} onClose={() => setCandidateEditor(null)} />}
     {editorOpen && <LocalIntakeEditor {...context} {...draft} version={coverVersion} metadata={null} intakeDraft={intakeDraft?.pendingProvider ? intakeDraft : readIntakeDraft?.(null)}
       onIntakeDraft={onIntakeDraft} onClose={() => setEditorOpen(false)} />}
-    {preview && <AniListCandidateReview {...context} {...draft} review={preview} matches={matches}
+    {preview && <MetadataCandidateReview {...context} {...draft} review={preview} matches={matches}
       stage={!series.hasMetadata} reviewedFileCount={!series.hasMetadata ? series.reviewFiles?.length : undefined}
       onClose={() => setPreview(null)}
       canConfirm={candidate => candidate === leading && canConfirm && !series.hasMetadata}

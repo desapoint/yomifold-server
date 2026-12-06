@@ -70,7 +70,7 @@ internal sealed partial class LibraryStore
                         Guid.TryParse(row.Root, out var rootId)
                         ? MetadataCompositionEndpoints.CreateReview(rootId, row.Key,
                             [AniListCatalogProvider.ToCandidate(match) with
-                            { Origin = MetadataRefreshPlan.AniList(provider.Value, snapshot.ObservedAt) }], "single", false) : null;
+                            { Origin = AniListCatalogProvider.Origin(provider.Value, snapshot.ObservedAt) }], "single", false) : null;
                     string? token = null;
                     if (review is not null)
                     {

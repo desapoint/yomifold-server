@@ -254,7 +254,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
         CancellationToken cancellationToken, bool refresh = false, string? lead = null)
     {
         ValueTask<MetadataSourceReading?> Read() => !IsAvailable(source.Info.Id) ? ValueTask.FromResult<MetadataSourceReading?>(null) :
-            source is CombinedLibraryMetadata combined ? combined.ReadWithLead(original, lead, cancellationToken) :
+            source is CombinedLibraryMetadata combined ? combined.ReadWithLead(original, lead, cancellationToken, refresh) :
                 source.Read(original, cancellationToken, refresh);
         try { return await Read(); }
         catch (MetadataLookupException error) when (error.RetryAt is { } resume)

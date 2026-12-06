@@ -4,11 +4,12 @@ import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { linkedSeriesAction } from './library';
+import { providerNames, type ProviderIdentity } from './MetadataSearch';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, SearchField } from './ui';
 
 const endpoint = '/api/file-associations';
-type Match = { id: string; title: string; alternateTitles: string[]; kind: 'manga' | 'doujin'; providerId: number | null };
+type Match = { id: string; title: string; alternateTitles: string[]; kind: 'manga' | 'doujin'; providerLinks: ProviderIdentity[] };
 type Preview = {
   currentTitle: string | null; target: Match; seriesKey: string; count: number; revision: string;
   locations: { rootId: string; folder: string; relativePath: string }[];
@@ -127,7 +128,7 @@ function AssociationMatches({ search, busy, onSignedOut, onChoose }: {
         <div className="min-w-0 wrap-anywhere">
           <strong className="block">{match.title}</strong>
           <span className="text-sm text-muted">{match.alternateTitles.length > 0 && `${match.alternateTitles.join(' · ')} · `}
-            {match.kind === 'doujin' ? 'Doujin' : 'Manga'} · {match.providerId ? `AniList #${match.providerId}` : 'Manual metadata'}
+            {match.kind === 'doujin' ? 'Doujin' : 'Manga'} · {match.providerLinks.length ? match.providerLinks.map(link => providerNames[link.provider] ?? link.provider).join(', ') : 'Local metadata'}
           </span>
         </div>
         <Button variant="secondary" disabled={busy} aria-label={`Review association with ${match.title}`}

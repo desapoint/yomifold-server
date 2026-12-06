@@ -55,10 +55,10 @@ internal static class MetadataQueueEndpoints
                     if (preparation.Error is { } error) return error;
                     cover = preparation.Cover;
                 }
-                var saved = store.SaveMetadata(root, key, metadata, published: false, useProviderTags: false, linkOnly: false,
-                    removeAniListLink: false, expectedAniListId: null, input.ReviewFiles, cover, providerReference: null,
+                var saved = store.SaveMetadata(root, key, metadata, published: false, useProviderTags: false,
+                    input.ReviewFiles, cover,
                     input.ImportRevision, input.DraftRevision, composedReview: true,
-                    suggestionRevision: reviewedRevision, suggestionProviders: review.SuggestionProviders, confirmSuggestion: true);
+                    suggestionRevision: reviewedRevision, suggestionProviders: review.SuggestionProviders, attachExisting: true);
                 return saved is not null ? Results.Ok(saved) :
                     Results.Conflict(new { message = "This match or series changed. Refresh the list and review the current suggestion." });
             }

@@ -194,7 +194,7 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
           <Select label="Publication type" value={kind} onChange={setKind} options={kinds} />
           <SeriesTagFields draft={tags} onChange={setTags} disabled={busy} />
         </>}
-        {!target && <p className="m-0 text-sm text-muted">You can link the grouped series to AniList from its Import row.</p>}
+        {!target && <p className="m-0 text-sm text-muted">You can link the grouped series to a metadata provider from its Import row.</p>}
         {numbering && <section aria-label="Review chapter and volume assignments" className="grid gap-2">
           <h3 className="m-0 text-sm font-semibold">Review chapter and volume assignments</h3>
           <p className="m-0 text-sm text-muted">Edit the suggestions or leave the fields blank.</p>

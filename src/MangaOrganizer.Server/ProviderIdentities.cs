@@ -209,7 +209,7 @@ internal sealed partial class LibraryStore
         if (sources is null) return;
         using var insert = command.Connection!.CreateCommand();
         insert.Transaction = command.Transaction;
-        WriteProviderLinks(insert, id, ProviderIdentities.From(sources).Where(link => link.Provider != "anilist"));
+        WriteProviderLinks(insert, id, ProviderIdentities.From(sources));
     }
 
     private static ProviderLinkConflict[] WriteProviderLinks(SqliteCommand command, string id,

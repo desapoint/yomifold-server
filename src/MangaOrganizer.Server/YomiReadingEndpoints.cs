@@ -65,8 +65,8 @@ internal static class YomiReadingEndpoints
                 store.ReadCover(root, coverKey) is not { } cover)
                 return LibraryEndpoints.CoverResult(context, null);
             var data = cover.Data;
-            if (data is null && cover.ProviderUrl is { } providerUrl)
-                data = (await agent.DownloadCover(null, providerUrl, cancellation))?.Encoded;
+            if (data is null && cover is { ProviderUrl: { } providerUrl, Provider: { } provider })
+                data = (await agent.DownloadCover(null, providerUrl, cancellation, null, provider))?.Encoded;
             return LibraryEndpoints.CoverResult(context, data);
         });
 

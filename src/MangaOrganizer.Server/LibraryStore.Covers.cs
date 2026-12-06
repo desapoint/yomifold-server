@@ -46,11 +46,11 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$root", rootId);
         command.Parameters.AddWithValue("$series", seriesKey);
         if (!localOnly && GroupExists(command) && ReadPreferredCover(command) is { } preferred &&
-            (preferred.ProviderUrl is null || preferred.Data is not null || MetadataProviderSettings.AllowsAutomatic(this, "anilist")))
+            (preferred.Data is not null || preferred.Provider is { } provider && MetadataProviderSettings.AllowsAutomatic(this, provider)))
         {
             if (preferred.Data is not null) return preferred with { ProviderUrl = null };
-            return highResolution && preferred.ProviderUrl is not null &&
-                MetadataAgent.CoverUrl(ReadMetadata(command)?.ProviderDetails?.CoverLargeUrl) is { } larger
+            return highResolution && preferred.Provider is { } coverSource &&
+                MetadataAgent.ReviewedArtworkUrl(coverSource, ReadMetadata(command)?.ProviderDetails?.CoverLargeUrl) is { } larger
                 ? preferred with { ProviderUrl = larger } : preferred;
         }
 

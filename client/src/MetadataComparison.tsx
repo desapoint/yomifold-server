@@ -24,7 +24,7 @@ export type ComparisonFile = {
 
 export type CandidateNavigation = { index: number; count: number; onNavigate: (index: number) => void };
 
-export function AniListCandidatePager({ index, count, onNavigate, disabled = false }: CandidateNavigation & { disabled?: boolean }) {
+export function MetadataCandidatePager({ index, count, onNavigate, disabled = false }: CandidateNavigation & { disabled?: boolean }) {
   if (count < 2) return null;
   return <div role="group" aria-label="Metadata match navigation" className="me-auto inline-flex items-center gap-1.5">
     <Button variant="secondary" icon={ChevronLeft} className="size-11 px-0 py-0" aria-label="Previous match" title="Previous match"
@@ -35,7 +35,7 @@ export function AniListCandidatePager({ index, count, onNavigate, disabled = fal
   </div>;
 }
 
-export function AniListComparison({ rootId, seriesKey, title, published, candidate, localFile, onSignedOut, onClose, onChange,
+export function MetadataComparison({ rootId, seriesKey, title, published, candidate, localFile, onSignedOut, onClose, onChange,
   stage, onConfirm, onSelectForLater, confirmLabel = 'Confirm match', navigation, ...draft }: CoverDraftProps & {
   rootId: string; seriesKey: string; title: string; published?: boolean; candidate: Metadata;
   localFile?: ComparisonFile; stage?: boolean; onChange: () => void; onSignedOut: () => void; onClose: () => void;
@@ -59,7 +59,7 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
   const localSelection = selection?.fileId === file?.id ? selection?.cover : undefined;
   const chosenCover = coverForMetadata(localSelection, candidate) ??
     coverForMetadata(draft.coverDraft, candidate);
-  const source = candidate.sourceLabel ?? (candidate.providerId ? 'AniList' : 'Local metadata');
+  const source = candidate.sourceLabel ?? (candidate.sourceKey ? 'Metadata provider' : 'Local metadata');
 
   async function confirm() {
     if (!onConfirm || confirming) return;
@@ -117,12 +117,12 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
           <h3 className="m-0 font-semibold">{source}</h3>
           <p className="m-0 font-semibold wrap-anywhere">{candidate.title}</p>
           <PublicationCounts metadata={candidate} />
-          <MetadataDescription key={candidate.sourceKey ?? candidate.providerId} metadata={candidate} layout="preview" />
+          <MetadataDescription key={candidate.sourceKey} metadata={candidate} layout="preview" />
         </section>
       </div>
     </div>
     <ModalFooter>
-      {navigation && <AniListCandidatePager {...navigation} disabled={confirming} />}
+      {navigation && <MetadataCandidatePager {...navigation} disabled={confirming} />}
       {onSelectForLater && <Button variant="secondary" icon={Bookmark} disabled={confirming}
         onClick={() => onSelectForLater(chosenCover)}>Select for later</Button>}
       {onConfirm && <Button icon={Check} disabled={confirming} aria-busy={confirming} onClick={() => void confirm()}>

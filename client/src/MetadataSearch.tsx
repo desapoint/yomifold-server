@@ -122,7 +122,7 @@ export function cachedGroupMetadata(group: { members: MetadataCandidate[]; previ
   const mode = group.preview?.mode ?? 'single';
   const combineLists = group.preview?.combineLists ?? false;
   const preview = group.preview;
-  return { ...(preview?.metadata ?? lead.metadata), providerId: null, providerUrl: lead.url ?? lead.metadata.providerUrl,
+  return { ...(preview?.metadata ?? lead.metadata), providerUrl: lead.url ?? lead.metadata.providerUrl,
     sourceKey: metadataSourceKey(references, mode, combineLists), references,
     providerLinks: preview?.links ?? references.flatMap(item => item.id === null ? [] : [{ provider: item.provider, id: item.id }]),
     remoteCovers: preview?.covers, coverSource: preview?.coverSource ?? undefined,

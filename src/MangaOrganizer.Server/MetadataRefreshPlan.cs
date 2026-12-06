@@ -56,8 +56,7 @@ internal static class MetadataRefreshPlan
                 CoverIntermediateUrl = p.ProviderDetails?.CoverIntermediateUrl })),
     ];
 
-    public static Dictionary<string, MetadataFieldOrigin> TrackWrite(SeriesMetadata? before, SeriesMetadata after,
-        SeriesMetadata? provider, DateTimeOffset? observedAt)
+    public static Dictionary<string, MetadataFieldOrigin> TrackWrite(SeriesMetadata? before, SeriesMetadata after)
     {
         var origins = new Dictionary<string, MetadataFieldOrigin>(before?.FieldOrigins ?? []);
         foreach (var field in Fields)
@@ -72,15 +71,9 @@ internal static class MetadataRefreshPlan
             }
             if (before is not null && origins.GetValueOrDefault(field.Key)?.Source == Manual.Source
                 && Same(field.Read(before), value) && !HasManualOverride(before, field.Key)) continue;
-            if (value is not null && provider?.ProviderId is { } id && Same(value, field.Read(provider)))
-            {
-                origins[field.Key] = AniList(id, observedAt);
-                continue;
-            }
             if (before is not null && Same(field.Read(before), value) && !HasManualOverride(before, field.Key)) continue;
             if (value is null && before is null) continue;
-            origins[field.Key] = value is not null && before is not null && HasManualOverride(before, field.Key) && after.ProviderId is { } linked
-                ? AniList(linked, null) : Manual;
+            origins[field.Key] = Manual;
         }
         return origins;
     }
@@ -108,7 +101,6 @@ internal static class MetadataRefreshPlan
             {
                 origin = original.Cover?.Label switch
                 {
-                    "AniList cover" when current.ProviderId is { } id => current.FieldOrigins?.GetValueOrDefault(field.Key) ?? AniList(id, null),
                     not null => current.FieldOrigins?.GetValueOrDefault(field.Key) ?? Manual,
                     _ => original.Cover?.LocalFile is not null ? new("local") : new("automatic"),
                 };
@@ -214,7 +206,7 @@ internal static class MetadataRefreshPlan
                     break;
             }
         }
-        var empty = new SeriesMetadata("", "manga", null, null, null, null, null, null, null);
+        var empty = new SeriesMetadata("", "manga", null, null, null, null, null, null);
         var cover = sources.FirstOrDefault(source => source.Metadata.ProviderDetails?.CoverUrl is not null);
         choices.Remove("cover");
         var metadata = Apply(empty, choices);
@@ -270,7 +262,7 @@ internal static class MetadataRefreshPlan
     {
         string[] names => names,
         SeriesTag[] tags => tags.Select(tag => tag.Name),
-        AniListCredit[] credits => credits.Select(credit => $"{credit.Name} · {credit.Role}"),
+        MetadataCredit[] credits => credits.Select(credit => $"{credit.Name} · {credit.Role}"),
         _ => [],
     };
 
@@ -319,7 +311,7 @@ internal static class MetadataRefreshPlan
     internal static SeriesMetadata AttributeReviewedFields(SeriesMetadata saved, SeriesMetadata? previous,
         IReadOnlyDictionary<string, SeriesMetadata[]> verified)
     {
-        var origins = new Dictionary<string, MetadataFieldOrigin>(saved.FieldOrigins ?? TrackWrite(previous, saved, null, null));
+        var origins = new Dictionary<string, MetadataFieldOrigin>(saved.FieldOrigins ?? TrackWrite(previous, saved));
         var staff = saved.Staff;
         foreach (var field in Fields.Where(field => verified.ContainsKey(field.Key)))
         {
@@ -379,21 +371,9 @@ internal static class MetadataRefreshPlan
             SavedStaff = staff ?? planned.Staff, ManualAuthor = edited.ManualAuthor, ManualArtist = edited.ManualArtist,
             ManualTags = tags,
         };
-        return value with { FieldOrigins = TrackWrite(planned, value, null, null) };
+        return value with { FieldOrigins = TrackWrite(planned, value) };
     }
 
-    public static SeriesMetadata KeepOtherSourceDetails(SeriesMetadata original, SeriesMetadata edited)
-    {
-        foreach (var field in Fields)
-        {
-            if (field.Key is not ("format" or "country" or "startYear" or "endYear" or "genres")) continue;
-            if (original.FieldOrigins?.GetValueOrDefault(field.Key)?.Source is null or "anilist" or "manual" or "legacy") continue;
-            if (field.Read(original) is not null) edited = field.Set(edited, original);
-        }
-        return edited;
-    }
-
-    public static MetadataFieldOrigin AniList(int id, DateTimeOffset? date) => new("anilist", date, MetadataAgent.ListingUrl(id));
     public static bool SameReading(SeriesMetadata original, SeriesMetadata current) =>
         Fields.All(field => Same(field.Read(original), field.Read(current)));
     private static readonly MetadataFieldOrigin Manual = new("manual");
@@ -407,13 +387,13 @@ internal static class MetadataRefreshPlan
         _ => false,
     };
 
-    private static SeriesMetadata Details(SeriesMetadata m, Func<AniListDetails, AniListDetails> update) => m with
+    private static SeriesMetadata Details(SeriesMetadata m, Func<MetadataDetails, MetadataDetails> update) => m with
     {
         ProviderDetails = update(m.ProviderDetails ?? new(null, null, null, null, null, [], [], [])),
     };
 
-    private static AniListCredit[]? Credits(SeriesMetadata metadata, StaffGroup group) => Nonempty(SeriesStaff.Select(metadata.Staff, group)
-        .Select(credit => new AniListCredit(credit.Name, credit.Role)).OrderBy(credit => credit.Name, StringComparer.OrdinalIgnoreCase)
+    private static MetadataCredit[]? Credits(SeriesMetadata metadata, StaffGroup group) => Nonempty(SeriesStaff.Select(metadata.Staff, group)
+        .Select(credit => new MetadataCredit(credit.Name, credit.Role)).OrderBy(credit => credit.Name, StringComparer.OrdinalIgnoreCase)
         .ThenBy(credit => credit.Role, StringComparer.OrdinalIgnoreCase).ToArray());
 
     private static T[]? Nonempty<T>(T[]? items) => items is { Length: > 0 } ? items : null;
@@ -426,7 +406,7 @@ internal static class MetadataRefreshPlan
         Synopsis synopsis => new(synopsis.Text, origin),
         string[] names => new(string.Join(", ", names), origin),
         SeriesTag[] tags => new(string.Join(", ", tags.Select(tag => tag.Spoiler ? tag.Name + " (spoiler)" : tag.Name)), origin),
-        AniListCredit[] credits => new(string.Join(", ", credits.Select(credit => credit.Role is { } role ? $"{credit.Name} ({role})" : credit.Name)), origin),
+        MetadataCredit[] credits => new(string.Join(", ", credits.Select(credit => credit.Role is { } role ? $"{credit.Name} ({role})" : credit.Name)), origin),
         _ => new(value?.ToString(), origin),
     };
 }

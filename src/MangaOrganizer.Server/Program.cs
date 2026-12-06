@@ -98,7 +98,6 @@ builder.Services.AddSingleton<ReaderProfileDetector>();
 builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(), dataDirectory));
 builder.Services.AddSingleton(services => new MetadataAgent(builder.Configuration["MANGA_ORGANIZER_METADATA_SERVICE_URL"],
     services.GetRequiredService<ILogger<MetadataAgent>>()));
-builder.Services.AddSingleton<ILibraryMetadataSource, LibraryAniListMetadata>();
 builder.Services.AddSingleton<ILibraryMetadataSource, LibraryComicInfoMetadata>();
 builder.Services.AddSingleton<IRemoteMetadataProvider, AniListCatalogProvider>();
 builder.Services.AddSingleton<IRemoteMetadataProvider>(_ =>
@@ -111,7 +110,7 @@ builder.Services.AddSingleton<IRemoteMetadataProvider>(services => services.GetR
 builder.Services.AddSingleton(_ =>
     new GalleryMetadataProvider(builder.Configuration["MANGA_ORGANIZER_GALLERY_SERVICE_URL"]));
 builder.Services.AddSingleton<RankedMetadataCatalog>();
-foreach (var (provider, label) in new[] { ("mangaupdates", "MangaUpdates"), ("mangabaka", "MangaBaka"), ("mangadex", "MangaDex") })
+foreach (var (provider, label) in new[] { ("anilist", "AniList"), ("mangaupdates", "MangaUpdates"), ("mangabaka", "MangaBaka"), ("mangadex", "MangaDex") })
     builder.Services.AddSingleton<ILibraryMetadataSource>(services => new LinkedCatalogMetadata(
         services.GetRequiredService<RankedMetadataCatalog>().Find(provider)!, label, services.GetRequiredService<LibraryStore>()));
 builder.Services.AddSingleton<ILibraryMetadataSource, CombinedLibraryMetadata>();
