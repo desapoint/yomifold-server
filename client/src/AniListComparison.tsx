@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { formatSize, isReadableArchive, ROOTS_URL } from './library';
 import { Select } from './Select';
-import { coverForMatch, SeriesCoverPicker, seriesCoverUrl } from './SeriesCoverPicker';
+import { coverForMetadata, SeriesCoverPicker, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { MetadataDescription, MetadataStatus, useSeriesDetails } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
@@ -57,8 +57,8 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
   const filenameFacts = [detectedTitle !== localTitle && detectedTitle, file?.filenameEvidence?.alternateTitle,
     file?.filenameEvidence?.creator].filter(Boolean);
   const localSelection = selection?.fileId === file?.id ? selection?.cover : undefined;
-  const chosenCover = coverForMatch(localSelection, candidate.providerId, candidate.sourceKey) ??
-    coverForMatch(draft.coverDraft, candidate.providerId, candidate.sourceKey);
+  const chosenCover = coverForMetadata(localSelection, candidate) ??
+    coverForMetadata(draft.coverDraft, candidate);
   const source = candidate.sourceLabel ?? (candidate.providerId ? 'AniList' : 'Local metadata');
 
   async function confirm() {

@@ -115,10 +115,9 @@ internal sealed partial class LibraryStore
                     ) OR EXISTS (
                         SELECT 1 FROM chapter_reference ref
                         LEFT JOIN canonical_chapter_state state ON state.chapter_id = ref.canonical_id AND state.owner_id = $readingOwner
-                        LEFT JOIN chapter_completion legacy ON legacy.work_key = ref.work_key AND legacy.volume = ref.volume
-                            AND legacy.chapter = ref.label AND legacy.owner_id = $readingOwner AND ref.source = ''
+                        LEFT JOIN canonical_chapter_state evidence ON evidence.chapter_id = ref.id AND evidence.owner_id = $readingOwner
                         WHERE ref.work_key IN (member.work_key, lower(member.root_id) || '/' || member.series_key)
-                            AND COALESCE(state.completed, legacy.completed, 0)
+                            AND COALESCE(state.completed, evidence.imported_completed, 0)
                     ) OR EXISTS (
                         SELECT 1 FROM volume_completion volume
                         WHERE volume.owner_id = $readingOwner AND volume.completed AND volume.work_key IN (

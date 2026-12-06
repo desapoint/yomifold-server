@@ -17,7 +17,6 @@ import { draftForTags, tagsFromDraft } from './SeriesTags';
 import { useToast } from './Toast';
 import { Button, Modal } from './ui';
 
-export type IntakeAniListMatch = { metadata: Metadata; revision: string | null; close: boolean; alternatives?: Metadata[] };
 type Props = { series: Series; onSignedOut: () => void; onSaved: () => void };
 
 export function hasIntakeSuggestion(series: Series) {

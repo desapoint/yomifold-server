@@ -101,13 +101,11 @@ internal sealed partial class LibraryStore
                 SELECT id, work_key, source, volume, label, canonical_id, resolution FROM chapter_refs
                 WHERE canonical_id IN ($expected, $target) OR id = $reference
             ), member_state AS (
-                SELECT id AS ref_id, NULL AS content_id, completed, NULL AS preference, NULL AS preference_set
-                FROM affected ref JOIN chapter_completion c ON c.owner_id = $owner AND c.work_key = ref.work_key
-                    AND c.volume = ref.volume AND c.chapter = ref.label WHERE ref.source = ''
-                UNION ALL
-                SELECT ref.id, NULL, NULL, p.content_id, 1
-                FROM affected ref JOIN preferred_chapter_release p ON p.owner_id = $owner AND p.work_key = ref.work_key
-                    AND p.volume = ref.volume AND p.chapter = ref.label WHERE ref.source = ''
+                SELECT ref.id AS ref_id, NULL AS content_id, state.imported_completed AS completed,
+                    state.imported_preferred_content_id AS preference,
+                    CASE WHEN state.imported_preferred_content_id IS NOT NULL THEN 1 END AS preference_set
+                FROM affected ref JOIN canonical_chapter_state state ON state.owner_id = $owner AND state.chapter_id = ref.id
+                WHERE state.imported_completed IS NOT NULL OR state.imported_preferred_content_id IS NOT NULL
                 UNION ALL
                 SELECT id, NULL, state.completed, state.preferred_content_id, state.preference_set
                 FROM affected ref JOIN canonical_chapter_state state ON state.owner_id = $owner AND state.chapter_id = ref.id

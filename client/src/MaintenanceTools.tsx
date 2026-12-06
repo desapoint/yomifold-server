@@ -134,7 +134,7 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
     </section>
     <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-import">
       <SectionHeader id="maintenance-import" title="Import evidence" />
-      <p className="m-0 text-sm text-muted">Clear pending AniList suggestions, cover choices and metadata drafts. A quick scan reuses verified hashes and rebuilds Import evidence. Confirmed Library entries and reading progress are kept.</p>
+      <p className="m-0 text-sm text-muted">Clear pending metadata suggestions, cover choices and metadata drafts. A quick scan reuses verified hashes and rebuilds Import evidence. Confirmed Library entries and reading progress are kept.</p>
       {roots && !importFolders.length && <p className="m-0">No Import folders configured.</p>}
       {importFolders.length > 0 && <>
         <ul aria-label="Import folders" role="list" className="m-0 list-none divide-y divide-line p-0">

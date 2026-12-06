@@ -112,7 +112,14 @@ internal static class MetadataEndpoints
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
-            return ProgressResponse(await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken));
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            var (result, review) = await sync.Refresh(owner, root, seriesKey.ToLowerInvariant(), published == true, cancellationToken);
+            return result switch
+            {
+                ProviderProgressResult.ReviewRequired => Results.Accepted(value: new { reviewId = review!.Id }),
+                ProviderProgressResult.ReviewBusy => Results.Conflict(new { message = "Finish or replace the active metadata review before comparing release totals." }),
+                _ => ProgressResponse(result),
+            };
         });
 
         series.MapPut("/metadata", async (Guid root, string seriesKey, bool? published, MetadataChange change, LibraryStore store,
@@ -123,7 +130,7 @@ internal static class MetadataEndpoints
             if (change.Kind is not (null or "manga" or "doujin") ||
                 change.RemoveAniListLink && (change.ProviderId is not null || change.UseProviderTags || change.ExpectedAniListId is <= 0) ||
                 !change.RemoveAniListLink && change.ExpectedAniListId is not null ||
-                change.Cover is { } invalidChoice && !invalidChoice.IsValid(change.ProviderId, change.ProviderReview is not null || invalidChoice.Id is not null))
+                change.Cover is { } invalidChoice && !invalidChoice.IsValid())
                 return Results.BadRequest();
 
             if (change.PublicationFacts is { IsValid: false }) return Results.BadRequest();
@@ -241,7 +248,7 @@ internal static class MetadataEndpoints
             {
                 if (providerId <= 0 || change.DraftRevision is not null) return Results.BadRequest();
                 if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
-                var linked = linkOnly && change.Cover?.Kind != "anilist" ? store.ReadLinkedProviderMetadata(providerId) : null;
+                var linked = linkOnly ? store.ReadLinkedProviderMetadata(providerId) : null;
                 if (linked is not null)
                 {
                     metadata = linked;
@@ -271,13 +278,7 @@ internal static class MetadataEndpoints
             PreparedSeriesCover? cover = null;
             if (change.Cover is { } selection)
             {
-                var coverSource = selection.Kind switch
-                {
-                    "anilist" => "anilist",
-                    "provider" => selection.Source ?? metadata.FieldOrigins?.GetValueOrDefault("cover")?.Source,
-                    _ => null,
-                };
-                if (coverSource is not null && !MetadataProviderSettings.IsEnabled(store, coverSource)) return Results.NotFound();
+                if (selection.Source is { } coverSource && !MetadataProviderSettings.IsEnabled(store, coverSource)) return Results.NotFound();
                 if (selection is { Kind: "provider", Source: { } provider, Id: { } coverId })
                 {
                     var identity = new ProviderIdentity(provider, coverId);
@@ -298,7 +299,7 @@ internal static class MetadataEndpoints
                     }
                     reviewedCovers = verified is null ? [] : [verified];
                 }
-                var preparation = await selection.Prepare(metadata, agent, cancellationToken, reviewedCovers);
+                var preparation = await selection.Prepare(agent, cancellationToken, reviewedCovers);
                 if (preparation.Error is { } error) return error;
                 cover = preparation.Cover;
             }

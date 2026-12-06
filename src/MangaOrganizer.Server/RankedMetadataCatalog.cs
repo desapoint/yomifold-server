@@ -6,9 +6,6 @@ namespace MangaOrganizer.Server;
 internal sealed record CatalogMetadataMatch(string Provider, string? Id, string? Url, SeriesMetadata Metadata,
     MetadataFieldOrigin Origin, IReadOnlyDictionary<string, MetadataSourceIdentity>? Upstream = null)
 {
-    // Compatibility projection for previously saved AniList suggestions and older clients.
-    [JsonIgnore]
-    internal MetadataMatch? LegacyMatch { get; init; }
     internal MetadataFieldOrigin ListingOrigin => Origin with { Reference = Url ?? Origin.Reference };
 }
 internal sealed record MetadataSourceIdentity(string Id, string? Url);
@@ -66,7 +63,7 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
 
     internal static CatalogMetadataMatch ToCandidate(MetadataMatch match) => new("anilist",
         match.ProviderId.ToString(CultureInfo.InvariantCulture), match.ProviderUrl, match.ToMetadata(),
-        MetadataRefreshPlan.AniList(match.ProviderId, DateTimeOffset.UtcNow), match.Upstream) { LegacyMatch = match };
+        MetadataRefreshPlan.AniList(match.ProviderId, DateTimeOffset.UtcNow), match.Upstream);
 }
 
 internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters)

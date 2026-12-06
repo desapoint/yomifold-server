@@ -30,9 +30,9 @@ function selectedSource(choices: Choices, row: Row, field: Field) {
   return choices[row.seriesKey]?.[field.key] ?? field.recommended;
 }
 
-export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onChanged, action, onClose }: {
+export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onChanged, action, onClose, initialReviewId }: {
   rootId: string; keys: string[]; visible: boolean; onSignedOut: () => void; onChanged: () => void;
-  action?: (button: ReactNode) => ReactNode; onClose?: () => void;
+  action?: (button: ReactNode) => ReactNode; onClose?: () => void; initialReviewId?: string;
 }) {
   const url = `${ROOTS_URL}/${rootId}/metadata-refresh`;
   const [batch, setBatch] = useState<Batch | null>(null);
@@ -42,7 +42,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   const [includeArtwork, setIncludeArtwork] = useState(false);
   const [unattended, setUnattended] = useState(false);
   const [open, setOpen] = useState(!action);
-  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(initialReviewId ?? null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [choices, setChoices] = useState<Choices>({});

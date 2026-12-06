@@ -90,7 +90,7 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, RankedMetadat
 
             var matches = result.Matches.Where(match => match.Provider == target.Preference.Id).ToArray();
             proposals.RemoveAll(candidate => candidate.Provider == target.Preference.Id && candidate.RootId == target.RootId);
-            proposals.AddRange(matches.Select(match => MetadataProposal.FromCandidate(match, work.Title, target.RootId)));
+            proposals.AddRange(matches.Select(match => MetadataProposal.FromCandidate(match, target.RootId)));
             state[target.Key] = new(target.Evidence, Complete: true, Found: matches.Length > 0, FinishedAt: at.ToUnixTimeMilliseconds());
         }
     }

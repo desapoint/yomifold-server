@@ -26,7 +26,7 @@ import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame
 import type { CoverReading } from './LibraryCoverSettings';
 import { LibrarySeriesActions } from './LibrarySeriesActions';
 import { MetadataRefreshAction } from './LibraryMetadataReview';
-import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
+import type { IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { LibraryRoot } from './library';
@@ -73,7 +73,7 @@ type CatalogEntry = {
 };
 
 export type Series = { metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
-  aniList?: IntakeAniListMatch; metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
+  metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
   savedMetadata?: Metadata; savedProviderLinks?: import("./MetadataSearch").ProviderIdentity[]; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
   lookupTitle?: string; reviewFiles?: ReviewedFile[]; readingProgress?: CoverReading };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
@@ -778,6 +778,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
 }) {
   const [revision, setRevision] = useState(0);
   const [refreshingProgress, setRefreshingProgress] = useState(false);
+  const [progressReview, setProgressReview] = useState<string>();
   const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'metadata-refresh' | 'anilist' | 'chapter-mappings' | 'provider-links' | 'reader-profile' | 'delete' | null>(null);
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
@@ -814,6 +815,12 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(failure?.message ?? 'Could not refresh release progress from linked providers.');
+      }
+      if (response.status === 202) {
+        const result = await response.json() as { reviewId: string };
+        setProgressReview(result.reviewId);
+        setDialog('metadata-refresh');
+        return;
       }
       onDataChanged();
       notify('success', 'Release totals and status refreshed from linked providers.');
@@ -921,8 +928,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
         <SeriesCoverEditor pinActions url={seriesUrl} title={title} published={published} onSaved={onDataChanged} onSignedOut={onSignedOut} />
       </Modal>}
       {dialog === 'metadata' && <MetadataDraftDialog {...editor} metadata={metadata} onClose={() => setDialog(null)} />}
-      {dialog === 'metadata-refresh' && <MetadataRefreshAction rootId={rootId} keys={[seriesKey]} visible
-        onSignedOut={onSignedOut} onChanged={onDataChanged} onClose={() => setDialog(null)} />}
+      {dialog === 'metadata-refresh' && <MetadataRefreshAction rootId={rootId} keys={[seriesKey]} visible initialReviewId={progressReview}
+        onSignedOut={onSignedOut} onChanged={onDataChanged} onClose={() => { setProgressReview(undefined); setDialog(null); }} />}
       {dialog === 'anilist' && <RankedMetadataSearchDialog {...editor} onClose={() => setDialog(null)} />}
       {dialog === 'provider-links' && <SeriesProviderLinks rootId={rootId} seriesKey={seriesKey} title={title}
         onSignedOut={onSignedOut} onClose={() => setDialog(null)} onChange={() => { setRevision(value => value + 1); onDataChanged?.(); }} />}

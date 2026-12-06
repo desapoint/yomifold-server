@@ -423,7 +423,7 @@ internal sealed partial class LibraryStore
             removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null, providerReference: providerReference,
             providerObservedAt: providerObservedAt, editLinkedProvider: !published && importRevision is not null && !linkOnly,
             clearMetadata: clearMetadata, fieldReviews: fieldReviews, genres: genres, publicationFacts: publicationFacts);
-        if (!WriteReviewedCover(command, root, cover, picture, saved, providerReference is not null)) return null;
+        WriteReviewedCover(command, root, cover, picture);
         if (linkEdits is { Length: > 0 })
         {
             ApplyProviderLinkEdits(command, (string)command.Parameters["$id"].Value!, linkEdits);

@@ -42,7 +42,29 @@ def verified_snapshot(data, source_schema, target_schema):
     return backup
 
 
+def restore_tuple_reading_schema(database):
+    for name in ("0012-chapter-editions.sql", "0014-preferred-chapter-release.sql"):
+        script = (MIGRATIONS / name).read_text(encoding="utf-8")
+        database.execute(script.split(";", 1)[0])
+    labels = (MIGRATIONS / "0036-canonical-chapters.sql").read_text(encoding="utf-8")
+    database.executescript("DROP VIEW existing_chapter_labels; CREATE VIEW existing_chapter_labels AS" +
+                           labels.split("CREATE VIEW existing_chapter_labels AS", 1)[1])
+    database.execute("DROP TRIGGER cover_reading_canonical_chapter_state_update")
+    for column in ("imported_completed", "imported_preferred_content_id"):
+        database.execute(f"ALTER TABLE canonical_chapter_state DROP COLUMN {column}")
+    database.executescript("""
+        CREATE TRIGGER cover_reading_canonical_chapter_state_update
+        AFTER UPDATE OF chapter_id, owner_id, completed, completion_members ON canonical_chapter_state
+        BEGIN
+            INSERT INTO cover_reading_invalidate
+                SELECT work_key, OLD.owner_id FROM canonical_chapter WHERE id = OLD.chapter_id
+                UNION SELECT work_key, NEW.owner_id FROM canonical_chapter WHERE id = NEW.chapter_id;
+        END;
+        """)
+
+
 def drop_work_crosswalk_schema(database):
+    restore_tuple_reading_schema(database)
     database.execute("DROP TABLE import_release_draft")
     database.execute("DROP TABLE import_file_coverage")
     database.execute("DROP TABLE import_series_draft")
@@ -203,8 +225,9 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
             ("second", "", "2", "8"), ("second", "Verified edition", "2", "8"),
         }
         history = database.execute("""
-            SELECT alias.series_id, status.completed, edition.chapters
-            FROM series_identity_alias alias JOIN chapter_completion status ON status.work_key = alias.previous_id
+            SELECT alias.series_id, status.imported_completed, edition.chapters
+            FROM series_identity_alias alias JOIN canonical_chapter chapter ON chapter.work_key = alias.previous_id
+            JOIN canonical_chapter_state status ON status.chapter_id = chapter.id
             JOIN edition_volume_manifest edition ON edition.work_key = alias.previous_id
             """).fetchone()
         assert history == ("first", 1, '["8"]')
@@ -274,8 +297,8 @@ def verify_work_crosswalk_upgrade(app, fresh, data, target_version, previous_app
         assert database.execute("SELECT label, ordinal FROM chapter_edition_member WHERE manifest_id = 'volume-2' ORDER BY ordinal").fetchall() == [
             ('7', 0), ('7.05', 1), ('7.1 Part 2', 2), ('12', 3)
         ]
-        assert database.execute("SELECT work_key, completed FROM chapter_completion ORDER BY work_key").fetchall() == [('previous-work', 1), ('work', 0)]
-        assert database.execute("SELECT content_id FROM preferred_chapter_release").fetchall() == [('release',)]
+        assert database.execute("SELECT work_key, imported_completed FROM canonical_chapter_state JOIN canonical_chapter ON id = chapter_id WHERE imported_completed IS NOT NULL ORDER BY work_key").fetchall() == [('previous-work', 1), ('work', 0)]
+        assert database.execute("SELECT imported_preferred_content_id FROM canonical_chapter_state WHERE imported_preferred_content_id IS NOT NULL").fetchall() == [('release',)]
         assert database.execute("SELECT content_id, page_index, page_count, revision, scroll_offset FROM reading_progress").fetchall() == [('release', 6, 21, 14, 0.4)]
     run_migrations(app, data)
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
@@ -291,6 +314,7 @@ def verify_provider_coverage_upgrade(app, fresh, data, target_version):
           closing(sqlite3.connect(data / "organizer.sqlite")) as database):
         source.backup(database)
         database.executescript("DROP VIEW canonical_legacy_coverage;" + previous_view)
+        restore_tuple_reading_schema(database)
         database.execute("DELETE FROM schema_migration WHERE version >= 72")
         database.execute("ALTER TABLE import_series_draft ADD COLUMN provider_snapshots TEXT NOT NULL DEFAULT '{}'")
         database.execute("INSERT INTO library_root (id, path_key) VALUES (?, ?)", (root, str(data)))
@@ -320,7 +344,7 @@ def verify_provider_coverage_upgrade(app, fresh, data, target_version):
             ("legacy", "1"), ("saved", "1")]
         assert database.execute("SELECT work_key, label FROM canonical_chapter WHERE label = '1' ORDER BY work_key").fetchall() == [
             ("legacy", "1"), ("saved", "1")]
-        assert database.execute("SELECT work_key, completed FROM chapter_completion").fetchall() == [("legacy", 1)]
+        assert database.execute("SELECT work_key, imported_completed FROM canonical_chapter_state JOIN canonical_chapter ON id = chapter_id WHERE imported_completed IS NOT NULL").fetchall() == [("legacy", 1)]
         assert database.execute("SELECT series_id, provider, external_id FROM series_metadata_provider ORDER BY series_id").fetchall() == [
             ("legacy", "anilist", "321"), ("saved", "mangabaka", "321")]
 
@@ -358,6 +382,7 @@ def verify_import_provider_draft_upgrade(app, data, target_version):
 
     artwork = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/fixture.jpg"
     with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+        restore_tuple_reading_schema(db)
         db.execute("DELETE FROM schema_migration WHERE version >= 73")
         db.execute("ALTER TABLE import_series_draft ADD COLUMN provider_snapshots TEXT NOT NULL DEFAULT '{}'")
         db.execute("""
@@ -377,6 +402,17 @@ def verify_import_provider_draft_upgrade(app, data, target_version):
                 draft["drafts"]["44"] = old_choice(44, "Inactive choice", {"kind": "automatic"})
             db.execute("INSERT INTO import_series_draft VALUES (?, ?, 'legacy', ?, ?)",
                        (stored_root, works[title]["key"], json.dumps(draft), json.dumps(snapshot)))
+        for key, details in (
+            ("usable-cache", {"CoverUrl": artwork, "CoverIntermediateUrl": artwork}),
+            ("stale-thumbnail", {"CoverUrl": artwork}),
+        ):
+            old_proposals = [{"Match": {"ProviderId": 47, "Title": "Cached candidate", "Kind": "manga",
+                "ProviderDetails": {**details, "Genres": [], "Tags": [], "Credits": []}},
+                "FetchedAt": "2026-01-01T00:00:00+00:00"}]
+            db.execute("""
+                INSERT INTO metadata_suggestion(series_key, title, revision, queued, requested_at, candidates, lookup_state)
+                VALUES (?, 'Cached candidate', 'legacy', 0, 1, ?, 'legacy')
+                """, (key, json.dumps(old_proposals)))
         db.commit()
 
     run_migrations(app, data)
@@ -385,6 +421,14 @@ def verify_import_provider_draft_upgrade(app, data, target_version):
         assert old.execute("SELECT COUNT(*) FROM import_series_draft WHERE revision = 'legacy'").fetchone() == (3,)
     with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
         assert "provider_snapshots" not in {row[1] for row in db.execute("PRAGMA table_info(import_series_draft)")}
+        rows = {key: (queued, json.loads(candidates), state) for key, queued, candidates, state in db.execute("""
+            SELECT series_key, queued, candidates, lookup_state FROM metadata_suggestion
+            WHERE series_key IN ('usable-cache', 'stale-thumbnail')
+            """)}
+        assert rows["stale-thumbnail"] == (1, [], None), rows
+        queued, candidates, _ = rows["usable-cache"]
+        assert queued == 0 and len(candidates) == 1 and "Match" not in candidates[0], rows
+        assert candidates[0]["RankedMatch"]["Provider"] == "anilist", rows
         persisted = db.execute("SELECT series_key, revision, draft FROM import_series_draft ORDER BY series_key").fetchall()
     run_migrations(app, data)
     with closing(sqlite3.connect(data / "organizer.sqlite")) as db:

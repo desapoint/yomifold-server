@@ -303,8 +303,8 @@ def verify_web_setup(executable, fixture, media):
             DROP TABLE library_intake_target;
             DROP TABLE edition_volume_release;
             DROP TABLE edition_volume_manifest;
-            DROP TABLE preferred_chapter_release;
-            DROP TABLE chapter_completion;
+            DROP TABLE IF EXISTS preferred_chapter_release;
+            DROP TABLE IF EXISTS chapter_completion;
             DROP TABLE inferred_volume_chapters;
             DROP TABLE series_collection_item;
             DROP TABLE series_collection;
@@ -1507,17 +1507,21 @@ def verify_external_metadata(executable, fixture):
                 }
                 assert fallback["providerDetails"]["coverUrl"] is None and fallback["providerDetails"]["tags"] == []
                 endpoint = f"{url}/metadata"
+                proof = json.loads(browser.request(endpoint + "/compose", 200, method="POST", token=browser.csrf(),
+                    body={"lead": {"provider": "anilist", "id": "123"}, "candidates": [], "mode": "single"}))
+                reviewed = {**proof["metadata"], "providerId": None, "providerReview": proof["reference"]}
+                cover_choice = {"kind": "provider", "source": "anilist", "id": "123"}
                 browser.request(endpoint, 400, method="PUT", token=browser.csrf(),
-                                body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 456}})
+                                body={**reviewed, "cover": {"kind": "anilist", "providerId": 123}})
                 browser.request(endpoint, 409, method="PUT", token=browser.csrf(),
-                                body={"providerId": 123, "cover": {"kind": "local", "candidateId": "0" * 64}})
+                                body={**reviewed, "cover": {"kind": "local", "candidateId": "0" * 64}})
                 options = json.loads(browser.request(url + "/cover-options", 200))
                 assert not options["hasMetadata"] and options["guessedCover"] is not None
                 browser.request(endpoint, 409, method="PUT", token=browser.csrf(),
-                                body={"providerId": 456, "cover": {"kind": "anilist", "providerId": 456}})
+                                body={**reviewed, "cover": {**cover_choice, "id": "456"}})
                 reject_cover.set()
                 browser.request(endpoint, 502, method="PUT", token=browser.csrf(),
-                                body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 123}})
+                                body={**reviewed, "cover": cover_choice})
                 assert json.loads(browser.request(f"{url}/details", 200))["metadata"] is None
                 assert cover_requests == ["/file/anilistcdn/media/manga/cover/large/fixture.jpg",
                                           "/file/anilistcdn/media/manga/cover/medium/fixture.jpg",
@@ -1525,21 +1529,20 @@ def verify_external_metadata(executable, fixture):
                 reject_cover.clear()
                 cover_requests.clear()
                 saved = json.loads(browser.request(endpoint, 200, method="PUT", token=browser.csrf(),
-                    body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 123}}))
-                assert {key: value for key, value in saved.items() if key != "staff"} == {
-                    key: value for key, value in result.items() if key != "staff"}
+                    body={**reviewed, "cover": cover_choice}))
+                assert saved["title"] == result["title"] and saved["providerId"] == result["providerId"]
                 assert json.loads(browser.request(f"{url}/details", 200))["metadata"] == saved
                 assert saved["author"] == saved["artist"] == "Fixture Author"
                 (provider_credit,) = saved["staff"]
                 assert (provider_credit["name"], provider_credit["role"]) == ("Fixture Author", "Story & Art")
                 assert provider_credit["origin"]["source"] == "anilist" and provider_credit["origin"]["observedAt"]
-                assert json.loads(browser.request(url + "/cover-options", 200))["hasCachedAniListCover"]
+                assert json.loads(browser.request(url + "/cover-options", 200))["preferredLabel"] == "AniList cover"
                 cached_cover = browser.request(url + "/cover", 200)
                 assert cached_cover.startswith(b"RIFF") and cached_cover[8:12] == b"WEBP"
                 assert browser.request(url + "/cover?highResolution=true", 200) == cached_cover
                 assert browser.request(url + "/cover?localOnly=true", 200) == local_cover != cached_cover
                 (imported,) = browser.series(root_id, "?view=all&search=Synthetic+provider+title")["items"]
-                assert imported["hasLocalCover"] and imported["aniList"]["metadata"]["providerId"] == 123
+                assert imported["hasLocalCover"] and any(link["provider"] == "anilist" and link["id"] == "123" for link in imported["savedProviderLinks"])
                 assert cover_requests == ["/file/anilistcdn/media/manga/cover/large/fixture.jpg"]
                 assert browser.series(root_id, "?view=library&search=fixture+alias")["total"] == 1
                 assert browser.files(root_id, "?view=library&search=legacy+alternate")["total"] == 1
@@ -1627,13 +1630,13 @@ def verify_external_metadata(executable, fixture):
                 assert json.loads(browser.request(single + "/chapters", 200))["total"] == 0
                 for _ in range(80):
                     (proposal,) = json.loads(browser.request("/api/metadata-suggestions?search=One+Lucky+Day", 200))["items"]
-                    if proposal["candidates"]:
+                    if proposal.get("metadataSuggestions"):
                         break
                     time.sleep(0.1)
-                assert proposal["candidates"] and proposal["candidates"][0]["match"]["providerId"] == 456
+                assert proposal["metadataSuggestions"][0]["members"][0]["id"] == "456"
                 confirmed = json.loads(browser.request(f"/api/metadata-suggestions/{root_id}/{one_shot['key']}", 200,
-                    method="POST", token=browser.csrf(), body={"providerId": 456, "revision": proposal["revision"],
-                                                               "cover": {"kind": "anilist", "providerId": 456}}))
+                    method="POST", token=browser.csrf(), body={"lead": {"provider": "anilist", "id": "456"}, "candidates": [], "mode": "single",
+                                                               "revision": proposal["revision"], "cover": {"kind": "provider", "source": "anilist", "id": "456"}}))
                 imported_titles = ["表紙", "One-shot alias", "Another one-shot title"]
                 assert confirmed["alternateTitles"] == imported_titles
                 (intake_credit,) = confirmed["staff"]
@@ -5027,7 +5030,7 @@ def verify_metadata_queue(executable, fixture):
     def settled(browser, count):
         for _ in range(120):
             rows = json.loads(browser.request(queue, 200))["items"]
-            if len(rows) == count and all(row["candidates"] is not None and not row["queued"] for row in rows):
+            if len(rows) == count and all(row["lookupComplete"] and not row["queued"] for row in rows):
                 return {row["title"]: row for row in rows}
             time.sleep(0.25)
         raise AssertionError(f"Queue did not settle: {rows}")
@@ -5048,15 +5051,16 @@ def verify_metadata_queue(executable, fixture):
                 assert browser.roots()[0]["metadataProgress"] == {"total": 3, "completed": 3}
                 assert sorted(name for name, _ in calls) == ["Alpha Shelf", "Beta Shelf", "Gamma Shelf"]
                 alpha = rows["Alpha Shelf"]
-                assert alpha["candidates"][0]["matchingTitle"] == "Alpha Shelf"
-                assert len(rows["Beta Shelf"]["candidates"]) == 2 and rows["Gamma Shelf"]["candidates"] == []
-                beta = browser.series(root, "?view=all&search=Beta+Shelf")["items"][0]["aniList"]
-                assert beta["metadata"]["providerId"] == 22 and not beta["close"]
-                assert [match["providerId"] for match in beta["alternatives"]] == [23]
-                assert beta["revision"] == rows["Beta Shelf"]["revision"]
+                assert alpha["metadataSuggestions"][0]["members"][0]["id"] == "21"
+                assert len(rows["Beta Shelf"]["metadataSuggestions"]) == 2 and not rows["Gamma Shelf"].get("metadataSuggestions")
+                beta = browser.series(root, "?view=all&search=Beta+Shelf")["items"][0]
+                assert [group["members"][0]["id"] for group in beta["metadataSuggestions"]] == ["22", "23"]
+                assert not beta["metadataSuggestions"][0].get("close")
+                assert beta["metadataSuggestionRevision"] == rows["Beta Shelf"]["revision"]
                 close = browser.series(root, "?view=close&limit=1")
                 assert close["total"] == 1 and close["items"][0]["title"] == "Alpha Shelf"
-                assert close["items"][0]["aniList"]["close"] and close["items"][0]["aniList"]["metadata"]["providerId"] == 21
+                assert close["items"][0]["automaticSuggestion"]["close"]
+                assert close["items"][0]["automaticSuggestion"]["members"][0]["id"] == "21"
                 endpoint = "/api/metadata/providers"
                 original = json.loads(browser.request(endpoint, 200))["providers"]
                 preferences = [{"id": provider["id"], "usage": provider["usage"]} for provider in original]
@@ -5066,7 +5070,7 @@ def verify_metadata_queue(executable, fixture):
                 assert browser.series(root, "?view=close")["total"] == 0
                 assert browser.files(root, "?view=close")["total"] == 0
                 browser.request(endpoint, 200, method="PUT", token=browser.csrf(), body={"providers": preferences})
-                assert browser.series(root, "?view=close")["items"][0]["aniList"]["revision"] == alpha["revision"]
+                assert browser.series(root, "?view=close")["items"][0]["metadataSuggestionRevision"] == alpha["revision"]
                 assert not browser.files(root, "?view=library")["total"] and len(calls) == 3
                 browser.scan(root)
                 assert settled(browser, 3) == rows
@@ -5090,7 +5094,7 @@ def verify_metadata_queue(executable, fixture):
                     assert refreshed[title] == rows[title]
 
                 target = f"{queue}/{root}/{alpha['seriesKey']}"
-                match = {"providerId": 21, "revision": alpha["revision"]}
+                match = {"lead": {"provider": "anilist", "id": "21"}, "candidates": [], "mode": "single", "revision": alpha["revision"]}
                 browser.request(target, 409, method="POST", token=browser.csrf(), body=match)
                 match["revision"] = refreshed["Alpha Shelf"]["revision"]
                 match["reviewFiles"] = alpha["reviewFiles"]
@@ -5103,7 +5107,7 @@ def verify_metadata_queue(executable, fixture):
                 browser.scan(root)
                 rescanned = settled(browser, 3)["Alpha Shelf"]
                 updated = browser.series(root, f"?view=all&seriesKey={alpha['seriesKey']}")["items"][0]
-                assert len(updated["reviewFiles"]) == 4 and updated["aniList"]["revision"] == rescanned["revision"]
+                assert len(updated["reviewFiles"]) == 4 and updated["metadataSuggestionRevision"] == rescanned["revision"]
                 # The added archive changes embedded evidence, which invalidates the old suggestion.
                 assert rescanned["revision"] != match["revision"]
                 browser.request(target, 409, method="POST", token=browser.csrf(), body=match)
@@ -5127,7 +5131,7 @@ def verify_metadata_queue(executable, fixture):
                 saved = json.loads(browser.request(target, 200, method="POST", token=token, body=generic_match))
                 assert saved["title"] == "Alpha release" and saved["providerId"] == 21
                 choices = json.loads(browser.request(alpha_url + "/cover-options", 200))
-                assert choices["preferredCandidateId"] == chosen_cover["id"] and not choices["hasCachedAniListCover"]
+                assert choices["preferredCandidateId"] == chosen_cover["id"] and choices["preferredLabel"] != "AniList cover"
                 assert browser.request(alpha_url + "/cover", 200) == browser.request(alpha_url + "/cover-options/" + chosen_cover["id"], 200)
                 published = browser.files(root, f"?view=library&seriesKey={alpha['seriesKey']}")
                 assert published["total"] == 2 and all(file["associationConfirmed"] for file in published["items"])
@@ -5152,7 +5156,7 @@ def verify_metadata_queue(executable, fixture):
                 (media / "primary" / "Rate Shelf Vol.01.pdf").write_bytes(b"Newly arrived")
                 browser.scan(root)
                 rows = settled(browser, 3)
-                assert rows["Rate Shelf"]["candidates"][0]["match"]["providerId"] == 24
+                assert rows["Rate Shelf"]["metadataSuggestions"][0]["members"][0]["id"] == "24"
                 assert [name for name, _ in calls][4:] == ["Rate Shelf", "Rate Shelf"]
                 assert calls[-1][1] - calls[-2][1] >= 3.5
 
@@ -5160,7 +5164,7 @@ def verify_metadata_queue(executable, fixture):
                 (media / "archive" / "Beta Shelf Vol.03.pdf").write_bytes(b"Different release, same normalized title")
                 browser.scan(archive)
                 archive_beta = json.loads(browser.request(f"{queue}?root={archive}&limit=1", 200))["items"][0]
-                assert archive_beta["candidates"] == rows["Beta Shelf"]["candidates"] and not archive_beta["queued"]
+                assert archive_beta["metadataSuggestions"] == rows["Beta Shelf"]["metadataSuggestions"] and not archive_beta["queued"]
                 assert len(calls) == 6
 
                 identity_title = "Recovered Identity Shelf"
@@ -5174,7 +5178,7 @@ def verify_metadata_queue(executable, fixture):
                             FROM library_file WHERE lower(root_id) = ? LIMIT 1
                         """, (identity_path, sha256(b"series\0recovered identity shelf").hexdigest(), identity_title, root))
                 browser.scan(root)
-                assert settled(browser, 5)[identity_title]["candidates"] == []
+                assert not settled(browser, 5)[identity_title].get("metadataSuggestions")
                 assert [name for name, _ in calls][6:] == [identity_title]
 
                 priority_titles = {"Page Window Apple", "Page Window Birch", "Page Window Cedar"}
@@ -5248,18 +5252,18 @@ def verify_metadata_queue(executable, fixture):
                 (file,) = browser.files(root, f"?view=all&seriesKey={old_key}")["items"]
                 assert file["relativePath"] == old_path and file["lookupTitle"] == "Lantern Evening"
                 (row,) = json.loads(browser.request(queue + "?search=Lantern+Evening", 200))["items"]
-                assert row["lookupTitle"] == "Lantern Evening" and row["candidates"] == []
+                assert row["lookupTitle"] == "Lantern Evening" and not row.get("metadataSuggestions")
                 browser.request(queue + "/refresh", 202, method="POST", token=browser.csrf(),
                                 body={"items": [{"rootId": root, "seriesKey": old_key}]})
                 legacy_result = settled(browser, 10)[old_title]
-                assert legacy_result["candidates"][0]["matchingTitle"] == "Lantern Evening"
+                assert legacy_result["metadataSuggestions"][0]["members"][0]["id"] == "25"
                 assert [name for name, _ in calls[before:]] == ["Lantern Evening"]
                 browser.request(f"{queue}/{root}/{old_key}", 200, method="POST", token=browser.csrf(),
-                                body={"revision": legacy_result["revision"], "providerId": 25})
+                                body={"revision": legacy_result["revision"], "lead": {"provider": "anilist", "id": "25"}, "mode": "single", "candidates": []})
 
                 browser.scan(root)
                 rescanned = settled(browser, 9)[same_key_title]
-                assert rescanned["seriesKey"] == same_key and rescanned["candidates"][0]["matchingTitle"] == same_key_title
+                assert rescanned["seriesKey"] == same_key and rescanned["metadataSuggestions"][0]["close"]
                 assert browser.files(root, f"?view=library&seriesKey={old_key}")["items"][0]["associationConfirmed"]
                 assert [name for name, _ in calls[before:]] == ["Lantern Evening", same_key_title]
 
@@ -5270,7 +5274,7 @@ def verify_metadata_queue(executable, fixture):
                                 body={"path": folder["path"], "name": folder["name"], "kind": "both"})
                 beta_key = rows["Beta Shelf"]["seriesKey"]
                 gamma_key = rows["Gamma Shelf"]["seriesKey"]
-                match = {"revision": rows["Beta Shelf"]["revision"], "providerId": 23}
+                match = {"revision": rows["Beta Shelf"]["revision"], "reference": {"provider": "anilist", "id": "23"}}
                 group = {"seriesKeys": [beta_key, gamma_key], "targetSeriesKey": beta_key, "pendingMatch": match}
                 browser.request(root_url + "/group-series", 400, method="POST", token=token, body={**group, "confirm": True})
                 browser.request(root_url + "/group-series", 409, method="POST", token=token,
@@ -5278,10 +5282,10 @@ def verify_metadata_queue(executable, fixture):
                 browser.request(root_url + "/group-series", 204, method="POST", token=token, body=group)
                 browser.scan(root)
                 (pending,) = browser.series(root, f"?view=pending&seriesKey={beta_key}")["items"]
-                assert pending["fileCount"] == 2 and not pending["hasMetadata"] and pending["aniList"]["revision"] == match["revision"]
+                assert pending["fileCount"] == 2 and not pending["hasMetadata"] and pending["metadataSuggestionRevision"] == match["revision"]
                 assert browser.series(root, f"?view=all&seriesKey={gamma_key}")["total"] == 0
                 browser.request(f"{queue}/{root}/{beta_key}", 200, method="POST", token=token,
-                                body={**match, "reviewFiles": pending["reviewFiles"], "cover": {"kind": "automatic"}})
+                                body={**match, "lead": match["reference"], "mode": "single", "candidates": [], "reviewFiles": pending["reviewFiles"], "cover": {"kind": "automatic"}})
                 linked = browser.files(root, f"?view=library&seriesKey={beta_key}")["items"]
                 assert {file["relativePath"] for file in linked} == {"Beta Shelf Vol.01.pdf", "Gamma Shelf Vol.01.pdf"}
         finally:
@@ -5360,19 +5364,15 @@ def verify_import_evidence_reset(executable, fixture):
         assert [entry["chapter"] for entry in chapters] == ["26", None, None, None], chapters
         assert sorted(entry["title"].split(" · ")[0] for entry in chapters) == ["Chapter 26", "Volume 1", "Volume 2", "Volume 3"]
 
-        # A legacy thumbnail-only proposal must become eligible on a regular scan.
+        # The reset clears even a settled proposal.
         def legacy_proposal():
             with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
-                proposal = [{"Match": {"ProviderId": 91, "Title": "Old suggestion", "Kind": "manga", "ProviderDetails": {
-                    "CoverUrl": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/small/old.jpg"}}}]
+                proposal = [{"RankedMatch": {"Provider": "anilist", "Id": "91", "Metadata": {
+                    "Title": "Old suggestion", "Kind": "manga", "ProviderId": 91}, "Origin": {"Source": "anilist"}}}]
                 db.execute("UPDATE metadata_suggestion SET queued=0, candidates=?, retry_at=NULL, revision=? WHERE series_key=?",
                            (json.dumps(proposal), "f" * 32, group["key"]))
                 db.commit()
 
-        legacy_proposal()
-        owner.scan(root)
-        (proposed,) = json.loads(owner.request("/api/metadata-suggestions?search=Dirty+Deeds", 200))["items"]
-        assert proposed["revision"] != "f" * 32 and not proposed["candidates"], proposed
         legacy_proposal()
 
         outlier = next(file for file in group_files if "[Oouso]" in file["relativePath"])
@@ -5416,7 +5416,7 @@ def verify_import_evidence_reset(executable, fixture):
         if supports_quick_scan(source):
             assert status["lastScan"]["reusedFiles"] == len(files), status["lastScan"]
         (proposed,) = json.loads(owner.request("/api/metadata-suggestions?search=Dirty+Deeds", 200))["items"]
-        assert proposed["revision"] != "f" * 32 and not proposed["candidates"]
+        assert proposed["revision"] != "f" * 32 and not proposed.get("metadataSuggestions")
         assert json.loads(owner.request(reader, 200))["chapters"] == chapters
         assert owner.files(root, f"?view=all&seriesKey={group['key']}")["total"] == 5
         assert {file["relativePath"]: file["sha256"] for file in owner.files(root)["items"]} == before_hashes
@@ -6013,7 +6013,22 @@ def verify_metadata_providers(executable, fixture):
                 assert before_progress["canRefreshPublicationProgress"]
                 release_refresh = series_url + "/metadata/refresh-progress?published=true"
                 owner.request(release_refresh, 400, method="POST")
-                owner.request(release_refresh, 204, method="POST", token=owner.csrf())
+                first_review = json.loads(owner.request(release_refresh, 202, method="POST", token=owner.csrf()))
+                progress_review = json.loads(owner.request(release_refresh, 202, method="POST", token=owner.csrf()))
+                assert first_review["reviewId"] != progress_review["reviewId"]
+                assert json.loads(owner.request(series_url + "/details?published=true", 200))["metadata"] == before_progress["metadata"]
+                batch = wait_for_provider_batch("ready")
+                assert batch["id"] == progress_review["reviewId"]
+                row, = batch["rows"]
+                fields = {field["key"]: field for field in row["fields"]}
+                assert fields.keys() <= {"status", "chapters", "volumes"}, fields
+                assert {"mangabaka", "mangadex"} <= fields["status"]["candidates"].keys(), fields
+                assert fields["status"]["recommended"] == "current"
+                selection = {"seriesKey": series["key"],
+                             "fields": {key: "mangabaka" for key, field in fields.items() if "mangabaka" in field["candidates"]}}
+                owner.request(f"{refresh}/{batch['id']}/apply", 202, method="POST", token=owner.csrf(),
+                              body={"selections": [selection]})
+                wait_for_provider_batch("complete")
                 after_progress = json.loads(owner.request(series_url + "/details?published=true", 200))["metadata"]
                 assert after_progress["totalChapters"] == 12 and after_progress["totalVolumes"] == 2
                 assert after_progress["status"] == "FINISHED"

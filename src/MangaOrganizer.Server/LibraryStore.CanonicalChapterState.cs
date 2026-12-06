@@ -5,6 +5,66 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
+    internal static void MigrateCanonicalReadingState(SqliteConnection database, SqliteCommand command)
+    {
+        RecordChapterIdentities(database, command);
+        command.CommandText = """
+            SELECT EXISTS(
+                SELECT 1 FROM existing_chapter_labels label
+                WHERE label.label = '' AND (
+                    EXISTS(SELECT 1 FROM chapter_completion c WHERE c.work_key = label.work_key AND c.volume = label.volume AND c.chapter = '')
+                    OR EXISTS(SELECT 1 FROM preferred_chapter_release p WHERE p.work_key = label.work_key AND p.volume = label.volume AND p.chapter = '')));
+            """;
+        if ((long)command.ExecuteScalar()! != 0)
+            throw new InvalidOperationException("Cannot migrate reading records that have an empty chapter label.");
+
+        command.CommandText = """
+            INSERT INTO canonical_chapter_state(owner_id, chapter_id, imported_completed)
+            SELECT c.owner_id, chapter.id, c.completed FROM chapter_completion c
+            JOIN canonical_chapter chapter ON chapter.work_key = c.work_key AND chapter.source = ''
+                AND chapter.volume = c.volume AND chapter.label = c.chapter
+            WHERE TRUE
+            ON CONFLICT(owner_id, chapter_id) DO UPDATE SET imported_completed = excluded.imported_completed;
+
+            INSERT INTO canonical_chapter_state(owner_id, chapter_id, imported_preferred_content_id)
+            SELECT p.owner_id, chapter.id, p.content_id FROM preferred_chapter_release p
+            JOIN canonical_chapter chapter ON chapter.work_key = p.work_key AND chapter.source = ''
+                AND chapter.volume = p.volume AND chapter.label = p.chapter
+            WHERE TRUE
+            ON CONFLICT(owner_id, chapter_id) DO UPDATE SET imported_preferred_content_id = excluded.imported_preferred_content_id;
+            """;
+        command.ExecuteNonQuery();
+        command.CommandText = """
+            SELECT (SELECT COUNT(*) FROM chapter_completion) = (SELECT COUNT(*) FROM canonical_chapter_state WHERE imported_completed IS NOT NULL)
+                AND (SELECT COUNT(*) FROM preferred_chapter_release) =
+                    (SELECT COUNT(*) FROM canonical_chapter_state WHERE imported_preferred_content_id IS NOT NULL);
+            """;
+        if ((long)command.ExecuteScalar()! != 1)
+            throw new InvalidOperationException("Some reading records could not be matched to a canonical chapter.");
+
+        command.CommandText = """
+            DROP VIEW existing_chapter_labels;
+            CREATE VIEW existing_chapter_labels AS
+                SELECT work_key, '' AS source, volume, chapter AS label FROM canonical_legacy_coverage
+                UNION SELECT series_id, '', volume, chapter FROM series_release_metadata WHERE chapter <> ''
+                UNION SELECT edition.work_key, edition.edition, edition.volume, label.value
+                    FROM edition_volume_manifest edition, json_each(edition.chapters) label;
+            DROP TABLE chapter_completion;
+            DROP TABLE preferred_chapter_release;
+            DROP TRIGGER cover_reading_canonical_chapter_state_update;
+            CREATE TRIGGER cover_reading_canonical_chapter_state_update
+            AFTER UPDATE OF chapter_id, owner_id, completed, completion_members, imported_completed ON canonical_chapter_state
+            BEGIN
+                INSERT INTO cover_reading_invalidate
+                    SELECT work_key, OLD.owner_id FROM canonical_chapter WHERE id = OLD.chapter_id
+                    UNION SELECT work_key, NEW.owner_id FROM canonical_chapter WHERE id = NEW.chapter_id;
+            END;
+            INSERT INTO cover_reading_invalidate
+                SELECT chapter.work_key, state.owner_id FROM canonical_chapter_state state JOIN canonical_chapter chapter ON chapter.id = state.chapter_id;
+            """;
+        command.ExecuteNonQuery();
+    }
+
     // The tuple is an input alias. An ambiguous tuple has no single logical target.
     private const string ChapterStateQueries = $$"""
         chapter_refs AS MATERIALIZED (
@@ -40,16 +100,10 @@ internal sealed partial class LibraryStore
                 JOIN ({{VolumeLinks}}) link ON link.chapter = ref.label
                 WHERE ref.volume = '' AND ref.source = ''
             ) GROUP BY volume, label HAVING COUNT(DISTINCT canonical_id) = 1
-        ), legacy_chapter_state AS (
-            SELECT ref.canonical_id, completion.completed, NULL AS preference FROM chapter_refs ref
-            JOIN chapter_completion completion ON completion.owner_id = $owner AND completion.work_key = ref.work_key
-                AND completion.volume = ref.volume AND completion.chapter = ref.label
-            WHERE ref.source = ''
-            UNION ALL
-            SELECT ref.canonical_id, NULL, preference.content_id FROM chapter_refs ref
-            JOIN preferred_chapter_release preference ON preference.owner_id = $owner AND preference.work_key = ref.work_key
-                AND preference.volume = ref.volume AND preference.chapter = ref.label
-            WHERE ref.source = ''
+        ), inherited_chapter_evidence AS (
+            SELECT ref.canonical_id, state.imported_completed AS completed, state.imported_preferred_content_id AS preference
+            FROM chapter_refs ref JOIN canonical_chapter_state state ON state.owner_id = $owner AND state.chapter_id = ref.id
+            WHERE state.imported_completed IS NOT NULL OR state.imported_preferred_content_id IS NOT NULL
             UNION ALL
             SELECT ref.canonical_id, state.completed, CASE WHEN state.preference_set THEN COALESCE(state.preferred_content_id, '') END FROM chapter_refs ref
             JOIN canonical_chapter_state state ON state.owner_id = $owner AND state.chapter_id = ref.id
@@ -59,7 +113,7 @@ internal sealed partial class LibraryStore
                 CASE WHEN COUNT(DISTINCT preference) = 1 THEN MIN(preference) END AS preference,
                 COUNT(DISTINCT completed) > 1 AS completion_conflict,
                 COUNT(DISTINCT preference) > 1 AS preference_conflict
-            FROM legacy_chapter_state GROUP BY canonical_id
+            FROM inherited_chapter_evidence GROUP BY canonical_id
         ), chapter_members AS MATERIALIZED (
             SELECT canonical_id, json_group_array(id ORDER BY id) AS members FROM chapter_refs GROUP BY canonical_id
         ), state_candidates AS (

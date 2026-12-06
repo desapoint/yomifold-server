@@ -18,10 +18,9 @@ const endpoint = '/api/metadata-suggestions';
 const associationViews = [{ value: 'metadata', label: 'Series metadata' }, { value: 'files', label: 'File associations' }] as const;
 type ToolProps = { roots: LibraryRoot[] | null; version: string; onSignedOut: () => void; onChanged: () => void };
 
-type Proposal = { match: Metadata & { providerId: number }; matchingTitle: string | null };
 type QueueRow = {
   rootId: string; seriesKey: string; title: string; hasCover: boolean; queued: boolean; revision: string | null;
-  metadataSuggestions?: RankedGroup[]; lookupTitle?: string; candidates: Proposal[] | null; message: string | null; conflictingMetadata: boolean; pagePriority: boolean; reviewFiles: ReviewedFile[];
+  metadataSuggestions?: RankedGroup[]; lookupTitle?: string; lookupComplete: boolean; message: string | null; conflictingMetadata: boolean; pagePriority: boolean; reviewFiles: ReviewedFile[];
 };
 
 export function MetadataQueue(props: ToolProps) {
@@ -158,7 +157,7 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
   const display = item.conflictingMetadata ? 'Existing metadata assignments conflict. Review them manually.' :
     item.message ?? (item.queued ? item.pagePriority ? 'Metadata lookup prioritized from this page.' : 'Metadata lookup queued.' :
       suggestion ? 'One close metadata match' : groups.length ? 'Provider matches ready to review.' :
-      item.candidates === null ? 'No metadata lookup yet.' : 'No metadata matches found.');
+      !item.lookupComplete ? 'No metadata lookup yet.' : 'No metadata matches found.');
 
   return <li className="surface grid min-w-0 gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] sm:items-center sm:p-4">
     <div className="flex min-w-0 items-center gap-3">

@@ -85,6 +85,8 @@ internal static class DatabaseMigrations
         new("0071-provider-suggestion-state"),
         new("0072-provider-neutral-chapter-coverage", (database, command, _) => LibraryStore.RecordChapterIdentities(database, command)),
         new("0073-import-provider-drafts", (database, command, _) => LibraryStore.MigrateImportProviderDrafts(database, command)),
+        new("0074-canonical-reading-state", (database, command, _) => LibraryStore.MigrateCanonicalReadingState(database, command)),
+        new("0075-provider-suggestion-cache", (_, command, _) => LibraryStore.MigrateProviderSuggestions(command)),
     ];
 
     public static int Apply(string dataDirectory)

@@ -6,11 +6,7 @@ using Microsoft.Net.Http.Headers;
 namespace MangaOrganizer.Server;
 
 internal sealed record IntakeTargetChange(Guid? TargetRoot);
-internal sealed record PendingMetadataMatch(string Revision, int? ProviderId = null, MetadataCandidateRef? Reference = null)
-{
-    internal MetadataCandidateRef? Candidate => Reference ?? (ProviderId is > 0 ? new("anilist",
-        ProviderId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)) : null);
-}
+internal sealed record PendingMetadataMatch(string Revision, MetadataCandidateRef? Reference = null);
 internal sealed record IntakeGroupChange(string[]? SeriesKeys, string? Title, string? TargetSeriesKey, bool Confirm, string? Kind,
     SeriesTag?[]? Tags = null, PendingMetadataMatch? PendingMatch = null, IntakeFileReview[]? ReviewFiles = null,
     bool PreviewNumbering = false, IntakeNumberingEdit[]? Numbering = null);
@@ -159,7 +155,7 @@ internal static class LibraryEndpoints
             if (selected.Length != keys.Length || (target is null && string.IsNullOrEmpty(title))
                 || (target is not null && !selected.Contains(target, StringComparer.Ordinal))) return Results.BadRequest();
 
-            if (change.PendingMatch is { } pending && (target is null || change.Confirm || pending.Candidate is null || pending.Reference is not null && pending.ProviderId is not null ||
+            if (change.PendingMatch is { } pending && (target is null || change.Confirm || pending.Reference is null ||
                 pending.Revision is not { Length: 32 } revision || !revision.All(char.IsAsciiHexDigit))) return Results.BadRequest();
             if (!SeriesTag.TryNormalize(change.Tags, out var tags))
                 return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
