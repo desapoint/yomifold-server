@@ -6,7 +6,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
-internal abstract class RemoteMetadataProvider : IRemoteMetadataProvider, IDisposable
+internal abstract class MetadataProviderClient : IDisposable
 {
     private readonly HttpClient client;
     private readonly MemoryCache cache = new(new MemoryCacheOptions { SizeLimit = 8 * 1024 * 1024 });
@@ -14,7 +14,7 @@ internal abstract class RemoteMetadataProvider : IRemoteMetadataProvider, IDispo
     private DateTimeOffset nextRequest;
     private DateTimeOffset cooldown;
 
-    protected RemoteMetadataProvider(Uri endpoint, string? localEndpoint)
+    protected MetadataProviderClient(Uri endpoint, string? localEndpoint)
     {
         if (!string.IsNullOrWhiteSpace(localEndpoint))
         {
@@ -36,13 +36,12 @@ internal abstract class RemoteMetadataProvider : IRemoteMetadataProvider, IDispo
     }
 
     public abstract string Id { get; }
-    public bool IsValidId(string id) => long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
-    public abstract Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken);
-    public abstract Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken);
+    protected virtual bool CacheResponses => true;
 
-    protected async Task<ProviderResponse?> Request(string path, CancellationToken cancellationToken, string? title = null)
+    protected async Task<ProviderResponse?> Request(string path, CancellationToken cancellationToken, object? payload = null)
     {
-        var key = (path, title);
+        var body = payload is null ? null : JsonSerializer.Serialize(payload);
+        var key = (path, body);
         if (cache.TryGetValue<ProviderResponse>(key, out var cached)) return cached;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
@@ -56,14 +55,14 @@ internal abstract class RemoteMetadataProvider : IRemoteMetadataProvider, IDispo
                 if (cooldown > now) throw new MetadataLookupException($"{Id} is rate limited.", cooldown);
                 if (nextRequest > now) await Task.Delay(nextRequest - now, deadline.Token);
                 nextRequest = DateTimeOffset.UtcNow.AddSeconds(3);
-                using var request = new HttpRequestMessage(title is null ? HttpMethod.Get : HttpMethod.Post, path);
-                if (title is not null)
+                using var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, path);
+                if (body is not null)
                 {
-                    request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { search = title, perpage = 8 }));
+                    request.Content = new StringContent(body, System.Text.Encoding.UTF8);
                     request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 }
                 using var response = await client.SendAsync(request, deadline.Token);
-                if (response.StatusCode == HttpStatusCode.NotFound && title is null) return null;
+                if (response.StatusCode == HttpStatusCode.NotFound && body is null) return null;
                 if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 {
                     cooldown = response.Headers.RetryAfter?.Date ??
@@ -74,7 +73,7 @@ internal abstract class RemoteMetadataProvider : IRemoteMetadataProvider, IDispo
                 using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(deadline.Token),
                     cancellationToken: deadline.Token);
                 var result = new ProviderResponse(json.RootElement.Clone(), DateTimeOffset.UtcNow);
-                cache.Set(key, result, new MemoryCacheEntryOptions
+                if (CacheResponses) cache.Set(key, result, new MemoryCacheEntryOptions
                 {
                     Size = 512 + 2L * json.RootElement.GetRawText().Length,
                     AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15),
@@ -118,6 +117,16 @@ internal abstract class RemoteMetadataProvider : IRemoteMetadataProvider, IDispo
     }
 }
 
+internal abstract class RemoteMetadataProvider(Uri endpoint, string? localEndpoint)
+    : MetadataProviderClient(endpoint, localEndpoint), IRemoteMetadataProvider
+{
+    public virtual bool IsValidId(string id) =>
+        long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
+
+    public abstract Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken);
+    public abstract Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken);
+}
+
 internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
     RemoteMetadataProvider(new Uri("https://api.mangaupdates.com/"), localEndpoint)
 {
@@ -125,7 +134,7 @@ internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
 
     public override async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
     {
-        var response = await Request("v1/series/search", cancellationToken, title)
+        var response = await Request("v1/series/search", cancellationToken, new { search = title, perpage = 8 })
             ?? throw new MetadataLookupException("MangaUpdates search is unavailable.");
         return response.Json.RequiredArray("results", Id).EnumerateArray().Take(8)
             .Select(result => Map(result.Get("record"), response.ObservedAt, result.Text("hit_title", 300)))

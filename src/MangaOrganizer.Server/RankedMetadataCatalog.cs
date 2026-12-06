@@ -44,7 +44,8 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
         ReaderDetectionSource[] archives, CancellationToken cancellationToken)
     {
         var titleKey = SeriesSuggestions.Key("", title);
-        var results = await Task.WhenAll(preferences.Where(preference => preference.Enabled)
+        var results = await Task.WhenAll(preferences.Where(preference => preference.Enabled &&
+                (preference.Id == "comicinfo" || remote.ContainsKey(preference.Id)))
             .Select(preference => SearchProvider(preference.Id)));
 
         return new(results.SelectMany(result => result.Matches).ToArray(),

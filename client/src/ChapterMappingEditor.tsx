@@ -4,6 +4,7 @@ import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { ROOTS_URL, seriesReaderHref } from './library';
 import { useToast } from './Toast';
+import { MangaDexReferenceDialog } from './ProviderReferenceDialogs';
 import { ActionLink, Button, Modal, ModalFooter, SearchField } from './ui';
 
 type Chapter = {
@@ -30,6 +31,7 @@ export function ChapterMappingEditor(props: Props) {
 
 export function ChapterMappingDialog({ rootId, seriesKey, published, version, onSignedOut, onChange, onClose }: Props & { onClose: () => void }) {
   const [revision, setRevision] = useState(0);
+  const [mangaDexOpen, setMangaDexOpen] = useState(false);
   const [reference, setReference] = useState<Chapter | null>(null);
   const [releases, setReleases] = useState<Chapter | null>(null);
   const [busy, setBusy] = useState(false);
@@ -91,6 +93,9 @@ export function ChapterMappingDialog({ rootId, seriesKey, published, version, on
   return <>
     <Modal title="Chapter mappings" wide onClose={onClose}>
       <p className="mb-3 text-sm text-muted">Review indexed and edition labels. Link only labels you’ve verified represent the same chapter.</p>
+      <div className="mb-3">
+        <Button variant="secondary" onClick={() => setMangaDexOpen(true)}>MangaDex chapter reference</Button>
+      </div>
       <ChapterList path={path} published={published} version={currentVersion} onSignedOut={onSignedOut} render={chapter =>
         <div className="action-row justify-end">
           <Button variant="ghost" size="compact" onClick={() => setReleases(chapter)}>View releases</Button>
@@ -99,6 +104,7 @@ export function ChapterMappingDialog({ rootId, seriesKey, published, version, on
             onClick={() => void preview(chapter, null)}>Remove mapping</Button>}
         </div>} />
     </Modal>
+    {mangaDexOpen && <MangaDexReferenceDialog onClose={() => setMangaDexOpen(false)} onSignedOut={onSignedOut} />}
     {reference && <Modal title="Map to the same chapter" wide onClose={() => { if (!busy) setReference(null); }}>
       <p className="mb-3 text-sm">Mapping {label(reference)}</p>
       <ChapterList path={path} published={published} version={currentVersion} onSignedOut={onSignedOut} render={chapter =>

@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record GalleryLookupRequest(string? Url);
+
 internal static class MetadataProviderEndpoints
 {
     public static void MapMetadataProviders(this RouteGroupBuilder api)
@@ -37,11 +39,47 @@ internal static class MetadataProviderEndpoints
             return Results.Ok(await catalog.Search(title.Trim(), preferences, archives, cancellationToken));
         });
 
+        group.MapGet("/mangadex/{id:guid}/chapters", async (Guid id, string? language, int? offset, LibraryStore store,
+            MangaDexMetadataProvider provider, CancellationToken cancellationToken) =>
+        {
+            if (!MetadataProviderSettings.IsEnabled(store, provider.Id))
+                return Results.Json(new { message = "Enable MangaDex in Metadata Providers." }, statusCode: 403);
+            if (id == Guid.Empty || offset is < 0 or > (10_000 - MangaDexMetadataProvider.ReferencePageSize) ||
+                (language is not null && (language.Length is < 2 or > 12 || !language.All(value => char.IsAsciiLetterLower(value) || value == '-'))))
+                return Results.BadRequest();
+            try
+            {
+                return await provider.Chapters(id, offset ?? 0, language, cancellationToken) is { } page
+                    ? Results.Ok(page) : Results.NotFound();
+            }
+            catch (MetadataLookupException error)
+            {
+                return LookupFailure(error);
+            }
+        });
+
+        group.MapPost("/e-hentai/gallery", async (GalleryLookupRequest request, HttpContext context,
+            IAntiforgery antiforgery, LibraryStore store, GalleryMetadataProvider provider, CancellationToken cancellationToken) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+            if (!MetadataProviderSettings.IsEnabled(store, provider.Id)) return Results.NotFound();
+            if (!GalleryMetadataProvider.TryReadGalleryLink(request.Url, out var id, out var token))
+                return Results.BadRequest(new { message = "Enter a public E-Hentai gallery URL." });
+            try
+            {
+                return await provider.ReadGallery(id, token, cancellationToken) is { } preview ? Results.Ok(preview) : Results.NotFound();
+            }
+            catch (MetadataLookupException error)
+            {
+                return LookupFailure(error);
+            }
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
         group.MapGet("/{provider}/{id}", async (string provider, string id, LibraryStore store,
             RankedMetadataCatalog catalog, CancellationToken cancellationToken) =>
         {
             if (catalog.Find(provider) is not { } agent ||
-                !store.ReadMetadataProviderPreferences().Any(entry => entry.Id == provider && entry.Enabled)) return Results.NotFound();
+                !MetadataProviderSettings.IsEnabled(store, provider)) return Results.NotFound();
             if (!agent.IsValidId(id)) return Results.BadRequest();
             try
             {
@@ -49,18 +87,22 @@ internal static class MetadataProviderEndpoints
             }
             catch (MetadataLookupException error)
             {
-                return Results.Json(new { message = error.Message, error.RetryAt }, statusCode: StatusCodes.Status502BadGateway);
+                return LookupFailure(error);
             }
         });
     }
 
+    private static IResult LookupFailure(MetadataLookupException error) =>
+        Results.Json(new { message = error.Message, error.RetryAt }, statusCode: StatusCodes.Status502BadGateway);
+
     private static IResult Settings(MetadataProviderPreference[] preferences) => Results.Ok(new
     {
-        MainProvider = preferences.FirstOrDefault(provider => provider.Enabled)?.Id,
+        MainProvider = preferences.FirstOrDefault(preference => preference.Enabled &&
+            MetadataProviderSettings.Providers.Any(provider => provider.Id == preference.Id && !provider.LinkOnly))?.Id,
         Providers = preferences.Select(preference =>
         {
             var provider = MetadataProviderSettings.Providers.Single(provider => provider.Id == preference.Id);
-            return new { provider.Id, provider.Label, preference.Enabled, provider.Website, provider.Terms };
+            return new { provider.Id, provider.Label, preference.Enabled, provider.Website, provider.Terms, provider.LinkOnly };
         }),
     });
 }

@@ -2,9 +2,10 @@ import { ArrowDown, ArrowUp, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
+import { GalleryMetadataDialog } from './ProviderReferenceDialogs';
 import { Button, SectionHeader } from './ui';
 
-type Provider = { id: string; label: string; enabled: boolean; website: string; terms: string | null };
+type Provider = { id: string; label: string; enabled: boolean; website: string; terms: string | null; linkOnly: boolean };
 type Settings = { providers: Provider[] };
 const endpoint = '/api/metadata/providers';
 
@@ -14,6 +15,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
 
   useEffect(() => {
     const request = new AbortController();
@@ -69,11 +71,11 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
     }
   }
 
-  const main = providers?.find(provider => provider.enabled);
+  const main = providers?.find(provider => provider.enabled && !provider.linkOnly);
   return (
     <section className="surface grid content-start gap-4 p-4 sm:p-5" aria-labelledby="metadata-providers-heading">
       <SectionHeader id="metadata-providers-heading" title="Metadata Providers" />
-      <p className="m-0 text-sm text-muted">The first enabled provider has priority when several sources have metadata.</p>
+      <p className="m-0 text-sm text-muted">The first enabled provider in the search order has priority.</p>
       {error && <p className="m-0 text-sm" role="alert">{error}</p>}
       {!providers && !error && <p className="m-0 text-sm text-muted" role="status">Loading metadata providers…</p>}
       {providers && <form className="grid gap-3" onSubmit={event => void save(event)}>
@@ -87,6 +89,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
                   <span>{provider.label}</span>
                 </label>
                 {main?.id === provider.id && <small className="text-muted">Main provider</small>}
+                {provider.linkOnly && <small className="text-muted">Gallery URL lookup</small>}
                 <div className="flex flex-wrap gap-x-3 text-xs">
                   <a className="underline" href={provider.website} target="_blank" rel="noreferrer">{provider.label} website</a>
                   {provider.terms && <a className="underline" href={provider.terms} target="_blank" rel="noreferrer"
@@ -94,6 +97,8 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
                 </div>
               </div>
               <div className="flex flex-wrap gap-1">
+                {provider.id === 'e-hentai' && <Button variant="secondary" type="button"
+                  disabled={busy || dirty || !provider.enabled} onClick={() => setGalleryOpen(true)}>Look up gallery</Button>}
                 <Button variant="secondary" size="icon" type="button" icon={ArrowUp}
                   aria-label={`Move ${provider.label} up`} disabled={busy || index === 0} onClick={() => reorder(index, index - 1)} />
                 <Button variant="secondary" size="icon" type="button" icon={ArrowDown}
@@ -107,6 +112,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
           {saved && <span role="status" className="text-sm text-muted">Provider settings saved.</span>}
         </div>
       </form>}
+      {galleryOpen && <GalleryMetadataDialog onClose={() => setGalleryOpen(false)} onSignedOut={onSignedOut} />}
     </section>
   );
 }
