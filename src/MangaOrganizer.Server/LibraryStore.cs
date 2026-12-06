@@ -10,7 +10,8 @@ internal sealed record LibraryRootStatus(Guid Id, string Path, string State, lon
     bool Managed, bool AllowDeletion, ScanSnapshot? ScanProgress = null, Guid? IntakeTargetId = null, ScanSnapshot? LastScan = null,
     ScanLookupProgress? MetadataProgress = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntakeRuleCount = 0, long ImportRevision = 0);
-internal sealed record ScanLookupProgress(long Total, long Completed);
+internal sealed record ScanLookupProgress(long Total, long Completed,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Failed = 0);
 internal sealed record CatalogEntry(string Id, string RelativePath, string Extension, long Size, DateTimeOffset ModifiedAt,
     string? ContentId, string? Sha256, long? IndexedLocations, string? Volume, string? Chapter, bool HasCover,
     string? SeriesCoverKey, string? SeriesTitle, bool HasSeriesMetadata, string SeriesKey, bool AssociationConfirmed, bool HasSeriesSuggestion,
@@ -90,7 +91,15 @@ internal sealed partial class LibraryStore
                                 AND binding.series_key = jobs.series_key)
                         GROUP BY candidate.series_key HAVING COUNT(DISTINCT (
                             SELECT link.metadata_id FROM content_metadata link WHERE link.content_id = candidate.content_id)) = 0))),
-                (SELECT COUNT(*) FROM library_intake_rule rules WHERE rules.root_id = r.id), f.allow_deletion, f.import_revision
+                (SELECT COUNT(*) FROM library_intake_rule rules WHERE rules.root_id = r.id), f.allow_deletion, f.import_revision,
+                (SELECT COUNT(*) FROM library_scan_metadata jobs JOIN metadata_suggestion s ON s.series_key = jobs.series_key
+                    WHERE jobs.root_id = r.id AND s.queued = 0 AND s.lookup_failed = 1 AND EXISTS (
+                        SELECT 1 FROM library_file candidate WHERE candidate.root_id = jobs.root_id
+                            AND candidate.series_key = jobs.series_key AND candidate.content_id IS NOT NULL
+                            AND NOT EXISTS (SELECT 1 FROM series_metadata_binding binding WHERE binding.root_id = jobs.root_id
+                                AND binding.series_key = jobs.series_key)
+                        GROUP BY candidate.series_key HAVING COUNT(DISTINCT (
+                            SELECT link.metadata_id FROM content_metadata link WHERE link.content_id = candidate.content_id)) = 0))
             FROM library_folder f JOIN library_root r ON r.id = f.root_id
             LEFT JOIN library_intake_target route ON route.source_root = f.root_id
             LEFT JOIN library_scan_checkpoint checkpoint ON checkpoint.root_id = r.id AND r.state IN ('paused', 'stopped')
@@ -107,7 +116,7 @@ internal sealed partial class LibraryStore
                 ScanProgress: row.IsDBNull(13) ? null : JsonSerializer.Deserialize<ScanSnapshot>(row.GetString(13)),
                 IntakeTargetId: row.IsDBNull(11) ? null : row.GetGuid(11),
                 LastScan: row.IsDBNull(12) ? null : JsonSerializer.Deserialize<ScanSnapshot>(row.GetString(12)),
-                MetadataProgress: row.GetInt64(14) == 0 ? null : new(row.GetInt64(14), row.GetInt64(15)), IntakeRuleCount: row.GetInt32(16), ImportRevision: row.GetInt64(18)));
+                MetadataProgress: row.GetInt64(14) == 0 ? null : new(row.GetInt64(14), row.GetInt64(15), row.GetInt64(19)), IntakeRuleCount: row.GetInt32(16), ImportRevision: row.GetInt64(18)));
         }
         return result;
     }
@@ -130,8 +139,7 @@ internal sealed partial class LibraryStore
         {
             BindSeriesGroup(command, seriesKey, view == "library");
         }
-        if (view == "close") command.Parameters.AddWithValue("$allowAniList", ReadMetadataProviderConfiguration(database, transaction)
-            .Providers.Any(preference => preference.Id == "anilist" && preference.AllowsManual));
+        if (view == "close") RegisterCloseMetadataSearch(database, ReadMetadataProviderConfiguration(database, transaction).Providers);
         var scope = " WHERE f.root_id = $root" + (seriesKey is null ? "" : " AND " + GroupSeriesKeys) + CatalogVisibility(view);
         if (fileIds is { Length: > 0 })
         {
@@ -417,7 +425,6 @@ internal sealed partial class LibraryStore
             command.CommandText = "SELECT EXISTS(SELECT 1 FROM intake_review_queue WHERE root_id = $id AND state = 'queued');";
             intakeReviews = (long)command.ExecuteScalar()! != 0;
             if (intakeReviews) StageIntakeReviewRenames(command);
-            QueueArrivingSeries(command);
             StageRenamedReviews(command);
             CarryRenamedWorkIdentities(command);
             command.CommandText = """
@@ -514,6 +521,7 @@ internal sealed partial class LibraryStore
             command.ExecuteNonQuery();
             ConfirmPublishedDuplicates(command);
             if (intakeReviews) CompleteIntakeReviews(database, transaction, rootId, cancellationToken);
+            QueueMetadataSuggestions(database, transaction, rootId, trackScan: true);
             RecordLibraryAdditions(command, "f.root_id = $id");
             RecordChapterIdentities(database, command, """
                 SELECT work_key FROM chapter_location_work WHERE root_id = $id

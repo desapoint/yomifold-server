@@ -23,10 +23,11 @@ internal sealed partial class LibraryStore
         var groupTitle = existing?.Title ?? group.Title;
         if (group.PendingMatch is { } pending)
         {
-            if (existing is not null || !ReadMetadataProviderConfiguration(database, transaction).Providers.Any(
-                    preference => preference.Id == "anilist" && preference.AllowsManual) ||
-                ReadMetadataProposal(command, pending.Revision, pending.ProviderId) is null)
-                return "The selected AniList suggestion changed. Refresh the inventory and select a match again.";
+            if (existing is not null || pending.Candidate is not { } reference ||
+                !ReadMetadataProviderConfiguration(database, transaction).Providers.Any(
+                    preference => preference.Id == reference.Provider && preference.AllowsManual) ||
+                !HasCachedSuggestion(command, pending.Revision, reference))
+                return "The selected metadata suggestion changed. Refresh the inventory and select a match again.";
             command.CommandText = "SELECT MIN(series_title) FROM library_file WHERE root_id = $root AND series_key = $series;";
             if (command.ExecuteScalar() is not string pendingTitle)
                 return "The chosen series changed. Refresh the inventory and try again.";

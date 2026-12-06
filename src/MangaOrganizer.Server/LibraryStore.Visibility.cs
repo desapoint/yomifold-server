@@ -55,10 +55,10 @@ internal sealed partial class LibraryStore
             WHERE peer.root_id = f.root_id AND peer.series_key = f.series_key)
         """;
 
-    private const string CloseAniListProposal = """
+    private const string CloseMetadataProposal = """
         EXISTS(SELECT 1 FROM metadata_suggestion proposal WHERE proposal.series_key = f.series_key
-            AND (SELECT COUNT(*) FROM json_each(proposal.candidates) candidate
-                WHERE json_type(candidate.value, '$.MatchingTitle') = 'text') = 1)
+            AND proposal.queued = 0 AND proposal.lookup_failed = 0
+            AND metadata_close(proposal.candidates, CAST(f.root_id AS TEXT), proposal.title))
         """;
 
     internal static bool IsIntakeView(string? view) =>
@@ -73,7 +73,7 @@ internal sealed partial class LibraryStore
         "series" => " AND f.series_title IS NULL AND NOT (" + ConfirmedSeries + ")",
         "metadata" => " AND (" + MissingMetadata + ")",
         "cover" => " AND (" + MissingCover + ")",
-        "close" => " AND $allowAniList AND (" + CanConfirmIntakeProposal + ") AND (" + CloseAniListProposal + ")",
+        "close" => " AND (" + CanConfirmIntakeProposal + ") AND (" + CloseMetadataProposal + ")",
         "pending" => " AND NOT (1" + LibraryVisibility + " AND COALESCE(" + IntakeDestination + " = f.root_id, 1))"
             + " AND NOT (" + ConfirmedSeries + " AND " + HasPublishedExactCopy + ")",
         "ready" => " AND " + ReadyIntakeTransfer,

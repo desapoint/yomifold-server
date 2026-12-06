@@ -46,37 +46,38 @@ internal sealed partial class LibraryStore
             ? (match, DateTimeOffset.FromUnixTimeMilliseconds(observed)) : null;
     }
 
-    public CachedProviderArtwork? ReadCachedAniListArtwork(string seriesId, int providerId, DateTimeOffset fetchedAt)
+    public CachedProviderArtwork? ReadCachedProviderArtwork(string seriesId, ProviderIdentity identity, DateTimeOffset fetchedAt)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT value FROM provider_metadata_cache WHERE series_id = $series AND provider = 'anilist' AND field = $field
-                AND external_id = $provider AND fetched_at = $at;
+            SELECT value FROM provider_metadata_cache WHERE series_id = $series AND provider = $provider AND field = $field
+                AND external_id = $external AND fetched_at = $at;
             """;
-        BindArtworkCache(command, seriesId, providerId, fetchedAt);
+        BindArtworkCache(command, seriesId, identity, fetchedAt);
         return command.ExecuteScalar() is string value ? JsonSerializer.Deserialize<CachedProviderArtwork>(value) : null;
     }
 
-    public void CacheAniListArtwork(string seriesId, int providerId, DateTimeOffset fetchedAt, CachedProviderArtwork artwork)
+    public void CacheProviderArtwork(string seriesId, ProviderIdentity identity, DateTimeOffset fetchedAt, CachedProviderArtwork artwork)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
             INSERT INTO provider_metadata_cache (series_id, provider, field, external_id, fetched_at, value)
-                SELECT $series, 'anilist', $field, $provider, $at, $value FROM provider_metadata_cache
-                WHERE series_id = $series AND provider = 'anilist' AND field = 'Title' AND external_id = $provider AND fetched_at = $at
+                SELECT $series, $provider, $field, $external, $at, $value FROM provider_metadata_cache
+                WHERE series_id = $series AND provider = $provider AND field = 'Title' AND external_id = $external AND fetched_at = $at
             ON CONFLICT(series_id, provider, field) DO UPDATE SET value = excluded.value;
             """;
-        BindArtworkCache(command, seriesId, providerId, fetchedAt);
+        BindArtworkCache(command, seriesId, identity, fetchedAt);
         command.Parameters.AddWithValue("$value", JsonSerializer.Serialize(artwork));
         command.ExecuteNonQuery();
     }
 
-    private static void BindArtworkCache(Microsoft.Data.Sqlite.SqliteCommand command, string seriesId, int providerId, DateTimeOffset fetchedAt)
+    private static void BindArtworkCache(Microsoft.Data.Sqlite.SqliteCommand command, string seriesId, ProviderIdentity identity, DateTimeOffset fetchedAt)
     {
         command.Parameters.AddWithValue("$series", seriesId);
-        command.Parameters.AddWithValue("$provider", providerId.ToString(CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$provider", identity.Provider);
+        command.Parameters.AddWithValue("$external", identity.Id);
         command.Parameters.AddWithValue("$field", ArtworkFingerprintField);
         command.Parameters.AddWithValue("$at", fetchedAt.ToUnixTimeMilliseconds());
     }

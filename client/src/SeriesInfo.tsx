@@ -1,21 +1,19 @@
 import { Bookmark, Check, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { AniListCandidateReview } from './AniListCandidateReview';
-import type { CandidateReview } from './AniListCandidateReview';
 import { ChapterMappingEditor } from './ChapterMappingEditor';
 import type { ComparisonFile } from './AniListComparison';
 import { getCsrfToken } from './api';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
-import { MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders, useProviderArtwork } from './MetadataSearch';
-import type { MetadataCandidate, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
+import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders, useProviderArtwork } from './MetadataSearch';
+import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
 import { MultiValueField } from './MultiValueField';
 import { Select } from './Select';
 import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
-import { ChooseSeriesCover, coverForMatch, seriesCoverUrl } from './SeriesCoverPicker';
+import { ChooseSeriesCover, coverForMetadata, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps, RemoteCoverOption } from './SeriesCoverPicker';
 import { SeriesStaffFields } from './SeriesStaffFields';
 import type { StaffCredit, StaffDraft } from './SeriesStaffFields';
@@ -24,12 +22,13 @@ import type { SeriesTag, TagDraft } from './SeriesTags';
 import { SummaryEditor, summaryStyle } from './SummaryEditor';
 import { formatSummary } from './summaryMarkup';
 import { useToast } from './Toast';
-import { ActionLink, Button, Modal, ModalFooter, SearchField, SectionHeader } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, SectionHeader } from './ui';
 
 type BookKind = 'manga' | 'doujin';
 export type ReviewedFile = { fileId: string; contentId: string };
 export type Metadata = {
   sourceLabel?: string; sourceKey?: string; references?: ProviderReference[]; providerLinks?: ProviderIdentity[]; coverSource?: string; remoteCovers?: RemoteCoverOption[];
+  cachedSuggestion?: CachedSuggestion;
   title: string;
   kind: BookKind;
   alternateTitle: string | null;
@@ -63,6 +62,8 @@ type AniListDetails = {
 export type Details = {
   defaultInventoryView?: 'chapters' | 'volumes' | 'files';
   metadata: Metadata | null;
+  providerLinks?: ProviderIdentity[];
+  canRefreshPublicationProgress?: boolean;
   availableChapters: number;
   readChapters: number;
   readCatalogChapters: number;
@@ -241,7 +242,7 @@ function uniqueValues<T>(values: T[], key: (item: T) => string, limit: number) {
 }
 
 function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, save }: {
-  context: AniListSearchProps; metadata: Metadata | null; suggestion?: Metadata; linkSuggestion?: boolean;
+  context: MetadataSearchProps; metadata: Metadata | null; suggestion?: Metadata; linkSuggestion?: boolean;
   save: (values: object) => Promise<void>;
 }) {
   const { title } = context;
@@ -495,7 +496,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   }
 
   function reviewedCover() {
-    const cover = coverForMatch(context.coverDraft, candidate?.providerId ?? null, candidate?.sourceKey);
+    const cover = coverForMetadata(context.coverDraft, candidate);
     if (cover?.kind === 'provider' && cover.id && active.get(cover.source ?? '')?.id !== cover.id) return undefined;
     return cover;
   }
@@ -765,12 +766,12 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
   </Modal>;
 }
 
-type AniListSearchProps = Omit<EditorProps, 'metadata'> & { initialGroups?: RankedGroup[] };
+type MetadataSearchProps = Omit<EditorProps, 'metadata'> & { initialGroups?: RankedGroup[]; suggestionRevision?: string | null };
 
-export function AniListSearchAction({ iconOnly, compact, disabled, ...props }: AniListSearchProps & {
+export function MetadataSearchAction({ iconOnly, compact, disabled, ...props }: MetadataSearchProps & {
   iconOnly?: boolean; compact?: boolean; disabled?: boolean; onAssigningChange?: (assigning: boolean) => void;
 }) {
-  const [search, setSearch] = useState<AniListSearchProps | null>(null);
+  const [search, setSearch] = useState<MetadataSearchProps | null>(null);
   return <>
     <Button variant="ghost" icon={Search} aria-label="Find metadata" title="Find metadata" disabled={disabled}
       size={compact ? 'icon' : 'regular'} className={iconOnly && !compact ? 'size-11 px-0 py-0' : undefined}
@@ -781,7 +782,7 @@ export function AniListSearchAction({ iconOnly, compact, disabled, ...props }: A
   </>;
 }
 
-export function AniListMatchEditor({ candidate, onClose, ...props }: AniListSearchProps & { candidate: Metadata; onClose: () => void }) {
+export function AniListMatchEditor({ candidate, onClose, ...props }: MetadataSearchProps & { candidate: Metadata; onClose: () => void }) {
   const url = metadataUrl(props);
   const [baseline, setBaseline] = useState<{ metadata: Metadata | null; origins?: ReviewOrigins }>();
   const [error, setError] = useState('');
@@ -808,30 +809,9 @@ export function AniListMatchEditor({ candidate, onClose, ...props }: AniListSear
   if (!baseline) return <Modal title="Review AniList match" onClose={onClose}>
     {error ? <p role="alert">{error}</p> : <p role="status">Loading metadata…</p>}
   </Modal>;
-  const draft = props.readIntakeDraft?.(candidate.providerId);
+  const draft = props.readIntakeDraft?.(candidate.sourceKey ?? candidate.providerId) ?? props.readIntakeDraft?.(candidate.providerId);
   return <MetadataDraftDialog {...props} metadata={baseline.metadata} reviewOrigins={baseline.origins} intakeDraft={draft}
     suggestion={candidate} linkSuggestion coverDraft={draft?.cover ?? props.coverDraft} onClose={onClose} />;
-}
-
-export function AniListSearchDialog({ onClose, onAssigningChange, ...props }: AniListSearchProps & {
-  onClose: () => void; onAssigningChange?: (assigning: boolean) => void;
-}) {
-  const cover = useCoverReview(props);
-  const [assigning, setAssigning] = useState(false);
-  const [draft, setDraft] = useState<{ metadata: Metadata | null; suggestion?: Metadata } | null>(null);
-
-  if (draft) {
-    if (props.intake && draft.suggestion) return <AniListMatchEditor {...props} {...cover} candidate={draft.suggestion} onClose={onClose} />;
-    const savedDraft = props.readIntakeDraft?.(draft.suggestion?.providerId ?? null);
-    return <MetadataDraftDialog {...props} {...draft} {...cover} intakeDraft={savedDraft}
-      coverDraft={savedDraft?.cover ?? cover.coverDraft} linkSuggestion onClose={onClose} />;
-  }
-  return <Modal title="Find on AniList" wide onClose={() => { if (!assigning) onClose(); }}>
-    <AniListSearch {...props} {...cover} onCoverSaved={props.onChange} onChange={() => { onClose(); props.onChange(); }}
-      onAssigningChange={value => { setAssigning(value); onAssigningChange?.(value); }}
-      onReview={(metadata, suggestion) => setDraft({ metadata, suggestion })}
-      onIntakeDraft={props.onIntakeDraft && (async draft => { const saved = await props.onIntakeDraft?.(draft); if (saved !== false) onClose(); return saved !== false; })} />
-  </Modal>;
 }
 
 function metadataUrl({ rootId, seriesKey }: Pick<EditorProps, 'rootId' | 'seriesKey'>) {
@@ -840,15 +820,16 @@ function metadataUrl({ rootId, seriesKey }: Pick<EditorProps, 'rootId' | 'series
 
 
 type RankedCandidate = MetadataCandidate;
-export type RankedGroup = { members: RankedCandidate[] };
+export type RankedGroup = { members: RankedCandidate[]; preview?: MetadataGroupPreview; close?: boolean };
 const sourceNames: Record<string, string> = {
   anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex', comicinfo: 'ComicInfo',
   combined: 'Combined metadata', manual: 'Manual',
 };
 
-export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchProps & { onClose: () => void }) {
+export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearchProps & { onClose: () => void }) {
   const [query, setQuery] = useState(props.lookupTitle ?? props.title);
   const [groups, setGroups] = useState<RankedGroup[] | undefined>(props.initialGroups);
+  const [cachedRevision, setCachedRevision] = useState(props.suggestionRevision);
   const [preferences, setPreferences] = useState<{ mode: 'single' | 'combined'; combineLists: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -873,6 +854,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
     setError('');
     setWarning('');
     setGroups(undefined);
+    setCachedRevision(undefined);
     try {
       const result = await searchProviders(query, provider,
         { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact);
@@ -886,30 +868,31 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
 
   async function choose(group: RankedGroup, primary: RankedCandidate | undefined, action: 'review' | 'defer' | 'confirm') {
     if (busy || !primary || !preferences) return;
-    const { mode, combineLists } = preferences;
+    const { mode, combineLists } = group.preview ?? preferences;
     setError('');
     setBusy(true);
-    const sourceMode = group.members.length > 1 ? mode : 'single';
+    const sourceMode = mode;
     try {
       const references = [primary, ...group.members.filter(item => item !== primary)]
         .map(({ provider, id }) => ({ provider, id }));
-      const sourceKey = [primary.provider, primary.id ?? 'local', sourceMode, String(sourceMode === 'combined' && combineLists)].join('/');
+      const sourceKey = metadataSourceKey(references, sourceMode, combineLists);
+      const cached = cachedRevision && group.preview ? { revision: cachedRevision, mode: sourceMode, combineLists, automaticOnly: group.preview.automaticOnly } : undefined;
       const saved = props.readIntakeDraft?.(sourceKey);
       const prepared = saved?.candidate && saved.providerReview && saved.reviewOrigins
         ? { metadata: saved.candidate, reference: saved.providerReview, origins: saved.reviewOrigins }
-        : await prepareProviderReview(metadataUrl(props), !!props.published, references, sourceMode, combineLists, props.onSignedOut);
+        : await prepareProviderReview(metadataUrl(props), !!props.published, references, sourceMode, combineLists, props.onSignedOut, false, cached);
       if (!prepared) return;
-      const metadata = { ...prepared.metadata, sourceKey, references: sourceMode === 'single' ? references.slice(0, 1) : references, providerUrl: primary.url ?? primary.metadata.providerUrl };
+      const metadata = { ...prepared.metadata, sourceKey, references, providerUrl: primary.url ?? primary.metadata.providerUrl };
       if (action === 'review') {
         setReview({ ...prepared, links: prepared.metadata.providerLinks ?? [], metadata });
         return;
       }
-      const cover = coverForMatch(props.coverDraft, metadata.providerId, sourceKey) ?? saved?.cover;
+      const cover = coverForMetadata(props.coverDraft, metadata) ?? coverForMetadata(saved?.cover, metadata);
       const values = { ...(saved?.values ?? {
         title: metadata.title, kind: metadata.kind, alternateTitles: metadata.alternateTitles,
         summary: metadata.summary, summaryMarkup: metadata.summaryMarkup, status: metadata.status,
         totalChapters: metadata.totalChapters, totalVolumes: metadata.totalVolumes,
-        providerReview: prepared.reference,
+        providerReview: prepared.reference, confirmSuggestion: !!cached,
       }), cover };
       const reviewFiles = saved?.reviewFiles ?? props.reviewFiles;
       if (action === 'defer') {
@@ -926,7 +909,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
     } finally { setBusy(false); }
   }
 
-  if (review) return <MetadataDraftDialog {...props} metadata={null} suggestion={review.metadata} linkSuggestion
+  if (review) return <MetadataDraftDialog {...props} coverDraft={coverForMetadata(props.coverDraft, review.metadata)} metadata={null} suggestion={review.metadata} linkSuggestion
     providerReview={review.reference} reviewOrigins={review.origins}
     intakeDraft={review.metadata.sourceKey ? props.readIntakeDraft?.(review.metadata.sourceKey) : undefined} onClose={onClose} />;
   if (local) return <MetadataDraftDialog {...props} metadata={null} intakeDraft={props.readIntakeDraft?.(null)} onClose={onClose} />;
@@ -942,7 +925,8 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
         {groups.map((group, index) => {
           const first = group.members[0];
           if (!first) return null;
-          return <MetadataResultCard key={`${first.provider}/${first.id ?? index}`} candidate={first}
+          const preview = group.preview ? cachedGroupMetadata(group, cachedRevision) : undefined;
+          return <MetadataResultCard key={`${first.provider}/${first.id ?? index}`} candidate={preview ? { ...first, metadata: preview } : first}
             providers={group.members.map(item => item.provider)} actions={<>
               <Button variant="secondary" disabled={busy || !preferences} onClick={() => void choose(group, first, 'review')}>
                 {group.members.length > 1 ? 'Review sources' : 'Review in editor'}
@@ -956,15 +940,6 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: AniListSearchP
       </ul>}
   </Modal>;
 }
-export function AniListMatchSearchDialog({ onClose, onPick, ...props }:
-  Pick<EditorProps, 'rootId' | 'seriesKey' | 'title' | 'onSignedOut'> & {
-    onClose: () => void; onPick: (candidate: Metadata) => void;
-  }) {
-  return <Modal title="Find AniList match" wide onClose={onClose}>
-    <AniListSearch {...props} published autoSearch onChange={onClose} onPick={onPick} />
-  </Modal>;
-}
-
 async function metadataResponse(response: Response, onSignedOut: () => void, fallback: string): Promise<Metadata> {
   if (response.status === 401) onSignedOut();
   if (!response.ok) {
@@ -980,154 +955,6 @@ export async function saveMetadata(props: Pick<EditorProps, 'rootId' | 'seriesKe
     body: JSON.stringify({ ...body, reviewFiles: props.reviewFiles, importRevision: props.importRevision, draftRevision: props.draftRevision }),
   });
   return metadataResponse(response, props.onSignedOut, 'Could not save series metadata.');
-}
-
-function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoSearch, ...props }: AniListSearchProps & {
-  onPick?: (suggestion: Metadata) => void;
-  onReview?: (metadata: Metadata | null, suggestion?: Metadata) => void;
-  onAssigningChange?: (assigning: boolean) => void;
-  autoSearch?: boolean;
-}) {
-  const { title, onSignedOut, onChange } = props;
-  const url = metadataUrl(props);
-  const [query, setQuery] = useState(lookupTitle ?? title);
-  const [submitted, setSubmitted] = useState(() => autoSearch && query.trim() ? { title: query.trim() } : null);
-  const [matches, setMatches] = useState<Metadata[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState<{ id: number; action: 'choose' | 'review' } | null>(null);
-  const [candidateReview, setCandidateReview] = useState<CandidateReview | null>(null);
-  const notify = useToast();
-
-  useEffect(() => {
-    if (!submitted) return;
-    const request = new AbortController();
-    setLoading(true);
-    setMatches(null);
-    void (async () => {
-      try {
-        const response = await fetch(url + '/metadata/search?' + new URLSearchParams(submitted), { signal: request.signal });
-        if (response.status === 401) return onSignedOut();
-        if (!response.ok) {
-          const failure = await response.json().catch(() => null) as { message?: string } | null;
-          throw new Error(failure?.message ?? 'Metadata lookup failed.');
-        }
-        const results = await response.json() as Metadata[];
-        if (!request.signal.aborted) setMatches(results);
-      } catch (reason) {
-        if (!request.signal.aborted) notify('error', reason instanceof Error ? reason.message : 'Metadata lookup failed.');
-      } finally {
-        if (!request.signal.aborted) setLoading(false);
-      }
-    })();
-    return () => request.abort();
-  }, [submitted, url, onSignedOut, notify]);
-
-  async function choose(candidate: Metadata, cover = props.coverDraft) {
-    if (candidate.providerId === null || saving) return;
-    setSaving({ id: candidate.providerId, action: 'choose' });
-    onAssigningChange?.(true);
-    try {
-      const draft = props.readIntakeDraft?.(candidate.providerId);
-      const saved = await saveMetadata({ ...props, reviewFiles: draft?.reviewFiles ?? props.reviewFiles }, { ...(draft?.values ?? { providerId: candidate.providerId, kind: candidate.kind }),
-        cover: coverForMatch(cover, candidate.providerId) ?? draft?.cover });
-      notify('success', `Linked ${saved.title} to AniList.`,
-        props.intake ? linkedSeriesAction(props.rootId, props.seriesKey) : undefined);
-      onChange();
-    } catch (reason) {
-      notify('error', reason instanceof Error ? reason.message : 'Could not save series metadata.');
-    } finally {
-      setSaving(null);
-      onAssigningChange?.(false);
-    }
-  }
-
-  async function defer(candidate: Metadata, cover = props.coverDraft) {
-    const saved = props.readIntakeDraft?.(candidate.providerId);
-    const applied = await props.onIntakeDraft?.({ ...saved, candidate, suggestionRevision: undefined, reviewFiles: saved?.reviewFiles ?? props.reviewFiles,
-      cover: coverForMatch(cover, candidate.providerId) ?? saved?.cover });
-    if (applied !== false) notify('success', `Selected ${candidate.title} for later confirmation.`);
-  }
-
-  async function review(candidate?: Metadata) {
-    if (!onReview || saving) return;
-    if (props.intake && candidate) {
-      onReview(null, candidate);
-      return;
-    }
-    setSaving({ id: candidate?.providerId ?? 0, action: 'review' });
-    try {
-      const response = await fetch(url + '/details' + (props.published ? '?published=true' : ''));
-      if (response.status === 401) return onSignedOut();
-      if (!response.ok) throw new Error('Could not load the current series details.');
-      const details = await response.json() as Details;
-      onReview(details.metadata, candidate);
-    } catch (reason) {
-      notify('error', reason instanceof Error ? reason.message : 'Could not open the metadata editor.');
-    } finally {
-      setSaving(null);
-    }
-  }
-
-  return (
-    <div className="grid min-w-0 gap-4">
-      <form onSubmit={event => { event.preventDefault(); setSubmitted({ title: query.trim() }); }} className="action-row">
-        <SearchField aria-label="Metadata title" value={query} onChange={event => setQuery(event.target.value)} required maxLength={300}
-          className="flex-[1_1_12rem]" />
-        <Button type="submit" variant="secondary" icon={Search} disabled={loading || !!saving || !query.trim()}>
-          {loading ? 'Looking up…' : 'Search AniList'}
-        </Button>
-      </form>
-      {matches?.length === 0 && <div className="action-row">
-        <p className="m-0 text-sm text-muted">No matching metadata found.</p>
-        {props.intake && onReview && <Button variant="secondary" disabled={saving !== null}
-          onClick={() => void review()}>Assign manual metadata</Button>}
-      </div>}
-      {!!matches?.length && <ul className="m-0 grid list-none gap-2 p-0" role="list" aria-label="Metadata results">
-        {matches.map((candidate, index) => <li key={candidate.providerId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3">
-          <div className="flex min-w-0 flex-[1_1_14rem] items-center gap-3">
-            <div className="shrink-0">
-              <ProviderCoverPreview src={candidate.providerDetails?.coverUrl ?? undefined} title={candidate.title}
-                largeSrc={candidate.providerDetails?.coverLargeUrl ?? undefined}
-                className="h-21 w-14 rounded-md" />
-            </div>
-            <div className="grid min-w-0 gap-1 wrap-anywhere">
-              <strong>{candidate.title}</strong>
-              {alternateTitles(candidate).length > 0 && <span className="line-clamp-2 text-sm text-muted">
-                {alternateTitles(candidate).slice(0, 2).join(' · ')}
-                {alternateTitles(candidate).length > 2 && ` · +${alternateTitles(candidate).length - 2} more`}
-              </span>}
-              <span className="text-sm text-muted">{publicationSummary(candidate)}</span>
-            </div>
-          </div>
-          <div className="action-row">
-            <Button variant="secondary" icon={Eye} className="size-11 px-0 py-0"
-              aria-label={`View details for ${candidate.title}`} title="View AniList details"
-              disabled={saving !== null} onClick={() => setCandidateReview({ index, view: 'details' })} />
-            <Button variant="secondary" disabled={saving !== null} onClick={() => setCandidateReview({ index, view: 'compare' })}>Compare</Button>
-            {onPick ? <Button variant="secondary" onClick={() => onPick(candidate)}>Select match</Button> : <>
-              <Button variant="secondary" disabled={saving !== null} onClick={() => void review(candidate)}>Review in editor</Button>
-              {props.onIntakeDraft && <Button variant="secondary" icon={Bookmark} disabled={saving !== null}
-                onClick={() => defer(candidate)}>Select for later</Button>}
-              <Button variant={props.intake ? 'primary' : 'secondary'} icon={props.intake ? Check : undefined}
-                disabled={saving !== null} onClick={() => void choose(candidate)}>
-                {saving?.action === 'choose' && saving.id === candidate.providerId ? 'Confirming…' : props.intake ? 'Confirm match' : 'Use this match'}
-              </Button>
-            </>}
-          </div>
-        </li>)}
-      </ul>}
-      {candidateReview && matches && <AniListCandidateReview {...props} stage={!!onPick || !!props.intake}
-        onSelectForLater={!onPick && props.onIntakeDraft ? defer : undefined}
-        onChange={props.onCoverSaved ?? onChange} matches={matches} review={candidateReview} onClose={() => setCandidateReview(null)}
-        confirmLabel={onPick ? 'Select match' : 'Confirm match'}
-        onConfirm={(candidate, cover) => {
-          if (!onPick) return choose(candidate, cover);
-          if (cover) props.onCoverDraftChange?.(cover);
-          onPick(candidate);
-          setCandidateReview(null);
-        }} />}
-    </div>
-  );
 }
 
 export function publicationSummary(metadata: Metadata) {

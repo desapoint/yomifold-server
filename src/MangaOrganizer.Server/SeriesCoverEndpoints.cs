@@ -59,7 +59,6 @@ internal static class SeriesCoverEndpoints
     public static void MapSeriesCovers(this RouteGroupBuilder library)
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
-        series.MapAniListCoverRefresh();
         series.MapProviderCovers();
         series.MapGet("/cover-options", (Guid root, string seriesKey, bool? published, int? offset, int? limit, string? fileId, LibraryStore store) =>
         {

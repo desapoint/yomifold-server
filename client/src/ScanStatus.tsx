@@ -9,7 +9,7 @@ const stages = [
   { phase: 'hashing', label: 'Verify files' },
   { phase: 'covers', label: 'Find covers' },
   { phase: 'publishing', label: 'Index files' },
-  { phase: 'metadata', label: 'Look up AniList suggestions' },
+  { phase: 'metadata', label: 'Look up metadata suggestions' },
 ];
 
 function count(done: number, total: number, unit: string) {
@@ -54,7 +54,7 @@ export function ScanStatus({ root }: { root: LibraryRoot }) {
   const separator = path?.lastIndexOf('/') ?? -1;
   const folder = separator >= 0 ? path?.slice(0, separator) : null;
   const details: PhaseDetails | null = scan ? phaseDetails(scan) : inMetadata ? {
-    title: 'Looking up AniList suggestions',
+    title: 'Looking up metadata suggestions',
     counter: count(lookups.completed, lookups.total, 'series'),
     value: lookups.completed,
     total: lookups.total,
@@ -88,7 +88,8 @@ export function ScanStatus({ root }: { root: LibraryRoot }) {
           <File className="size-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0">{separator < 0 ? path : path.slice(separator + 1)}</span>
         </code>
       </div>}
-    </> : <p className="m-0 text-sm text-muted" role="status">{scanLabels[root.state]}</p>}
+    </> : <p className="m-0 text-sm text-muted" role="status">{root.state === 'complete' && lookups?.failed ?
+      `Scan complete with metadata lookup errors · ${lookups.failed.toLocaleString()} series. Retry from Tools → Metadata.` : scanLabels[root.state]}</p>}
   </div>;
 }
 
@@ -106,7 +107,7 @@ export function ScanFolderInfo({ root, title }: { root: LibraryRoot; title: stri
         {root.skippedLinks > 0 && <div><dt className="text-muted">Linked paths skipped</dt><dd>{root.skippedLinks.toLocaleString()}</dd></div>}
         {last && <div><dt className="text-muted">{last.full ? 'Last full verification' : 'Last quick scan'}</dt>
           <dd>{last.hashedFiles.toLocaleString()} hashed · {last.reusedFiles.toLocaleString()} reused · {formatSize(last.bytesRead)} read · {seconds} s</dd></div>}
-        {root.metadataProgress && <div><dt className="text-muted">AniList lookups</dt>
+        {root.metadataProgress && <div><dt className="text-muted">Metadata lookups</dt>
           <dd>{count(root.metadataProgress.completed, root.metadataProgress.total, 'series processed')}</dd></div>}
       </dl>
     </Modal>}

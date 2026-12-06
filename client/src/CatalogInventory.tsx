@@ -19,7 +19,7 @@ import { DeleteSelectionAction, DeleteSelectionDialog } from './DeleteSelection'
 import { FileAssociationEditor } from './FileAssociationEditor';
 import { FileMove } from './FileOperations';
 import { IntakeChanges, IntakeGroupingDialog } from './IntakeGrouping';
-import { hasIntakeSuggestion, intakeDraftMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
+import { hasIntakeSuggestion, resolveIntakeMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
 import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
@@ -31,13 +31,13 @@ import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { LibraryRoot } from './library';
 import type { IntakeDraftProps, IntakeMetadataDraft, Metadata, ReviewedFile } from './SeriesInfo';
-import { AniListSearchAction, RankedMetadataSearchDialog, MetadataDialogAction, MetadataDraftDialog,
+import { MetadataSearchAction, RankedMetadataSearchDialog, MetadataDialogAction, MetadataDraftDialog,
   publicationType, SeriesInfo, SeriesMetadataDialog, useSeriesDetails } from './SeriesInfo';
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { CoverPreview, FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
 import { SeriesReaderProfile } from './SeriesReaderProfile';
-import { ChooseSeriesCover, seriesCoverUrl } from './SeriesCoverPicker';
+import { ChooseSeriesCover, coverForMetadata, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, formatSize, linkedSeriesAction, isReadableArchive, organizeToolsHref, pageCountLabel, ROOTS_URL,
   intakeSeriesHref, seriesHref, seriesReaderHref } from './library';
@@ -73,7 +73,8 @@ type CatalogEntry = {
 };
 
 export type Series = { metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
-  aniList?: IntakeAniListMatch; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
+  aniList?: IntakeAniListMatch; metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
+  savedMetadata?: Metadata; savedProviderLinks?: import("./MetadataSearch").ProviderIdentity[]; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
   lookupTitle?: string; reviewFiles?: ReviewedFile[]; readingProgress?: CoverReading };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
 type InventoryProps = { rootId: string; version: string; onSignedOut: () => void };
@@ -90,7 +91,7 @@ const intakeViews = [
   { value: 'ready', label: 'Ready to transfer' },
   { value: 'transfer-blocked', label: 'Transfer blocked' },
   { value: 'attention', label: 'Needs attention' },
-  { value: 'close', label: 'Close AniList matches' },
+  { value: 'close', label: 'Close metadata matches' },
   { value: 'association', label: 'Unconfirmed association' },
   { value: 'series', label: 'No series suggestion' },
   { value: 'metadata', label: 'Missing metadata' },
@@ -258,7 +259,7 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake, in
       title={`Confirm association with ${title}`} aria-label={intake ? 'Confirm association' : undefined}
       disabled={busy} onClick={confirm}>{!intake && 'Confirm association'}</Button>
     : <>
-    <AniListSearchAction {...review} rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file} intake={intake}
+    <MetadataSearchAction {...review} rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file} intake={intake}
       iconOnly={intake} compact={intake} reviewFiles={reviewFiles} onSignedOut={onSignedOut} onChange={saved} />
     <MetadataDialogAction {...review} intakeDraft={review?.readIntakeDraft?.(null)} rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file}
     metadata={null} reviewFiles={reviewFiles} intake={intake} iconOnly={intake}
@@ -643,14 +644,14 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
   const filesId = useId();
 
   const draft = inventory.intakeReview?.props(series.key) ?? {};
-  const { coverDraft, intakeDraft } = draft;
-  const selectedMatch = intakeDraft ? intakeDraftMatch(intakeDraft, series) : series.aniList?.metadata;
+  const selectedMatch = resolveIntakeMatch(series, draft);
+  const coverDraft = coverForMetadata(draft.coverDraft, selectedMatch);
   const reviewed = () => { inventory.intakeReview?.clear(series.key); inventory.onDataChanged(); };
   const remoteArtwork = coverDraft?.kind === 'provider' && coverDraft.sourceKey === selectedMatch?.sourceKey
-    ? selectedMatch.remoteCovers?.find(cover => cover.provider === coverDraft.source && (!coverDraft.id || cover.id === coverDraft.id)) ??
+    ? selectedMatch?.remoteCovers?.find(cover => cover.provider === coverDraft.source && (!coverDraft.id || cover.id === coverDraft.id)) ??
       coverDraft.preview : undefined;
   const providerArtwork = coverDraft?.kind === 'anilist' && coverDraft.providerId === selectedMatch?.providerId
-    ? selectedMatch.providerDetails : undefined;
+    ? selectedMatch?.providerDetails : undefined;
   if (onInspect) return <li className="surface">
     <div className="intake-series-header" data-selecting={!!selection}>
       {selection && <div className="intake-series-selection">
@@ -664,7 +665,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
             available={coverDraft?.kind === 'automatic' ? !!series.hasLocalCover : series.hasCover || coverDraft?.kind === 'local'}
             localOnly={coverDraft?.kind === 'automatic' || !series.hasMetadata} candidateId={coverDraft?.kind === 'local' ? coverDraft.candidateId : undefined}
             revision={coverVersion} className="intake-series-thumbnail" />}
-        <ChooseSeriesCover {...draft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
+        <ChooseSeriesCover {...draft} coverDraft={coverDraft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
           candidate={selectedMatch} stage={!series.hasMetadata} published={series.hasMetadata} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
         <button type="button" className="intake-series-title flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg
           border-0 bg-transparent p-1 text-start text-ink hover:bg-nav-hover"
@@ -809,17 +810,17 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   async function refreshProgress() {
     setRefreshingProgress(true);
     try {
-      const response = await fetch(seriesUrl + '/metadata/anilist/refresh-progress?published=' + published,
+      const response = await fetch(seriesUrl + '/metadata/refresh-progress?published=' + published,
         { method: 'POST', headers: { 'X-CSRF-Token': await getCsrfToken() } });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;
-        throw new Error(failure?.message ?? 'Could not refresh release progress from AniList.');
+        throw new Error(failure?.message ?? 'Could not refresh release progress from linked providers.');
       }
       onDataChanged();
-      notify('success', 'Release totals and status refreshed from AniList.');
+      notify('success', 'Release totals and status refreshed from linked providers.');
     } catch (error) {
-      notify('error', error instanceof Error ? error.message : 'Could not refresh release progress from AniList.');
+      notify('error', error instanceof Error ? error.message : 'Could not refresh release progress from linked providers.');
     } finally {
       setRefreshingProgress(false);
     }
@@ -878,9 +879,9 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
           <CollectionTotal label="Indexed chapters · released" value={details.availableChapters} total={metadata?.totalChapters ?? null} />
           <CollectionTotal label="Indexed volumes · released" value={details.indexedVolumes} total={metadata?.totalVolumes ?? null} />
         </div>
-        {metadata?.providerId && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
+        {details.canRefreshPublicationProgress && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
           className={`size-11 shrink-0 px-0 py-0 ${refreshingProgress ? '[&>svg]:motion-safe:animate-spin' : ''}`}
-          aria-label="Refresh release totals and status from AniList" title="Refresh release totals and status from AniList"
+          aria-label="Refresh release totals and status from linked providers" title="Refresh release totals and status from linked providers"
           aria-busy={refreshingProgress} onClick={() => void refreshProgress()} />}
       </section>}
       {series && <EditionCoverage {...seriesTools} editable={false}
@@ -955,7 +956,7 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
     async function reload() {
       const current = version.current;
       try {
-        const response = await fetch(url, { signal: controller.signal });
+        const response = await fetch(url + '?providerReviews=true', { signal: controller.signal });
         if (response.status === 401) return onSignedOut();
         if (!response.ok) return;
         const next = await response.json() as IntakeReviewState;
@@ -1059,16 +1060,10 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   const pageKeys = canSelect || librarySelection ? page?.items.map(item => item.key) ?? [] : [];
   const selection = useInventorySelection(String(offset), pageKeys, canSelect);
   const selected = (page?.items ?? []).filter(item => selection.selected.has(item.key));
-  const coverSelections = selected.map(item => {
-    const draft = intakeReview?.props(item.key).intakeDraft;
-    if (!draft) return item;
-    const candidate = intakeDraftMatch(draft, item);
-    return { ...item, hasMetadata: false,
-      aniList: candidate ? { metadata: candidate, close: false, revision: null } : undefined };
-  });
+  const coverSelections = selected;
   const suggestionKeys = canSelect ? page?.items.filter(item => {
     const draft = intakeReview?.props(item.key).intakeDraft;
-    return !!(draft?.candidate?.providerId || draft?.values);
+    return !!(draft?.candidate || draft?.values);
   }).map(item => item.key) ?? [] : [];
   const allSuggestionsSelected = suggestionKeys.length > 0 && suggestionKeys.every(key => selection.selected.has(key));
   const suggestionLabel = allSuggestionsSelected ? 'Deselect suggestions' : 'Select suggestions';
@@ -1098,7 +1093,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
         <Button icon={Group} variant="secondary" disabled={batchBusy || selected.length < 2} onClick={() => setGrouping(selected)}>
           Group selected
         </Button>
-        <IntakeCoverActions series={coverSelections} active={batchAction === 'link' ? null : batchAction}
+        <IntakeCoverActions series={coverSelections} reviewFor={intakeReview?.props} active={batchAction === 'link' ? null : batchAction}
           disabled={batchBusy} onChangeActive={setBatchAction} onCoverDraftChange={setCoverDraft}
           onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} />
         {inventory.allowDeletion && <DeleteSelectionAction rootId={rootId}
@@ -1113,7 +1108,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
         <p>No series match these filters.</p> : scanComplete && (catalogView === 'library' ?
           <div className="action-row"><p className="m-0">No confirmed series are published in this folder.</p>
             <ActionLink variant="secondary" href="/tools/metadata">Review associations and metadata</ActionLink></div> :
-          <p>{queued ? 'Waiting for queued AniList suggestions…' : catalogView === 'all' ? 'No supported files found.' :
+          <p>{queued ? 'Waiting for metadata suggestions…' : catalogView === 'all' ? 'No supported files found.' :
             catalogView === 'pending' ? 'No files awaiting import.' : 'No series match this view.'}</p>))}
       {page && page.total > 0 && (
         <>

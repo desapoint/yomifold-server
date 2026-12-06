@@ -31,6 +31,14 @@ internal static class MetadataCompositionEndpoints
                 return Results.BadRequest(new { message = "Choose an enabled metadata source." });
 
             var key = seriesKey.ToLowerInvariant();
+            if (request.SuggestionRevision is { } revision)
+            {
+                if (published == true || revision is not { Length: 32 } || !revision.All(char.IsAsciiHexDigit))
+                    return Results.BadRequest();
+                var cached = store.ReadCachedSuggestionReview(root, key, revision.ToLowerInvariant(), request);
+                return cached is null ? Results.Conflict(new { message = "The metadata suggestions changed. Review the current matches again." }) :
+                    ReviewResponse(cached, protection);
+            }
             var includeLocal = mode == "combined" && preferences.Any(item => item.Id == "comicinfo");
             var archives = store.ReadProviderArchives(root, key, published == true,
                 includeLocal || requested.Any(reference => reference.Provider == "comicinfo"));
@@ -84,30 +92,50 @@ internal static class MetadataCompositionEndpoints
 
                 int Priority(CatalogMetadataMatch item) => Array.FindIndex(preferences, preference => preference.Id == item.Provider);
                 var ordered = request.Ordered ? usable.ToArray() : usable.Take(1).Concat(usable.Skip(1).OrderBy(Priority)).ToArray();
-                var metadataSources = mode == "single" ? ordered.Take(1) : ordered;
-                var metadata = MetadataRefreshPlan.Compose(metadataSources.Select(match => new MetadataSourceReading(match.Metadata, match.ListingOrigin)).ToArray(),
-                    mode == "combined" && (request.CombineLists ?? configuration.CombineLists));
-                var links = online.SelectMany(MetadataCandidateGroups.Identities).Distinct().ToDictionary(identity => identity.Provider,
-                    identity => new MetadataSourceIdentity(identity.Id, null));
-                if (links.TryGetValue("anilist", out var aniList))
-                    metadata = metadata with { ProviderId = int.Parse(aniList.Id, CultureInfo.InvariantCulture) };
-                var covers = ordered.Select(ReviewedProviderCover.From).OfType<ReviewedProviderCover>().ToArray();
-                var document = new MetadataReviewDocument(root, key, metadata, metadata.FieldOrigins!, metadata.Staff, links, covers);
-                return Results.Ok(new
-                {
-                    Metadata = metadata with { ProviderId = null },
-                    Origins = document.Origins,
-                    Links = links.Select(link => new ProviderIdentity(link.Key, link.Value.Id)),
-                    Covers = covers.Select(cover => cover.Option),
-                    CoverSource = document.Origins.GetValueOrDefault("cover") is { } artwork &&
-                        MetadataAgent.ReviewedArtworkUrl(artwork.Source, metadata.ProviderDetails?.CoverUrl) is not null ? artwork.Source : null,
-                    Reference = Protector(protection).Protect(JsonSerializer.Serialize(document)),
-                });
+                return ReviewResponse(CreateReview(root, key, ordered, mode, request.CombineLists ?? configuration.CombineLists,
+                    coverPriority: preferences), protection);
             }
             catch (MetadataLookupException error)
             {
                 return MetadataProviderEndpoints.LookupFailure(error);
             }
         }).WithMetadata(new RequestSizeLimitAttribute(8192));
+    }
+
+    // The same field selection, provenance, list-merging and cover rules apply to live and cached matches.
+    internal static MetadataReviewDocument CreateReview(Guid root, string key, CatalogMetadataMatch[] ordered,
+        string mode, bool combineLists, string? suggestionRevision = null, MetadataProviderPreference[]? coverPriority = null)
+    {
+        var sources = mode == "single" ? ordered.Take(1) : ordered;
+        var metadata = MetadataRefreshPlan.Compose(sources.Select(match => new MetadataSourceReading(match.Metadata, match.ListingOrigin)).ToArray(),
+            mode == "combined" && combineLists);
+        var links = ordered.SelectMany(MetadataCandidateGroups.Identities).Distinct().ToDictionary(identity => identity.Provider,
+            identity => new MetadataSourceIdentity(identity.Id, null));
+        // The legacy AniList field is a projection of the general provider links, not a selection mechanism.
+        if (links.TryGetValue("anilist", out var aniList))
+            metadata = metadata with { ProviderId = int.Parse(aniList.Id, CultureInfo.InvariantCulture) };
+        var covers = ordered.Select(ReviewedProviderCover.From).OfType<ReviewedProviderCover>()
+            .OrderBy(cover => coverPriority is null ? 0 : Array.FindIndex(coverPriority, preference => preference.Id == cover.Provider)).ToArray();
+        return new(root, key, metadata, metadata.FieldOrigins!, metadata.Staff, links, covers,
+            suggestionRevision, suggestionRevision is null ? null : ordered.Select(item => item.Provider).Distinct().ToArray());
+    }
+
+    internal static MetadataSuggestionPreview Preview(MetadataReviewDocument document, string mode, bool combineLists, bool automaticOnly)
+    {
+        var coverSource = document.Origins.GetValueOrDefault("cover") is { } artwork &&
+            MetadataAgent.ReviewedArtworkUrl(artwork.Source, document.Metadata.ProviderDetails?.CoverUrl) is not null ? artwork.Source : null;
+        return new(document.Metadata with { ProviderId = null },
+            document.Links.Select(link => new ProviderIdentity(link.Key, link.Value.Id)).ToArray(),
+            (document.Covers ?? []).Select(cover => cover.Option).ToArray(), coverSource, mode, combineLists, automaticOnly);
+    }
+
+    private static IResult ReviewResponse(MetadataReviewDocument document, IDataProtectionProvider protection)
+    {
+        var preview = Preview(document, "single", false, false);
+        return Results.Ok(new
+        {
+            preview.Metadata, document.Origins, preview.Links, preview.Covers, preview.CoverSource,
+            Reference = Protector(protection).Protect(JsonSerializer.Serialize(document)),
+        });
     }
 }

@@ -12,7 +12,7 @@ internal sealed record MetadataChange(int? ProviderId, string? Title, string? Ki
     string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null,
     StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null, string? ProviderReview = null,
     bool ClearMetadata = false, ProviderLinkEdit?[]? ProviderLinks = null, Dictionary<string, string[]>? FieldReviews = null,
-    string?[]? Genres = null, EditablePublicationFacts? PublicationFacts = null);
+    string?[]? Genres = null, EditablePublicationFacts? PublicationFacts = null, bool ConfirmSuggestion = false);
 internal sealed record EditablePublicationFacts(string? Format, string? Country, int? StartYear, int? EndYear)
 {
     internal bool IsValid => Format is not { Length: > 64 } && Country is not { Length: > 20 } &&
@@ -105,28 +105,22 @@ internal static class MetadataEndpoints
                 return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
         });
-        series.MapPost("/metadata/anilist/refresh-progress", async (Guid root, string seriesKey, bool? published,
-            AniListProgressSync sync, LibraryStore store, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+        static IResult ProgressResponse(ProviderProgressResult result) => result switch
+        {
+            ProviderProgressResult.Refreshed => Results.NoContent(),
+            ProviderProgressResult.Unlinked => Results.NotFound(new { message = "This series has no enabled linked metadata provider." }),
+            ProviderProgressResult.NoValues => Results.NotFound(new { message = "The linked providers did not supply publication progress." }),
+            ProviderProgressResult.Unavailable => Results.Json(new { message = "Could not read publication progress from linked providers." }, statusCode: 502),
+            _ => Results.Conflict(new { message = "The series or its provider links changed. Reload and try again." }),
+        };
+        series.MapPost("/metadata/refresh-progress", async (Guid root, string seriesKey, bool? published,
+            ProviderProgressSync sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
-            if (!MetadataProviderSettings.IsEnabled(store, "anilist")) return Results.NotFound();
-            try
-            {
-                var result = await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken);
-                return result switch
-                {
-                    AniListProgressSyncResult.Refreshed => Results.NoContent(),
-                    AniListProgressSyncResult.Unlinked => Results.NotFound(new { message = "This series has no linked AniList entry." }),
-                    AniListProgressSyncResult.EntryMissing => Results.NotFound(new { message = "AniList did not return the linked entry." }),
-                    _ => Results.Conflict(new { message = "The series or its AniList link changed. Reload and try again." }),
-                };
-            }
-            catch (MetadataLookupException error)
-            {
-                return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
-            }
+            return ProgressResponse(await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken));
         });
+
         series.MapPut("/metadata", async (Guid root, string seriesKey, bool? published, MetadataChange change, LibraryStore store,
             MetadataAgent agent, RankedMetadataCatalog catalog, IDataProtectionProvider protection, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
@@ -226,6 +220,7 @@ internal static class MetadataEndpoints
             SeriesMetadata? providerReference = null;
             ReviewedProviderCover[]? reviewedCovers = null;
             DateTimeOffset? providerObservedAt = null;
+            MetadataReviewDocument? cachedReview = null;
             var linkOnly = change.ProviderId is not null && !change.UseEditedFields;
             if (change.ProviderReview is { } review)
             {
@@ -234,6 +229,7 @@ internal static class MetadataEndpoints
                 try
                 {
                     var reviewed = ReadReview(review);
+                    if (reviewed.SuggestionRevision is not null) cachedReview = reviewed;
                     var preferences = store.ReadMetadataProviderPreferences();
                     if (!MetadataProviderSettings.AllowsSources(preferences, reviewed.Origins.Values.Concat(reviewed.Staff.Select(credit => credit.Origin))))
                         return Results.Conflict(new { message = "A provider in this draft is disabled. Review metadata again to choose active sources." });
@@ -317,10 +313,15 @@ internal static class MetadataEndpoints
                 cover = preparation.Cover;
             }
 
+            if (change.ConfirmSuggestion && (cachedReview is null || linkEdits is not null ||
+                fieldReviews.Count > 0 || change.ClearMetadata || !MetadataRefreshPlan.SameReading(cachedReview.Restore(), metadata)))
+                return Results.BadRequest(new { message = "Review the changed fields in the metadata editor before saving." });
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
                 linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference, change.ImportRevision, change.DraftRevision, providerObservedAt, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
-                linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts) is { } saved
+                linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts,
+                suggestionRevision: cachedReview?.SuggestionRevision, suggestionProviders: cachedReview?.SuggestionProviders,
+                confirmSuggestion: change.ConfirmSuggestion) is { } saved
                 ? Results.Ok(saved) : change.ProviderReview is not null || linkEdits is { Length: > 0 }
                     ? Results.Conflict(new { message = "The series changed or a provider ID is already linked to another Library series." })
                     : change.ImportRevision is not null

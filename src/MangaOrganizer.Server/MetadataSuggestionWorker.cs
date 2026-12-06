@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed class MetadataSuggestionWorker(LibraryStore store, MetadataAgent agent, RankedMetadataCatalog catalog, ILogger<MetadataSuggestionWorker> logger) : BackgroundService
+internal sealed class MetadataSuggestionWorker(LibraryStore store, RankedMetadataCatalog catalog, ILogger<MetadataSuggestionWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -31,32 +31,68 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, MetadataAgent
 
     private async Task LookUp(MetadataWork work, CancellationToken stoppingToken)
     {
-        var preferences = store.ReadMetadataProviderPreferences()
-            .Where(preference => work.RequestedByOwner ? preference.AllowsManual : preference.AllowsAutomatic)
-            .ToArray();
-        var alternatives = preferences.Where(preference => preference.Id is not ("anilist" or "comicinfo")).ToArray();
-        var ranked = await catalog.Search(work.Title, alternatives, [], stoppingToken);
-        var proposals = ranked.Matches.Select(match => new MetadataProposal(null, null, RankedMatch: match)).ToList();
-        try
+        var targets = store.ReadMetadataLookupTargets(work);
+        var state = work.State;
+        var proposals = work.Candidates.ToList();
+        // Remove obsolete folder-local evidence without discarding reusable remote matches.
+        proposals.RemoveAll(candidate => candidate.RootId is not null && !targets.Any(target => target.RootId == candidate.RootId &&
+            target.Preference.Id == candidate.Provider));
+        foreach (var target in targets)
         {
-            if (preferences.Any(preference => preference.Id == "anilist"))
-            {
-                var title = SeriesSuggestions.Key("", work.Title);
-                var matches = await agent.SearchQueued(work.Title, stoppingToken);
-                if (matches is null && proposals.Count == 0) return;
-                var fetchedAt = DateTimeOffset.UtcNow;
-                proposals.AddRange((matches ?? []).DistinctBy(match => match.ProviderId).Select(match => new MetadataProposal(match,
-                    match.LookupTitles.FirstOrDefault(candidate => SeriesSuggestions.Key("", candidate) == title), fetchedAt))
-                    .OrderByDescending(candidate => candidate.MatchingTitle is not null));
-            }
-            var retry = proposals.Count == 0 ? ranked.Failures.Select(failure => failure.RetryAt).Min() : null;
-            store.FinishMetadataSuggestion(work, proposals, proposals.Count == 0 && ranked.Failures.Length > 0
-                ? "A metadata provider is temporarily unavailable." : null, retry);
+            if (!state.TryGetValue(target.Key, out var saved) || saved.Evidence != target.Evidence)
+                state[target.Key] = new(target.Evidence);
         }
-        catch (MetadataLookupException error)
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var due = targets.Where(target => !state[target.Key].Complete && (state[target.Key].RetryAt ?? 0) <= now).ToArray();
+
+        // Both interactive and automatic lookup use the same adapter selection, search, ranking and grouping.
+        var remote = due.Where(target => target.RootId is null).ToArray();
+        if (remote.Length > 0)
         {
-            store.FinishMetadataSuggestion(work, proposals.Count == 0 ? null : proposals, error.Message,
-                proposals.Count == 0 ? error.RetryAt : null);
+            var result = await catalog.Search(work.Title, remote.Select(target => target.Preference).ToArray(), [], stoppingToken, queued: true);
+            foreach (var target in remote) Record(target, result);
+        }
+        foreach (var target in due.Where(target => target.RootId is not null))
+        {
+            var archives = store.ReadProviderArchives(target.RootId!.Value, work.SeriesKey, false, true);
+            var result = await catalog.Search(work.Title, [target.Preference], archives ?? [], stoppingToken, queued: true);
+            Record(target, result);
+        }
+
+        var required = targets.Select(target => state[target.Key]).ToArray();
+        var pending = required.Where(lookup => !lookup.Complete).ToArray();
+        var failed = required.Any(lookup => lookup.Failed);
+        var retry = pending.Length == 0 ? (long?)null : pending.Min(lookup => lookup.RetryAt ?? now);
+        var failures = targets.Where(target => state[target.Key].Failed).Select(target => target.Preference.Id).Distinct();
+        var message = pending.Length > 0 ? "Metadata lookup is waiting for provider retries." :
+            failed ? "Metadata lookup incomplete: " + string.Join(", ", failures) + ". Retry the lookup or search manually." : null;
+        store.FinishMetadataSuggestion(work, proposals, state, message, retry, failed);
+
+        void Record(MetadataLookupTarget target, RankedMetadataResult result)
+        {
+            var at = DateTimeOffset.UtcNow;
+            var previous = state[target.Key];
+            var failure = result.Failures.FirstOrDefault(item => item.Provider == target.Preference.Id);
+            if (failure is not null)
+            {
+                var attempts = previous.Attempts + (failure.Deferred ? 0 : 1);
+                if (attempts >= 5)
+                {
+                    state[target.Key] = previous with { Attempts = attempts, Complete = true, Failed = true,
+                        RetryAt = null, FinishedAt = at.ToUnixTimeMilliseconds() };
+                    return;
+                }
+                var backoff = at.AddSeconds(failure.Deferred ? 3 : Math.Min(300, 5 * Math.Pow(2, Math.Max(0, attempts - 1))));
+                var next = failure.RetryAt is { } providerRetry && providerRetry > backoff ? providerRetry : backoff;
+                state[target.Key] = previous with { Attempts = attempts, RetryAt = next.ToUnixTimeMilliseconds() };
+                return;
+            }
+
+            var matches = result.Matches.Where(match => match.Provider == target.Preference.Id).ToArray();
+            proposals.RemoveAll(candidate => candidate.Provider == target.Preference.Id && candidate.RootId == target.RootId);
+            proposals.AddRange(matches.Select(match => MetadataProposal.FromCandidate(match, work.Title, target.RootId)));
+            state[target.Key] = new(target.Evidence, Complete: true, Found: matches.Length > 0, FinishedAt: at.ToUnixTimeMilliseconds());
         }
     }
+
 }

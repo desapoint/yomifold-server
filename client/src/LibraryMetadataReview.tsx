@@ -1,11 +1,11 @@
 import { ArrowLeft, Link2, RefreshCw, RotateCcw } from 'lucide-react';
 import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
-import { AniListSuggestionMenu } from './AniListSuggestionMenu';
 import { getCsrfToken } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import { CoverPreview } from './SeriesCover';
-import { AniListMatchSearchDialog, type Metadata } from './SeriesInfo';
+import { MetadataResultCard, ProviderSearchForm, providerNames, searchProviders } from './MetadataSearch';
+import type { MetadataCandidate, ProviderReference } from './MetadataSearch';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, ProgressBar } from './ui';
 import { creditSourceName } from './SeriesStaffFields';
@@ -18,10 +18,10 @@ type Artwork = { thumbnail: string; large?: string; width?: number; height?: num
 type Value = { text: string | null; origin: CreditOrigin; artwork?: Artwork; staff?: StaffCredit[] };
 type Field = { key: string; label: string; current: Value; candidates: Record<string, Value>; recommended: string; needsReview: boolean };
 type Row = { seriesKey: string; title?: string; status: 'skipped' | 'failed' | 'ready' | 'unchanged' | 'updated'; fields: Field[];
-  link?: { providerId: number; title: string; artwork?: Artwork; pending: boolean }; message?: string;
+  link?: { provider: string; id: string; title: string; artwork?: Artwork; pending: boolean }; message?: string;
   fieldsUpdated: number; fieldsHeld: number; linkUpdated: boolean };
 type Batch = { id: string; mode: Mode; state: 'checking' | 'ready' | 'applying' | 'complete' | 'failed'; total: number;
-  sources: Source[]; rows: Row[]; error?: string;
+  sources: Source[]; matchSources: Source[]; rows: Row[]; error?: string;
   progress?: { stage: 'scan' | 'match' | 'source' | 'apply'; processed: number; total: number } };
 type Choices = Record<string, Record<string, string>>;
 const currentValue = 'current';
@@ -37,7 +37,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   const url = `${ROOTS_URL}/${rootId}/metadata-refresh`;
   const [batch, setBatch] = useState<Batch | null>(null);
   const [sources, setSources] = useState<Source[] | null>(null);
-  const [allowed, setAllowed] = useState<string[]>(['anilist']);
+  const [allowed, setAllowed] = useState<string[]>([]);
   const [lead, setLead] = useState('');
   const [includeArtwork, setIncludeArtwork] = useState(false);
   const [unattended, setUnattended] = useState(false);
@@ -111,7 +111,8 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         const ranked = enabled.flatMap(provider => available.filter(source => source.id === provider.id));
         const combined = available.filter(source => source.id === 'combined');
         setSources(preferences ? [...combined, ...ranked] : available);
-        if (preferences) setAllowed(preferences.mode === 'combined' ? [...combined, ...ranked].map(source => source.id) : ranked.slice(0, 1).map(source => source.id));
+        setAllowed(preferences ? (preferences.mode === 'combined' ? [...combined, ...ranked] : ranked.slice(0, 1)).map(source => source.id)
+          : available.slice(0, 1).map(source => source.id));
       }
     }).catch(() => { if (!request.signal.aborted) setError('Could not load metadata sources.'); });
     return () => request.abort();
@@ -203,10 +204,10 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
           {reviewCount > 0 && <Button size="compact" variant={reviewOnly ? 'secondary' : 'ghost'}
             aria-pressed={reviewOnly} onClick={() => setReviewOnly(value => !value)}>Needs review ({reviewCount})</Button>}
         </div>
-        <MetadataComparison key={`${review.id}/${reviewOnly}`} rootId={rootId} batch={review} choices={choices} onChoose={setChoices}
+        <MetadataComparison key={`${review.id}/${reviewOnly}`} batch={review} choices={choices} onChoose={setChoices}
           reviewOnly={reviewOnly} locked={sending} onSignedOut={onSignedOut}
           onRefresh={source => void send(`/${review.id}/sources/${source}/refresh`, {}, undefined, source)}
-          onMatch={(row, providerId) => void send(`/${review.id}/series/${row.seriesKey}/anilist`, {providerId}, row.seriesKey)} />
+          onMatch={(row, reference) => void send(`/${review.id}/series/${row.seriesKey}/match`, reference, row.seriesKey)} />
       </> : complete ? <MetadataResults batch={review} /> : <MetadataProgress batch={review} />}
       <ModalFooter>
         <Button variant="ghost" disabled={sending || batch?.state === 'applying' && !action} onClick={close}>Close</Button>
@@ -277,21 +278,21 @@ function MetadataResults({ batch }: { batch: Batch }) {
   </div>;
 }
 
-function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, locked, onSignedOut, onMatch, onRefresh }: {
-  rootId: string; batch: Batch; choices: Choices; onChoose: (update: (previous: Choices) => Choices) => void;
-  reviewOnly: boolean; locked: boolean; onSignedOut: () => void; onMatch: (row: Row, id: number | null) => void;
+function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSignedOut, onMatch, onRefresh }: {
+  batch: Batch; choices: Choices; onChoose: (update: (previous: Choices) => Choices) => void;
+  reviewOnly: boolean; locked: boolean; onSignedOut: () => void; onMatch: (row: Row, reference: ProviderReference) => void;
   onRefresh: (source: string) => void;
 }) {
   const [expanded, setExpanded] = useState<{ title: string; value: Value } | null>(null);
   const [page, setPage] = useState(0);
   const columns = [{id: currentValue, label: 'Current value', canRefresh: false}, ...batch.sources];
-  const rows = reviewOnly ? batch.rows.filter(row => row.fields.some(field => field.needsReview)) : batch.rows;
+  const rows = reviewOnly ? batch.rows.filter(row => row.link?.pending || row.fields.some(field => field.needsReview)) : batch.rows;
   const fieldsFor = (row: Row) => reviewOnly ? row.fields.filter(field => field.needsReview) : row.fields;
   const visible = rows.flatMap(row => fieldsFor(row).map(field => ({row, field})));
   const pageSize = 12;
   const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
   const pageNumber = Math.min(page, lastPage);
-  const canMatch = batch.sources.some(source => source.canLink && source.id === 'anilist');
+  const canMatch = batch.matchSources.length > 0;
 
   function choose(source: string, updates: {row: Row; field: Field}[], clear = false) {
     onChoose(previous => {
@@ -341,7 +342,8 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
                   </span>
                 </div>
                 {canMatch && row.title && row.message !== 'This series shares metadata with another selected entry.' &&
-                  <ReviewAniListMatch rootId={rootId} row={row} locked={locked} onSignedOut={onSignedOut} onPick={id => onMatch(row, id)} />}
+                  <ReviewProviderMatch row={row} sources={batch.matchSources} locked={locked} onSignedOut={onSignedOut}
+                    onPick={reference => onMatch(row, reference)} />}
               </div>
             </th>
           </tr>
@@ -416,39 +418,58 @@ function ValueOrigin({ origin, sources }: { origin: CreditOrigin; sources: Sourc
   </div>;
 }
 
-function ReviewAniListMatch({ rootId, row, locked, onSignedOut, onPick }: {
-  rootId: string; row: Row; locked: boolean; onSignedOut: () => void; onPick: (id: number | null) => void;
+function ReviewProviderMatch({ row, sources, locked, onSignedOut, onPick }: {
+  row: Row; sources: Source[]; locked: boolean; onSignedOut: () => void; onPick: (reference: ProviderReference) => void;
 }) {
-  const [matches, setMatches] = useState<Metadata[] | null>(null);
+  const [query, setQuery] = useState(row.title ?? '');
+  const [matches, setMatches] = useState<MetadataCandidate[]>();
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState(false);
-  const url = `${ROOTS_URL}/${rootId}/series/${row.seriesKey}/metadata/search`;
-  const title = row.title ?? '';
-  function load() {
-    if (matches || loading || !title) return;
+  const [error, setError] = useState('');
+  const allowed = sources.map(source => source.id);
+  const excluded = Object.keys(providerNames).filter(provider => !allowed.includes(provider)).join(',');
+  const label = row.link && (sources.find(source => source.id === row.link?.provider)?.label ?? row.link.provider);
+
+  async function load(provider: string, exact: boolean) {
     setLoading(true);
-    void fetch(`${url}?${new URLSearchParams({title})}`).then(async response => {
-      if (response.status === 401) return onSignedOut();
-      if (response.ok) setMatches(await response.json() as Metadata[]);
-    }).catch(() => {}).finally(() => setLoading(false));
+    setError('');
+    setMatches(undefined);
+    try {
+      const result = await searchProviders(query, provider, { exclude: excluded }, onSignedOut, exact);
+      if (result) {
+        setMatches(result.matches.filter(candidate => candidate.id && allowed.includes(candidate.provider)));
+        if (result.failures.length) setError('Some providers could not be reached.');
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not search metadata providers.');
+    } finally {
+      setLoading(false);
+    }
   }
-  function pick(candidate: Metadata) {
-    if (candidate.providerId === null) return;
-    setSearch(false);
-    if (candidate.providerId !== row.link?.providerId) onPick(candidate.providerId);
-  }
-  return <div className="flex min-w-0 items-center gap-2 rounded-lg border border-line bg-panel px-1.5">
-    {row.link?.artwork ? <CoverPreview title={row.link.title} source="AniList" src={row.link.artwork.thumbnail} largeSrc={row.link.artwork.large}
-      className="h-9 w-6 rounded" /> : <Link2 className="size-4 shrink-0 text-muted" aria-hidden="true" />}
-    <span className="grid min-w-0 text-xs font-normal">
-      <strong className="max-w-48 truncate" title={row.link?.title}>{row.link?.title ?? 'Link AniList'}</strong>
-      <span className="text-muted">{row.link?.pending ? 'Link on apply' : row.link ? 'Linked to AniList' : 'No match selected'}</span>
-    </span>
-    <AniListSuggestionMenu matches={matches ?? []} selected={matches?.findIndex(match => match.providerId === row.link?.providerId) ?? -1}
-      disabled={locked} onOpen={load} loading={loading} onSelect={pick} onSearch={() => setSearch(true)} />
-    {row.link?.pending && <Button icon={RotateCcw} variant="ghost" size="icon" aria-label="Undo match change" title="Undo match change"
-      disabled={locked} onClick={() => onPick(null)} />}
-    {search && <AniListMatchSearchDialog rootId={rootId} seriesKey={row.seriesKey} title={title} onSignedOut={onSignedOut}
-      onClose={() => setSearch(false)} onPick={pick} />}
+
+  return <div className="flex flex-wrap items-center gap-2">
+    {row.link && <>
+      {row.link.artwork && <CoverPreview title={row.link.title} source={label ?? row.link.provider}
+        src={row.link.artwork.thumbnail} largeSrc={row.link.artwork.large} className="h-9 w-6 rounded" />}
+      <span className="grid text-xs font-normal">
+        <strong>{row.link.title}</strong>
+        <span className="text-muted">{label} · Link on apply</span>
+      </span>
+      <Button icon={RotateCcw} variant="ghost" size="icon" aria-label="Undo match change" title="Undo match change" disabled={locked}
+        onClick={() => row.link && onPick({ provider: row.link.provider, id: null })} />
+    </>}
+    <Button icon={Link2} variant="secondary" size="compact" disabled={locked}
+      onClick={() => { setMatches(undefined); setError(''); setSearch(true); }}>Find provider match</Button>
+    {search && <Modal title="Find provider match" onClose={() => setSearch(false)}>
+      <ProviderSearchForm query={query} setQuery={setQuery} busy={loading}
+        onSubmit={(provider, exact) => void load(provider, exact)} onSignedOut={onSignedOut}
+        excluded={excluded} fixedProvider={allowed.length === 1 ? allowed[0] : undefined} />
+      {error && <p role="alert">{error}</p>}
+      {matches && (matches.length ? <ul className="m-0 grid list-none gap-2 p-0">
+        {matches.map(candidate => <MetadataResultCard key={candidate.provider + '/' + candidate.id} candidate={candidate}
+          actions={<Button disabled={locked || row.link?.provider === candidate.provider && row.link.id === candidate.id}
+            onClick={() => { setSearch(false); onPick({ provider: candidate.provider, id: candidate.id }); }}>Use in review</Button>} />)}
+      </ul> : <p role="status">No matches found.</p>)}
+    </Modal>}
   </div>;
 }
