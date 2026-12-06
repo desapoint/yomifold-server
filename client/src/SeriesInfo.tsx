@@ -265,6 +265,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [clearMetadata, setClearMetadata] = useState(snapshot?.clearMetadata ?? false);
   const [publicationEdited, setPublicationEdited] = useState(snapshot?.publicationEdited ?? false);
   const [genreEdited, setGenreEdited] = useState(snapshot?.genreEdited ?? false);
+  const [localTitle, setLocalTitle] = useState<string>();
+  const [localTitleError, setLocalTitleError] = useState(false);
   const [linksReady, setLinksReady] = useState(false);
   const [linksError, setLinksError] = useState(false);
   const [committed, setCommitted] = useState<ProviderIdentity[]>([]);
@@ -291,6 +293,13 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       } else if (response.status === 404 && !published && !request.signal.aborted) setLinksReady(true);
       else if (!request.signal.aborted) setLinksError(true);
     }).catch(() => { if (!request.signal.aborted) setLinksError(true); });
+    void fetch(url + '/metadata/local-title?published=' + published, { signal: request.signal }).then(async response => {
+      if (response.status === 401) return context.onSignedOut();
+      if (!response.ok) throw new Error();
+      const result = await response.json() as { title: string };
+      if (!result.title) throw new Error();
+      if (!request.signal.aborted) setLocalTitle(result.title);
+    }).catch(() => { if (!request.signal.aborted) setLocalTitleError(true); });
     void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
       if (response.status === 401) return context.onSignedOut();
       if (response.ok) {
@@ -429,7 +438,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   }
 
   function resetMetadata() {
-    setFields(metadataFields(null, ''));
+    if (!localTitle) return;
+    setFields(metadataFields(null, localTitle));
     setStaff([]);
     setStaffEdited(true);
     setHasKind(false);
@@ -588,7 +598,9 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           onSaved={context.onCoverSaved ?? context.onChange} />}
       </details>
       <ModalFooter>
-        <Button type="button" variant="ghost" icon={Trash2} className="me-auto" disabled={busy} onClick={resetMetadata}>Clear metadata</Button>
+        {localTitleError && <span className="text-xs text-warning" role="status">Could not load the original title. Reopen the editor to retry.</span>}
+        <Button type="button" variant="ghost" icon={Trash2} className="me-auto" disabled={busy || !localTitle}
+          onClick={resetMetadata}>Clear metadata</Button>
         {context.onIntakeDraft && <Button type="button" variant="secondary" icon={Bookmark} disabled={busy || !linksReady || !fields.title.trim()} onClick={async () => {
           setBusy(true);
           try { await context.onIntakeDraft?.({ candidate: context.intakeDraft?.candidate ?? suggestion, providerReview,

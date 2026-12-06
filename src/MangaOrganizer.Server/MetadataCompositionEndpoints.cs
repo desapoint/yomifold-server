@@ -60,7 +60,7 @@ internal static class MetadataCompositionEndpoints
                     usable.Add(new("comicinfo", null, null, local.Metadata, local.Origin));
                 var online = usable.Where(match => match.Id is not null).ToArray();
                 if (!MetadataCandidateGroups.Compatible(online.SelectMany(MetadataCandidateGroups.Identities)) ||
-                    (online.Length > 1 && MetadataCandidateGroups.Group(online).Length != 1))
+                    (!request.Ordered && online.Length > 1 && MetadataCandidateGroups.Group(online).Length != 1))
                     return Results.Conflict(new { message = "The providers do not identify the same work." });
                 var attempted = usable.Select(match => match.Provider).ToHashSet();
                 for (var index = 0; index < usable.Count; index++)

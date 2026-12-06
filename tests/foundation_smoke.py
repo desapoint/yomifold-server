@@ -5786,6 +5786,12 @@ def verify_metadata_providers(executable, fixture):
                 assert first_only["metadata"]["providerDetails"]["genres"] == ["Fantasy"], first_only
                 owner.request(compose, 409, method="POST", token=owner.csrf(),
                               body={"lead": lead, "candidates": [dex_ref, {"provider": "mangaupdates", "id": "5"}], "mode": "combined"})
+                manual = {"lead": lead, "candidates": [{"provider": "mangaupdates", "id": "5"}],
+                          "mode": "combined", "ordered": True, "combineLists": True}
+                chosen = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(), body=manual))
+                assert chosen["metadata"]["title"] == "Another Title" and chosen["metadata"]["artist"] == "Fixture Artist"
+                owner.request(compose, 409, method="POST", token=owner.csrf(),
+                              body={**manual, "candidates": [dex_ref, *manual["candidates"]]})
 
                 partial = json.loads(owner.request(search + "?" + urlencode({"title": "Unavailable", "root": root_id,
                     "seriesKey": series["key"]}), 200))
@@ -5797,6 +5803,9 @@ def verify_metadata_providers(executable, fixture):
                 series_url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
                 links = series_url + "/provider-links"
                 owner.request(links, 404)
+                local_title = series_url + "/metadata/local-title"
+                assert json.loads(owner.request(local_title, 200))["title"] == "Fixture Match"
+                owner.request(local_title + "?published=true", 404)
                 owner.request(series_url + "/metadata", 404, method="PUT", token=owner.csrf(), body={"providerId": 42})
                 owner.request(series_url + "/metadata/search?title=Fixture", 404)
                 owner.request(series_url + "/metadata/anilist/42", 404)
@@ -5881,10 +5890,12 @@ def verify_metadata_providers(executable, fixture):
                               body={"title": "Updated metadata", "publicationFacts": {"format": "MANGA", "country": "JP", "startYear": 2024}})
                 present = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
                 assert present["providerDetails"]["startYear"] == 2024 and present["providerDetails"]["countryOfOrigin"] == "JP"
+                original = json.loads(owner.request(other_url + "/metadata/local-title?published=true", 200))["title"]
+                assert original == "Other Work"
                 owner.request(other_url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(),
-                              body={"title": "Cleared metadata", "clearMetadata": True})
+                              body={"title": original, "clearMetadata": True})
                 cleared = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
-                assert cleared["title"] == "Cleared metadata" and cleared["summary"] is None and cleared["staff"] == []
+                assert cleared["title"] == original and cleared["summary"] is None and cleared["staff"] == []
                 assert cleared["providerDetails"]["startYear"] is None and cleared["providerDetails"]["countryOfOrigin"] is None
                 assert link_map(json.loads(owner.request(other_links, 200))) == {"mangaupdates": "5"}
 

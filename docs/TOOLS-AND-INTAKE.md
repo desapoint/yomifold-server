@@ -162,7 +162,7 @@ In **Maintenance → Data resets**, select the level and, for catalog or configu
 
 Every unresolved Import row offers **No selection**, **Local metadata**, and any provider suggestions. Suggestions can be opened read-only or compared before you decide. **Select for later** keeps the metadata, provider links, and cover choice as a server draft. **Confirm match** applies the draft and publishes the reviewed files. Library uses the same editor with **Save details**.
 
-Search by title, by ID with a provider selected, or with a qualified ID such as `anilist:73449`. The editor shows active and pending provider links above the fields. Add a returned link on its own or add all discovered identities. Replacing or removing a link preserves the saved field values and their sources. Use **Set metadata** or the provider menu beside a field to change those values. **Combine** fills missing single-value fields and adds unique items to lists. **Clear metadata** empties the editable fields while preserving the links and cover.
+Search by title, by ID with a provider selected, or with a qualified ID such as `anilist:73449`. The editor shows active and pending provider links above the fields. Add a returned link on its own or add all discovered identities. Replacing or removing a link preserves the saved field values and their sources. Use **Set metadata** or the provider menu beside a field to change those values. **Combine** fills missing single-value fields and adds unique items to lists. **Clear metadata** restores the title detected from the files and clears the other editable metadata. It preserves the links and cover.
 
 ## Confirmed workflow decisions
 

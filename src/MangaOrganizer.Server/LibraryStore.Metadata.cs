@@ -115,6 +115,28 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
+    internal string? ReadLocalSeriesTitle(Guid root, string seriesKey, bool published)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, seriesKey, published);
+        command.CommandText = """
+            SELECT MIN(f.series_title), MIN(f.relative_path)
+            FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
+            WHERE f.root_id = $root AND f.series_key = $series
+            """ + SeriesVisibility(published);
+        using var rows = command.ExecuteReader();
+        if (!rows.Read() || ReadText(rows, 1) is not { } path) return null;
+
+        var detected = ReadText(rows, 0);
+        var filename = Path.GetFileNameWithoutExtension(path);
+        var title = (detected is null ? DoujinFilename.Parse(filename)?.Title ?? filename :
+            DoujinFilename.LookupOverride(detected) is { Length: > 0 } lookup ? lookup : detected).Trim();
+        if (title.Length == 0) title = filename;
+        if (title.Length <= 300) return title;
+        return title[..(char.IsHighSurrogate(title[299]) ? 299 : 300)];
+    }
+
     public SeriesDetails? ReadSeriesDetails(Guid root, string seriesKey, Guid owner, bool published)
     {
         using var database = OpenDatabase();

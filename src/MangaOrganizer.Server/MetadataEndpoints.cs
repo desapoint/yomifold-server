@@ -31,6 +31,10 @@ internal static class MetadataEndpoints
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
         series.MapSeriesProviderLinks();
         series.MapMetadataComposition();
+        series.MapGet("/metadata/local-title", (Guid root, string seriesKey, bool? published, LibraryStore store) =>
+            LibraryEndpoints.IsSeriesKey(seriesKey) &&
+            store.ReadLocalSeriesTitle(root, seriesKey.ToLowerInvariant(), published == true) is { } title
+                ? Results.Ok(new { title }) : Results.NotFound());
         series.MapGet("/details", (Guid root, string seriesKey, bool? published, LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
