@@ -21,7 +21,7 @@ internal sealed partial class LibraryStore
         )
         """;
 
-    public CatalogPage<AssociationSeries> ReadAssociationSeries(string search, int offset, int limit)
+    public CatalogPage<AssociationSeries> ReadAssociationSeries(string search, int offset, int limit, bool publishedOnly = false)
     {
         using var database = OpenDatabase();
         RegisterTitleSearch(database);
@@ -31,6 +31,7 @@ internal sealed partial class LibraryStore
         var filter = $"""
              AND ($search = '' OR title_contains(m.title, $search) OR {AlternateTitleSearch("m")})
             """;
+        if (publishedOnly) filter += " AND m.id IN (" + PublishedAssociationWorks + ")";
         command.Parameters.AddWithValue("$search", search);
         command.CommandText = "SELECT COUNT(*)" + AvailableAssociationSeries + filter;
         var total = (long)command.ExecuteScalar()!;
