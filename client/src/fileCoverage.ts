@@ -1,4 +1,4 @@
-// Shared values and write contract for focused, bulk and provider-assisted coverage edits.
+// Shared values and write contract for focused and bulk coverage edits.
 export type CoverageNumbers = { volume: string | null; chapters: string[] };
 export type FileCoverageState = CoverageNumbers & {
   multipleVolumes: boolean; revision: string; suggestion?: CoverageNumbers;
@@ -10,7 +10,6 @@ export type CoverageFile = {
 export type CoverageFields = { volume: string; chapters: string };
 export type CoverageTarget = { fileId: string; contentId: string; seriesKey: string; revision: string };
 export type CoverageChange = CoverageTarget & { volume: string; chapters: string[] };
-export type SeriesMapChange = { seriesKey: string; providerId: string; entries?: { chapter: string; volume: string }[] };
 
 export function coverageLabels(numbers: CoverageNumbers): CoverageFields {
   return { volume: numbers.volume ?? '', chapters: numbers.chapters.join(', ') };

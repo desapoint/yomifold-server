@@ -94,7 +94,7 @@ internal sealed partial class LibraryStore
             volume != current.Volume ? new(volume, current.Chapters) : null;
     }
 
-    public bool SaveFileCoverage(Guid root, IReadOnlyList<FileCoverageEdit> edits, bool published, SeriesChapterMapEdit? map = null)
+    public bool SaveFileCoverage(Guid root, IReadOnlyList<FileCoverageEdit> edits, bool published)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -127,18 +127,6 @@ internal sealed partial class LibraryStore
             if (current.Revision != edit.Revision) return false;
         }
 
-        string? mappedSeriesId = null;
-        var inherited = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (map is not null)
-        {
-            using var group = GroupCommand(database, transaction, root, map.SeriesKey, published);
-            var members = ReadSeriesGroup(group).ToHashSet(StringComparer.Ordinal);
-            if (edits.Any(edit => !members.Contains(edit.SeriesKey))) return false;
-            mappedSeriesId = WriteSeriesChapterMap(group, map, published);
-            if (mappedSeriesId is null) return false;
-            inherited = ReadChapterVolumes(group, VolumeLinks).ToDictionary(entry => entry.Chapter, entry => entry.Volume, StringComparer.Ordinal);
-        }
-
         using var write = database.CreateCommand();
         write.Transaction = transaction;
         var committed = new List<string>();
@@ -148,19 +136,16 @@ internal sealed partial class LibraryStore
             write.Parameters.AddWithValue("$root", root);
             write.Parameters.AddWithValue("$content", edit.ContentId);
             var whole = edit.Volume.Length > 0 && edit.Chapters.Length == 0;
-            var chapters = edit.Chapters.Select(chapter => chapter.Volume is { Length: > 0 } volume &&
-                inherited.GetValueOrDefault(chapter.Chapter) == volume ? chapter with { Volume = null } : chapter).ToArray();
+            var chapters = edit.Chapters;
             if (!published && StageImportCoverage(write, edit.FileId, edit.Volume, chapters, whole)) continue;
             WriteCoverage(write, edit.Volume, chapters, whole);
             committed.Add(edit.ContentId);
         }
         RefreshCoversForCoverage(database, transaction, committed);
         write.Parameters.AddWithValue("$coverageContents", JsonSerializer.Serialize(committed));
-        write.Parameters.AddWithValue("$mappedSeries", (object?)mappedSeriesId ?? DBNull.Value);
         RecordChapterIdentities(database, write, """
             SELECT DISTINCT work_key FROM chapter_location_work
             WHERE content_id IN (SELECT value FROM json_each($coverageContents))
-            UNION SELECT $mappedSeries WHERE $mappedSeries IS NOT NULL
             """);
         transaction.Commit();
         return true;

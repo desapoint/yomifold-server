@@ -53,8 +53,6 @@ def restore_tuple_reading_schema(database):
     database.execute("DROP TRIGGER cover_reading_canonical_chapter_state_update")
     database.execute("DROP TABLE yomi_chapter_slice")
     database.execute("DROP TABLE reader_chapter_alignment")
-    database.execute("DROP VIEW active_series_provider_chapter_volume")
-    database.execute("DROP TABLE series_provider_chapter_volume")
     for column in ("imported_completed", "imported_preferred_content_id"):
         database.execute(f"ALTER TABLE canonical_chapter_state DROP COLUMN {column}")
     database.executescript("""
@@ -474,6 +472,31 @@ def verify_import_provider_draft_upgrade(app, data, target_version):
         assert json.loads(owner.request(existing_url, 200))["metadata"]["summary"] == "Keep Library metadata"
 
 
+def verify_retired_structure_map_upgrade(app, fresh, data, target_version):
+    data.mkdir()
+    provider_id = str(uuid4())
+    with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
+          closing(sqlite3.connect(data / "organizer.sqlite")) as database):
+        source.backup(database)
+        database.executescript((MIGRATIONS / "0077-series-chapter-volume-map.sql").read_text(encoding="utf-8"))
+        database.execute("DELETE FROM schema_migration WHERE version > 80")
+        database.execute("""
+            INSERT INTO series_metadata(id, series_key, title, kind, updated_at)
+            VALUES ('retired-map-work', 'retired-map-work', 'Retired map', 'manga', '2026-01-01')
+            """)
+        database.execute("INSERT INTO series_metadata_provider(series_id, provider, external_id) VALUES ('retired-map-work', 'mangadex', ?)", (provider_id,))
+        database.execute("INSERT INTO series_provider_chapter_volume VALUES ('retired-map-work', 'mangadex', ?, '9.5', '3')", (provider_id,))
+        database.commit()
+
+    run_migrations(app, data)
+    verified_snapshot(data, 80, target_version)
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        assert not database.execute("SELECT 1 FROM sqlite_schema WHERE name IN ('series_provider_chapter_volume', 'active_series_provider_chapter_volume')").fetchall()
+        assert database.execute("SELECT provider, external_id FROM series_metadata_provider WHERE series_id = 'retired-map-work'").fetchall() == [('mangadex', provider_id)]
+        assert database.execute("SELECT label FROM existing_chapter_labels WHERE work_key = 'retired-map-work'").fetchall() == []
+        assert database.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def verify(app, fixture, previous_app=None):
     fresh = fixture / "fresh"
     run_migrations(app, fresh)
@@ -482,6 +505,7 @@ def verify(app, fixture, previous_app=None):
     run_migrations(app, fresh)
     assert entries(fresh) == installed
     assert not (fresh / "upgrade-backups").exists()
+    verify_retired_structure_map_upgrade(app, fresh, fixture / "retired-structure-map", len(installed))
     verify_canonical_upgrade(app, fresh, fixture / "pre-canonical", len(installed))
     verify_provider_coverage_upgrade(app, fresh, fixture / "provider-coverage", len(installed))
     verify_import_provider_draft_upgrade(app, fixture / "provider-drafts", len(installed))

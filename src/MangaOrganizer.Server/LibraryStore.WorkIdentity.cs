@@ -96,15 +96,6 @@ internal sealed partial class LibraryStore
 
     private static void RefreshChapterEquivalences(SqliteCommand command)
     {
-        // During an upgrade, earlier migrations may rebuild chapter identities before creating the provider map.
-        command.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'active_series_provider_chapter_volume');";
-        var providerVolumeLinks = Convert.ToInt64(command.ExecuteScalar()) != 0 ? """
-                UNION
-                SELECT w.work_id, volume.volume, volume.chapter FROM active_series_provider_chapter_volume volume
-                JOIN catalog_work_alias w ON w.work_key = volume.series_id
-                WHERE w.work_id IN (SELECT id FROM identity_scope) AND NOT EXISTS (
-                    SELECT 1 FROM manual_volume manual WHERE manual.work_id = w.work_id AND manual.label = volume.chapter)
-            """ : "";
         command.CommandText = $$"""
             CREATE TEMP TABLE IF NOT EXISTS desired_chapter_mapping (
                 source_id TEXT PRIMARY KEY, target_id TEXT NOT NULL, basis TEXT NOT NULL
@@ -132,7 +123,6 @@ internal sealed partial class LibraryStore
                 WHERE w.work_id IN (SELECT id FROM identity_scope)
             ), reviewed_volume AS (
                 SELECT work_id, volume, label FROM manual_volume
-                {{providerVolumeLinks}}
             ), standalone AS (
                 SELECT work_id, label, id FROM aliases
                 WHERE source = '' AND volume = '' AND anchor = id

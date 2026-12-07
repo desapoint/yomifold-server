@@ -21,7 +21,6 @@ internal sealed partial class LibraryStore
         ClearTable("series_metadata_provider", "Provider links", "series_id, provider"),
         ClearTable("series_identity_alias", "Series identity aliases", "previous_id"),
         ClearTable("series_cover_preference", "Saved series covers", "series_id"),
-        ClearTable("series_provider_chapter_volume", "Provider chapter and volume maps", "series_id, provider, external_id, chapter"),
         ClearTable("series_release_metadata", "Series release metadata", "series_id, volume, chapter"),
         ClearTable("series_metadata", "Saved series metadata", "id"),
         ClearTable("series_collection_item", "Collection memberships", "collection_id, root_id, series_key"),

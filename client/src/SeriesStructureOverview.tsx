@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Details } from './SeriesInfo';
-import type { buildSeriesStructure, MapFile, StructureChapter } from './seriesChapterMap';
+import type { buildSeriesStructure, MapFile, StructureChapter } from './seriesStructure';
 import { Button } from './ui';
 
 type Structure = ReturnType<typeof buildSeriesStructure>;
@@ -15,7 +15,6 @@ function ChapterRows({ chapters }: { chapters: StructureChapter[] }) {
     {chapters.map(chapter => <li key={chapter.label} className="grid gap-1 border-b border-line py-2 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="min-w-0">
         <strong className="text-sm">Chapter {chapter.label}</strong>
-        {chapter.titles.size > 0 && <p className="m-0 text-sm text-muted wrap-anywhere">{[...chapter.titles].join(' / ')}</p>}
         <p className="m-0 text-xs text-muted">{[...chapter.sources].join(' · ')}</p>
         {chapter.volumeOptions.length > 1 && <p className="m-0 text-sm text-warning">Conflicting volumes: {chapter.volumeOptions.join(', ')}</p>}
         {chapter.volume !== null && [...chapter.localVolumes].some(volume => volume !== chapter.volume) &&
@@ -23,7 +22,6 @@ function ChapterRows({ chapters }: { chapters: StructureChapter[] }) {
       </div>
       <div className="min-w-0 text-sm text-muted">
         <p className="m-0">{chapter.files.size ? `${chapter.files.size} file location${chapter.files.size === 1 ? '' : 's'} listing this chapter` : 'No individually listed file coverage'}</p>
-        {chapter.pageCounts.size > 0 && <p className="m-0">MangaDex release pages: {[...chapter.pageCounts].sort((a, b) => a - b).join(' or ')}</p>}
         <p className="m-0 text-xs">Physical page boundaries not verified here</p>
       </div>
     </li>)}
@@ -41,8 +39,8 @@ export function SeriesStructureOverview({ structure, details, files, onFiles, on
   const reportedChapters = details?.metadata?.totalChapters ?? null;
   const query = search.trim().toLowerCase();
   const filtered = structure.volumes.filter(item => !query || item.volume.toLowerCase().includes(query) ||
-    item.chapters.some(chapter => chapter.label.toLowerCase().includes(query) ||
-      [...chapter.titles].some(title => title.toLowerCase().includes(query))));
+    item.chapters.some(chapter => chapter.label.toLowerCase().includes(query)) ||
+    item.editions.some(edition => edition.edition.toLowerCase().includes(query) || edition.chapters.some(chapter => chapter.toLowerCase().includes(query))));
   const lastPage = Math.max(0, Math.ceil(filtered.length / perPage) - 1);
   const current = Math.min(page, lastPage);
   return <section className="grid min-w-0 gap-3" aria-label="Series structure overview">
@@ -58,13 +56,13 @@ export function SeriesStructureOverview({ structure, details, files, onFiles, on
         <span className="text-xs text-muted">{stat.detail}</span>
       </div>)}
     </div>
-    <p className="m-0 text-sm text-muted">Known labels include decimals, chapter zero and named extras. A chapter count does not identify the final chapter. Volume numbers suggested by a total are not individually verified; chapter composition may be incomplete.</p>
+    <p className="m-0 text-sm text-muted">Known labels come from local coverage, reviewed assignments and absolute-numbered editions. Decimal chapters, chapter zero and named extras count separately. Reported chapter totals do not establish a final chapter number. No publication-structure provider is configured; volume slots suggested by a total are not individually verified.</p>
     <div className="action-row">
       <Button variant="secondary" onClick={onAssignments}>Manage chapter assignments</Button>
       <Button variant="secondary" onClick={onFiles}>Open file associations</Button>
     </div>
     {structure.volumes.length > 0 && <label className="grid max-w-sm gap-1 text-sm">Find volume or chapter
-      <input value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} placeholder="Volume, chapter or chapter title" />
+      <input value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} placeholder="Volume, chapter or edition" />
     </label>}
     {!structure.volumes.length && <p className="m-0 rounded-lg border border-line p-3 text-sm text-muted">No volume records are known. This series may be chapter-only, or its volume metadata may be unavailable.</p>}
     {structure.volumes.length > 0 && !filtered.length && <p className="m-0 text-sm text-muted">No matching volumes.</p>}
@@ -98,6 +96,14 @@ export function SeriesStructureOverview({ structure, details, files, onFiles, on
               {item.chapters.length ? <ChapterRows chapters={item.chapters} /> : <p className="m-0 text-sm text-muted">No resolved chapter labels.</p>}
               {item.conflicts.length > 0 && <><h3 className="m-0 text-sm font-semibold">Conflicting chapter candidates</h3><ChapterRows chapters={item.conflicts} /></>}
             </div>
+            {item.editions.length > 0 && <div className="grid gap-2">
+              <h3 className="m-0 text-sm font-semibold">Reviewed edition composition</h3>
+              {item.editions.map(edition => <div key={edition.id} className="rounded-md border border-line p-2">
+                <strong className="text-sm">{edition.edition}</strong>
+                <p className="m-0 text-xs text-muted wrap-anywhere">{edition.chapters.join(', ') || 'Unknown chapter labels'}</p>
+                <p className="m-0 text-xs text-muted">{edition.absoluteNumbering ? 'Absolute numbering' : 'Edition-specific numbering'}</p>
+              </div>)}
+            </div>}
             <div className="grid gap-2">
               <h3 className="m-0 text-sm font-semibold">Associated file locations</h3>
               {item.files.size ? <ul className="m-0 grid list-none gap-2 p-0">
@@ -127,7 +133,6 @@ export function SeriesStructureOverview({ structure, details, files, onFiles, on
       {structure.unassignedChapters.length ? <ChapterRows chapters={structure.unassignedChapters} /> :
         <p className="m-0 pt-2 text-sm text-muted">No explicit chapter labels are currently known. A reported chapter count alone cannot supply labels.</p>}
     </details>}
-    {structure.unnumberedListings > 0 && <p className="m-0 text-sm text-muted">{structure.unnumberedListings} MangaDex release listing{structure.unnumberedListings === 1 ? '' : 's'} without a chapter label; excluded from the known label count.</p>}
     <details className="rounded-lg border border-line p-3">
       <summary className="cursor-pointer font-semibold">Unassigned local files ({files ? structure.unassignedFiles.size : 'loading'})</summary>
       <div className="grid gap-2 pt-2">

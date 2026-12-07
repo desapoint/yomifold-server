@@ -266,8 +266,6 @@ def verify_web_setup(executable, fixture, media):
             DROP TABLE volume_completion;
             DROP TABLE chapter_volume_link;
             DROP VIEW existing_chapter_labels;
-            DROP VIEW active_series_provider_chapter_volume;
-            DROP TABLE series_provider_chapter_volume;
             DROP VIEW canonical_legacy_coverage;
             DROP VIEW chapter_location_work;
             DROP TABLE canonical_chapter_mapping;
@@ -5908,12 +5906,6 @@ def verify_metadata_providers(executable, fixture):
                     {"type": "cover_art", "id": dex_cover_id}]}})
             elif target.path == f"/cover/{dex_cover_id}":
                 self.respond({"data": {"type": "cover_art", "id": dex_cover_id, "attributes": {"fileName": dex_filename}}})
-            elif target.path == f"/manga/{dex_id}/feed":
-                assert query["translatedLanguage[]"] == ["en"] and query["offset"] == ["50"], query
-                self.respond({"data": [{"id": chapter_id, "type": "chapter", "attributes": {"volume": "2",
-                    "chapter": "7.5", "title": "A special", "translatedLanguage": "en", "pages": 28},
-                    "relationships": [{"type": "scanlation_group", "attributes": {"name": "Fixture Group"}}]}],
-                    "total": 51})
             elif self.path == "/v2/series/search?limit=8&q=Fixture%20Match":
                 calls.append("mangabaka")
                 self.respond({"data": [baka]})
@@ -5952,7 +5944,7 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(f"{endpoint}/mangadex/{dex_id}", 404)
                 chapters = f"{endpoint}/mangadex/{dex_id}/chapters"
                 gallery = f"{endpoint}/e-hentai/gallery"
-                owner.request(chapters, 403)
+                owner.request(chapters, 404)
                 owner.request(gallery, 404, method="POST", token=owner.csrf(), body={"url": gallery_url})
                 assert not calls
 
@@ -6027,11 +6019,7 @@ def verify_metadata_providers(executable, fixture):
                     exact, = json.loads(owner.request(search + "?" + urlencode(params), 200))["matches"]
                     assert (exact["provider"], exact["id"]) == expected, exact
                 owner.request(search + "?title=anilist:42", 400)
-                owner.request(chapters + "?offset=10000", 400)
-                refs = json.loads(owner.request(chapters + "?language=en&offset=50", 200))
-                assert (refs["offset"], refs["total"], refs["limit"]) == (50, 51, 50)
-                assert refs["items"] == [{"id": chapter_id, "volume": "2", "chapter": "7.5", "title": "A special",
-                    "language": "en", "groups": ["Fixture Group"], "pageCount": 28}]
+                owner.request(chapters, 404)
                 owner.request(gallery, 400, method="POST", body={"url": gallery_url})
                 owner.request(gallery, 400, method="POST", token=owner.csrf(),
                               body={"url": gallery_url.replace("e-hentai.org", "e-hentai.org.example.test")})
@@ -6422,149 +6410,47 @@ def verify_metadata_providers(executable, fixture):
             thread.join()
 
 
-def verify_series_volume_map(executable, fixture):
-    primary = fixture / "chapter-map-media" / "primary"
+def verify_reviewed_series_structure(executable, fixture):
+    primary = fixture / "series-structure-media" / "primary"
     primary.mkdir(parents=True)
     (primary.parent / "archive").mkdir()
-    data = fixture / "chapter-map-data"
-    provider_id = str(uuid4())
-    feed_requests = []
+    data = fixture / "series-structure-data"
+    for label, color in (("1", 90), ("1.5", 95), ("3", 100)):
+        with ZipFile(primary / f"Series Structure Ch.{label}.cbz", "w") as archive:
+            archive.writestr("01.png", synthetic_png(color, 20, 30))
 
-    def book(label, pages, color):
-        with ZipFile(primary / f"Series Map Ch.{label}.cbz", "w") as archive:
-            for number in range(pages):
-                archive.writestr(f"{number:02}.png", synthetic_png(color, 20, 30))
-
-    (primary / "Independent Title.cbz").write_bytes(b"Separate catalog fixture")
-    book("1 [English]", 2, 90)
-    book("1 [French]", 3, 95)
-    book("3", 2, 100)
-    book("4", 2, 105)
-    book("5", 2, 110)
-
-    class Provider(BaseHTTPRequestHandler):
-        def do_GET(self):
-            request = urlsplit(self.path)
-            assert request.path == f"/manga/{provider_id}/feed", self.path
-            query = parse_qs(request.query)
-            assert query.get("limit") == ["500"] and "includes[]" not in query, query
-            feed_requests.append(query["offset"][0])
-            releases = [("1", "2", 2, "en"), ("1", "2", 3, "fr"), ("2", "2", 4, "en"),
-                        ("3", "3", 2, "en"), ("4", "3", 2, "en"), ("5", "4", 2, "en")]
-            body = json.dumps({"total": len(releases), "data": [
-                {"id": str(uuid4()), "type": "chapter", "attributes": {
-                    "chapter": chapter, "volume": volume, "pages": pages, "translatedLanguage": language}}
-                for chapter, volume, pages, language in releases]}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *_args):
-            pass
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
-        threading.Thread(target=provider.serve_forever, daemon=True).start()
-        password = uuid4().hex
-        with start_app(executable, data, primary.parent, password, provider_service=f"http://127.0.0.1:{provider.server_port}") as url:
-            wait_for_server(url)
-            owner = Browser(url)
-            owner.sign_in(password)
-            settings = "/api/metadata/providers"
-            current = json.loads(owner.request(settings, 200))["providers"]
-            owner.request(settings, 200, method="PUT", token=owner.csrf(), body={"providers": [
-                {"id": item["id"], "usage": "manual" if item["id"] == "mangadex" else item["usage"]} for item in current]})
-            root = owner.roots()[0]["id"]
-            owner.scan(root)
-            (series,) = owner.series(root, "?search=Series+Map")["items"]
-            key = series["key"]
-            base = f"{LIBRARY_ROOTS}/{root}/series/{key}"
-            owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(),
-                          body={"title": "Series Map", "kind": "manga"})
-            with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
-                saved = db.execute("""
-                    INSERT INTO series_metadata_provider(series_id, provider, external_id)
-                    SELECT metadata_id, 'mangadex', ? FROM series_metadata_binding WHERE series_key = ?
-                    """, (provider_id, key))
-                assert saved.rowcount == 1
-
-            files = owner.files(root, f"?seriesKey={key}&view=library&includeCoverage=true")["items"]
-            assert len(files) == 5, files
-            third = next(file for file in files if file["relativePath"].endswith("Ch.3.cbz"))
-            fourth = next(file for file in files if file["relativePath"].endswith("Ch.4.cbz"))
-            fifth = next(file for file in files if file["relativePath"].endswith("Ch.5.cbz"))
-            write = f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true"
-
-            def coverage(file, volume, chapters):
-                return {"fileId": file["id"], "contentId": file["contentId"], "seriesKey": file["seriesKey"],
-                        "revision": file["coverage"]["revision"], "volume": volume, "chapters": chapters}
-
-            owner.request(write, 204, method="PUT", token=owner.csrf(), body={"changes": [coverage(third, "9", ["3"]), coverage(fifth, "4", ["5"])]})
-            owner.request(base + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
-                          body={"volume": "4", "chapter": "5", "completed": True})
-            entries = [{"chapter": chapter, "volume": volume} for chapter, volume in [("1", "2"), ("2", "2"), ("3", "3"), ("4", "3"), ("5", "4")]]
-            scope = {"seriesKey": key, "providerId": provider_id, "entries": entries}
-            feed = f"/api/metadata/providers/mangadex/{provider_id}/chapters?compact=true"
-            page = json.loads(owner.request(feed, 200))
-            assert (page["limit"], page["total"], len(page["items"])) == (500, 6, 6)
-            assert json.loads(owner.request(feed, 200)) == page
-            assert feed_requests == ["0"]
-            owner.request(feed + "&refresh=true", 200)
-            assert feed_requests == ["0", "0"]
-            owner.request(write, 409, method="PUT", token=owner.csrf(),
-                          body={"changes": [], "seriesMap": dict(scope, entries=entries[:1])})
-            owner.request(write, 204, method="PUT", token=owner.csrf(),
-                          body={"changes": [coverage(fourth, "3", ["4", "4.5"])], "seriesMap": scope})
-
-            with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
-                assert db.execute("SELECT volume, chapter FROM content_chapter ORDER BY chapter").fetchall() == [
-                    ("9", "3"), ("", "4"), ("3", "4.5"), ("4", "5")]
-            saved = json.loads(owner.request(base + "/chapter-volume-map?published=true", 200))
-            assert saved["entries"] == entries
-
-            def chapter_catalog():
-                return json.loads(owner.request(base + "/chapters?published=true", 200))["items"]
-
-            items = chapter_catalog()
-            chapter_one = next(item for item in items if item["chapter"] == "1" and item["volume"] == "2")
-            assert chapter_one["readableFiles"] == 2, items
-            release_url = base + "/chapter-model/" + chapter_one["chapterId"] + "/releases?published=true"
-            variants = json.loads(owner.request(release_url, 200))
-            assert {variant["contentId"] for variant in variants} == {
-                file["contentId"] for file in files if "Ch.1 " in file["relativePath"]}
-            assert any(item["chapter"] == "2" and item["volume"] == "2" and item["missing"] for item in items)
-            assert any(item["chapter"] == "3" and item["volume"] == "9" and item["readableFiles"] == 1 for item in items)
-            assert any(item["chapter"] == "4" and item["volume"] == "3" and item["readableFiles"] == 1 for item in items)
-            assert any(item["chapter"] == "5" and item["volume"] == "4" and item["readableFiles"] == 1
-                       and item["completed"] for item in items), items
-            owner.request(base + "/chapter-model/" + chapter_one["chapterId"] + "/progress?published=true", 204,
-                          method="PUT", token=owner.csrf(), body={"completed": True})
-            owner.request(base + "/chapter-volume", 204, method="PUT", token=owner.csrf(),
-                          body={"chapter": "1", "expectedVolume": "2", "volume": "7"})
-            revised = next(item for item in chapter_catalog() if item["chapter"] == "1" and item["volume"] == "7")
-            assert revised["chapterId"] == chapter_one["chapterId"] and revised["completed"] and revised["readableFiles"] == 2
-            assert json.loads(owner.request(base + "/chapter-volume-map?published=true", 200))["reviewed"] == [
-                {"chapter": "1", "volume": "7"}]
-            owner.request(write, 204, method="PUT", token=owner.csrf(), body={"changes": [], "seriesMap": scope})
-            assert feed_requests == ["0", "0"], "Confirming the map refetched the cached listing"
-            revised_files = owner.files(root, f"?seriesKey={key}&view=library&includeCoverage=true&suggestCoverage=true")["items"]
-            reviewed = [file for file in revised_files if file["coverage"].get("reviewed")]
-            assert len(reviewed) == 3
-            owner.request(write, 204, method="PUT", token=owner.csrf(), body={
-                "changes": [coverage(file, "", []) for file in reviewed],
-            })
-            assert all(not file["coverage"].get("reviewed") for file in
-                       owner.files(root, f"?seriesKey={key}&view=library&includeCoverage=true&suggestCoverage=true")["items"])
-            retained = json.loads(owner.request(base + "/chapter-volume-map?published=true", 200))
-            assert retained["entries"] == entries and retained["reviewed"] == [{"chapter": "1", "volume": "7"}]
-            assert retained["providerId"] == provider_id
-            for release in primary.glob("Series Map *.cbz"):
-                release.unlink()
-            owner.scan(root)
-            after_removal = chapter_catalog()
-            assert any(item["chapter"] == "1" and item["volume"] == "7" and item["missing"] for item in after_removal)
-            assert any(item["chapter"] == "2" and item["volume"] == "2" and item["missing"] for item in after_removal)
-        provider.shutdown()
+    password = uuid4().hex
+    with start_app(executable, data, primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        (series,) = owner.series(root, "?search=Series+Structure")["items"]
+        key = series["key"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{key}"
+        owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(),
+                      body={"title": "Series Structure", "kind": "manga"})
+        provider_id = str(uuid4())
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
+            db.execute("""
+                INSERT INTO series_metadata_provider(series_id, provider, external_id)
+                SELECT metadata_id, 'mangadex', ? FROM series_metadata_binding WHERE series_key = ?
+                """, (provider_id, key))
+        owner.request(f"/api/metadata/providers/mangadex/{provider_id}/chapters", 404)
+        owner.request(base + "/chapter-volume-map?published=true", 404)
+        reviewed = base + "/reviewed-chapter-volumes?published=true"
+        assert json.loads(owner.request(reviewed, 200)) == []
+        owner.request(base + "/chapter-volume", 204, method="PUT", token=owner.csrf(),
+                      body={"chapter": "1.5", "volume": "2"})
+        assert json.loads(owner.request(reviewed, 200)) == [{"chapter": "1.5", "volume": "2"}]
+        items = json.loads(owner.request(base + "/chapters?published=true", 200))["items"]
+        assert {item["chapter"] for item in items} == {"1", "1.5", "3"}, items
+        assert any(item["chapter"] == "1.5" and item["volume"] == "2" for item in items)
+        assert json.loads(owner.request(base + "/provider-links?published=true", 200)) == [
+            {"provider": "mangadex", "id": provider_id}]
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+            assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'series_provider_chapter_volume'").fetchone()
 
 
 def verify_exact_reader_alignment(executable, fixture, verify_web=None):
@@ -6952,7 +6838,7 @@ def main():
             timed_check("verify_web_setup", verify_web_setup, executable, Path(fixture), media)
             timed_check("verify_external_metadata", verify_external_metadata, executable, Path(fixture))
             timed_check("verify_metadata_providers", verify_metadata_providers, executable, Path(fixture))
-            timed_check("verify_series_volume_map", verify_series_volume_map, executable, Path(fixture))
+            timed_check("verify_reviewed_series_structure", verify_reviewed_series_structure, executable, Path(fixture))
             timed_check("verify_exact_reader_alignment", verify_exact_reader_alignment, executable, Path(fixture))
             timed_check("verify_archive_chapter_folders", verify_archive_chapter_folders, executable, Path(fixture))
             timed_check("verify_existing_intake_match", verify_existing_intake_match, executable, Path(fixture))

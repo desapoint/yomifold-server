@@ -2,15 +2,15 @@ import { useId, useState } from 'react';
 import { getCsrfToken } from './api';
 import { ROOTS_URL } from './library';
 import { coverageChange, coverageLabels, coverageTarget } from './fileCoverage';
-import type { CoverageChange, CoverageFields, CoverageFile, SeriesMapChange } from './fileCoverage';
+import type { CoverageChange, CoverageFields, CoverageFile } from './fileCoverage';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
 
 export async function saveCoverageChanges(rootId: string, published: boolean, changes: CoverageChange[],
-  onSignedOut: () => void, seriesMap?: SeriesMapChange) {
+  onSignedOut: () => void) {
   const response = await fetch(`${ROOTS_URL}/${rootId}/file-coverage?published=${published}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-    body: JSON.stringify({ changes, seriesMap }),
+    body: JSON.stringify({ changes }),
   });
   if (response.status === 401) { onSignedOut(); return false; }
   if (!response.ok) {

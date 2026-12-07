@@ -88,10 +88,6 @@ internal sealed partial class LibraryStore
             FROM chapter_volume_link f WHERE f.root_id = $root AND {{GroupSeriesKeys}} GROUP BY chapter
         )
         SELECT chapter, volume FROM reviewed WHERE count = 1
-        UNION ALL
-        SELECT provider.chapter, provider.volume FROM active_series_provider_chapter_volume provider
-        WHERE provider.series_id = ({{MetadataIdForGroup}})
-            AND NOT EXISTS (SELECT 1 FROM reviewed WHERE reviewed.chapter = provider.chapter)
         """;
 
     private static string GroupCoverage =>
@@ -155,7 +151,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
-        if (!GroupExists(command, published) && !HasFilelessSeriesMap(command)) return null;
+        if (!GroupExists(command, published) && !HasStoredSeriesMetadata(command)) return null;
 
         var metadata = ReadMetadata(command);
         command.Parameters.AddWithValue("$owner", owner);

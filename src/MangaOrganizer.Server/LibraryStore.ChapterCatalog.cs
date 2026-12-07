@@ -105,7 +105,7 @@ internal sealed partial class LibraryStore
         RegisterTitleSearch(database);
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, series, published);
-        if (!GroupExists(command, published) && !HasFilelessSeriesMap(command)) return null;
+        if (!GroupExists(command, published) && !HasStoredSeriesMetadata(command)) return null;
 
         var metadata = ReadMetadata(command);
         AddWorkKey(command, root);
@@ -152,7 +152,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published: true);
-        if ((!GroupExists(command, published: true) && !HasFilelessSeriesMap(command)) || GroupHasActiveDeletion(command)) return stale;
+        if ((!GroupExists(command, published: true) && !HasStoredSeriesMetadata(command)) || GroupHasActiveDeletion(command)) return stale;
 
         var metadata = ReadMetadata(command);
         AddWorkKey(command, root);
