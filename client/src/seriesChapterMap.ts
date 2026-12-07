@@ -57,6 +57,34 @@ export function effectiveChapterVolumes(entries: ChapterVolume[], reviewed: Chap
   return result;
 }
 
+export function seriesChapterRanges(volumes: ReadonlyMap<string, string>) {
+  const byVolume = new Map<string, number[]>();
+  for (const [chapter, volume] of volumes) {
+    const label = number(chapter);
+    if (label === null) continue;
+    const chapters = byVolume.get(volume) ?? [];
+    chapters.push(Number(label));
+    byVolume.set(volume, chapters);
+  }
+
+  return new Map([...byVolume].map(([volume, chapters]) => {
+    const ranges: string[] = [];
+    const sorted = [...new Set(chapters)].sort((left, right) => left - right);
+    let start = sorted[0]!;
+    let end = start;
+    for (const next of sorted.slice(1)) {
+      if (Number.isInteger(end) && next === end + 1) {
+        end = next;
+      } else {
+        ranges.push(start === end ? String(start) : `${start}-${end}`);
+        start = end = next;
+      }
+    }
+    ranges.push(start === end ? String(start) : `${start}-${end}`);
+    return [volume, ranges.join(', ')];
+  }));
+}
+
 export function inheritedFileVolume(labels: Labels, volumes: ReadonlyMap<string, string>) {
   if (labels.volume || !labels.chapters.length) return labels.volume;
   const distinct = new Set(labels.chapters.map(chapter => volumes.get(chapter)));

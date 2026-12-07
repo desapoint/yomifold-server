@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allowedMatch, buildChapterMap } from '../client/src/seriesChapterMap.ts';
+import { allowedMatch, buildChapterMap, seriesChapterRanges } from '../client/src/seriesChapterMap.ts';
 
 const reference = (chapter, volume, pageCount) => ({ chapter, volume, pageCount });
 const file = (id, chapters, pageCount, volume = null, contentId = id) => ({
@@ -67,4 +67,14 @@ test('builds one series map across versions and preserves a manual volume overri
   assert.equal(inheritedFileVolume({ volume: null, chapters: ['1'] }, effective), '4');
   assert.equal(inheritedFileVolume({ volume: '7', chapters: ['1'] }, effective), '7');
   assert.equal(inheritedFileVolume({ volume: null, chapters: ['1', '2'] }, effective), null);
+});
+
+test('displays only chapters assigned to the matched volume and preserves gaps and decimals', () => {
+  const ranges = seriesChapterRanges(new Map([
+    ['13', '2'], ['9', '2'], ['11.5', '2'], ['8', '2'], ['12', '2'],
+    ['10', '2'], ['11', '3'], ['14', '3'], ['bonus', '2'],
+  ]));
+  assert.equal(ranges.get('2'), '8-10, 11.5, 12-13');
+  assert.equal(ranges.get('3'), '11, 14');
+  assert.equal(ranges.get('4'), undefined);
 });
