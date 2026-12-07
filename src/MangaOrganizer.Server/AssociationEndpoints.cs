@@ -10,9 +10,9 @@ internal static class AssociationEndpoints
     public static void MapFileAssociations(this RouteGroupBuilder api)
     {
         var associations = api.MapGroup("/file-associations").RequireAuthorization();
-        associations.MapGet("/series", (string? search, int? offset, int? limit, LibraryStore store) =>
+        associations.MapGet("/series", (string? search, int? offset, int? limit, bool? publishedOnly, LibraryStore store) =>
             LibraryEndpoints.IsValidPage(offset, limit) && search is not { Length: > 160 }
-                ? Results.Ok(store.ReadAssociationSeries(search?.Trim() ?? "", offset ?? 0, limit ?? 50))
+                ? Results.Ok(store.ReadAssociationSeries(search?.Trim() ?? "", offset ?? 0, limit ?? 50, publishedOnly == true))
                 : Results.BadRequest());
 
         associations.MapPost("/{root:guid}/files/{fileId}/preview", async (Guid root, string fileId, AssociationChange change,
