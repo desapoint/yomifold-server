@@ -1,8 +1,7 @@
 namespace MangaOrganizer.Server;
 
-internal interface IRemoteMetadataProvider
+internal interface IRemoteMetadataProvider : IProviderCapability
 {
-    string Id { get; }
     bool IsValidId(string id);
     Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken);
     async Task<IReadOnlyList<CatalogMetadataMatch>?> SearchQueued(string title, CancellationToken cancellationToken) =>
