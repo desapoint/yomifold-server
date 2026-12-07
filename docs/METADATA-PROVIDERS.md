@@ -1,13 +1,24 @@
 # Provider source organization
 
 Provider implementation files live under `src/MangaOrganizer.Server/Providers/`.
-Organize by capability first, then by the individual service. A service may
-eventually implement more than one capability, but those adapters must remain
-independent. Create a new capability directory only when its first actual
-implementation is approved.
+Organize service identity, registration and shared clients at the provider root;
+place capability-specific adapters under the corresponding capability directory.
+A service may implement multiple capabilities without duplicating its connection.
+Create new capability directories only for approved implementations. The tree
+below shows the current transitional layout after the MangaUpdates pilot.
 
 ```text
 Providers/
+  Core/
+    IProviderModule.cs
+    IProviderCapability.cs
+    ProviderDescriptor.cs
+    ProviderBuilder.cs
+    ProviderRegistry.cs
+    ProviderEndpoints.cs
+  MangaUpdates/
+    MangaUpdatesProvider.cs
+    MangaUpdatesClient.cs
   Common/
     MetadataProviderClient.cs
     MetadataLookupException.cs
@@ -19,6 +30,8 @@ Providers/
       IRemoteMetadataProvider.cs
       MetadataAgent.Covers.cs
       MetadataDetails.cs
+      MetadataCandidateFactory.cs
+      MetadataProviderCapabilities.cs
       RemoteMetadataProvider.cs
     AniList/
       AniListCatalogProvider.cs
@@ -45,9 +58,8 @@ Providers/
 ## Responsibilities
 
 - `Common/`: existing shared provider transport, response parsing and lookup
-  failure types. The current transport also contains a series metadata
-  candidate helper. Retain its behavior; generalize shared abstractions only
-  when another capability needs them.
+  failure types. The legacy transport delegates candidate mapping to the shared metadata
+  candidate factory; that wrapper stays until the remaining adapters migrate.
 - `Metadata/Common/`: contracts and data types shared by series metadata
   providers, plus the existing remote base class and shared cover handling.
   `MetadataAgent.Covers.cs` remains a partial of the existing
@@ -64,9 +76,10 @@ Providers/
   their current locations. Provider organization is not a general server
   reorganization.
 
-All existing C# namespaces, class names, registrations, provider IDs, HTTP
-contracts, configuration keys, database schema and request/matching behavior
-are unchanged. The SDK project discovers nested C# source files recursively.
+Existing C# namespaces, provider IDs, metadata HTTP contracts,
+configuration keys, database schema and request/matching behavior are preserved.
+The pilot's registration now belongs to its root module; other providers retain
+their legacy registrations until their own migration gate passes. The SDK project discovers nested C# source files recursively.
 
 ## Future capabilities
 
@@ -75,7 +88,7 @@ Possible future siblings of `Metadata/` include `PublicationStructure/`,
 organizational candidates, not implemented or newly approved features.
 A capability-specific contract and settings should be introduced only with
 an approved implementation. Share service-specific transport/authentication
-in `Common/<Service>/` if multiple capabilities actually require it.
+in `Providers/<Service>/` where it can serve all of that service's adapters.
 
 MangaDex remains a series-level metadata source. No chapter or volume
 provider implementation is added. See
