@@ -5946,6 +5946,9 @@ def verify_metadata_providers(executable, fixture):
                 assert module["capabilities"] == [{
                     "id": "metadata", "features": ["title-search", "id-lookup", "refresh", "series-cover-urls"]}]
                 assert json.loads(owner.request("/api/providers/mangaupdates", 200)) == module
+                baka_module = next(item for item in registry if item["descriptor"]["id"] == "mangabaka")
+                assert baka_module["capabilities"] == module["capabilities"]
+                assert json.loads(owner.request("/api/providers/mangabaka", 200)) == baka_module
                 owner.request("/api/providers/unknown-provider", 404)
                 assert not calls
                 settings = json.loads(owner.request(endpoint, 200))

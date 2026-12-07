@@ -101,8 +101,7 @@ builder.Services.AddSingleton(services => new MetadataAgent(builder.Configuratio
 builder.Services.AddSingleton<ILibraryMetadataSource, LibraryComicInfoMetadata>();
 builder.Services.AddSingleton<IRemoteMetadataProvider, AniListCatalogProvider>();
 builder.Services.AddProviderModule(new MangaUpdatesProvider());
-builder.Services.AddSingleton<IRemoteMetadataProvider>(_ =>
-    new MangaBakaMetadataProvider(builder.Configuration["MANGA_ORGANIZER_MANGABAKA_SERVICE_URL"]));
+builder.Services.AddProviderModule(new MangaBakaProvider());
 builder.Services.AddSingleton(_ => new MangaDexPersonalClient(
     builder.Configuration["MANGA_ORGANIZER_MANGADEX_USERNAME"],
     builder.Configuration["MANGA_ORGANIZER_MANGADEX_PASSWORD"],

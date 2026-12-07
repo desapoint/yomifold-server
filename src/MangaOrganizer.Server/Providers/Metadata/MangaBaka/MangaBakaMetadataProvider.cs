@@ -3,24 +3,30 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
-internal sealed class MangaBakaMetadataProvider(string? localEndpoint) :
-    RemoteMetadataProvider(new Uri("https://api.mangabaka.org/"), localEndpoint)
+internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemoteMetadataProvider
 {
-    public override string Id => "mangabaka";
+    public string Id => MangaBakaProvider.Definition.Id;
 
-    public override async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
+    public bool IsValidId(string id) =>
+        long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
+
+    public Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken) =>
+        ReadListing(id, cancellationToken, false);
+
+    public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh) =>
+        ReadListing(id, cancellationToken, refresh);
+
+    public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
     {
-        var response = await Request($"v2/series/search?limit=8&q={Uri.EscapeDataString(title)}", cancellationToken)
-            ?? throw new MetadataLookupException("MangaBaka search is unavailable.");
+        var response = await client.SearchSeries(title, cancellationToken);
         return response.Json.RequiredArray("data", Id).EnumerateArray().Take(8)
             .Select(series => Map(series, response.ObservedAt)).OfType<CatalogMetadataMatch>().ToArray();
     }
 
-    protected override async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
+    private async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
     {
         id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
-        var response = await Request($"v2/series/{id}?schema=full", cancellationToken, refresh: refresh);
-        if (response is null) return null;
+        if (await client.ReadSeries(id, cancellationToken, refresh) is not { } response) return null;
         var series = response.Json.Get("data");
         if (series.Identifier("id") == id && series.Text("state", 20) is "merged" or "deleted") return null;
         var result = Map(series, response.ObservedAt);
@@ -56,7 +62,7 @@ internal sealed class MangaBakaMetadataProvider(string? localEndpoint) :
         var raw = cover.Get("raw").Link("url") ?? cover.Link("raw");
         var large = cover.Get("x350").Link("x2") ?? cover.Get("x350").Link("x1") ?? cover.Link("x350");
         var thumbnail = cover.Get("x250").Link("x1") ?? cover.Link("x250") ?? large ?? raw;
-        var candidate = Candidate(id, series.Link("canonical_url") ?? $"https://mangabaka.org/{id}", observedAt, title, aliases,
+        var candidate = MetadataCandidateFactory.Create(Id, id, series.Link("canonical_url") ?? $"https://mangabaka.org/{id}", observedAt, title, aliases,
             series.Text("type", 50), series.Text("description", 6000), status, series.Number("total_chapters"),
             series.Number("final_volume"), year, thumbnail, raw ?? large, genres, categories, credits, Upstream(series.Get("source")));
         var original = series.Text("original_language", 30);
