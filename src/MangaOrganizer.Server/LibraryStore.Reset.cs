@@ -21,10 +21,13 @@ internal sealed partial class LibraryStore
 
     private const string SelectedRoot = "lower(root_id) IN (SELECT value FROM json_each($roots))";
     private const string SelectedSource = "lower(source_root) IN (SELECT value FROM json_each($roots))";
-    private const string SelectedState = """
-        lower(id) IN (SELECT value FROM json_each($roots))
-        AND (state <> 'idle' OR file_count <> 0 OR last_attempt_at IS NOT NULL OR last_scanned_at IS NOT NULL OR last_scan IS NOT NULL OR skipped_links <> 0)
+    private const string HasScanState = """
+        (state <> 'idle' OR file_count <> 0 OR last_attempt_at IS NOT NULL OR last_scanned_at IS NOT NULL OR last_scan IS NOT NULL OR skipped_links <> 0)
         """;
+    private const string ClearScanState = """
+        state = 'idle', file_count = 0, last_attempt_at = NULL, last_scanned_at = NULL, last_scan = NULL, skipped_links = 0
+        """;
+    private const string SelectedState = "lower(id) IN (SELECT value FROM json_each($roots)) AND " + HasScanState;
     private const string ExclusiveContent = """
         content_id IN (SELECT f.content_id FROM library_file f WHERE lower(f.root_id) IN (SELECT value FROM json_each($roots)))
         AND NOT EXISTS (SELECT 1 FROM library_file f WHERE f.content_id = content_metadata.content_id
@@ -47,8 +50,7 @@ internal sealed partial class LibraryStore
             "file_id IN (SELECT id FROM library_file WHERE " + SelectedRoot + ") OR file_id IN (SELECT file_id FROM file_operation WHERE "
                 + SelectedSource + ")", "file_id, content_id"),
         new("library_file", "Indexed files", SelectedRoot, "root_id, relative_path"),
-        new("library_root", "Folder scan records", SelectedState, "id",
-            "state = 'idle', file_count = 0, last_attempt_at = NULL, last_scanned_at = NULL, last_scan = NULL, skipped_links = 0"),
+        new("library_root", "Folder scan records", SelectedState, "id", ClearScanState),
     ];
 
     private static readonly ResetStep[] ProgressReset =
@@ -72,7 +74,7 @@ internal sealed partial class LibraryStore
 
     public ResetPlan PreviewReset(Guid owner, ResetScope scope)
     {
-        using var database = OpenDatabase();
+        using var database = scope.Level == "library" ? OpenCoverDatabase() : OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = ResetCommand(database, transaction, owner, scope);
         return InspectReset(command, scope);
@@ -80,7 +82,7 @@ internal sealed partial class LibraryStore
 
     public CompletedReset ApplyReset(Guid owner, ResetScope scope, string fingerprint)
     {
-        using var database = OpenDatabase();
+        using var database = scope.Level == "library" ? OpenCoverDatabase() : OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = ResetCommand(database, transaction, owner, scope);
         var plan = InspectReset(command, scope);
@@ -101,6 +103,12 @@ internal sealed partial class LibraryStore
         {
             command.CommandText = step.ApplySql;
             command.ExecuteNonQuery();
+        }
+        if (scope.Level == "library")
+        {
+            command.CommandText = "UPDATE library_folder SET import_revision = import_revision + 1;";
+            command.ExecuteNonQuery();
+            ClearIndexedArtwork(command);
         }
         if (scope.Level == "configuration")
             RecordLibraryAdditions(command, "lower(f.root_id) IN (SELECT value FROM json_each($roots))");
@@ -167,6 +175,18 @@ internal sealed partial class LibraryStore
             }
             affected.Add(new(step.Label, count));
         }
+        if (scope.Level == "library")
+        {
+            command.CommandText = """
+                SELECT (SELECT COUNT(*) FROM artwork.archive_cover)
+                    + (SELECT COUNT(*) FROM artwork.archive_without_pages)
+                    + (SELECT COUNT(*) FROM artwork.folder_cover)
+                    + (SELECT COUNT(*) FROM artwork.image);
+                """;
+            var artworkCount = (long)command.ExecuteScalar()!;
+            fingerprint.AppendData(JsonSerializer.SerializeToUtf8Bytes(artworkCount));
+            affected.Add(new("Artwork cache records", artworkCount));
+        }
         return new(scope, affected, Convert.ToHexString(fingerprint.GetHashAndReset()));
     }
 
@@ -175,6 +195,7 @@ internal sealed partial class LibraryStore
         "catalog" => CatalogReset,
         "progress" => ProgressReset,
         "configuration" => ConfigurationReset,
+        "library" => FullLibraryReset,
         _ => throw new ArgumentOutOfRangeException(nameof(level)),
     };
 

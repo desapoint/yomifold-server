@@ -5708,6 +5708,65 @@ def verify_maintenance_resets(executable, fixture):
         assert len(json.loads(owner.request(endpoint, 200))) == 3
         assert json.loads(owner.request(book, 200))["progress"]["revision"] == 0
 
+        current_source = next(folder for folder in owner.roots() if folder["id"] == source_id)
+        owner.request(f"{LIBRARY_ROOTS}/{source_id}", 200, method="PUT", token=owner.csrf(),
+                      body={"path": current_source["path"], "kind": "both", "name": "Keep this configuration", "managed": True})
+        owner.request(f"{LIBRARY_ROOTS}/{source_id}/intake-target", 204, method="PUT", token=owner.csrf(),
+                      body={"targetRoot": target_id})
+        owner.request(book + "/progress", 200, method="PUT", token=owner.csrf(),
+                      body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0, "completed": True})
+        reader_token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
+            db.execute("""
+                INSERT INTO reader_preference(owner_id, work_key, direction, layout, fit, zoom, zone_width)
+                SELECT owner_id, ?, 'rtl', 'single', 'page', 100, 15 FROM reading_progress
+                """, ("",))
+            db.execute("""
+                INSERT INTO reader_preference(owner_id, work_key, direction, layout, fit, zoom, zone_width)
+                SELECT owner_id, 'reader-profile/manga', 'rtl', 'single', 'page', 100, 15 FROM reading_progress
+                UNION ALL SELECT owner_id, 'fixture-work', 'rtl', 'single', 'page', 100, 15 FROM reading_progress
+                """)
+            db.execute("INSERT INTO series_collection VALUES (?, 'Reset collection', NULL)", (uuid4().hex,))
+            db.execute("""
+                INSERT INTO series_metadata_provider (series_id, provider, external_id)
+                SELECT id, 'anilist', '934' FROM series_metadata WHERE title = 'Reset Fixture'
+                """)
+
+        owner.request(endpoint + "/preview", 400, method="POST", token=owner.csrf(),
+                      body={"level": "library", "rootIds": [source_id]})
+        full_plan = preview(owner, "library")
+        assert full_plan["confirmation"] == "RESET LIBRARY AND IMPORT"
+        apply(owner, full_plan, 400, "RESET LIBRARY")
+        complete = apply(owner, preview(owner, "library"))
+        assert complete["level"] == "library"
+        assert json.loads(owner.request(endpoint, 200))[0]["id"] == complete["id"]
+        owner.request("/api/yomi/v1", 200, bearer=reader_token)
+        saved_folders = {folder["id"]: folder for folder in owner.roots()}
+        assert all(saved_folders[root]["state"] == "idle" for root in (source_id, target_id))
+        saved_source = saved_folders[source_id]
+        assert saved_source["kind"] == "both" and saved_source["managed"] and saved_source["intakeTargetId"] == target_id
+        assert saved_source["name"] == "Keep this configuration"
+        for root in (source_id, target_id):
+            assert owner.files(root)["total"] == owner.series(root, "?view=library")["total"] == 0
+        assert source_file.read_bytes() == target_file.read_bytes() == recovery.read_bytes() == contents
+        assert any(item["id"] == transfer["id"] for item in json.loads(owner.request(operations, 200)))
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+            assert db.execute("SELECT work_key FROM reader_preference ORDER BY work_key").fetchall() == [("",), ("reader-profile/manga",)]
+            for table in ("content_metadata", "series_metadata", "series_metadata_provider", "series_collection",
+                          "reading_progress", "canonical_chapter_state", "library_addition", "metadata_suggestion"):
+                assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
+        with closing(sqlite3.connect(backup_root / complete["backupDirectory"] / "organizer.sqlite")) as backup:
+            assert backup.execute("SELECT completed FROM reading_progress").fetchone() == (1,)
+            assert backup.execute("SELECT COUNT(*) FROM series_metadata_provider").fetchone() == (1,)
+
+        for root in (target_id, source_id):
+            owner.scan(root, full=True)
+            assert owner.files(root)["total"] == 1
+            assert owner.series(root, "?view=library")["total"] == 0
+        assert owner.files(source_id, "?view=pending")["total"] == 1
+        assert json.loads(owner.request(book, 200))["progress"]["revision"] == 0
+
     restored_data = fixture / "reset-restore"
     copytree(backup_path, restored_data)
     with start_app(executable, restored_data, media, None) as url:

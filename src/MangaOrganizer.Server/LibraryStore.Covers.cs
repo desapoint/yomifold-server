@@ -26,17 +26,23 @@ internal sealed partial class LibraryStore
             rows.Read();
             cleared = new(rows.GetInt64(0), rows.GetInt64(1));
         }
+        ClearIndexedArtwork(command);
+        command.CommandText = "PRAGMA artwork.incremental_vacuum;";
+        command.ExecuteNonQuery();
+        transaction.Commit();
+        return cleared;
+    }
+
+    private static void ClearIndexedArtwork(SqliteCommand command)
+    {
         command.CommandText = """
             DELETE FROM artwork.archive_cover;
             DELETE FROM artwork.archive_without_pages;
             DELETE FROM library_sidecar_stamp;
             DELETE FROM artwork.folder_cover;
             DELETE FROM artwork.image;
-            PRAGMA artwork.incremental_vacuum;
             """;
         command.ExecuteNonQuery();
-        transaction.Commit();
-        return cleared;
     }
 
     public SeriesCoverPicture? ReadCover(Guid rootId, string seriesKey, bool highResolution = false, bool localOnly = false)

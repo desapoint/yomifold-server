@@ -132,13 +132,13 @@ internal static class MaintenanceEndpoints
 
     private static ResetScope? NormalizeReset(ResetPreviewRequest request) => request switch
     {
-        { Level: "progress", RootIds: null or { Length: 0 } } => new("progress", []),
+        { Level: "progress" or "library", RootIds: null or { Length: 0 } } => new(request.Level!, []),
         { Level: "catalog" or "configuration", RootIds: { Length: > 0 and <= 200 } ids } when ids.All(id => id != Guid.Empty) =>
             new(request.Level!, ids.Distinct().Order().ToArray()),
         _ => null,
     };
 
-    private static string ResetPhrase(string level) => $"RESET {level.ToUpperInvariant()}";
+    private static string ResetPhrase(string level) => level == "library" ? "RESET LIBRARY AND IMPORT" : $"RESET {level.ToUpperInvariant()}";
     private static ITimeLimitedDataProtector ResetProtector(IDataProtectionProvider provider) =>
         provider.CreateProtector("MangaOrganizer.MaintenanceReset.v1").ToTimeLimitedDataProtector();
 }

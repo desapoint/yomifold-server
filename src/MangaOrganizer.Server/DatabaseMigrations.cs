@@ -91,6 +91,7 @@ internal static class DatabaseMigrations
         new("0077-series-chapter-volume-map"),
         new("0078-reader-chapter-alignment"),
         new("0079-yomi-chapter-slices"),
+        new("0080-full-library-reset"),
     ];
 
     public static int Apply(string dataDirectory)
