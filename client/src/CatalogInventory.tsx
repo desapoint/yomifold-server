@@ -9,7 +9,7 @@ import { getCsrfToken } from './api';
 import { BatchOrganizer } from './BatchOrganizer';
 import { BulkCoverageRow, useBulkFileCoverage } from './BulkFileCoverage';
 import type { FileCoverageState } from './BulkFileCoverage';
-import { ChapterCoverage } from './ChapterCoverage';
+import { CoverageHelp, SingleFileCoverageDialog } from './FileCoverageEditor';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import { SeriesProviderLinks } from './SeriesProviderLinks';
 import { CatalogFilters, catalogFilterQuery, defaultCatalogFilters, filterCounts, readingOptions } from './CatalogFilters';
@@ -349,7 +349,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
     (intake ? `/read/${file.contentId}/intake` :
       seriesKey ? seriesReaderHref(file.contentId, rootId, seriesKey, previewReading) : `/read/${file.contentId}`) + `?file=${file.id}` : null;
   const saveCoverage = onCoverageChanged ?? management?.onDataChanged;
-  const coverageUrl = saveCoverage && ROOTS_URL + '/' + rootId + '/series/' + (seriesKey ?? file.seriesKey) + '/coverage';
+  const canEditFileCoverage = !!saveCoverage;
   const coverageLabel = onCoverageChanged ? 'Assign volume or chapters' : 'Set chapter coverage';
   const destination = management?.intakeDestinations?.find(folder => folder.id === file.intakeDestinationId);
   const transferTarget = file.intakePath ? destination : undefined;
@@ -364,7 +364,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
   const actions = file.contentId && <>
     {readerHref && <ActionLink variant="ghost" icon={BookOpen} size={intake ? 'icon' : 'regular'} href={readerHref}
       aria-label={intake ? 'Read file' : undefined} title={intake ? 'Read file' : undefined}>{!intake && 'Read file'}</ActionLink>}
-    {intake && coverageUrl && <Button variant="ghost" size="icon" icon={ListOrdered} aria-label={coverageLabel}
+    {intake && canEditFileCoverage && <Button variant="ghost" size="icon" icon={ListOrdered} aria-label={coverageLabel}
       title={coverageLabel} onClick={() => setShowCoverage(true)} />}
     {intake && management && <EditReleaseTags rootId={rootId} fileId={file.id} iconOnly
       onSignedOut={onSignedOut} onSaved={() => finish(management.onDataChanged)} />}
@@ -380,7 +380,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
       <SplitIntakeFile rootId={rootId} file={file} onSignedOut={onSignedOut} onChange={() => finish(updateAssociation)} />}
     {onReleaseTagsChanged && !intake && <EditReleaseTags rootId={rootId} fileId={file.id} onSignedOut={onSignedOut}
       onSaved={() => finish(onReleaseTagsChanged)} />}
-    {!intake && coverageUrl && <Button variant="ghost" onClick={() => setShowCoverage(true)}>{coverageLabel}</Button>}
+    {!intake && canEditFileCoverage && <Button variant="ghost" onClick={() => setShowCoverage(true)}>{coverageLabel}</Button>}
     {intake && file.associationConfirmed && !staysInPlace && !destination &&
       <ActionLink variant="ghost" size="icon" icon={Settings2} href="/settings" aria-label={destinationLabel} title={destinationLabel} />}
     {transferTarget && <Button variant={intake ? 'ghost' : 'secondary'} size={intake ? 'icon' : 'regular'}
@@ -433,11 +433,9 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
           aria-label="Verify file in a scan" title="Verify file in a scan" onClick={management.onQuickScan} />}
       </div> : file.contentId && <div className={`action-row col-span-full empty:hidden${onAssociationChanged ? ' justify-end' : ''}`}>{actions}</div>}
       {file.contentId && <>
-        {showCoverage && coverageUrl && saveCoverage && <Modal title={coverageLabel} onClose={() => setShowCoverage(false)}>
-          <p className="m-0 mb-3 text-sm"><code>{file.relativePath}</code></p>
-          <ChapterCoverage url={coverageUrl} contentId={file.contentId} volumeHint={file.volume}
-            chapterHint={file.chapter} onSaved={() => finish(saveCoverage)} onSignedOut={onSignedOut} published={publishedCoverage} />
-        </Modal>}
+        {showCoverage && canEditFileCoverage && saveCoverage && <SingleFileCoverageDialog
+          rootId={rootId} file={file} published={publishedCoverage} title={coverageLabel}
+          onSaved={() => finish(saveCoverage)} onSignedOut={onSignedOut} onClose={() => setShowCoverage(false)} />}
         {move && management && (move === 'organize' || transferTarget) && <Modal
           title={move === 'transfer' ? 'Review intake transfer' : 'Move or rename file'} wide onClose={() => { if (!moving) setMove(null); }}>
           <FileMove rootId={rootId} fileId={file.id} relativePath={file.relativePath} folders={management.managedFolders}
@@ -491,7 +489,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   if (sort) params.set('sort', sort);
   if (seriesKey) params.set('seriesKey', seriesKey);
   if (volume) params.set('volume', volume);
-  if (canEditCoverage) params.set('includeCoverage', 'true');
+  if (canEditCoverage || management) params.set('includeCoverage', 'true');
   const { page, offset, setOffset, pageSize, error, retry } = useInventoryPage<CatalogEntry>(
     `${ROOTS_URL}/${rootId}/files`, version, onSignedOut, params);
   const persistent = !!onInspect && !!management;
@@ -575,10 +573,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
         trailing={editingCoverage ? editedStatus : <InventorySelectionControls selection={selection} pageIds={pageIds} />}>
         {actions}
       </StickyActionBar> : !seriesToolbar && (canEditCoverage || tagActions) && <div className="action-row border-b border-line px-4 py-2">{actions}</div>}
-      {editingCoverage && <p className="m-0 px-4 py-2 text-sm text-muted">
-        Enter a volume alone for a whole volume. Separate labels with commas, such as 1-12, Extra: Afterword, or 2:7 for volume 2, chapter 7.
-        Clear both fields to restore detected coverage.
-      </p>}
+      {editingCoverage && <div className="px-4 py-2"><CoverageHelp /></div>}
       {error && <div className="px-4 pb-3"><InventoryError retry={retry}>Could not load files.</InventoryError></div>}
       {!page && !error && <p className="px-4" role="status">Loading files…</p>}
       {folderResult && !folders && <p role="alert" className="m-0 px-4 py-2 text-sm text-danger">Could not load folder selection. Individual files remain selectable.</p>}
