@@ -3,8 +3,8 @@ import { getCsrfToken } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import type { MangaDexChapter, MangaDexPage } from './ProviderReferenceDialogs';
-import { allowedMatch, buildChapterMap, effectiveChapterVolumes, inheritedFileVolume, localEvidence, mangaDexVolumeEntries, mismatchDescriptions, seriesChapterRanges } from './seriesChapterMap';
-import type { ChapterVolume, Labels, MapFile, Mismatch } from './seriesChapterMap';
+import { allowedMatch, buildChapterMap, effectiveChapterVolumes, inheritedFileVolume, localEvidence, mangaDexListedRange, mangaDexVolumeEntries, matchOverrideChapters, mismatchDescriptions, seriesChapterRanges } from './seriesChapterMap';
+import type { ChapterVolume, FileMatch, Labels, MapFile, Mismatch } from './seriesChapterMap';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
 
@@ -156,13 +156,18 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
     setDrafts(current => new Map(current).set(keyFor(file), value));
   }
 
+  function matchedFields(match: FileMatch, chosen: Labels): Fields {
+    const override = matchOverrideChapters(match, effective);
+    return { ...fields(chosen, !override), ...(override ? { chapters: override } : {}), filledMismatches: match.mismatches };
+  }
+
   function fillAll() {
     setDrafts(current => {
       const result = new Map(current);
       for (const file of editableFiles) {
         const match = map.matches.get(file.id);
         const chosen = allowedMatch(match, allowedMismatches, (current.get(keyFor(file)) ?? initial(file)).volume);
-        if (match && chosen) result.set(keyFor(file), { ...fields(chosen, true), filledMismatches: match.mismatches });
+        if (match && chosen) result.set(keyFor(file), matchedFields(match, chosen));
       }
       return result;
     });
@@ -252,6 +257,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
           const inheritedRange = value.inheritChapters ? chapterRanges.get(value.volume) : undefined;
           const locked = saving || !editable(file);
           const chosen = allowedMatch(match, allowedMismatches, value.volume);
+          const listedRange = match ? mangaDexListedRange(match) : undefined;
           const filledWithMismatch = !!value.filledMismatches?.length;
           return <li key={file.id} className={`grid gap-3 rounded-lg border p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]
             ${filledWithMismatch ? 'border-danger bg-inset' : 'border-line'}`}>
@@ -259,6 +265,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
               <strong className="text-sm wrap-anywhere">{file.relativePath}</strong>
               {filledWithMismatch && <span className="ml-2 inline-flex rounded-full border border-danger px-2 py-0.5 text-xs font-semibold text-danger">Filled with mismatch</span>}
               <p className="m-0 text-sm text-muted">{match ? formatMatch(match.labels) : 'No MangaDex match'}</p>
+              {listedRange && <p className="m-0 text-sm text-muted">MangaDex lists chapters {listedRange}</p>}
               {match?.volumeOptions?.length && !match.labels.volume ? <p className="m-0 text-sm text-muted">Choose a volume from {match.volumeOptions.join(', ')}.</p> : null}
               <p className="m-0 text-xs text-muted">Local pages {file.pageCount ?? 'unknown'} · MangaDex {match && !match.labels.chapters.length ? 'listed volume pages' : 'pages'} {match?.pageCounts.length ? match.pageCounts.join(' or ') : 'unknown'}</p>
               {!!match?.mismatches.length && <p className="m-0 text-sm text-danger">{match.mismatches.map(kind => mismatchDescriptions[kind]).join(' · ')}</p>}
@@ -277,7 +284,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
               <div className="action-row col-span-2 justify-end">
                 <Button variant="ghost" size="compact" disabled={locked} onClick={() => setRow(file, fields(localEvidence(file)))}>Restore evidence</Button>
                 <Button variant="secondary" size="compact" disabled={locked || !chosen}
-                  onClick={() => { if (match && chosen) setRow(file, { ...fields(chosen, true), filledMismatches: match.mismatches }); }}>Apply MangaDex match</Button>
+                  onClick={() => { if (match && chosen) setRow(file, matchedFields(match, chosen)); }}>Apply MangaDex match</Button>
               </div>
             </div>
           </li>;
