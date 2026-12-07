@@ -159,7 +159,7 @@ internal sealed partial class LibraryStore
                 (SELECT json_group_array(chapter ORDER BY chapter_sort(chapter)) FROM logical_numbers n WHERE n.content_id = f.content_id)
             FROM library_file f JOIN library_root r ON r.id = f.root_id
             WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND r.state <> 'unavailable'
-                AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar'){{SeriesVisibility(published)}}
+                AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images'){{SeriesVisibility(published)}}
             ORDER BY f.relative_path, f.id;
             """;
 

@@ -27,9 +27,18 @@ The web reader and Android page API open the archive index and read image header
 
 Both readers share the server's two-minute cache of validated pages, including JPEG conversions. The server checks the archive location before serving a page and bounds the cache to 64 MiB.
 
-| Stage | Included formats | Acceptance |
-|---|---|---|
-| First reader | CBZ, image ZIP, and single-volume, non-solid, unencrypted CBR/RAR with JPEG, PNG, WebP and JPEG XL pages | Open a chapter through the WebUI, read in page order and resume from a second client. |
+| Format | Included releases |
+|---|---|
+| CBZ / ZIP | Unencrypted image archives |
+| CBR / RAR | Unencrypted single-volume RAR4 and RAR5 archives, including solid archives |
+| CB7 / 7z | Unencrypted single-volume archives using Copy, LZMA, or LZMA2, including solid archives |
+| PDF | Unencrypted documents up to 128 MiB, rendered as JPEG pages in document order |
+| EPUB | Image-backed fixed-layout books with one raster image per spine entry, either directly or wrapped in XHTML or SVG |
+| Loose images | Subfolders with two or more supported raster images and no archives at the same level |
+
+The reader keeps PDF document order and EPUB spine order. Loose image folders use the same natural filename order and cover rules as comic archives. Each folder has a content ID based on the names and bytes of its pages. The scanner keeps the images in place. Managed file transfer, deletion, and quarantine apply to individual archive files.
+
+JPEG XL pages | Open a chapter through the WebUI, read in page order and resume from a second client. |
 | Next formats | More RAR variants and loose image folders | Verify solid and split RAR variants and folder page order. Use the same reading and progress contract as CBZ and ZIP. |
 | Later formats | CB7/7z, PDF and fixed-layout EPUB | Qualify each decoder on Windows and Docker and verify that its page anchors survive ordinary client handoffs. |
 
@@ -39,7 +48,7 @@ Web and mobile page manifests include the page processing revision. The archive 
 
 The reader shows the saved chapter or volume title when available, with the series title as the fallback. Show known volume and chapter numbers and the filename. Separate dialogs show series metadata and file details. The bottom slider and page-number field support direct navigation. The reader's direction setting applies to the slider, arrow keys, page buttons and tap zones. **Page turn zone width** sets each edge to 0–50% of the reading area. The zones are transparent while reading and show translucent diagonal stripes in Reader settings. You can save the width with the other reader settings. The header and footer sit outside the tap zones.
 
-Reflowable EPUB and text annotations are deferred. The format stages are implementation targets. [Current catalog support](FILE-ORGANIZATION.md#read-only-catalog)
+Split archives, encrypted files, reflowable EPUB, and text annotations are outside the supported formats. [Current catalog support](FILE-ORGANIZATION.md#read-only-catalog)
 
 Files in the library and import intake are eligible for reading when their format is supported. An unmatched file can open by its catalog identity while its metadata association is pending. [Import intake and association](FILE-ORGANIZATION.md#import-intake-and-association)
 

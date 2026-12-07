@@ -29,7 +29,7 @@ internal sealed partial class LibraryStore
             SELECT f.id, f.relative_path, f.content_id, f.size, c.sha256, f.series_key, f.series_title, f.volume_hint, f.chapter_hint
             FROM library_file f JOIN library_content c ON c.id = f.content_id
             JOIN library_folder folder ON folder.root_id = f.root_id
-            WHERE f.root_id = $root AND f.id = $file AND folder.managed = 1;
+            WHERE f.root_id = $root AND f.id = $file AND f.extension <> 'images' AND folder.managed = 1;
             """;
         command.Parameters.AddWithValue("$root", root);
         command.Parameters.AddWithValue("$file", fileId);

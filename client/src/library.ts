@@ -87,7 +87,7 @@ export function hasPendingScanLookups(root: LibraryRoot) {
 }
 
 export function isReadableArchive(format: string) {
-  return ['cbz', 'zip', 'cbr', 'rar'].includes(format);
+  return ['cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images'].includes(format);
 }
 
 export function pageCountLabel(count: number) {

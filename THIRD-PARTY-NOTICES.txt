@@ -86,3 +86,9 @@ their bundled third-party notices in the licenses/ directory.
 SharpCompress 1.0.0
 Copyright (c) 2014 Adam Hathcock
 MIT License (full terms reproduced above).
+
+PDFium (Chromium 8193), distributed by bblanchon/pdfium-binaries
+The application includes PDFium native libraries for Linux and Windows.
+The wrapper's license and the licenses of PDFium and its bundled
+dependencies accompany the application in the licenses directory.
+https://github.com/bblanchon/pdfium-binaries/tree/chromium/8193

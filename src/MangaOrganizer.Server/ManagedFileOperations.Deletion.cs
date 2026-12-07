@@ -98,7 +98,8 @@ internal sealed partial class ManagedFileOperations
                 RecurseSubdirectories = true,
                 AttributesToSkip = FileAttributes.ReparsePoint,
                 IgnoreInaccessible = false,
-            }).Where(path => LibraryScanner.IsMediaExtension(Path.GetExtension(path))).All(selectedPaths.Contains);
+            }).Where(path => LibraryScanner.IsMediaExtension(Path.GetExtension(path)) ||
+                (RasterImage.IsPageName(path) && CoverArt.SidecarNumber(Path.GetFileName(path)) is null)).All(selectedPaths.Contains);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

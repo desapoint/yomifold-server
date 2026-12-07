@@ -77,7 +77,7 @@ internal sealed partial class LibraryStore
         command.CommandText = $$"""
             SELECT folder.path, f.relative_path, f.size, f.modified_at
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
-            WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND f.extension IN ('cbz','zip','cbr','rar')
+            WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND f.extension IN ('cbz','zip','cbr','rar','cb7','7z','pdf','epub','images')
             {{SeriesVisibility(published)}} ORDER BY f.relative_path LIMIT 5;
             """;
         var archives = new List<ReaderDetectionSource>();

@@ -92,6 +92,8 @@ internal static class LibraryScanner
             cancellationToken.ThrowIfCancellationRequested();
             RequireDirectory(directory.FullName);
             var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false };
+            var pages = new List<FileInfo>();
+            var hasArchives = false;
             foreach (var entry in directory.EnumerateFileSystemInfos("*", options))
             {
                 if (entry is DirectoryInfo && entry.Name.Equals(ManagedFileOperations.QuarantineDirectory, StringComparison.OrdinalIgnoreCase)) continue;
@@ -106,11 +108,22 @@ internal static class LibraryScanner
                 }
                 else if (entry is FileInfo file && IsMediaExtension(file.Extension))
                 {
+                    hasArchives = true;
                     var relativePath = Path.GetRelativePath(path, file.FullName).Replace(Path.DirectorySeparatorChar, '/');
                     var size = file.Length;
                     var modifiedAt = file.LastWriteTimeUtc;
                     addFile(new(relativePath, file.Extension[1..].ToLowerInvariant(), size, modifiedAt));
                 }
+                else if (entry is FileInfo image && pages.Count <= ArchivePages.MaxEntryCount && LooseImagePages.IsPage(image))
+                {
+                    pages.Add(image);
+                }
+            }
+
+            var releasePath = Path.GetRelativePath(path, directory.FullName).Replace(Path.DirectorySeparatorChar, '/');
+            if (!hasArchives && releasePath != "." && LooseImagePages.Describe(releasePath, pages) is { } release)
+            {
+                addFile(release);
             }
         }
     }

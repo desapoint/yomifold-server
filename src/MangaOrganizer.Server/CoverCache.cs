@@ -8,7 +8,7 @@ internal sealed record EncodedCoverFingerprint(string Sha256, int Width, int Hei
 
 internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? transaction = null)
 {
-    public const int ArchiveCodecVersion = 3;
+    public const int ArchiveCodecVersion = 4;
     public const int ImageEncoderVersion = 1;
     // Older entries have no version. Only JPEG previews were encoded through the affected JPEG XL path.
     public const string CurrentImageEncoding = "(image.encoder_version = $imageEncoderVersion OR substr(image.data, 1, 2) <> X'FFD8')";

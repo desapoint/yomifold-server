@@ -111,7 +111,7 @@ internal static class YomiReadingEndpoints
             var page = store.ReadFiles(root, offset, pageSize, key, "", null, "library", includeCoverage: true);
             foreach (var file in page.Items)
             {
-                if (file.ContentId is null || file.Extension is not ("cbz" or "zip" or "cbr" or "rar") || file.PageCount == 0) continue;
+                if (file.ContentId is null || !ArchivePages.Supports(file.Extension) || file.PageCount == 0) continue;
                 var chapters = file.Coverage?.Chapters ?? [];
                 var volume = file.Coverage?.Volume ?? file.Volume;
                 var name = Path.GetFileNameWithoutExtension(file.RelativePath);

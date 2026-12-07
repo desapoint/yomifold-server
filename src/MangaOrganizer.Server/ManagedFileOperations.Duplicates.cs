@@ -23,7 +23,7 @@ internal sealed partial class ManagedFileOperations
         var identity = Identity(source);
         var comparisons = store.ReadDuplicateCandidates(source).Select(candidate => Compare(source, candidate, identity))
             .Where(item => item.Kind != "unrelated").ToArray();
-        return new(FileView(source), comparisons, source.Managed && source.State == "complete");
+        return new(FileView(source), comparisons, source.Format != LooseImagePages.Format && source.Managed && source.State == "complete");
     }
 
     public FileOperationView PreviewQuarantine(QuarantineRequest request)
@@ -135,6 +135,12 @@ internal sealed partial class ManagedFileOperations
         };
         if (!exact) return new(FileView(candidate), kind, false, reason, shared, sourceOnly, candidateOnly, false, reason);
 
+        if (source.Format == LooseImagePages.Format || candidate.Format == LooseImagePages.Format)
+        {
+            const string readOnly = "Loose image folders are read-only.";
+            return new(FileView(candidate), kind, false, readOnly, shared, sourceOnly, candidateOnly, false, readOnly);
+        }
+
         var candidateIdentity = Identity(candidate);
         if (sourceIdentity is null || candidateIdentity is null)
         {
@@ -156,7 +162,7 @@ internal sealed partial class ManagedFileOperations
             candidateBlock is null, candidateBlock ?? verified);
     }
 
-    private static string ArchiveFormat(string extension) => extension switch { "cbz" => "zip", "cbr" => "rar", _ => extension };
+    private static string ArchiveFormat(string extension) => extension switch { "cbz" => "zip", "cbr" => "rar", "cb7" => "7z", _ => extension };
 
     private static string? QuarantineBlock(DuplicateFile source, DuplicateFile keep, PhysicalFile identity, bool matchingAssignments)
     {
@@ -170,6 +176,7 @@ internal sealed partial class ManagedFileOperations
     internal static DuplicateFileView FileView(DuplicateFile file) => new(file.RootId, file.FileId, file.RelativePath,
         Path.Combine(file.RootPath, file.RelativePath), file.Format, file.Size, Convert.ToHexStringLower(file.Sha256),
         file.VolumeHint, file.VolumeHint is not null && file.ChapterHint is null, file.Coverage, file.HasCover, file.SeriesCoverKey,
-        !file.Managed ? "Enable managed file operations for this folder to quarantine the copy."
+        file.Format == LooseImagePages.Format ? "Loose image folders are read-only."
+            : !file.Managed ? "Enable managed file operations for this folder to quarantine the copy."
             : file.State != "complete" ? "Complete a scan of this folder before quarantining a copy." : null, file.SeriesKey);
 }

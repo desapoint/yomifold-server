@@ -84,7 +84,7 @@ internal sealed partial class LibraryStore
         (SELECT json_group_array(json_array(sample.relative_path, sample.content_id, sample.size, sample.modified_at))
          FROM (SELECT f.relative_path, f.content_id, f.size, f.modified_at FROM library_file f
                WHERE f.root_id = groups.root_id AND f.series_key = groups.series_key
-                   AND f.extension IN ('cbz','zip','cbr','rar')
+                   AND f.extension IN ('cbz','zip','cbr','rar','cb7','7z','pdf','epub','images')
                ORDER BY f.relative_path LIMIT 5) sample)
         """;
 
