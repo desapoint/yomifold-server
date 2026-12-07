@@ -52,9 +52,9 @@ internal sealed partial class LibraryStore
         return command.ExecuteNonQuery() > 0;
     }
 
-    private static void PublishImportDecisions(SqliteCommand group, string? onlyFile = null)
+    private static void PublishImportDecisions(SqliteCommand group, string? onlyFile = null, bool reviewedOnly = false)
     {
-        PublishImportCoverage(group, onlyFile);
+        PublishImportCoverage(group, onlyFile, reviewedOnly);
         using var command = group.Connection!.CreateCommand();
         command.Transaction = group.Transaction;
         command.Parameters.AddWithValue("$root", group.Parameters["$root"].Value);
@@ -65,7 +65,7 @@ internal sealed partial class LibraryStore
             FROM library_file f JOIN import_release_draft draft ON draft.file_id = f.id AND draft.content_id = f.content_id
             WHERE f.root_id = $root AND f.series_key = $series AND ($onlyFile IS NULL OR f.id = $onlyFile)
                 AND
-            """ + " " + ConfirmedSeries + " ORDER BY f.id;";
+            """ + " " + ConfirmedSeries + ImportDecisionFileScope(group, command, reviewedOnly) + " ORDER BY f.id;";
         var pending = new List<(string File, string Content, ReleaseTags Tags, ReleaseObservation[]? Evidence)>();
         using (var rows = command.ExecuteReader())
             while (rows.Read())
@@ -79,7 +79,14 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
-    private static void PublishImportCoverage(SqliteCommand group, string? onlyFile = null)
+    private static string ImportDecisionFileScope(SqliteCommand group, SqliteCommand command, bool reviewedOnly)
+    {
+        if (!reviewedOnly) return "";
+        command.Parameters.AddWithValue("$reviewFiles", group.Parameters["$reviewFiles"].Value);
+        return " AND f.id IN (SELECT reviewed.id FROM (" + ReviewedFiles + ") reviewed)";
+    }
+
+    private static void PublishImportCoverage(SqliteCommand group, string? onlyFile, bool reviewedOnly)
     {
         using var command = group.Connection!.CreateCommand();
         command.Transaction = group.Transaction;
@@ -91,7 +98,7 @@ internal sealed partial class LibraryStore
             FROM library_file f JOIN import_file_coverage draft ON draft.file_id = f.id AND draft.content_id = f.content_id
             WHERE f.root_id = $root AND f.series_key = $series AND ($onlyFile IS NULL OR f.id = $onlyFile)
                 AND
-            """ + " " + ConfirmedSeries + " ORDER BY f.id;";
+            """ + " " + ConfirmedSeries + ImportDecisionFileScope(group, command, reviewedOnly) + " ORDER BY f.id;";
         var pending = new List<(string File, string Content, string Volume, SeriesChapter[] Chapters, bool Whole)>();
         using (var rows = command.ExecuteReader())
             while (rows.Read())

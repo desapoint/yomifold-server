@@ -22,7 +22,9 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MetadataSuggestionRevision = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup? AutomaticSuggestion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesMetadata? SavedMetadata = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? SavedProviderLinks = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? SavedProviderLinks = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExistingMatchId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesFileReview[]? PendingMatchFiles = null);
 
 internal sealed partial class LibraryStore
 {
@@ -105,8 +107,10 @@ internal sealed partial class LibraryStore
             : "MAX(addition_date) OVER cohort";
         var files = review ? """
             , json_group_array(json_object('FileId', f.id, 'ContentId', f.content_id) ORDER BY f.id)
-                  FILTER (WHERE f.content_id IS NOT NULL) AS review_files
-            """ : "";
+                  FILTER (WHERE f.content_id IS NOT NULL) AS review_files,
+              json_group_array(json_object('FileId', f.id, 'ContentId', f.content_id) ORDER BY f.id)
+                  FILTER (WHERE f.content_id IS NOT NULL AND (cm.metadata_id IS NULL OR linked.id IS NOT NULL) AND NOT (
+            """ + ConfirmedSeries + ")) AS pending_match_files" : "";
         var groups = """
         WITH file_groups AS (
             SELECT f.root_id, f.series_key, MIN(COALESCE(f.series_title, f.relative_path)) AS path_title, COUNT(*) AS file_count,
@@ -138,7 +142,7 @@ internal sealed partial class LibraryStore
                 binding.metadata_id IS NULL AND NOT EXISTS (
                     SELECT 1 FROM library_file peer JOIN content_metadata linked ON linked.content_id = peer.content_id
                     WHERE peer.root_id = g.root_id AND peer.series_key = g.series_key) AS can_confirm_match
-        """ + (review ? ", g.review_files" : "") + """
+        """ + (review ? ", g.review_files, g.pending_match_files" : "") + """
             FROM file_groups g LEFT JOIN series_metadata_binding binding ON binding.root_id = g.root_id AND binding.series_key = g.series_key
             LEFT JOIN series_metadata m ON m.id = COALESCE(binding.metadata_id, g.linked_metadata)
         )
@@ -241,7 +245,8 @@ internal sealed partial class LibraryStore
                 (SELECT candidates FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0),
                 can_confirm_match, review_files, has_local_cover, local_cover_id, candidate.work_key,
-                COALESCE((SELECT lookup_failed FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0)
+                COALESCE((SELECT lookup_failed FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0),
+                pending_match_files
             """;
         var readingFields = includeReading ? ", " + CoverReadingResultFields : "";
         includeCoverRevision = includeCoverRevision && published;
@@ -273,10 +278,12 @@ internal sealed partial class LibraryStore
                     : DoujinFilename.Parse(Path.GetFileNameWithoutExtension(title))?.Title ?? "";
             }
             var displayTitle = lookupTitle switch { null => title, "" => "Unidentified series", _ => lookupTitle };
-            var readingOffset = includeMatches ? 17 : 8;
+            var readingOffset = includeMatches ? 18 : 8;
             var progress = includeReading ? ReadCoverReadingSummary(rows, readingOffset) : null;
             if (includeReading && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, readingOffset + 4)));
-            if (includeMatches && hasMetadata && ReadText(rows, 15) is { } work) savedWorks.Add((items.Count, work));
+            var existingMatch = includeMatches && hasMetadata ? ReadText(rows, 15) : null;
+            var pending = existingMatch is null ? null : JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(17));
+            if (existingMatch is not null) savedWorks.Add((items.Count, existingMatch));
             items.Add(new(rows.GetGuid(0), rows.GetString(1), displayTitle, rows.GetInt64(3), suggested, rows.GetBoolean(5),
                 hasMetadata, includeMatches && rows.GetBoolean(11) && rows.GetBoolean(10),
                 published ? ReadText(rows, 7) : null, lookupTitle,
@@ -285,7 +292,9 @@ internal sealed partial class LibraryStore
                 ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null,
                 MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, settled: !rows.GetBoolean(10) && !rows.GetBoolean(16)),
                 MetadataSuggestionRevision: proposals is null ? null : ReadText(rows, 8),
-                AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, automaticOnly: true, settled: !rows.GetBoolean(10) && !rows.GetBoolean(16))?.FirstOrDefault()));
+                AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, automaticOnly: true, settled: !rows.GetBoolean(10) && !rows.GetBoolean(16))?.FirstOrDefault(),
+                ExistingMatchId: pending is { Length: > 0 } ? existingMatch : null,
+                PendingMatchFiles: pending is { Length: > 0 } ? pending : null));
         }
         rows.Close();
 

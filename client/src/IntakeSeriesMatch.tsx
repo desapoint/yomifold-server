@@ -102,6 +102,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   const candidates = (ranked ?? []).map(group => cachedGroupMetadata(group, series.metadataSuggestionRevision))
     .filter((item): item is Metadata => !!item);
   const leading = provider ?? suggestion;
+  const existingMatch = !intakeDraft && series.existingMatchId && series.pendingMatchFiles?.length
+    ? { metadataId: series.existingMatchId, reviewFiles: series.pendingMatchFiles, importRevision } : undefined;
   const canConfirm = !intakeDraft?.pendingProvider && !!(suggestion || provider || intakeDraft?.values);
   const matches = leading ? [leading, ...candidates.filter(item => item.sourceKey !== leading.sourceKey)] : candidates;
   const localTitle = readIntakeDraft?.(null)?.snapshot?.fields.title.trim() || series.title;
@@ -197,6 +199,26 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       providerDetails: candidate.providerDetails ? { ...candidate.providerDetails, genres: fields.genres ?? [] } : null });
   }
 
+  async function confirmSavedMatch() {
+    if (!existingMatch) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`${seriesCoverUrl(series.rootId, series.key)}/association/confirm-match`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        body: JSON.stringify(existingMatch),
+      });
+      if (response.status === 401) { onSignedOut(); return; }
+      if (!response.ok) {
+        const error = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(error?.message ?? 'Could not confirm this match.');
+      }
+      notify('success', `Confirmed files for ${series.title}.`, linkedSeriesAction(series.rootId, series.key));
+      onSaved();
+    } catch (reason) {
+      notify('error', reason instanceof Error ? reason.message : 'Could not confirm this match.');
+    } finally { setBusy(false); }
+  }
+
   async function apply(candidate: Metadata = provider ?? suggestion ?? local, cover = draft.coverDraft) {
     setBusy(true);
     try {
@@ -261,9 +283,9 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       </div>
     </div>
     <div className="intake-series-confirm flex min-w-0 flex-wrap items-center justify-end gap-1">
-      {!series.hasMetadata && <Button icon={Check} variant="ghost" size="icon" aria-label="Confirm match" title="Confirm match"
-        disabled={saving || disabled || !canConfirm}
-        onClick={() => void apply()} />}
+      {(!series.hasMetadata || existingMatch) && <Button icon={Check} variant="ghost" size="icon" aria-label="Confirm match" title="Confirm match"
+        disabled={saving || disabled || (!existingMatch && !canConfirm)}
+        onClick={() => void (existingMatch ? confirmSavedMatch() : apply())} />}
       <Button variant="ghost" icon={ListChecks} size="icon" aria-label="Review metadata" title="Review metadata"
         disabled={saving || disabled} onClick={() => {
           if (leading) setPreview({ index: 0, view: 'compare' });
