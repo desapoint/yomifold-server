@@ -6791,30 +6791,75 @@ def verify_existing_intake_match(executable, fixture):
         assert json.loads(owner.request(base + "/provider-links?published=true", 200))[0]["id"] == "934"
 
 
+def verify_installed_app(executable, fixture):
+    """Check the installed payload without repeating the portable functional suite."""
+    media = fixture / "installed-media"
+    create_media_fixture(media)
+    password = uuid4().hex
+    data = fixture / "installed-data"
+    with start_app(executable, data, media, password) as url:
+        wait_for_server(url)
+        browser = Browser(url)
+        html = browser.request("/", 200).decode()
+        assert "<title>Yomifold Server</title>" in html
+        (script,) = re.findall(r'<script[^>]+src="([^"]+)"', html)
+        assert browser.request(script, 200)
+        (stylesheet,) = re.findall(r'<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"', html)
+        assert browser.request(stylesheet, 200)
+        assert browser.headers.get_content_type() == "text/css"
+        browser.request("/api/server", 401)
+        browser.sign_in(password)
+        identity = browser.server_id()
+        roots = browser.roots()
+        root = next(root for root in roots if Path(root["path"]).samefile(media / "primary"))
+        browser.scan(root["id"])
+        assert browser.files(root["id"], "?limit=100")
+        assert (data / "organizer.sqlite").is_file()
+    with start_app(executable, data, media, password) as url:
+        wait_for_server(url)
+        browser = Browser(url)
+        browser.sign_in(password)
+        assert browser.server_id() == identity
+    print("Passed installed WebUI, authentication, library scan, database and restart")
+
+
+def timed_check(name, check, *args, **kwargs):
+    started = time.monotonic()
+    print(f"Starting {name}", flush=True)
+    try:
+        return check(*args, **kwargs)
+    finally:
+        print(f"{name}: {time.monotonic() - started:.1f}s", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--app", type=Path, help="published executable")
     mode.add_argument("--image", help="built Docker image")
+    mode.add_argument("--installed-app", type=Path, help="installed executable (targeted package smoke)")
     target = parser.parse_args()
     with tempfile.TemporaryDirectory() as fixture:
+        if target.installed_app:
+            timed_check("installed application", verify_installed_app, str(target.installed_app.resolve()), Path(fixture))
+            return
         media = Path(fixture) / "media"
         create_media_fixture(media)
         managed_media = Path(fixture) / "managed-media"
         create_managed_fixture(managed_media)
         if target.app:
             executable = str(target.app.resolve())
-            verify_web_setup(executable, Path(fixture), media)
-            verify_external_metadata(executable, Path(fixture))
-            verify_metadata_providers(executable, Path(fixture))
-            verify_series_volume_map(executable, Path(fixture))
-            verify_exact_reader_alignment(executable, Path(fixture))
-            verify_archive_chapter_folders(executable, Path(fixture))
-            verify_existing_intake_match(executable, Path(fixture))
-            verify_metadata_queue(executable, Path(fixture))
-            verify_scan_checkpoints(executable, Path(fixture))
-            verify_import_evidence_reset(executable, Path(fixture))
-            verify_maintenance_resets(executable, Path(fixture))
+            timed_check("verify_web_setup", verify_web_setup, executable, Path(fixture), media)
+            timed_check("verify_external_metadata", verify_external_metadata, executable, Path(fixture))
+            timed_check("verify_metadata_providers", verify_metadata_providers, executable, Path(fixture))
+            timed_check("verify_series_volume_map", verify_series_volume_map, executable, Path(fixture))
+            timed_check("verify_exact_reader_alignment", verify_exact_reader_alignment, executable, Path(fixture))
+            timed_check("verify_archive_chapter_folders", verify_archive_chapter_folders, executable, Path(fixture))
+            timed_check("verify_existing_intake_match", verify_existing_intake_match, executable, Path(fixture))
+            timed_check("verify_metadata_queue", verify_metadata_queue, executable, Path(fixture))
+            timed_check("verify_scan_checkpoints", verify_scan_checkpoints, executable, Path(fixture))
+            timed_check("verify_import_evidence_reset", verify_import_evidence_reset, executable, Path(fixture))
+            timed_check("verify_maintenance_resets", verify_maintenance_resets, executable, Path(fixture))
             data_dir = Path(fixture) / "data"
             smoke(lambda password: start_app(executable, data_dir, media, password), media, data_directory=data_dir)
             managed_data = Path(fixture) / "managed-data"
