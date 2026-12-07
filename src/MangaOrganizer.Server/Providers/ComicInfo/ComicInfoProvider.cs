@@ -1,11 +1,12 @@
 namespace MangaOrganizer.Server;
 
-internal sealed class ComicInfoProvider : IProviderModule
+internal sealed class ComicInfoProvider : IMetadataProviderModule
 {
     internal static readonly ProviderDescriptor Definition = new("comicinfo", "ComicInfo",
         "https://anansi-project.github.io/docs/comicinfo/intro");
 
     public ProviderDescriptor Descriptor => Definition;
+    public MetadataProviderPolicy MetadataPolicy { get; } = new(DefaultEnabled: true);
 
     public void Register(ProviderBuilder builder)
     {

@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClient personalClient)
-    : MetadataProviderClient(new Uri("https://api.mangadex.org/"), localEndpoint)
+    : ProviderHttpClient(new Uri("https://api.mangadex.org/"), localEndpoint)
 {
     private const string Includes = "includes%5B%5D=author&includes%5B%5D=artist&includes%5B%5D=cover_art";
 

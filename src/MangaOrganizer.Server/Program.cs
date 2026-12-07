@@ -96,18 +96,8 @@ builder.Services.AddSingleton<LibraryScanQueue>();
 builder.Services.AddSingleton<BookReader>();
 builder.Services.AddSingleton<ReaderProfileDetector>();
 builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(), dataDirectory));
-builder.Services.AddProviderModule(new AniListProvider());
-builder.Services.AddProviderModule(new ComicInfoProvider());
-builder.Services.AddProviderModule(new MangaUpdatesProvider());
-builder.Services.AddProviderModule(new MangaBakaProvider());
-builder.Services.AddProviderModule(new MangaDexProvider());
-builder.Services.AddProviderModule(new EHentaiProvider());
-builder.Services.AddSingleton<ProviderRegistry>();
-builder.Services.AddSingleton<RankedMetadataCatalog>();
-foreach (var (provider, label) in new[] { ("anilist", "AniList"), ("mangaupdates", "MangaUpdates"), ("mangabaka", "MangaBaka"), ("mangadex", "MangaDex") })
-    builder.Services.AddSingleton<ILibraryMetadataSource>(services => new LinkedCatalogMetadata(
-        services.GetRequiredService<RankedMetadataCatalog>().Find(provider)!, label, services.GetRequiredService<LibraryStore>()));
-builder.Services.AddSingleton<ILibraryMetadataSource, CombinedLibraryMetadata>();
+builder.Services.AddProviderModules();
+builder.Services.AddMetadataProviderSources();
 builder.Services.AddSingleton<LibraryMetadataRefresh>();
 builder.Services.AddSingleton<ProviderProgressSync>();
 builder.Services.AddSingleton<GitHubReleaseFeed>();

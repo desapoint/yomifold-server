@@ -3,7 +3,8 @@ using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record MetadataProviderInfo(string Id, string Label, string Website, string? Terms, bool LinkOnly = false);
+internal sealed record MetadataProviderInfo(string Id, string Label, string Website, string? Terms,
+    bool LinkOnly, bool DefaultEnabled, string[] Links);
 internal sealed record MetadataProviderPreference(string Id, bool? Enabled = null, string? Usage = null)
 {
     [JsonIgnore]
@@ -25,24 +26,13 @@ internal sealed record MetadataProviderConfiguration(MetadataProviderPreference[
 
 internal static class MetadataProviderSettings
 {
-    internal static readonly MetadataProviderInfo[] Providers =
-    [
-        new(AniListProvider.Definition.Id, AniListProvider.Definition.Label,
-            AniListProvider.Definition.Website, AniListProvider.Definition.Terms),
-        new(MangaUpdatesProvider.Definition.Id, MangaUpdatesProvider.Definition.Label,
-            MangaUpdatesProvider.Definition.Website, MangaUpdatesProvider.Definition.Terms),
-        new(MangaBakaProvider.Definition.Id, MangaBakaProvider.Definition.Label,
-            MangaBakaProvider.Definition.Website, MangaBakaProvider.Definition.Terms),
-        new(ComicInfoProvider.Definition.Id, ComicInfoProvider.Definition.Label,
-            ComicInfoProvider.Definition.Website, ComicInfoProvider.Definition.Terms),
-        new(MangaDexProvider.Definition.Id, MangaDexProvider.Definition.Label,
-            MangaDexProvider.Definition.Website, MangaDexProvider.Definition.Terms),
-        new(EHentaiProvider.Definition.Id, EHentaiProvider.Definition.Label,
-            EHentaiProvider.Definition.Website, EHentaiProvider.Definition.Terms, LinkOnly: true),
-    ];
+    internal static readonly MetadataProviderInfo[] Providers = ProviderModules.All.OfType<IMetadataProviderModule>()
+        .Select(module => new MetadataProviderInfo(module.Descriptor.Id, module.Descriptor.Label,
+            module.Descriptor.Website, module.Descriptor.Terms, module.MetadataPolicy.LinkOnly,
+            module.MetadataPolicy.DefaultEnabled, module.MetadataPolicy.ExternalLinks ?? [])).ToArray();
 
     internal static MetadataProviderPreference[] Defaults() => Providers
-        .Select(provider => new MetadataProviderPreference(provider.Id, provider.Id is "anilist" or "comicinfo")).ToArray();
+        .Select(provider => new MetadataProviderPreference(provider.Id, provider.DefaultEnabled)).ToArray();
 
     internal static bool IsEnabled(LibraryStore store, string id) =>
         store.ReadMetadataProviderPreferences().Any(entry => entry.Id == id && entry.AllowsManual);

@@ -145,14 +145,8 @@ internal static class MetadataProviderEndpoints
         Providers = configuration.Providers.Select(preference =>
         {
             var provider = MetadataProviderSettings.Providers.Single(provider => provider.Id == preference.Id);
-            string[] links = provider.Id switch
-            {
-                "anilist" => ["myanimelist"],
-                "mangabaka" => ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "shikimori"],
-                "mangadex" => ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "bookwalker"],
-                _ => [],
-            };
-            return new { provider.Id, provider.Label, Enabled = preference.AllowsManual, Usage = preference.EffectiveUsage, provider.Website, provider.Terms, provider.LinkOnly, Links = links };
+            return new { provider.Id, provider.Label, Enabled = preference.AllowsManual, Usage = preference.EffectiveUsage,
+                provider.Website, provider.Terms, provider.LinkOnly, provider.Links };
         }),
     });
 }

@@ -1,10 +1,11 @@
 namespace MangaOrganizer.Server;
 
-internal sealed class EHentaiProvider : IProviderModule
+internal sealed class EHentaiProvider : IMetadataProviderModule
 {
     internal static readonly ProviderDescriptor Definition = new("e-hentai", "E-Hentai", "https://e-hentai.org/");
 
     public ProviderDescriptor Descriptor => Definition;
+    public MetadataProviderPolicy MetadataPolicy { get; } = new(LinkOnly: true);
 
     public void Register(ProviderBuilder builder)
     {

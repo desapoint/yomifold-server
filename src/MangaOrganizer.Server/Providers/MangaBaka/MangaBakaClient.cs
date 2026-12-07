@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 internal sealed class MangaBakaClient(string? localEndpoint)
-    : MetadataProviderClient(new Uri("https://api.mangabaka.org/"), localEndpoint)
+    : ProviderHttpClient(new Uri("https://api.mangabaka.org/"), localEndpoint)
 {
     public override string Id => MangaBakaProvider.Definition.Id;
 

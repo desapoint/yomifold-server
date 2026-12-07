@@ -1,11 +1,12 @@
 namespace MangaOrganizer.Server;
 
-internal sealed class MangaBakaProvider : IProviderModule
+internal sealed class MangaBakaProvider : IMetadataProviderModule
 {
     internal static readonly ProviderDescriptor Definition = new("mangabaka", "MangaBaka",
         "https://mangabaka.org/", "https://mangabaka.org/about/data-license");
 
     public ProviderDescriptor Descriptor => Definition;
+    public MetadataProviderPolicy MetadataPolicy { get; } = new(ExternalLinks: ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "shikimori"]);
 
     public void Register(ProviderBuilder builder)
     {

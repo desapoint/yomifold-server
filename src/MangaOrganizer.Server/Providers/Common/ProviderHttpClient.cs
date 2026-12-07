@@ -5,7 +5,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
-internal abstract class MetadataProviderClient : IDisposable
+internal abstract class ProviderHttpClient : IDisposable
 {
     private readonly HttpClient client;
     private readonly MemoryCache cache = new(new MemoryCacheOptions { SizeLimit = 8 * 1024 * 1024 });
@@ -13,7 +13,7 @@ internal abstract class MetadataProviderClient : IDisposable
     private DateTimeOffset nextRequest;
     private DateTimeOffset cooldown;
 
-    protected MetadataProviderClient(Uri endpoint, string? localEndpoint)
+    protected ProviderHttpClient(Uri endpoint, string? localEndpoint)
     {
         if (!string.IsNullOrWhiteSpace(localEndpoint))
         {
@@ -111,11 +111,4 @@ internal abstract class MetadataProviderClient : IDisposable
         cache.Dispose();
         requests.Dispose();
     }
-
-    protected CatalogMetadataMatch Candidate(string id, string url, DateTimeOffset observedAt, string title, string[] aliases,
-        string? format, string? summary, string? status, int? chapters, int? volumes, int? startYear,
-        string? thumbnail, string? large, string[] genres, SeriesTag[] tags, MetadataCredit[] credits,
-        IReadOnlyDictionary<string, MetadataSourceIdentity>? upstream = null) =>
-        MetadataCandidateFactory.Create(Id, id, url, observedAt, title, aliases, format, summary, status,
-            chapters, volumes, startYear, thumbnail, large, genres, tags, credits, upstream);
 }

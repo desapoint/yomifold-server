@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 internal sealed class EHentaiClient(string? localEndpoint)
-    : MetadataProviderClient(new Uri("https://api.e-hentai.org/"), localEndpoint)
+    : ProviderHttpClient(new Uri("https://api.e-hentai.org/"), localEndpoint)
 {
     public override string Id => EHentaiProvider.Definition.Id;
     protected override bool CacheResponses => false;

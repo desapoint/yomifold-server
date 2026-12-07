@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 // One shared upstream connection, cache, request gate and cooldown for this
 // service. Capability adapters own mapping into their application contracts.
 internal sealed class MangaUpdatesClient(string? localEndpoint)
-    : MetadataProviderClient(new Uri("https://api.mangaupdates.com/"), localEndpoint)
+    : ProviderHttpClient(new Uri("https://api.mangaupdates.com/"), localEndpoint)
 {
     public override string Id => MangaUpdatesProvider.Definition.Id;
 

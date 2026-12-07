@@ -1,11 +1,12 @@
 namespace MangaOrganizer.Server;
 
-internal sealed class MangaDexProvider : IProviderModule
+internal sealed class MangaDexProvider : IMetadataProviderModule
 {
     internal static readonly ProviderDescriptor Definition = new("mangadex", "MangaDex",
         "https://mangadex.org/");
 
     public ProviderDescriptor Descriptor => Definition;
+    public MetadataProviderPolicy MetadataPolicy { get; } = new(ExternalLinks: ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "bookwalker"]);
 
     public void Register(ProviderBuilder builder)
     {

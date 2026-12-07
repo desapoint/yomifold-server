@@ -1,11 +1,12 @@
 namespace MangaOrganizer.Server;
 
-internal sealed class MangaUpdatesProvider : IProviderModule
+internal sealed class MangaUpdatesProvider : IMetadataProviderModule
 {
     internal static readonly ProviderDescriptor Definition = new("mangaupdates", "MangaUpdates",
         "https://www.mangaupdates.com/", "https://mangaupdates.apidocumentation.com/");
 
     public ProviderDescriptor Descriptor => Definition;
+    public MetadataProviderPolicy MetadataPolicy { get; } = new();
 
     public void Register(ProviderBuilder builder)
     {

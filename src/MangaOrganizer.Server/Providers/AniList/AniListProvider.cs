@@ -1,11 +1,12 @@
 namespace MangaOrganizer.Server;
 
-internal sealed class AniListProvider : IProviderModule
+internal sealed class AniListProvider : IMetadataProviderModule
 {
     internal static readonly ProviderDescriptor Definition = new("anilist", "AniList",
         "https://anilist.co/", "https://docs.anilist.co/guide/terms-of-use");
 
     public ProviderDescriptor Descriptor => Definition;
+    public MetadataProviderPolicy MetadataPolicy { get; } = new(DefaultEnabled: true, ExternalLinks: ["myanimelist"]);
 
     public void Register(ProviderBuilder builder)
     {
