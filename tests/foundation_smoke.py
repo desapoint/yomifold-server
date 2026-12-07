@@ -247,8 +247,6 @@ def verify_web_setup(executable, fixture, media):
         database.executescript("""
             DROP TABLE yomi_chapter_slice;
             DROP TABLE reader_chapter_alignment;
-            DROP VIEW active_series_provider_chapter_volume;
-            DROP TABLE series_provider_chapter_volume;
             DROP TABLE reader_page_delivery;
             DROP TABLE import_release_draft;
             DROP TABLE import_file_coverage;
@@ -268,6 +266,8 @@ def verify_web_setup(executable, fixture, media):
             DROP TABLE volume_completion;
             DROP TABLE chapter_volume_link;
             DROP VIEW existing_chapter_labels;
+            DROP VIEW active_series_provider_chapter_volume;
+            DROP TABLE series_provider_chapter_volume;
             DROP VIEW canonical_legacy_coverage;
             DROP VIEW chapter_location_work;
             DROP TABLE canonical_chapter_mapping;
