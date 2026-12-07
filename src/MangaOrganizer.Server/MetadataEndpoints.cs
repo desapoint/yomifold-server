@@ -12,7 +12,7 @@ internal sealed record MetadataChange(string? Title, string? Kind, string? Alter
     string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null,
     StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null, string? ProviderReview = null,
     bool ClearMetadata = false, ProviderLinkEdit?[]? ProviderLinks = null, Dictionary<string, string[]>? FieldReviews = null,
-    string?[]? Genres = null, EditablePublicationFacts? PublicationFacts = null, bool ConfirmSuggestion = false);
+    string?[]? Genres = null, EditablePublicationFacts? PublicationFacts = null, bool ConfirmSuggestion = false, MetadataTitleVariant?[]? TitleVariants = null);
 internal sealed record EditablePublicationFacts(string? Format, string? Country, int? StartYear, int? EndYear)
 {
     internal bool IsValid => Format is not { Length: > 64 } && Country is not { Length: > 20 } &&
@@ -112,6 +112,10 @@ internal static class MetadataEndpoints
                 return Results.BadRequest(new { message = "Enter up to 32 alternate titles with 1–300 characters each." });
 
             var distinct = MetadataRefreshPlan.FilterAlternateTitles(title, alternates.Select(value => value!.Trim()));
+            if (change.TitleVariants is { } variants && (variants.Length > 64 || variants.Any(item =>
+                item?.Title?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
+                item.Language is { } code && (code.Length is not (2 or 3) || !code.All(char.IsAsciiLetterLower)))))
+                return Results.BadRequest(new { message = "Enter valid names and languages for the alternate titles." });
             if (change.Staff is { } staff && (staff.Length > 200 || staff.Any(credit =>
                 credit?.Name?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
                 credit.Role?.Trim().Length > 100 || credit.Role?.Any(char.IsControl) == true)))
@@ -120,6 +124,8 @@ internal static class MetadataEndpoints
                 EmptyAsNull(change.Status), change.TotalChapters, change.TotalVolumes, null)
             {
                 AlternateTitles = distinct,
+                TitleVariants = change.TitleVariants?.OfType<MetadataTitleVariant>().Select(item =>
+                    item with { Title = item.Title.Trim() }).ToArray(),
                 SummaryMarkup = EmptyAsNull(change.SummaryMarkup),
                 ManualAuthor = change.Author?.Trim(),
                 ManualArtist = change.Artist?.Trim(),

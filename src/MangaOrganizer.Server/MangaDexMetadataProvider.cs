@@ -70,7 +70,10 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint, MangaDexPe
         var titles = values.Get("title");
         var title = Localized(titles, 300);
         if (title is null) return null;
-        var aliases = Values(titles, 300).Concat(values.Items("altTitles").SelectMany(entry => Values(entry, 300))).Names(title);
+        var original = values.Text("originalLanguage", 30);
+        var variants = MetadataTitlePreferences.FromLocalized(titles, original)
+            .Concat(values.Items("altTitles").SelectMany(entry => MetadataTitlePreferences.FromLocalized(entry, original))).ToArray();
+        var aliases = variants.Select(item => item.Title).Names(title);
         var relationships = series.Items("relationships").ToArray();
         var credits = relationships.Select(entry =>
             (Name: entry.Get("attributes").Text("name", 200), Type: entry.Text("type", 20)))
@@ -90,6 +93,7 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint, MangaDexPe
         var candidate = Candidate(id, $"{Site}/title/{id}", observedAt, title, aliases, "MANGA", Localized(values.Get("description"), 6000),
             status, null, null, values.Number("year", 4000), cover is null ? null : cover + ".256.jpg", cover,
             genres, keywords, credits, Upstream(values.Get("links")));
+        candidate = candidate with { Metadata = MetadataTitlePreferences.Attach(candidate.Metadata, variants) };
         return cover is not null && candidate.Metadata.ProviderDetails is { } details
             ? candidate with { Metadata = candidate.Metadata with { ProviderDetails = details with { CoverIntermediateUrl = cover + ".512.jpg" } } }
             : candidate;

@@ -264,7 +264,8 @@ internal sealed partial class LibraryStore
     private static MetadataCandidateGroup[]? RankedSuggestions(MetadataProposal[]? proposals, MetadataProviderConfiguration configuration,
         Guid root, string key, string title, bool automaticOnly = false, bool settled = true)
     {
-        var available = RankedCandidates(proposals, configuration.Providers, root, automaticOnly);
+        var available = RankedCandidates(proposals, configuration.Providers, root, automaticOnly)
+            .Select(match => MetadataTitlePreferences.Apply(match, configuration.PreferredTitles)).ToArray();
         if (available.Length == 0) return null;
         var groups = MetadataCandidateGroups.Group(available);
         var close = settled && IsCloseMatch(groups, title);
@@ -274,7 +275,7 @@ internal sealed partial class LibraryStore
             // Keep the group's own lead first; unrelated local evidence can fill missing fields but must not replace the selected work.
             if (group.Members.Length > 0 && ordered[0] != group.Members[0])
                 ordered = ordered.Where(item => item != group.Members[0]).Prepend(group.Members[0]).ToArray();
-            var document = MetadataCompositionEndpoints.CreateReview(root, key, ordered, configuration.Mode, configuration.CombineLists, coverPriority: configuration.Providers);
+            var document = MetadataCompositionEndpoints.CreateReview(root, key, ordered, configuration.Mode, configuration.CombineLists, coverPriority: configuration.Providers, titleOrder: configuration.PreferredTitles);
             return group with { Preview = MetadataCompositionEndpoints.Preview(document, configuration.Mode, configuration.CombineLists, automaticOnly),
                 Close = close && index == 0 };
         }).ToArray();
@@ -324,7 +325,7 @@ internal sealed partial class LibraryStore
             var first = selected.OrderBy(item => Array.FindIndex(configuration.Providers, preference => preference.Id == item.Provider)).First();
             ordered = ordered.Where(item => item != first).Prepend(first).ToArray();
         }
-        return MetadataCompositionEndpoints.CreateReview(root, key, ordered, mode, request.CombineLists ?? configuration.CombineLists, revision, configuration.Providers);
+        return MetadataCompositionEndpoints.CreateReview(root, key, ordered, mode, request.CombineLists ?? configuration.CombineLists, revision, configuration.Providers, configuration.PreferredTitles);
     }
 
     private static MetadataProposal[]? ReadMetadataProposals(SqliteCommand command, string revision)

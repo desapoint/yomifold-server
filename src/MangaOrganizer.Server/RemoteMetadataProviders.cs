@@ -169,17 +169,21 @@ internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
     private CatalogMetadataMatch? Map(JsonElement series, DateTimeOffset observedAt, string? hitTitle = null)
     {
         if (series.Identifier("series_id") is not { } id || series.Text("title", 300) is not { } title) return null;
-        var aliases = series.Items("associated").Select(value => value.Text("title", 300)).Append(hitTitle).Names(title);
+        var associated = series.Items("associated").ToArray();
+        var aliases = associated.Select(value => value.Text("title", 300)).Append(hitTitle).Names(title);
         var image = series.Get("image").Get("url");
         var genres = series.Items("genres").Select(genre => genre.Text("genre", 100)).Names();
         var tags = series.Items("categories").Select(tag => tag.Text("category", 100)).Names().Select(name => new SeriesTag(name, false)).ToArray();
         var credits = series.Items("authors").Select(author => (Name: author.Text("name", 200), Role: author.Text("type", 80)))
             .Where(author => author.Name is not null).Select(author => new MetadataCredit(author.Name!, author.Role)).ToArray();
-        return Candidate(id, series.Link("url") ?? $"https://www.mangaupdates.com/series.html?id={id}", observedAt, title, aliases,
+        var candidate = Candidate(id, series.Link("url") ?? $"https://www.mangaupdates.com/series.html?id={id}", observedAt, title, aliases,
             series.Text("type", 50), series.Text("description", 6000),
             series.Get("completed").ValueKind == JsonValueKind.True ? "FINISHED" : null,
             null, null, series.Number("year", 4000), image.Link("thumb") ?? image.Link("original"),
             image.Link("original"), genres, tags, credits);
+        var variants = associated.Select(item => MetadataTitlePreferences.Variant(item.Text("title", 300), item.Text("language", 30)))
+            .Append(MetadataTitlePreferences.Variant(title, series.Text("title_language", 30)));
+        return candidate with { Metadata = MetadataTitlePreferences.Attach(candidate.Metadata, variants) };
     }
 }
 
@@ -236,9 +240,24 @@ internal sealed class MangaBakaMetadataProvider(string? localEndpoint) :
         var raw = cover.Get("raw").Link("url") ?? cover.Link("raw");
         var large = cover.Get("x350").Link("x2") ?? cover.Get("x350").Link("x1") ?? cover.Link("x350");
         var thumbnail = cover.Get("x250").Link("x1") ?? cover.Link("x250") ?? large ?? raw;
-        return Candidate(id, series.Link("canonical_url") ?? $"https://mangabaka.org/{id}", observedAt, title, aliases,
+        var candidate = Candidate(id, series.Link("canonical_url") ?? $"https://mangabaka.org/{id}", observedAt, title, aliases,
             series.Text("type", 50), series.Text("description", 6000), status, series.Number("total_chapters"),
             series.Number("final_volume"), year, thumbnail, raw ?? large, genres, categories, credits, Upstream(series.Get("source")));
+        var original = series.Text("original_language", 30);
+        var variants = titles.OrderByDescending(entry => entry.Get("is_primary").ValueKind == JsonValueKind.True)
+            .ThenByDescending(entry => entry.Items("traits").Any(trait => trait.TextValue(20) == "official"))
+            .Select(entry => MetadataTitlePreferences.Variant(entry.Text("title", 300), entry.Text("language", 30),
+                romanized: entry.Items("traits").Any(trait => trait.TextValue(20) is "romanized" or "transliterated"),
+                original: original is not null && entry.Text("language", 30) == original))
+            .Concat([MetadataTitlePreferences.Variant(series.Text("english_title", 300), "en"),
+                     MetadataTitlePreferences.Variant(series.Text("romanized_title", 300), original, romanized: true),
+                     MetadataTitlePreferences.Variant(series.Text("native_title", 300), original, original: true)]);
+        var secondary = series.Get("secondary_titles");
+        if (secondary.ValueKind == JsonValueKind.Object)
+            variants = variants.Concat(secondary.EnumerateObject().Take(24).SelectMany(group =>
+                group.Value.ValueKind == JsonValueKind.Array ? group.Value.EnumerateArray().Take(16).Select(entry =>
+                    MetadataTitlePreferences.Variant(entry.Text("title", 300), group.Name)) : []));
+        return candidate with { Metadata = MetadataTitlePreferences.Attach(candidate.Metadata, variants) };
     }
 
     private static Dictionary<string, MetadataSourceIdentity> Upstream(JsonElement source)

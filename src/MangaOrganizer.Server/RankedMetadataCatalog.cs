@@ -78,13 +78,14 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
         AniListCatalogProvider.Origin(match.ProviderId, DateTimeOffset.UtcNow), match.Upstream);
 }
 
-internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters)
+internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters, LibraryStore store)
 {
     private readonly Dictionary<string, IRemoteMetadataProvider> remote = adapters.ToDictionary(adapter => adapter.Id);
 
     public async Task<RankedMetadataResult> Search(string title, MetadataProviderPreference[] preferences,
         ReaderDetectionSource[] archives, CancellationToken cancellationToken, bool queued = false)
     {
+        var titleOrder = store.ReadMetadataProviderConfiguration().PreferredTitles;
         var titleKey = SeriesSuggestions.Key("", title);
         var results = await Task.WhenAll(preferences.Where(preference => preference.AllowsManual &&
                 (preference.Id == "comicinfo" || remote.ContainsKey(preference.Id)))
@@ -111,7 +112,7 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
             {
                 var matches = queued ? await remote[id].SearchQueued(title, deadline.Token) : await remote[id].Search(title, deadline.Token);
                 if (matches is null) return new([], [new(id, DateTimeOffset.UtcNow.AddSeconds(3), Deferred: true)]);
-                return new(matches.DistinctBy(match => match.Id).OrderByDescending(match => MatchRank(match.Metadata, titleKey)).ToArray(), []);
+                return new(matches.DistinctBy(match => match.Id).Select(match => MetadataTitlePreferences.Apply(match, titleOrder)).OrderByDescending(match => MatchRank(match.Metadata, titleKey)).ToArray(), []);
             }
             catch (MetadataLookupException error)
             {

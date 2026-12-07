@@ -16,8 +16,12 @@ internal sealed record MetadataProviderPreference(string Id, bool? Enabled = nul
     public bool AllowsAutomatic => EffectiveUsage == "automatic";
 }
 internal sealed record MetadataProviderSettingsChange(MetadataProviderPreference?[]? Providers,
-    string? Mode = null, bool? CombineLists = null);
-internal sealed record MetadataProviderConfiguration(MetadataProviderPreference[] Providers, string Mode = "combined", bool CombineLists = false);
+    string? Mode = null, bool? CombineLists = null, string[]? TitleOrder = null);
+internal sealed record MetadataProviderConfiguration(MetadataProviderPreference[] Providers, string Mode = "combined", bool CombineLists = false, string[]? TitleOrder = null)
+{
+    [JsonIgnore]
+    public string[] PreferredTitles => TitleOrder ?? MetadataTitlePreferences.DefaultOrder;
+}
 
 internal static class MetadataProviderSettings
 {

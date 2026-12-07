@@ -83,13 +83,15 @@ internal sealed class LinkedCatalogMetadata(IRemoteMetadataProvider provider, st
     {
         if (!provider.IsValidId(linked.Id)) return null;
         var observed = DateTimeOffset.UtcNow;
-        if (!refresh && store.ReadRecentProviderMetadata(seriesId, linked, observed) is { } cached) return cached;
+        var titleOrder = store.ReadMetadataProviderConfiguration().PreferredTitles;
+        if (!refresh && store.ReadRecentProviderMetadata(seriesId, linked, observed) is { Metadata.TitleVariants: not null } cached)
+            return cached with { Metadata = MetadataTitlePreferences.Apply(cached.Metadata, titleOrder) };
         if (await provider.ReadForRefresh(linked.Id, cancellationToken, refresh) is not { Id: { } id } candidate ||
             ProviderIdentities.Normalize(candidate.Provider, id) != linked) return null;
         var observedAt = candidate.ListingOrigin.ObservedAt ?? observed;
         var reading = ToReading(candidate with { Origin = candidate.ListingOrigin with { ObservedAt = observedAt } });
         store.CacheProviderMetadata(seriesId, linked, reading, observedAt);
-        return reading;
+        return reading with { Metadata = MetadataTitlePreferences.Apply(reading.Metadata, titleOrder) };
     }
 
     internal static MetadataSourceReading ToReading(CatalogMetadataMatch candidate) =>
@@ -126,10 +128,10 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
             catch (MetadataLookupException error) { failure ??= error; }
         }
         if (sources.Count == 0 && failure is not null) throw failure;
-        return sources.Count == 0 ? null : Compose(sources.ToArray(), configuration.CombineLists);
+        return sources.Count == 0 ? null : Compose(sources.ToArray(), configuration.CombineLists, configuration.PreferredTitles);
     }
 
-    internal static MetadataSourceReading Compose(MetadataSourceReading[] sources, bool combineLists) =>
-        new(MetadataRefreshPlan.Compose(sources, combineLists), new("combined"),
+    internal static MetadataSourceReading Compose(MetadataSourceReading[] sources, bool combineLists, string[] titleOrder) =>
+        new(MetadataRefreshPlan.Compose(sources, combineLists, titleOrder), new("combined"),
             sources.Select(source => source.Cover).OfType<ReviewedProviderCover>().FirstOrDefault());
 }
