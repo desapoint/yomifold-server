@@ -3,7 +3,7 @@ import { getCsrfToken } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import type { MangaDexChapter, MangaDexPage } from './ProviderReferenceDialogs';
-import { allowedMatch, buildChapterMap, effectiveChapterVolumes, inheritedFileVolume, localEvidence, mangaDexVolumeEntries, mismatchDescriptions } from './seriesChapterMap';
+import { allowedMatch, buildChapterMap, effectiveChapterVolumes, inheritedFileVolume, localEvidence, mangaDexVolumeEntries, mismatchDescriptions, seriesChapterRanges } from './seriesChapterMap';
 import type { ChapterVolume, Labels, MapFile, Mismatch } from './seriesChapterMap';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
@@ -12,13 +12,14 @@ type Props = {
   rootId: string; seriesKey: string; published?: boolean;
   onSignedOut: () => void; onChange?: () => void; onClose: () => void;
 };
-type Fields = { volume: string; chapters: string; filledMismatches?: Mismatch[] };
+type Fields = { volume: string; chapters: string; inheritChapters?: boolean; filledMismatches?: Mismatch[] };
 type SavedMap = { providerId: string | null; entries: ChapterVolume[]; reviewed: ChapterVolume[] };
 type FilePage = { items: MapFile[]; total: number };
 const empty = { volume: '', chapters: '' };
 
-function fields(labels: Labels): Fields {
-  return { volume: labels.volume ?? '', chapters: labels.chapters.join(', ') };
+function fields(labels: Labels, inheritVolume = false): Fields {
+  return { volume: labels.volume ?? '', chapters: labels.chapters.join(', '),
+    inheritChapters: inheritVolume && !!labels.volume && !labels.chapters.length };
 }
 
 function formatMatch(labels: Labels) {
@@ -47,6 +48,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
   const liveEntries = useMemo(() => mangaDexVolumeEntries(references), [references]);
   const providerEntries = providerId ? liveEntries : savedMap?.entries;
   const effective = useMemo(() => effectiveChapterVolumes(providerEntries ?? [], savedMap?.reviewed ?? []), [providerEntries, savedMap]);
+  const chapterRanges = useMemo(() => seriesChapterRanges(effective), [effective]);
   const fallback = useMemo(() => (savedMap?.entries ?? []).map(entry => ({
     id: entry.chapter, ...entry, title: null, language: null, groups: [], pageCount: null,
   })), [savedMap]);
@@ -124,7 +126,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
   const editable = (file: MapFile) => !!file.contentId && !!file.coverage;
   const initial = (file: MapFile) => {
     const evidence = file.coverage?.reviewed ? file.coverage : localEvidence(file);
-    return fields({ ...evidence, volume: inheritedFileVolume(evidence, effective) });
+    return fields({ ...evidence, volume: inheritedFileVolume(evidence, effective) }, file.coverage?.reviewed);
   };
   const keyFor = (file: MapFile) => file.contentId ?? file.id;
   const counts = useMemo(() => {
@@ -160,7 +162,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
       for (const file of editableFiles) {
         const match = map.matches.get(file.id);
         const chosen = allowedMatch(match, allowedMismatches, (current.get(keyFor(file)) ?? initial(file)).volume);
-        if (match && chosen) result.set(keyFor(file), { ...fields(chosen), filledMismatches: match.mismatches });
+        if (match && chosen) result.set(keyFor(file), { ...fields(chosen, true), filledMismatches: match.mismatches });
       }
       return result;
     });
@@ -247,6 +249,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
         {files?.map(file => {
           const match = map.matches.get(file.id);
           const value = drafts.get(keyFor(file)) ?? initial(file);
+          const inheritedRange = value.inheritChapters ? chapterRanges.get(value.volume) : undefined;
           const locked = saving || !editable(file);
           const chosen = allowedMatch(match, allowedMismatches, value.volume);
           const filledWithMismatch = !!value.filledMismatches?.length;
@@ -267,13 +270,14 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
                   onChange={event => setRow(file, { ...value, volume: event.target.value })} />
               </label>
               <label className="grid min-w-0 gap-1 text-sm">Chapters
-                <input aria-label={`Chapters for ${file.relativePath}`} maxLength={7500} placeholder="8-14, 14.5" value={value.chapters} disabled={locked}
-                  onChange={event => setRow(file, { ...value, chapters: event.target.value })} />
+                <input aria-label={`Chapters for ${file.relativePath}`} maxLength={7500} placeholder="8-14, 14.5" value={inheritedRange ?? value.chapters} disabled={locked}
+                  onChange={event => setRow(file, { ...value, chapters: event.target.value, inheritChapters: false })} />
+                {inheritedRange && <span className="text-xs text-muted">From the series map. Edit to override for this file.</span>}
               </label>
               <div className="action-row col-span-2 justify-end">
                 <Button variant="ghost" size="compact" disabled={locked} onClick={() => setRow(file, fields(localEvidence(file)))}>Restore evidence</Button>
                 <Button variant="secondary" size="compact" disabled={locked || !chosen}
-                  onClick={() => { if (match && chosen) setRow(file, { ...fields(chosen), filledMismatches: match.mismatches }); }}>Apply MangaDex match</Button>
+                  onClick={() => { if (match && chosen) setRow(file, { ...fields(chosen, true), filledMismatches: match.mismatches }); }}>Apply MangaDex match</Button>
               </div>
             </div>
           </li>;
