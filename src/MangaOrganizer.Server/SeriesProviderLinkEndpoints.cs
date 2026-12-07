@@ -21,6 +21,18 @@ internal static class SeriesProviderLinkEndpoints
             return Results.Ok(work.Links);
         });
 
+        group.MapPost("/validate", async (Guid root, string seriesKey, bool? published, ProviderIdentity?[]? links,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
+                links is not { Length: <= 60 } || links.Any(link => link is null ||
+                    link.Provider is not { Length: > 0 and <= 64 } || !link.Provider.All(char.IsAsciiLetterOrDigit) ||
+                    link.Id is not { Length: > 0 and <= 2048 } || link.Id.Any(char.IsControl)))
+                return Results.BadRequest(new { message = "Invalid provider identity. Review the selected provider and ID." });
+            return store.ReadProviderLinkStatuses(root, seriesKey.ToLowerInvariant(), published != false,
+                links.OfType<ProviderIdentity>().Distinct().ToArray()) is { } statuses ? Results.Ok(statuses) : Results.NotFound();
+        }).WithMetadata(new RequestSizeLimitAttribute(256 * 1024));
+
         group.MapMethods("", ["PATCH"], async (Guid root, string seriesKey, ProviderLinkEditRequest request,
             LibraryStore store, HttpContext context, IAntiforgery antiforgery, IDataProtectionProvider protection) =>
         {
@@ -44,8 +56,9 @@ internal static class SeriesProviderLinkEndpoints
                 }
             }
             catch (Exception error) when (error is JsonException or CryptographicException) { return Results.BadRequest(); }
-            return store.SaveEditedProviderLinks(root, key, validated) is { } saved ? Results.Ok(saved) :
-                Results.Conflict(new { message = "A link changed or already belongs to another series." });
+            string? failure = null;
+            return store.SaveEditedProviderLinks(root, key, validated, message => failure = message) is { } saved ? Results.Ok(saved) :
+                Results.Conflict(new { message = failure ?? "The series association changed. Refresh the editor and review the links." });
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024 * 1024));
 
         group.MapPost("", async (Guid root, string seriesKey, SeriesProviderLinkRequest request, HttpContext context,
@@ -63,10 +76,11 @@ internal static class SeriesProviderLinkEndpoints
                 if (match?.Id is not { } found || ProviderIdentities.Normalize(provider, found) is not { } primary)
                     return Results.NotFound();
 
-                return store.SaveSeriesProviderLinks(root, seriesKey.ToLowerInvariant(), work.SeriesId, primary, match.Upstream)
+                string? failure = null;
+                return store.SaveSeriesProviderLinks(root, seriesKey.ToLowerInvariant(), work.SeriesId, primary, match.Upstream, message => failure = message)
                     is { } saved ? Results.Ok(saved) : Results.Conflict(new
                     {
-                        message = "This provider already has a different link, the ID belongs to another series, or this series changed.",
+                        message = failure ?? "The series association changed. Refresh and review the provider link.",
                     });
             }
             catch (MetadataLookupException error)

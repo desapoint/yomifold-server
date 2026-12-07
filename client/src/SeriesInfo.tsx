@@ -341,6 +341,27 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     [...(original?.remoteCovers ?? []), ...Object.values(sourceValues).flatMap(review => review?.covers ?? [])],
     context.onSignedOut, false);
   const links = [...active.values()];
+  const validationKey = JSON.stringify(links.map(({ provider, id }) => ({ provider, id })));
+  const [linkValidation, setLinkValidation] = useState<{ key: string; statuses?: { provider: string; id: string; status: string; message: string }[]; error?: boolean }>();
+  const onValidationSignedOut = context.onSignedOut;
+  useEffect(() => {
+    if (!linksReady) return;
+    const request = new AbortController();
+    const validate = async () => {
+      try {
+        const response = await fetch(url + '/provider-links/validate?published=' + published, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+          body: validationKey, signal: request.signal,
+        });
+        if (response.status === 401) { onValidationSignedOut(); return; }
+        if (!response.ok) throw new Error();
+        const statuses = await response.json();
+        if (!request.signal.aborted) setLinkValidation({ key: validationKey, statuses });
+      } catch { if (!request.signal.aborted) setLinkValidation({ key: validationKey, error: true }); }
+    };
+    void validate();
+    return () => request.abort();
+  }, [url, published, linksReady, validationKey, onValidationSignedOut]);
   const linkedProviders = links.filter(link => providerNames[link.provider] && link.provider !== 'manual');
   const stageCover = !!context.intake || !!providerReview || !!linkEdits?.length || !metadata;
   const candidate: Metadata | undefined = stageCover && links.length ? {
@@ -602,6 +623,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           !active.size && <p className="m-0 text-sm text-muted">{linksReady ? 'No provider links' : 'Loading provider links…'}</p>}
         {[...active.values()].map(link => {
           const changed = edits.some(edit => edit.provider === link.provider);
+          const status = linkValidation?.key === validationKey ? linkValidation.statuses?.find(item => item.provider === link.provider && item.id === link.id) : undefined;
           const supported = enabled.includes(link.provider);
           const external = listingUrl(link);
           const cover = artwork.covers.find(item => item.provider === link.provider && item.id === link.id);
@@ -615,6 +637,9 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
               <span className="ms-2 text-xs text-muted">{link.id}</span>
               {changed && <span className="ms-2 text-xs text-warning">Pending</span>}
               {!supported && <span className="ms-2 text-xs">ID only</span>}
+              <p className={`m-0 mt-1 text-xs ${status?.status === 'ownedElsewhere' ? 'text-danger' : status?.status === 'replacement' ? 'text-warning' : 'text-muted'}`} role="status">
+                {status?.message ?? (linkValidation?.key === validationKey && linkValidation.error ? 'Unable to validate ownership. Save will check again.' : 'Checking ownership…')}
+              </p>
             </div>
             {supported && <>
               <Button type="button" variant="secondary" size="compact" disabled={busy}

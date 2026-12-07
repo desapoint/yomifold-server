@@ -264,16 +264,11 @@ internal static class MetadataEndpoints
                 linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts,
                 suggestionRevision: cachedReview?.SuggestionRevision, suggestionProviders: cachedReview?.SuggestionProviders,
                 attachExisting: change.ConfirmSuggestion || attachExisting, reportFailure: message => failure = message) is { } saved
-                ? Results.Ok(saved) : failure is not null
-                    ? Results.Conflict(new { message = failure }) : change.ProviderReview is not null || linkEdits is { Length: > 0 }
-                    ? Results.Conflict(new { message = "The series changed or a provider ID is already linked to another Library series." })
-                    : change.ImportRevision is not null
-                    ? Results.Conflict(new { message = "Import or the reviewed files changed. Refresh Import and review the draft again." })
-                    : cover is not null
-                    ? Results.Conflict(new { message = "The reviewed files or cover changed. Refresh the inventory and review again." })
-                    : change.ReviewFiles is not null
-                        ? Results.Conflict(new { message = "The reviewed files changed. Refresh the inventory and review the files again." })
-                        : Results.NotFound();
+                ? Results.Ok(saved)
+                : change.ProviderReview is not null || linkEdits is { Length: > 0 } || change.ImportRevision is not null ||
+                    cover is not null || change.ReviewFiles is not null
+                    ? Results.Conflict(new { message = failure ?? "The review changed. Refresh and review the current series again." })
+                    : Results.Json(new { message = failure ?? "The series is no longer available. Refresh the inventory." }, statusCode: 404);
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024 * 1024));
 
         series.MapPut("/coverage", async (Guid root, string seriesKey, CoverageChange change, bool? published, LibraryStore store,
