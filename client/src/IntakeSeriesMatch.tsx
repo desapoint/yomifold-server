@@ -4,6 +4,7 @@ import { MetadataCandidateReview } from './MetadataCandidateReview';
 import type { CandidateReview } from './MetadataCandidateReview';
 import { MetadataSuggestionMenu } from './MetadataSuggestionMenu';
 import { getCsrfToken } from './api';
+import { attachExistingSeries, libraryCover, libraryMetadata, type SavedSeriesMatch } from './LibraryAssociation';
 import type { Series } from './CatalogInventory';
 import { cachedGroupMetadata, prepareProviderReview, providerNames } from './MetadataSearch';
 import type { ProviderReference } from './MetadataSearch';
@@ -20,7 +21,7 @@ import { Button, Modal } from './ui';
 type Props = { series: Series; onSignedOut: () => void; onSaved: () => void };
 
 export function hasIntakeSuggestion(series: Series) {
-  return !!series.existingMatchId || !!(series.metadataSuggestionRevision && series.automaticSuggestion?.members.length);
+  return !!(series.metadataSuggestionRevision && series.automaticSuggestion?.members.length);
 }
 
 export function intakeSuggestion(series: Series) {
@@ -31,15 +32,20 @@ function metadataReferences(item: Metadata): ProviderReference[] {
   return item.references ?? item.providerLinks ?? [];
 }
 
-export function resolveIntakeMatch(series: Series, review: IntakeDraftProps = {}): Metadata | undefined {
-  if (review.intakeDraft) {
-    return intakeDraftMatch(review.intakeDraft, series);
-  }
+export function selectedLibraryMatch(series: Series, review: IntakeDraftProps = {}) {
+  if (review.intakeDraft) return review.intakeDraft.libraryMatch;
   if (review.selectionCleared) return undefined;
-  if (series.hasMetadata || series.existingMatchId) return series.savedMetadata ? { ...series.savedMetadata, providerLinks: series.savedProviderLinks,
-    sourceKey: series.existingMatchId ? `library/${series.existingMatchId}` : undefined,
-    sourceLabel: series.existingMatchId ? 'Existing Library / saved series' : 'Saved metadata' } : undefined;
-  if ((series.libraryMatches?.length ?? 0) > 1) return undefined;
+  return series.libraryMatches?.find(match => match.id === series.existingMatchId && match.preferred);
+}
+
+export function resolveIntakeMatch(series: Series, review: IntakeDraftProps = {}): Metadata | undefined {
+  const library = selectedLibraryMatch(series, review);
+  if (library) return libraryMetadata(library, library.id === series.existingMatchId ? series.savedMetadata : undefined);
+  if (review.intakeDraft) return intakeDraftMatch(review.intakeDraft, series);
+  if (review.selectionCleared) return undefined;
+  if (series.hasMetadata) return series.savedMetadata ? { ...series.savedMetadata, providerLinks: series.savedProviderLinks,
+    sourceLabel: 'Saved metadata' } : undefined;
+  if (series.libraryMatches?.length) return undefined;
   return intakeSuggestion(series);
 }
 
@@ -61,22 +67,15 @@ export function intakeDraftMatch(draft: IntakeMetadataDraft | undefined, series:
 }
 
 function savedMatch(series: Series, review: IntakeDraftProps = {}) {
-  return !review.intakeDraft && !review.selectionCleared && series.existingMatchId && series.pendingMatchFiles?.length
-    ? { metadataId: series.existingMatchId, reviewFiles: series.pendingMatchFiles, importRevision: review.importRevision,
-        draftRevision: review.draftRevision, selectLibraryWork: !series.hasMetadata } : undefined;
-}
-
-async function attachSavedMatch(series: Series, match: NonNullable<ReturnType<typeof savedMatch>>, onSignedOut: () => void) {
-  const response = await fetch(`${seriesCoverUrl(series.rootId, series.key)}/association/confirm-match`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-    body: JSON.stringify(match),
-  });
-  if (response.status === 401) { onSignedOut(); return false; }
-  if (!response.ok) {
-    const error = await response.json().catch(() => null) as { message?: string } | null;
-    throw new Error(error?.message ?? 'Could not confirm this existing series match.');
+  const library = selectedLibraryMatch(series, review);
+  if (library) {
+    const files = review.intakeDraft?.reviewFiles ?? series.reviewFiles;
+    return files?.length ? { metadataId: library.id, reviewFiles: files, importRevision: review.importRevision,
+      draftRevision: review.draftRevision, selectLibraryWork: true } : undefined;
   }
-  return true;
+  return !review.intakeDraft && !review.selectionCleared && series.hasMetadata && series.existingMatchId && series.pendingMatchFiles?.length
+    ? { metadataId: series.existingMatchId, reviewFiles: series.pendingMatchFiles, importRevision: review.importRevision,
+        draftRevision: review.draftRevision, selectLibraryWork: false } : undefined;
 }
 
 async function confirmMatch(series: Series, candidate: Metadata | undefined, onSignedOut: () => void,
@@ -125,7 +124,10 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   const leading = provider ?? suggestion;
   const existingMatch = savedMatch(series, { intakeDraft, selectionCleared, importRevision, draftRevision });
   const canConfirm = !intakeDraft?.pendingProvider && !!(suggestion || provider || intakeDraft?.values);
-  const matches = leading ? [leading, ...candidates.filter(item => item.sourceKey !== leading.sourceKey)] : candidates;
+  const library = selectedLibraryMatch(series, { intakeDraft, selectionCleared });
+  const libraryMatches = [...(series.libraryMatches ?? [])];
+  if (library && !libraryMatches.some(item => item.id === library.id)) libraryMatches.unshift(library);
+  const matches = leading && !existingMatch ? [leading, ...candidates.filter(item => item.sourceKey !== leading.sourceKey)] : candidates;
   const localTitle = readIntakeDraft?.(null)?.snapshot?.fields.title.trim() || series.title;
   const local: Metadata = { title: localTitle, kind: 'manga', alternateTitle: null, alternateTitles: [],
     summary: null, status: null, totalChapters: null, totalVolumes: null,
@@ -143,11 +145,6 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   const [composed, setComposed] = useState<IntakeMetadataDraft>();
   const [editorOpen, setEditorOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [librarySearch, setLibrarySearch] = useState(series.lookupTitle ?? series.title);
-  const [libraryResults, setLibraryResults] = useState<NonNullable<Series['libraryMatches']>>(series.libraryMatches ?? []);
-  const [libraryError, setLibraryError] = useState('');
-  const [libraryTarget, setLibraryTarget] = useState<NonNullable<Series['libraryMatches']>[number] | null>(null);
   const [assigning, setAssigning] = useState(false);
   const notify = useToast();
   const saving = busy || assigning;
@@ -228,35 +225,18 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     if (!existingMatch) return;
     setBusy(true);
     try {
-      if (!await attachSavedMatch(series, existingMatch, onSignedOut)) return;
-      notify('success', `Confirmed files for ${series.title}.`, linkedSeriesAction(series.rootId, series.key));
+      if (!await attachExistingSeries({ rootId: series.rootId, seriesKey: series.key, onSignedOut }, existingMatch)) return;
+      notify('success', `Confirmed files for ${visible?.title ?? series.title}.`, linkedSeriesAction(series.rootId, series.key));
       onSaved();
     } catch (reason) {
       notify('error', reason instanceof Error ? reason.message : 'Could not confirm this match.');
     } finally { setBusy(false); }
   }
 
-  async function searchLibrary() {
-    setBusy(true); setLibraryError(''); setLibraryTarget(null);
-    try {
-      const response = await fetch('/api/file-associations/series?publishedOnly=true&limit=50&search=' + encodeURIComponent(librarySearch.trim()));
-      if (response.status === 401) { onSignedOut(); return; }
-      if (!response.ok) throw new Error('Could not search existing Library series.');
-      const result = await response.json() as { items: NonNullable<Series['libraryMatches']> };
-      setLibraryResults(result.items);
-    } catch (reason) { setLibraryError(reason instanceof Error ? reason.message : 'Library search failed.'); }
-    finally { setBusy(false); }
-  }
-
-  async function attachLibraryTarget() {
-    if (!libraryTarget || !series.reviewFiles?.length) return;
-    setBusy(true); setLibraryError('');
-    try {
-      if (!await attachSavedMatch(series, { metadataId: libraryTarget.id, reviewFiles: series.reviewFiles,
-        importRevision, draftRevision, selectLibraryWork: true }, onSignedOut)) return;
-      notify('success', `Confirmed files for ${libraryTarget.title}. Existing metadata preserved.`);
-      setLibraryOpen(false); onSaved();
-    } catch (reason) { setLibraryError(reason instanceof Error ? reason.message : 'Could not attach files.'); }
+  async function selectLibrary(match: SavedSeriesMatch) {
+    if (!onIntakeDraft) { setRankedOpen(true); return; }
+    setBusy(true);
+    try { await onIntakeDraft({ libraryMatch: match, reviewFiles: series.reviewFiles }); }
     finally { setBusy(false); }
   }
 
@@ -284,12 +264,13 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       <div className="flex min-w-0 w-full items-center gap-2 px-1">
         {(visible || intakeDraft) ? <>
           <div className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1">
-            {visible ? <ProviderCoverPreview title={visible.title}
+            {libraryCover(library) && library ? <ProviderCoverPreview title={library.title} source="Saved Library artwork"
+              src={libraryCover(library)} className="intake-series-thumbnail shrink-0" /> : visible ? <ProviderCoverPreview title={visible.title}
               source={referenceArtwork?.label ?? visible.sourceLabel ?? 'Metadata provider'} src={referenceArtwork?.thumbnail ?? visible.providerDetails?.coverUrl ?? undefined}
               largeSrc={referenceArtwork?.large ?? visible.providerDetails?.coverLargeUrl ?? undefined} className="intake-series-thumbnail shrink-0" /> :
               <SeriesCoverPreview rootId={series.rootId} seriesKey={series.key} title={localTitle} revision={coverVersion} localOnly
                 available={!!series.hasLocalCover} className="intake-series-thumbnail shrink-0" />}
-            <button type="button" onClick={() => viewDraft(visible ?? local)}
+            <button type="button" onClick={() => library && !series.savedMetadata ? setRankedOpen(true) : viewDraft(visible ?? local)}
               aria-label={`Metadata details for ${draftTitle || visible?.title || localTitle}`} disabled={saving || disabled}
               className="block min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-transparent px-1 py-1 text-start text-ink enabled:hover:bg-nav-hover disabled:cursor-default">
               <strong className="block truncate text-sm">{draftTitle || visible?.title || localTitle}</strong>
@@ -302,15 +283,15 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
             title="Edit metadata" aria-label="Edit metadata" disabled={saving || disabled}
             onClick={() => provider ? setCandidateEditor(provider) : suggestion ? void reviewProvider(suggestion) : setEditorOpen(true)} />}
         </> : <span className="min-w-0 flex-1 truncate text-xs text-muted">
-          {(series.libraryMatches?.length ?? 0) > 1 ? 'Multiple Library matches — choose existing series' : 'No selection'}
+          {series.libraryMatches?.length ? 'Existing Library matches need review' : 'No selection'}
         </span>}
         {!series.hasMetadata && <MetadataSuggestionMenu matches={options}
-          selected={visible ? 0 : intakeDraft ? matches.length : -1} defaultLabel={candidates[0]?.title}
+          selected={existingMatch ? -1 : visible ? 0 : intakeDraft ? matches.length : -1} defaultLabel={libraryMatches[0]?.title ?? candidates[0]?.title}
+          libraryMatches={libraryMatches} selectedLibraryId={library?.id} onSelectLibrary={match => void selectLibrary(match)}
           disabled={saving || disabled} localCover={series.hasLocalCover ? `${seriesCoverUrl(series.rootId, series.key)}/cover?localOnly=true` : undefined}
           onClear={() => { void onClearIntakeSelection?.(); }}
           onSelect={item => {
-            if (existingMatch && item === leading) viewDraft(item);
-            else if (item.sourceKey && item === provider) setCandidateEditor(item);
+            if (item.sourceKey && item === provider) setCandidateEditor(item);
             else if (item.sourceKey) void reviewProvider(item);
             else setEditorOpen(true);
           }}
@@ -318,8 +299,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
           onReview={view => {
             const item = matches[view.index];
             if (!item) return;
-            if (existingMatch && item === leading) viewDraft(item);
-            else if (view.view === 'compare') setPreview(view);
+            if (view.view === 'compare') setPreview(view);
             else if (item === provider) viewDraft(item);
             else setReadOnly(item);
           }} />}
@@ -331,41 +311,23 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
         onClick={() => void (existingMatch ? confirmSavedMatch() : apply())} />}
       <Button variant="ghost" icon={ListChecks} size="icon" aria-label="Review metadata" title="Review metadata"
         disabled={saving || disabled} onClick={() => {
-          if (existingMatch && leading) viewDraft(leading);
+          if (library && !series.savedMetadata) setRankedOpen(true);
+          else if (existingMatch && leading) viewDraft(leading);
           else if (leading) setPreview({ index: 0, view: 'compare' });
           else if (intakeDraft) setEditorOpen(true);
-          else if (ranked?.length) setRankedOpen(true);
+          else if (ranked?.length || libraryMatches.length) setRankedOpen(true);
           else setEditorOpen(true);
         }} />
     </div>
     <div className="intake-series-search">
-      {!series.hasMetadata && <Button variant="ghost" icon={Link2} size="icon" title="Choose existing Library series"
-        aria-label="Choose existing Library series" disabled={saving || disabled} onClick={() => {
-          setLibraryOpen(true); setLibraryTarget(null); setLibraryError('');
-          if (!libraryResults.length) void searchLibrary();
-        }} />}
-      <MetadataSearchAction {...context} {...draft} initialGroups={ranked} suggestionRevision={series.metadataSuggestionRevision} onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} iconOnly
+      <MetadataSearchAction {...context} {...draft} initialGroups={ranked} initialLibraryMatches={libraryMatches} allowLibraryMatch={!series.hasMetadata} suggestionRevision={series.metadataSuggestionRevision} onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} iconOnly
         disabled={saving || disabled} onAssigningChange={setAssigning} />
     </div>
-    {libraryOpen && <Modal title="Choose existing Library series" onClose={() => { if (!busy) setLibraryOpen(false); }}>
-      <p className="m-0 text-sm text-muted">Attach reviewed files without changing the destination series metadata, artwork or provider links.</p>
-      {libraryError && <p role="alert" className="text-danger">{libraryError}</p>}
-      <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void searchLibrary(); }}>
-        <input aria-label="Search Library series" value={librarySearch} onChange={event => setLibrarySearch(event.target.value)} maxLength={160} />
-        <Button disabled={busy} type="submit">Search</Button>
-      </form>
-      {libraryResults.map(match => <div key={match.id} className="flex items-center justify-between gap-2">
-        <div><strong>{match.title}</strong><p className="m-0 text-xs text-muted">{match.alternateTitles.join(' · ')} {match.providerLinks.map(link => (providerNames[link.provider] ?? link.provider) + ': ' + link.id).join(' · ')}</p></div>
-        <Button variant="secondary" disabled={busy} onClick={() => setLibraryTarget(match)}>{libraryTarget?.id === match.id ? 'Selected' : 'Review'}</Button>
-      </div>)}
-      {!libraryResults.length && !busy && <p>No matching Library series.</p>}
-      {libraryTarget && <p className="text-sm">Attach {series.reviewFiles?.length ?? 0} reviewed files to {libraryTarget.title}?</p>}
-      <Button disabled={busy || !libraryTarget || !series.reviewFiles?.length} onClick={() => void attachLibraryTarget()}>Confirm files and attach</Button>
-    </Modal>}
-    {rankedOpen && <RankedMetadataSearchDialog {...context} {...draft} initialGroups={ranked} suggestionRevision={series.metadataSuggestionRevision}
+    {rankedOpen && <RankedMetadataSearchDialog {...context} {...draft} initialGroups={ranked} initialLibraryMatches={libraryMatches} allowLibraryMatch={!series.hasMetadata} suggestionRevision={series.metadataSuggestionRevision}
       onIntakeDraft={onIntakeDraft} readIntakeDraft={readIntakeDraft} onClose={() => setRankedOpen(false)} />}
-    {readOnly && <SeriesMetadataDialog metadata={readOnly} cover={!readOnly.sourceKey && series.hasLocalCover
-      ? { src: `${seriesCoverUrl(series.rootId, series.key)}/cover?localOnly=true` } : undefined} onClose={() => setReadOnly(null)} />}
+    {readOnly && <SeriesMetadataDialog metadata={readOnly} cover={library && readOnly.sourceKey === visible?.sourceKey && libraryCover(library)
+      ? { src: libraryCover(library)!, source: 'Saved Library artwork' }
+      : !readOnly.sourceKey && series.hasLocalCover ? { src: `${seriesCoverUrl(series.rootId, series.key)}/cover?localOnly=true` } : undefined} onClose={() => setReadOnly(null)} />}
     {composed?.candidate && <MetadataDraftDialog {...context} {...draft} coverDraft={composed.cover} metadata={null} suggestion={composed.candidate} linkSuggestion
       intakeDraft={composed} providerReview={composed.providerReview} reviewOrigins={composed.reviewOrigins}
       onCoverDraftChange={choice => setComposed(current => current ? { ...current, cover: choice } : current)}
@@ -378,9 +340,9 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     {preview && <MetadataCandidateReview {...context} {...draft} review={preview} matches={matches}
       stage={!series.hasMetadata} reviewedFileCount={!series.hasMetadata ? series.reviewFiles?.length : undefined}
       onClose={() => setPreview(null)}
-      canConfirm={candidate => candidate === leading && canConfirm && !series.hasMetadata}
-      onConfirm={existingMatch ? () => confirmSavedMatch() : apply}
-      onSelectForLater={!series.hasMetadata && !existingMatch ? async (candidate, cover) => {
+      canConfirm={candidate => !existingMatch && candidate === leading && canConfirm && !series.hasMetadata}
+      onConfirm={apply}
+      onSelectForLater={!series.hasMetadata ? async (candidate, cover) => {
         await reviewProvider(candidate, false, cover);
       } : undefined} />}
   </>;
@@ -411,7 +373,7 @@ export function LinkIntakeMatches({
     try {
       for (const { item, candidate, review, existing } of matches) {
         try {
-          const metadata = existing ? await attachSavedMatch(item, existing, onSignedOut) ? { title: item.savedMetadata?.title ?? item.title } : null
+          const metadata = existing ? await attachExistingSeries({ rootId: item.rootId, seriesKey: item.key, onSignedOut }, existing) ? { title: candidate?.title ?? item.savedMetadata?.title ?? item.title } : null
             : await confirmMatch(item, candidate, onSignedOut, review?.intakeDraft, review?.coverDraft, review?.importRevision, review?.draftRevision);
           if (!metadata) break;
           saved.push({ ...item, title: metadata.title });
@@ -454,7 +416,8 @@ export function IntakeCoverActions({ series, reviewFor, onSignedOut, onSaved, on
   active: IntakeCoverSource | null; disabled: boolean; onChangeActive: (source: IntakeCoverSource | null) => void;
 }) {
   const notify = useToast();
-  const eligibleRemote = series.filter(item => item.hasMetadata || !!resolveIntakeMatch(item, reviewFor?.(item.key)));
+  const attaching = (item: Series) => !!savedMatch(item, reviewFor?.(item.key));
+  const eligibleRemote = series.filter(item => !attaching(item) && (item.hasMetadata || !!resolveIntakeMatch(item, reviewFor?.(item.key))));
   async function remoteCover(item: Series, priority: string[]): Promise<CoverChoice | undefined> {
     const metadata = resolveIntakeMatch(item, reviewFor?.(item.key));
     const url = seriesCoverUrl(item.rootId, item.key);
@@ -483,7 +446,7 @@ export function IntakeCoverActions({ series, reviewFor, onSignedOut, onSaved, on
     }
   }
 
-  const localCovers = series.flatMap(item => item.localCoverCandidateId
+  const localCovers = series.flatMap(item => !attaching(item) && item.localCoverCandidateId
     ? [{ item, choice: { kind: 'local', candidateId: item.localCoverCandidateId } as const }]
     : []);
 

@@ -4,6 +4,9 @@ import type { FormEvent, ReactNode } from 'react';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import type { ComparisonFile } from './MetadataComparison';
 import { getCsrfToken } from './api';
+import { attachExistingSeries, SavedSeriesRows, searchSavedSeries } from './LibraryAssociation';
+import type { SavedSeriesMatch, SavedSeriesPage } from './LibraryAssociation';
+import { usePageSize } from './PageSize';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
 import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders, useProviderArtwork } from './MetadataSearch';
 import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
@@ -204,7 +207,7 @@ type EditorSnapshot = {
 };
 
 export type IntakeMetadataDraft = {
-  candidate?: Metadata; snapshot?: EditorSnapshot; values?: object;
+  candidate?: Metadata; libraryMatch?: SavedSeriesMatch; snapshot?: EditorSnapshot; values?: object;
   cover?: CoverChoice; reviewFiles?: ReviewedFile[]; providerReview?: string; reviewOrigins?: ReviewOrigins; pendingProvider?: ProviderIdentity;
 };
 export type IntakeDraftProps = {
@@ -849,7 +852,10 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
   </Modal>;
 }
 
-type MetadataSearchProps = Omit<EditorProps, 'metadata'> & { initialGroups?: RankedGroup[]; suggestionRevision?: string | null };
+type MetadataSearchProps = Omit<EditorProps, 'metadata'> & {
+  initialGroups?: RankedGroup[]; suggestionRevision?: string | null;
+  initialLibraryMatches?: SavedSeriesMatch[]; allowLibraryMatch?: boolean;
+};
 
 export function MetadataSearchAction({ iconOnly, compact, disabled, ...props }: MetadataSearchProps & {
   iconOnly?: boolean; compact?: boolean; disabled?: boolean; onAssigningChange?: (assigning: boolean) => void;
@@ -879,6 +885,12 @@ const sourceNames: Record<string, string> = {
 
 export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearchProps & { onClose: () => void }) {
   const [query, setQuery] = useState(props.lookupTitle ?? props.title);
+  const [libraryPage, setLibraryPage] = useState<SavedSeriesPage>();
+  const [libraryQuery, setLibraryQuery] = useState<{ query: string; provider: string; exact: boolean }>();
+  const [libraryOffset, setLibraryOffset] = useState(0);
+  const [libraryTarget, setLibraryTarget] = useState<SavedSeriesMatch>();
+  const pageSize = usePageSize();
+  const libraryAllowed = !!props.allowLibraryMatch && !!props.reviewFiles?.length && !props.published;
   const [groups, setGroups] = useState<RankedGroup[] | undefined>(props.initialGroups);
   const [cachedRevision, setCachedRevision] = useState(props.suggestionRevision);
   const [preferences, setPreferences] = useState<{ mode: 'single' | 'combined'; combineLists: boolean }>();
@@ -900,21 +912,55 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
     return () => request.abort();
   }, [props.onSignedOut]);
 
-  async function search(provider: string, exact: boolean) {
+  async function search(provider: string, exact: boolean, providersOnly = false) {
     setBusy(true);
     setError('');
     setWarning('');
     setGroups(undefined);
     setCachedRevision(undefined);
+    setLibraryTarget(undefined);
+    const request = { query, provider, exact };
     try {
+      if (libraryAllowed && !providersOnly) {
+        const page = await searchSavedSeries(query, provider, exact, 0, pageSize, props.onSignedOut);
+        if (!page) return;
+        setLibraryPage(page); setLibraryOffset(0); setLibraryQuery(request);
+        if (page.total > 0) return;
+      }
       const result = await searchProviders(query, provider,
         { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact);
       if (!result) return;
       setGroups(result.groups);
       if (result.failures.length) setWarning('Unavailable providers · ' + result.failures.map(item => sourceNames[item.provider] ?? item.provider).join(' · '));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not search metadata providers.');
+      setError(reason instanceof Error ? reason.message : 'Could not search metadata.');
     } finally { setBusy(false); }
+  }
+
+  async function libraryPageAt(offset: number) {
+    if (!libraryQuery) return;
+    setBusy(true); setError(''); setLibraryTarget(undefined);
+    try {
+      const page = await searchSavedSeries(libraryQuery.query, libraryQuery.provider, libraryQuery.exact, offset, pageSize, props.onSignedOut);
+      if (page) { setLibraryPage(page); setLibraryOffset(offset); }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load Library results.'); }
+    finally { setBusy(false); }
+  }
+
+  async function chooseLibrary(match: SavedSeriesMatch, defer = false) {
+    if (!props.reviewFiles?.length || !libraryAllowed) return;
+    setBusy(true); setError('');
+    try {
+      if (defer) {
+        if (await props.onIntakeDraft?.({ libraryMatch: match, reviewFiles: props.reviewFiles }) !== false) onClose();
+        return;
+      }
+      if (!await attachExistingSeries(props, { metadataId: match.id, reviewFiles: props.reviewFiles,
+        importRevision: props.importRevision, draftRevision: props.draftRevision, selectLibraryWork: true })) return;
+      notify('success', `Confirmed files for ${match.title}. Existing metadata preserved.`, linkedSeriesAction(props.rootId, props.seriesKey));
+      onClose(); props.onChange();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not attach the reviewed files.'); }
+    finally { setBusy(false); }
   }
 
   async function choose(group: RankedGroup, primary: RankedCandidate | undefined, action: 'review' | 'defer' | 'confirm') {
@@ -968,10 +1014,34 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   return <Modal title="Find metadata" wide onClose={onClose}>
     {error && <p role="alert">{error}</p>}
       <div className="mb-3"><ProviderSearchForm query={query} setQuery={setQuery} busy={busy}
+        searchLabel={libraryAllowed ? 'Find matches' : undefined}
         onSubmit={(provider, exact) => void search(provider, exact)} onSignedOut={props.onSignedOut} /></div>
+      {libraryAllowed && <section aria-label="Existing Library series" className="grid gap-2">
+        <h3 className="m-0 text-sm font-semibold">Existing Library series</h3>
+        <p className="m-0 text-sm text-muted">Attach reviewed files without replacing the saved series metadata, links or artwork.</p>
+        <SavedSeriesRows label="Existing Library matches" matches={libraryPage?.items ?? props.initialLibraryMatches ?? []}
+          actions={match => <Button variant="secondary" disabled={busy} onClick={() => setLibraryTarget(match)}>
+            {libraryTarget?.id === match.id ? 'Selected for review' : 'Review attachment'}</Button>} />
+        {libraryPage?.total === 0 && <p className="m-0 text-sm text-muted">No matching existing Library series.</p>}
+        {libraryPage && libraryPage.total > pageSize && <div className="action-row">
+          <Button variant="secondary" disabled={busy || libraryOffset === 0} onClick={() => void libraryPageAt(Math.max(0, libraryOffset - pageSize))}>Previous</Button>
+          <span className="text-sm">{libraryOffset + 1}–{libraryOffset + libraryPage.items.length} of {libraryPage.total}</span>
+          <Button variant="secondary" disabled={busy || libraryOffset + libraryPage.items.length >= libraryPage.total} onClick={() => void libraryPageAt(libraryOffset + pageSize)}>Next</Button>
+        </div>}
+        {libraryTarget && <div className="grid gap-2 rounded-lg border border-line p-3">
+          <strong>Attach {props.reviewFiles?.length ?? 0} reviewed files to {libraryTarget.title}?</strong>
+          <p className="m-0 text-sm text-muted">The destination work remains unchanged. Only the reviewed files and their import decisions are confirmed.</p>
+          <div className="action-row">
+            {props.onIntakeDraft && <Button variant="secondary" disabled={busy} onClick={() => void chooseLibrary(libraryTarget, true)}>Select for later</Button>}
+            <Button disabled={busy} icon={Check} onClick={() => void chooseLibrary(libraryTarget)}>Confirm files and attach</Button>
+          </div>
+        </div>}
+        {!!libraryPage?.total && libraryQuery && !groups && <Button variant="secondary" disabled={busy || query !== libraryQuery.query}
+          onClick={() => void search(libraryQuery.provider, libraryQuery.exact, true)}>Search external providers anyway</Button>}
+      </section>}
       {warning && <p role="status">{warning}</p>}
       {groups?.length === 0 && <p>No matching metadata found.</p>}
-      {props.intake && groups?.length === 0 && <Button variant="secondary" onClick={() => setLocal(true)}>Assign manual metadata</Button>}
+      {props.intake && (libraryAllowed || groups?.length === 0) && <Button variant="secondary" disabled={busy} onClick={() => setLocal(true)}>Assign manual metadata</Button>}
       {!!groups?.length && <ul className="m-0 grid list-none gap-2 p-0" aria-label="Metadata results">
         {groups.map((group, index) => {
           const first = group.members[0];
@@ -1075,8 +1145,8 @@ export function SeriesMetadataDialog({ metadata, fallbackTitle = 'Series metadat
   </Modal>;
 }
 
-export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupTitle, coverDraft, onCoverDraftChange, ...context }: SeriesContext & CoverDraftProps & IntakeDraftProps & {
-  onChange: () => void; suggestion?: Metadata; actions?: ReactNode; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
+export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupTitle, coverDraft, onCoverDraftChange, attachingExisting = false, ...context }: SeriesContext & CoverDraftProps & IntakeDraftProps & {
+  onChange: () => void; suggestion?: Metadata; actions?: ReactNode; reviewFiles?: ReviewedFile[]; lookupTitle?: string; attachingExisting?: boolean;
 }) {
   const [chapterVolumeMap, setChapterVolumeMap] = useState(false);
   const { details, error } = useSeriesDetails(context);
@@ -1096,11 +1166,12 @@ export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupT
       </details>}
     </>}
     <div className="action-row">
-      {details && <MetadataDialogAction {...context} intake metadata={metadata} suggestion={suggestion} linkSuggestion={!!context.intakeDraft?.candidate} reviewFiles={reviewFiles}
+      {details && !attachingExisting && <MetadataDialogAction {...context} intake metadata={metadata} suggestion={suggestion} linkSuggestion={!!context.intakeDraft?.candidate} reviewFiles={reviewFiles}
         coverDraft={coverDraft} onCoverDraftChange={onCoverDraftChange} lookupTitle={lookupTitle} onChange={onChange} />}
-      <ChooseSeriesCover url={seriesCoverUrl(context.rootId, context.seriesKey)} title={context.title} candidate={suggestion ?? metadata ?? undefined}
+      {!attachingExisting && <ChooseSeriesCover url={seriesCoverUrl(context.rootId, context.seriesKey)} title={context.title} candidate={suggestion ?? metadata ?? undefined}
         stage={!!suggestion} coverDraft={coverDraft} onCoverDraftChange={onCoverDraftChange}
-        onSignedOut={context.onSignedOut} onSaved={onChange} />
+        onSignedOut={context.onSignedOut} onSaved={onChange} />}
+      {attachingExisting && <p className="m-0 text-sm text-muted">The selected existing series keeps its saved metadata and cover.</p>}
       {actions}
       <Button variant="secondary" onClick={() => setChapterVolumeMap(true)}>Chapter and volume map</Button>
       {chapterVolumeMap && <SeriesChapterMapDialog rootId={context.rootId} seriesKey={context.seriesKey} version={context.version}

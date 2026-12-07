@@ -6,6 +6,7 @@ import { cachedGroupMetadata } from './MetadataSearch';
 import { coverForMetadata } from './SeriesCoverPicker';
 import type { CoverChoice } from './SeriesCoverPicker';
 import { getCsrfToken } from './api';
+import { attachExistingSeries, SavedSeriesRows, type SavedSeriesMatch } from './LibraryAssociation';
 import { FileInventory, PageControls, useInventoryPage } from './CatalogInventory';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
@@ -21,6 +22,7 @@ type ToolProps = { roots: LibraryRoot[] | null; version: string; onSignedOut: ()
 type QueueRow = {
   rootId: string; seriesKey: string; title: string; hasCover: boolean; queued: boolean; revision: string | null;
   metadataSuggestions?: RankedGroup[]; lookupTitle?: string; lookupComplete: boolean; message: string | null; conflictingMetadata: boolean; pagePriority: boolean; reviewFiles: ReviewedFile[];
+  libraryMatches?: SavedSeriesMatch[]; importRevision?: number; draftRevision?: string;
 };
 
 export function MetadataQueue(props: ToolProps) {
@@ -132,9 +134,20 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
   const draft = { coverDraft, onCoverDraftChange: setCoverDraft };
   const [error, setError] = useState('');
   const groups = item.metadataSuggestions ?? [];
-  const suggestion = !item.queued && groups[0]?.close ? cachedGroupMetadata(groups[0], item.revision) : undefined;
+  const library = item.libraryMatches?.find(match => match.preferred);
+  const suggestion = !item.libraryMatches?.length && !item.queued && groups[0]?.close ? cachedGroupMetadata(groups[0], item.revision) : undefined;
   const context = { rootId: item.rootId, seriesKey: item.seriesKey, title: item.title, lookupTitle: item.lookupTitle,
-    reviewFiles: item.reviewFiles, onSignedOut, onChange: onSaved };
+    reviewFiles: item.reviewFiles, importRevision: item.importRevision, draftRevision: item.draftRevision,
+    onSignedOut, onChange: onSaved };
+
+  async function confirmLibrary(match: SavedSeriesMatch) {
+    setBusy(true); setError('');
+    try {
+      if (await attachExistingSeries(context, { metadataId: match.id, reviewFiles: item.reviewFiles,
+        importRevision: item.importRevision, draftRevision: item.draftRevision, selectLibraryWork: true })) onSaved();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not attach reviewed files.'); }
+    finally { setBusy(false); }
+  }
 
   async function confirm(candidate: Metadata) {
     const references = candidate.references ?? [];
@@ -146,7 +159,8 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
       const saved = await post<Metadata>(`${endpoint}/${item.rootId}/${item.seriesKey}`, {
         revision: cached.revision, lead: references[0], candidates: references,
         mode: cached.mode, combineLists: cached.combineLists, automaticOnly: cached.automaticOnly,
-        reviewFiles: item.reviewFiles, cover: coverForMetadata(coverDraft, candidate),
+        reviewFiles: item.reviewFiles, importRevision: item.importRevision, draftRevision: item.draftRevision,
+        cover: coverForMetadata(coverDraft, candidate),
       }, onSignedOut);
       if (saved) { setCoverDraft(undefined); onSaved(); }
     } catch (reason) {
@@ -155,6 +169,7 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
   }
 
   const display = item.conflictingMetadata ? 'Existing metadata assignments conflict. Review them manually.' :
+    library ? 'Matching existing Library series' : item.libraryMatches?.length ? 'Review existing Library matches' :
     item.message ?? (item.queued ? item.pagePriority ? 'Metadata lookup prioritized from this page.' : 'Metadata lookup queued.' :
       suggestion ? 'One close metadata match' : groups.length ? 'Provider matches ready to review.' :
       !item.lookupComplete ? 'No metadata lookup yet.' : 'No metadata matches found.');
@@ -171,6 +186,8 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
     </div>
     <div className="grid min-w-0 gap-2">
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
+      {!item.conflictingMetadata && library && <SavedSeriesRows matches={[library]} actions={match =>
+        <Button icon={Check} disabled={busy} onClick={() => void confirmLibrary(match)}>Confirm files and attach</Button>} />}
       {!item.conflictingMetadata && suggestion && <div className="justify-self-end flex min-w-0 items-center gap-3">
         <ProviderCoverPreview title={suggestion.title} source={suggestion.remoteCovers?.[0]?.label ?? suggestion.sourceLabel}
           src={suggestion.remoteCovers?.[0]?.thumbnail ?? suggestion.providerDetails?.coverUrl ?? undefined}
@@ -184,12 +201,13 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
         {!item.conflictingMetadata && suggestion && <Button variant="primary" icon={Check} disabled={busy}
           onClick={() => void confirm(suggestion)}>Confirm match</Button>}
         <Button variant="secondary" disabled={busy} onClick={() => setReview(true)}>
-          {groups.length ? `Review matches (${groups.length})` : 'Find metadata'}
+          {groups.length || item.libraryMatches?.length ? `Review matches (${groups.length + (item.libraryMatches?.length ?? 0)})` : 'Find metadata'}
         </Button>
         <MetadataDialogAction {...draft} {...context} metadata={null} actionLabel="Assign manually" />
       </div>
     </div>
-    {review && <RankedMetadataSearchDialog {...context} {...draft} initialGroups={groups.length ? groups : undefined}
+    {review && <RankedMetadataSearchDialog {...context} {...draft} intake={!item.conflictingMetadata}
+      allowLibraryMatch={!item.conflictingMetadata} initialLibraryMatches={item.libraryMatches} initialGroups={groups.length ? groups : undefined}
       suggestionRevision={item.revision} onClose={() => setReview(false)} />}
   </li>;
 }

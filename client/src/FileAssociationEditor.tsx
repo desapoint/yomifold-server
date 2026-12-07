@@ -4,12 +4,12 @@ import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { linkedSeriesAction } from './library';
-import { providerNames, type ProviderIdentity } from './MetadataSearch';
+import { SavedSeriesRows, type SavedSeriesMatch } from './LibraryAssociation';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, SearchField } from './ui';
 
 const endpoint = '/api/file-associations';
-type Match = { id: string; title: string; alternateTitles: string[]; kind: 'manga' | 'doujin'; providerLinks: ProviderIdentity[] };
+type Match = SavedSeriesMatch;
 type Preview = {
   currentTitle: string | null; target: Match; seriesKey: string; count: number; revision: string;
   locations: { rootId: string; folder: string; relativePath: string }[];
@@ -123,18 +123,9 @@ function AssociationMatches({ search, busy, onSignedOut, onChoose }: {
     {query.error && <div className="action-row"><span role="alert" className="text-danger">Could not load saved series.</span>
       <Button variant="secondary" onClick={query.retry}>Retry</Button></div>}
     {query.page?.total === 0 && <p>No saved series match this search.</p>}
-    {!!query.page?.items.length && <ul aria-label="Saved series" className="m-0 list-none divide-y divide-line p-0" role="list">
-      {query.page.items.map(match => <li key={match.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-        <div className="min-w-0 wrap-anywhere">
-          <strong className="block">{match.title}</strong>
-          <span className="text-sm text-muted">{match.alternateTitles.length > 0 && `${match.alternateTitles.join(' · ')} · `}
-            {match.kind === 'doujin' ? 'Doujin' : 'Manga'} · {match.providerLinks.length ? match.providerLinks.map(link => providerNames[link.provider] ?? link.provider).join(', ') : 'Local metadata'}
-          </span>
-        </div>
-        <Button variant="secondary" disabled={busy} aria-label={`Review association with ${match.title}`}
-          onClick={() => onChoose(match.id)}>Review</Button>
-      </li>)}
-    </ul>}
+    {!!query.page?.items.length && <SavedSeriesRows matches={query.page.items} actions={match =>
+      <Button variant="secondary" disabled={busy} aria-label={`Review association with ${match.title}`}
+        onClick={() => onChoose(match.id)}>Review</Button>} />}
     {query.page && <PageControls label="Saved series pages" offset={query.offset} count={query.page.items.length}
       total={query.page.total} onChange={query.setOffset} />}
   </>;
