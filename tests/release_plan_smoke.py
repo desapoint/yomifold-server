@@ -74,6 +74,7 @@ def verify(repo):
         ("tests/foundation_smoke.py", False),
         ("client/src/main.tsx", True),
         ("src/MangaOrganizer.Server/Program.cs", True),
+        ("src/MangaOrganizer.Server/Providers/Metadata/MangaDex/MangaDexMetadataProvider.cs", True),
         ("docs/INSTALL.md", True),
         ("THIRD-PARTY-NOTICES.txt", True),
         ("Dockerfile", True),

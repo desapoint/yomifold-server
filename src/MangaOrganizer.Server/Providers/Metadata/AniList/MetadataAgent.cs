@@ -7,35 +7,6 @@ using System.Text.RegularExpressions;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record MetadataMatch(int ProviderId, string Title, string? AlternateTitle, string Kind,
-    string? Summary, string? Status, int? TotalChapters, int? TotalVolumes, MetadataDetails ProviderDetails)
-{
-    public MetadataTitleVariant[]? TitleVariants { get; init; }
-    public string[] AlternateTitles { get; init; } = AlternateTitle is null ? [] : [AlternateTitle];
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SummaryMarkup { get; init; }
-    public string ProviderUrl => MetadataAgent.ListingUrl(ProviderId);
-    public Dictionary<string, MetadataSourceIdentity>? Upstream { get; init; }
-    [JsonIgnore]
-    public IEnumerable<string> LookupTitles => AlternateTitles.Prepend(Title);
-
-    internal SeriesMetadata ToMetadata() => MetadataTitlePreferences.Attach(new SeriesMetadata(Title, Kind, AlternateTitle, Summary,
-        Status, TotalChapters, TotalVolumes, ProviderDetails)
-        { AlternateTitles = AlternateTitles, SummaryMarkup = SummaryMarkup, ProviderIdentities = Upstream }, TitleVariants ?? []);
-}
-
-internal sealed record MetadataDetails(string? CoverUrl, string? Format, string? CountryOfOrigin, int? StartYear, int? EndYear,
-    string[] Genres, SeriesTag[] Tags, MetadataCredit[] Credits,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverLargeUrl = null,
-    string? CoverIntermediateUrl = null);
-internal sealed record MetadataCredit(string Name, string? Role);
-internal sealed record AniListReleaseProgress(int ProviderId, string? Status, int? TotalChapters, int? TotalVolumes);
-
-internal sealed class MetadataLookupException(string message, DateTimeOffset? retryAt = null) : Exception(message)
-{
-    public DateTimeOffset? RetryAt => retryAt;
-}
-
 internal sealed partial class MetadataAgent : IDisposable
 {
     private const string MediaFields = """

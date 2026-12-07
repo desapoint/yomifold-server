@@ -26,6 +26,10 @@ Modules: catalog, scanner, file organizer, duplicate index and resolution planne
 
 Use stable work and chapter IDs with exact numbering, edition-specific mappings and volume membership. Store physical locations, verified content identity and release records separately. Version release coverage and page boundaries independently. Preserve progress during moves and retain provenance with associations. Users have independent progress and permissions, and jobs support retries and idempotency keys. [Catalog identity](RELEASE-IDENTITY.md) · [Reader mapping](READING-CONTINUITY.md)
 
+## Provider source organization
+
+Provider source files are organized by capability under `src/MangaOrganizer.Server/Providers/`, with one folder per service and shared infrastructure kept separate. The current refactor is limited to existing metadata providers; future capabilities require their own approved implementation. See [Provider source organization](METADATA-PROVIDERS.md).
+
 ## WebUI design requirements
 
 - Use Tailwind CSS for new and updated WebUI styles. Define shared colors and breakpoints in the Tailwind theme. Keep layout utilities with the component they style and centralize shared rules.

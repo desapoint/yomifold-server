@@ -1,0 +1,48 @@
+using System.Globalization;
+using System.Text.Json;
+
+namespace MangaOrganizer.Server;
+
+internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
+    RemoteMetadataProvider(new Uri("https://api.mangaupdates.com/"), localEndpoint)
+{
+    public override string Id => "mangaupdates";
+
+    public override async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
+    {
+        var response = await Request("v1/series/search", cancellationToken, new { search = title, perpage = 8 })
+            ?? throw new MetadataLookupException("MangaUpdates search is unavailable.");
+        return response.Json.RequiredArray("results", Id).EnumerateArray().Take(8)
+            .Select(result => Map(result.Get("record"), response.ObservedAt, result.Text("hit_title", 300)))
+            .OfType<CatalogMetadataMatch>().ToArray();
+    }
+
+    protected override async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
+    {
+        id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+        var response = await Request($"v1/series/{id}", cancellationToken, refresh: refresh);
+        if (response is null) return null;
+        var result = Map(response.Json, response.ObservedAt);
+        return result?.Id == id ? result : throw new MetadataLookupException("MangaUpdates did not return the requested series.");
+    }
+
+    private CatalogMetadataMatch? Map(JsonElement series, DateTimeOffset observedAt, string? hitTitle = null)
+    {
+        if (series.Identifier("series_id") is not { } id || series.Text("title", 300) is not { } title) return null;
+        var associated = series.Items("associated").ToArray();
+        var aliases = associated.Select(value => value.Text("title", 300)).Append(hitTitle).Names(title);
+        var image = series.Get("image").Get("url");
+        var genres = series.Items("genres").Select(genre => genre.Text("genre", 100)).Names();
+        var tags = series.Items("categories").Select(tag => tag.Text("category", 100)).Names().Select(name => new SeriesTag(name, false)).ToArray();
+        var credits = series.Items("authors").Select(author => (Name: author.Text("name", 200), Role: author.Text("type", 80)))
+            .Where(author => author.Name is not null).Select(author => new MetadataCredit(author.Name!, author.Role)).ToArray();
+        var candidate = Candidate(id, series.Link("url") ?? $"https://www.mangaupdates.com/series.html?id={id}", observedAt, title, aliases,
+            series.Text("type", 50), series.Text("description", 6000),
+            series.Get("completed").ValueKind == JsonValueKind.True ? "FINISHED" : null,
+            null, null, series.Number("year", 4000), image.Link("thumb") ?? image.Link("original"),
+            image.Link("original"), genres, tags, credits);
+        var variants = associated.Select(item => MetadataTitlePreferences.Variant(item.Text("title", 300), item.Text("language", 30)))
+            .Append(MetadataTitlePreferences.Variant(title, series.Text("title_language", 30)));
+        return candidate with { Metadata = MetadataTitlePreferences.Attach(candidate.Metadata, variants) };
+    }
+}
