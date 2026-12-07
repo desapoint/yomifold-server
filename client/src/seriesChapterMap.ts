@@ -1,5 +1,9 @@
 import type { FileCoverageState } from './BulkFileCoverage';
-import type { MangaDexChapter } from './ProviderReferenceDialogs';
+
+export type MangaDexChapter = {
+  id: string; volume: string | null; chapter: string | null; title: string | null; language: string | null; groups: string[]; pageCount: number | null;
+};
+export type MangaDexPage = { offset: number; limit: number; total: number; items: MangaDexChapter[] };
 
 export type ChapterVolume = { chapter: string; volume: string };
 export type Labels = { volume: string | null; chapters: string[] };
@@ -22,6 +26,10 @@ export type FileMatch = { labels: Labels; pageCounts: number[]; mismatches: Mism
 
 function number(label: string | null) {
   return label && /^0*\d{1,6}(\.\d{1,6})?$/.test(label.trim()) ? String(Number(label)) : null;
+}
+
+export function chapterReferenceKey(label: string) {
+  return number(label) ?? label.trim().toLowerCase();
 }
 
 export function localEvidence(file: MapFile): Labels {

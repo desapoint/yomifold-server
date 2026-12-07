@@ -106,7 +106,7 @@ internal abstract class MetadataProviderClient : IDisposable
     }
 
     protected sealed record ProviderResponse(JsonElement Json, DateTimeOffset ObservedAt);
-    public void Dispose()
+    public virtual void Dispose()
     {
         client.Dispose();
         cache.Dispose();

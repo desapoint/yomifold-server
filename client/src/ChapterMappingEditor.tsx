@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { ROOTS_URL, seriesReaderHref } from './library';
 import { useToast } from './Toast';
-import { MangaDexReferenceDialog } from './ProviderReferenceDialogs';
+import { chapterReferenceKey } from './seriesChapterMap';
+import type { MangaDexChapter } from './seriesChapterMap';
 import { ActionLink, Button, Modal, ModalFooter, SearchField } from './ui';
 
 type Chapter = {
@@ -18,20 +19,24 @@ type Impact = { revision: string; releases: number; completionRecords: number; p
 type Props = { rootId: string; seriesKey: string; published?: boolean; version: string; onSignedOut: () => void; onChange?: () => void };
 
 function label(chapter: Pick<Chapter, 'label' | 'volume' | 'edition'>) {
-  return [chapter.edition ?? 'Indexed', chapter.volume && `Vol. ${chapter.volume}`, chapter.label].filter(Boolean).join(' · ');
+  return [chapter.edition ?? 'Chapter', chapter.volume && `Vol. ${chapter.volume}`, chapter.label].filter(Boolean).join(' · ');
 }
 
-export function ChapterMappingEditor(props: Props) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <Button variant="secondary" onClick={() => setOpen(true)}>Chapter mappings</Button>
-    {open && <ChapterMappingDialog {...props} onClose={() => setOpen(false)} />}
-  </>;
-}
-
-export function ChapterMappingDialog({ rootId, seriesKey, published, version, onSignedOut, onChange, onClose }: Props & { onClose: () => void }) {
+export function ChapterIdentityReview({ rootId, seriesKey, published, version, onSignedOut, onChange, references }: Props & {
+  references: MangaDexChapter[];
+}) {
   const [revision, setRevision] = useState(0);
-  const [mangaDexOpen, setMangaDexOpen] = useState(false);
+  const byChapter = useMemo(() => {
+    const result = new Map<string, MangaDexChapter[]>();
+    for (const reference of references) {
+      if (!reference.chapter) continue;
+      const key = chapterReferenceKey(reference.chapter);
+      const entries = result.get(key) ?? [];
+      entries.push(reference);
+      result.set(key, entries);
+    }
+    return result;
+  }, [references]);
   const [reference, setReference] = useState<Chapter | null>(null);
   const [releases, setReleases] = useState<Chapter | null>(null);
   const [busy, setBusy] = useState(false);
@@ -91,28 +96,37 @@ export function ChapterMappingDialog({ rootId, seriesKey, published, version, on
     }
   }
 
+  const providerEvidence = (chapter: Chapter) => byChapter.get(chapterReferenceKey(chapter.label)) ?? [];
+
   return <>
-    <Modal title="Chapter mappings" wide onClose={onClose}>
-      <p className="mb-3 text-sm text-muted">Review indexed and edition labels. Link only labels you’ve verified represent the same chapter.</p>
-      <div className="mb-3">
-        <Button variant="secondary" onClick={() => setMangaDexOpen(true)}>MangaDex chapter reference</Button>
-      </div>
-      <ChapterList path={path} published={published} version={currentVersion} onSignedOut={onSignedOut} render={chapter =>
-        <div className="action-row justify-end">
-          <Button variant="ghost" size="compact" onClick={() => setReleases(chapter)}>View releases</Button>
+    <section aria-label="Review chapter identities" className="grid gap-3">
+      <p className="m-0 text-sm text-muted">Link labels that identify the same chapter across editions. Review the affected files, read status, and preferred releases before saving.</p>
+      {reference ? <div className="grid items-start gap-3 md:grid-cols-2">
+        <section aria-label="Source chapter" className="grid gap-2 rounded-lg border border-line p-3">
+          <h3 className="m-0 text-sm font-semibold">Source chapter</h3>
+          <ChapterDetails chapter={reference} references={providerEvidence(reference)} />
+          <div className="action-row">
+            {reference.releases > 0 && <Button variant="ghost" size="compact" onClick={() => setReleases(reference)}>View releases</Button>}
+            <Button variant="secondary" size="compact" disabled={busy} onClick={() => setReference(null)}>Choose another source</Button>
+          </div>
+        </section>
+        <section aria-label="Target chapter" className="grid gap-2">
+          <h3 className="m-0 text-sm font-semibold">Choose the matching chapter</h3>
+          <ChapterList path={path} published={published} version={currentVersion} onSignedOut={onSignedOut}
+            referencesFor={providerEvidence} render={chapter => chapter.id !== reference.id && chapter.id === chapter.canonicalId &&
+              <Button variant="secondary" size="compact" disabled={busy} onClick={() => void preview(reference, chapter)}>Review mapping</Button>} />
+        </section>
+      </div> : <ChapterList path={path} published={published} version={currentVersion} onSignedOut={onSignedOut}
+        referencesFor={providerEvidence} render={chapter => <div className="action-row justify-end">
+          {(chapter.releases > 0 || chapter.completionConflict || chapter.preferenceConflict) &&
+            <Button variant="ghost" size="compact" onClick={() => setReleases(chapter)}>
+              {chapter.releases > 0 ? 'View releases' : 'Review saved status'}
+            </Button>}
           <Button variant="secondary" size="compact" disabled={busy} onClick={() => setReference(chapter)}>Map chapter</Button>
           {chapter.canonicalId !== chapter.id && <Button variant="ghost" size="compact" disabled={busy}
             onClick={() => void preview(chapter, null)}>Remove mapping</Button>}
-        </div>} />
-    </Modal>
-    {mangaDexOpen && <MangaDexReferenceDialog linksUrl={seriesUrl + '/provider-links'}
-      onClose={() => setMangaDexOpen(false)} onSignedOut={onSignedOut} />}
-    {reference && <Modal title="Map to the same chapter" wide onClose={() => { if (!busy) setReference(null); }}>
-      <p className="mb-3 text-sm">Mapping {label(reference)}</p>
-      <ChapterList path={path} published={published} version={currentVersion} onSignedOut={onSignedOut} render={chapter =>
-        <Button variant="secondary" size="compact" disabled={busy || chapter.id === reference.id || chapter.id !== chapter.canonicalId}
-          onClick={() => void preview(reference, chapter)}>Review mapping</Button>} />
-    </Modal>}
+        </div>} />}
+    </section>
     {review && <Modal title={review.target ? 'Review chapter mapping' : 'Review mapping removal'} onClose={() => { if (!busy) setReview(null); }}>
       <p>{review.target ? `Link ${label(review.source)} to ${label(review.target)}.` : `Separate ${label(review.source)}.`}</p>
       <ul className="grid gap-2 pl-5 text-sm">
@@ -139,9 +153,38 @@ export function ChapterMappingDialog({ rootId, seriesKey, published, version, on
   </>;
 }
 
-function ChapterList({ path, published, version, onSignedOut, render }: {
+function ChapterDetails({ chapter, references }: { chapter: Chapter; references: MangaDexChapter[] }) {
+  const byVolume = new Map<string | null, MangaDexChapter[]>();
+  for (const reference of references) {
+    const entries = byVolume.get(reference.volume) ?? [];
+    entries.push(reference);
+    byVolume.set(reference.volume, entries);
+  }
+  return <div className="min-w-0 text-sm wrap-anywhere">
+    <strong>{label(chapter)}</strong>
+    <p className="m-0 text-xs text-muted">
+      {chapter.canonicalId !== chapter.id
+        ? `Mapped to ${label({ label: chapter.canonicalLabel, volume: chapter.canonicalVolume, edition: chapter.canonicalEdition })}`
+        : chapter.releases ? `${chapter.releases} linked ${chapter.releases === 1 ? 'release' : 'releases'}` : 'No linked chapter release'}
+      {chapter.completed === true && ' · Read'}
+      {chapter.resolution === 'unresolved' && ' · Numbering needs review'}
+    </p>
+    {chapter.completionConflict && <p className="m-0 text-sm">Conflicting reading marks</p>}
+    {chapter.preferenceConflict && <p className="m-0 text-sm">Conflicting release preferences</p>}
+    {Array.from(byVolume, ([volume, entries]) => {
+      const languages = [...new Set(entries.flatMap(entry => entry.language ? [entry.language] : []))].sort();
+      const pages = [...new Set(entries.flatMap(entry => entry.pageCount ? [entry.pageCount] : []))].sort((left, right) => left - right);
+      return <p key={volume} className="m-0 text-xs text-muted">
+        {['MangaDex', volume ? `Vol. ${volume}` : 'Volume unassigned', languages.join(', '),
+          pages.length ? `${pages.join(' or ')} pages` : ''].filter(Boolean).join(' · ')}
+      </p>;
+    })}
+  </div>;
+}
+
+function ChapterList({ path, published, version, onSignedOut, referencesFor, render }: {
   path: string; published?: boolean; version: string; onSignedOut: () => void;
-  render: (chapter: Chapter) => ReactNode;
+  referencesFor: (chapter: Chapter) => MangaDexChapter[]; render: (chapter: Chapter) => ReactNode;
 }) {
   const [search, setSearch] = useState('');
   const inventory = useInventoryPage<Chapter>(path, version, onSignedOut, { published: String(!!published), search, currentOnly: 'true' });
@@ -154,18 +197,9 @@ function ChapterList({ path, published, version, onSignedOut, render }: {
     {inventory.page && <>
       <ul role="list" aria-label="Chapter labels" className="m-0 grid list-none gap-2 p-0">
         {inventory.page.items.map(chapter => <li key={chapter.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-2">
-          <div className="min-w-0 text-sm wrap-anywhere">
-            <strong>{label(chapter)}</strong>
-            <p className="m-0 text-xs text-muted">{chapter.canonicalId !== chapter.id ?
-              `Mapped to ${label({ label: chapter.canonicalLabel, volume: chapter.canonicalVolume, edition: chapter.canonicalEdition })}` :
-              `${chapter.releases} indexed ${chapter.releases === 1 ? 'release' : 'releases'}`}
-              {chapter.completed === true && ' · Read'}
-              {chapter.resolution === 'unresolved' && ' · Numbering needs review'}</p>
-            {chapter.completionConflict && <p className="m-0 text-sm">Conflicting reading marks</p>}
-            {chapter.preferenceConflict && <p className="m-0 text-sm">Conflicting release preferences</p>}
-          </div>
+          <ChapterDetails chapter={chapter} references={referencesFor(chapter)} />
           {render(chapter)}
-      </li>)}
+        </li>)}
       </ul>
       <PageControls label="Chapter label pages" offset={inventory.offset} count={inventory.page.items.length}
         total={inventory.page.total} onChange={inventory.setOffset} />

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
@@ -13,6 +14,8 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint, MangaDexPe
     private const string Includes = "includes%5B%5D=author&includes%5B%5D=artist&includes%5B%5D=cover_art";
     private const string Site = "https://mangadex.org";
     internal const int ReferencePageSize = 50;
+    internal const int MapPageSize = 500;
+    private readonly MemoryCache mapPages = new(new MemoryCacheOptions { SizeLimit = 16_000 });
     public override string Id => "mangadex";
     protected override ValueTask<string?> Authorize(Uri apiOrigin, string? rejected, CancellationToken cancellationToken) =>
         personalClient.Authorize(apiOrigin, rejected, cancellationToken);
@@ -37,28 +40,47 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint, MangaDexPe
         return result?.Id == key ? result : throw new MetadataLookupException("MangaDex did not return the requested series.");
     }
 
-    public async Task<MangaDexReferencePage?> Chapters(Guid id, int offset, string? language, CancellationToken cancellationToken)
+    public async Task<MangaDexReferencePage?> Chapters(Guid id, int offset, string? language, CancellationToken cancellationToken,
+        bool compact = false, bool refresh = false)
     {
+        var key = (id, offset);
+        if (compact && !refresh && mapPages.TryGetValue<MangaDexReferencePage>(key, out var cached)) return cached;
+        var limit = compact ? MapPageSize : ReferencePageSize;
         var page = offset.ToString(CultureInfo.InvariantCulture);
-        var path = $"manga/{id:D}/feed?limit=50&offset={page}&includes%5B%5D=scanlation_group&order%5Bvolume%5D=asc&order%5Bchapter%5D=asc";
+        var path = FormattableString.Invariant($"manga/{id:D}/feed?limit={limit}&offset={page}&order%5Bvolume%5D=asc&order%5Bchapter%5D=asc");
+        if (!compact) path += "&includes%5B%5D=scanlation_group";
         if (language is not null) path += "&translatedLanguage%5B%5D=" + Uri.EscapeDataString(language);
-        var response = await Request(path, cancellationToken);
+        var response = await Request(path, cancellationToken, refresh: refresh);
         if (response is null) return null;
         var data = response.Json.RequiredArray("data", Id);
         var count = response.Json.Get("total");
         if (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out var total) || total < 0)
             throw new MetadataLookupException("MangaDex did not return a chapter count.");
-        var chapters = data.EnumerateArray().Take(ReferencePageSize).Select(MapChapter)
+        if (compact && data.GetArrayLength() < Math.Min(limit, Math.Max(0, total - offset)))
+            throw new MetadataLookupException("MangaDex returned an incomplete chapter listing.");
+        var chapters = data.EnumerateArray().Take(limit).Select(MapChapter)
             .OfType<MangaDexChapterReference>().ToArray();
-        return new(offset, ReferencePageSize, total, chapters);
+        var result = new MangaDexReferencePage(offset, limit, total, chapters);
+        if (compact) mapPages.Set(key, result, new MemoryCacheEntryOptions
+        {
+            Size = Math.Max(1, chapters.Length),
+            AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15),
+        });
+        return result;
+    }
+
+    public override void Dispose()
+    {
+        mapPages.Dispose();
+        base.Dispose();
     }
 
     public async Task<ChapterVolume[]> ReadChapterVolumes(Guid id, CancellationToken cancellationToken)
     {
         var labels = new HashSet<ChapterVolume>();
-        for (var offset = 0; offset < 10_000; offset += ReferencePageSize)
+        for (var offset = 0; offset < 10_000; offset += MapPageSize)
         {
-            var page = await Chapters(id, offset, null, cancellationToken)
+            var page = await Chapters(id, offset, null, cancellationToken, compact: true)
                 ?? throw new MetadataLookupException("MangaDex chapters are unavailable.");
             foreach (var entry in page.Items)
                 if (entry.Chapter?.Trim() is { } chapter && entry.Volume?.Trim() is { } volume &&
