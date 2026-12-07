@@ -106,12 +106,9 @@ internal sealed partial class LibraryStore
             coverage = FileCoverage(ReadText(rows, 1), ReadText(rows, 2), rows.GetBoolean(3), ReadText(rows, 4),
                 JsonSerializer.Deserialize<string[][]>(rows.GetString(5)) ?? [], ReadText(rows, 6), ReadText(rows, 7));
         }
-        if (coverage.Volume is null && !coverage.MultipleVolumes && coverage.Chapters is [var unnumbered])
-        {
-            command.Parameters.AddWithValue("$unnumbered", unnumbered);
-            command.CommandText = "SELECT volume FROM (" + VolumeLinks + ") WHERE chapter = $unnumbered;";
-            if (command.ExecuteScalar() is string volume) coverage = coverage with { Volume = volume };
-        }
+        if (coverage.Volume is null && coverage.Chapters.Length > 0)
+            coverage = InheritFileVolumes(coverage, ReadChapterVolumes(command, VolumeLinks)
+                .ToDictionary(entry => entry.Chapter, entry => entry.Volume, StringComparer.Ordinal));
         var metadata = ReadMetadata(command);
         string? releaseTitle = null;
         if (metadata is not null && !coverage.MultipleVolumes && (coverage.Volume is not null || coverage.Chapters.Length == 1))

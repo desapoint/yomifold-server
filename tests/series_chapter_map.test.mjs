@@ -55,3 +55,16 @@ test('requires the corresponding override for missing chapters, conflicting volu
   assert.deepEqual(allowedMatch(matches.get('volume'), new Set(['volume']), ''), { volume: '2', chapters: ['3'] });
   assert.deepEqual(allowedMatch(matches.get('range'), new Set(['multiple']), ''), { volume: null, chapters: ['2:3', '3:4'] });
 });
+
+test('builds one series map across versions and preserves a manual volume override', async () => {
+  const { mangaDexVolumeEntries, effectiveChapterVolumes, inheritedFileVolume } = await import('../client/src/seriesChapterMap.ts');
+  const entries = mangaDexVolumeEntries([
+    reference('01', '2', 15), reference('1', '2', 19),
+    reference('2', '2', 16), reference('2', '3', 16),
+  ]);
+  assert.deepEqual(entries, [{ chapter: '1', volume: '2' }]);
+  const effective = effectiveChapterVolumes(entries, [{ chapter: '1', volume: '4' }]);
+  assert.equal(inheritedFileVolume({ volume: null, chapters: ['1'] }, effective), '4');
+  assert.equal(inheritedFileVolume({ volume: '7', chapters: ['1'] }, effective), '7');
+  assert.equal(inheritedFileVolume({ volume: null, chapters: ['1', '2'] }, effective), null);
+});

@@ -1,6 +1,7 @@
 import type { FileCoverageState } from './BulkFileCoverage';
 import type { MangaDexChapter } from './ProviderReferenceDialogs';
 
+export type ChapterVolume = { chapter: string; volume: string };
 export type Labels = { volume: string | null; chapters: string[] };
 export type MapFile = {
   id: string; contentId: string | null; seriesKey: string; relativePath: string;
@@ -20,14 +21,49 @@ export type Mismatch = keyof typeof mismatchDescriptions;
 export type FileMatch = { labels: Labels; pageCounts: number[]; mismatches: Mismatch[]; volumeOptions?: string[]; splitVolumes?: boolean };
 
 function number(label: string | null) {
-  return label && /^\d{1,6}(\.\d{1,6})?$/.test(label.trim()) ? String(Number(label)) : null;
+  return label && /^0*\d{1,6}(\.\d{1,6})?$/.test(label.trim()) ? String(Number(label)) : null;
 }
 
 export function localEvidence(file: MapFile): Labels {
   return file.coverage?.evidence ?? file.coverage?.suggestion ?? file.coverage ?? { volume: null, chapters: [] };
 }
 
-export function buildChapterMap(references: MangaDexChapter[], files: MapFile[]) {
+export function mangaDexVolumeEntries(references: MangaDexChapter[]): ChapterVolume[] {
+  const candidates = new Map<string, Set<string>>();
+  for (const reference of references) {
+    const chapter = number(reference.chapter);
+    const volume = number(reference.volume);
+    if (!chapter || !volume) continue;
+    const volumes = candidates.get(chapter) ?? new Set();
+    volumes.add(volume);
+    candidates.set(chapter, volumes);
+  }
+  return [...candidates].flatMap(([chapter, volumes]) => volumes.size === 1
+    ? [{ chapter, volume: [...volumes][0]! }] : []);
+}
+
+export function effectiveChapterVolumes(entries: ChapterVolume[], reviewed: ChapterVolume[]) {
+  const result = new Map(entries.map(entry => [entry.chapter, entry.volume]));
+  const byChapter = new Map<string, Set<string>>();
+  for (const entry of reviewed) {
+    const volumes = byChapter.get(entry.chapter) ?? new Set();
+    volumes.add(entry.volume);
+    byChapter.set(entry.chapter, volumes);
+  }
+  for (const [chapter, volumes] of byChapter) {
+    if (volumes.size === 1) result.set(chapter, [...volumes][0]!);
+    else result.delete(chapter);
+  }
+  return result;
+}
+
+export function inheritedFileVolume(labels: Labels, volumes: ReadonlyMap<string, string>) {
+  if (labels.volume || !labels.chapters.length) return labels.volume;
+  const distinct = new Set(labels.chapters.map(chapter => volumes.get(chapter)));
+  return distinct.size === 1 ? [...distinct][0] ?? null : null;
+}
+
+export function buildChapterMap(references: MangaDexChapter[], files: MapFile[], inherited: ReadonlyMap<string, string> = new Map(), reviewed: ChapterVolume[] = []) {
   const rows = new Map<string, ChapterMapRow>();
   const providerByChapter = new Map<string, ChapterMapRow[]>();
   const providerVolumes = new Map<string, ChapterMapRow[]>();
@@ -59,13 +95,15 @@ export function buildChapterMap(references: MangaDexChapter[], files: MapFile[])
     if (chapter && entry.pageCount) current.pageCounts.add(entry.pageCount);
   }
 
+  for (const entry of reviewed) row(entry.volume, entry.chapter);
+
   for (const file of files) {
     if (!file.coverage || !file.contentId) continue;
     const { volume, chapters } = file.coverage;
     if (!chapters.length && volume) row(volume, null).files.add(file.id);
     for (const label of chapters) {
       const [volumeLabel, chapter] = label.includes(':') && file.coverage.multipleVolumes ? label.split(':', 2) : [volume, label];
-      row(volumeLabel, chapter).files.add(file.id);
+      row(volumeLabel ?? (chapter ? inherited.get(chapter) ?? null : null), chapter).files.add(file.id);
     }
   }
 
@@ -93,7 +131,9 @@ export function buildChapterMap(references: MangaDexChapter[], files: MapFile[])
         saved.chapters.length !== match.labels.chapters.length || saved.chapters.some(chapter => !match.labels.chapters.includes(chapter)));
       const mismatches = [...match.mismatches];
       if (distinct.size > 1) mismatches.push('copies');
-      if (differsFromSaved) mismatches.push('saved');
+      const differsFromSeries = !!match.labels.volume && match.labels.chapters.some(chapter =>
+        inherited.has(chapter) && inherited.get(chapter) !== match.labels.volume);
+      if (differsFromSaved || differsFromSeries) mismatches.push('saved');
       matches.set(file.id, { ...match, mismatches });
     });
   }

@@ -66,7 +66,7 @@ internal sealed partial class LibraryStore
     }
 
     // The tuple is an input alias. An ambiguous tuple has no single logical target.
-    private const string ChapterStateQueries = $$"""
+    private static string ChapterStateQueries = $$"""
         chapter_refs AS MATERIALIZED (
             SELECT * FROM chapter_reference WHERE work_key IN ({{GroupWorkKeys}})
         ), edition_claims AS MATERIALIZED (

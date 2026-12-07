@@ -53,6 +53,27 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint, MangaDexPe
         return new(offset, ReferencePageSize, total, chapters);
     }
 
+    public async Task<ChapterVolume[]> ReadChapterVolumes(Guid id, CancellationToken cancellationToken)
+    {
+        var labels = new HashSet<ChapterVolume>();
+        for (var offset = 0; offset < 10_000; offset += ReferencePageSize)
+        {
+            var page = await Chapters(id, offset, null, cancellationToken)
+                ?? throw new MetadataLookupException("MangaDex chapters are unavailable.");
+            foreach (var entry in page.Items)
+                if (entry.Chapter?.Trim() is { } chapter && entry.Volume?.Trim() is { } volume &&
+                    BookNumbers.IsNumber(chapter) && BookNumbers.IsNumber(volume))
+                    labels.Add(new(BookNumbers.Canonical(chapter), BookNumbers.Canonical(volume)));
+
+            if (offset + page.Limit >= page.Total)
+                return labels.GroupBy(label => label.Chapter, StringComparer.Ordinal).Where(group => group.Count() == 1)
+                    .Select(group => group.Single()).OrderBy(label => label.Chapter, StringComparer.Ordinal).ToArray();
+            if (page.Items.Length == 0)
+                throw new MetadataLookupException("MangaDex returned an incomplete chapter listing.");
+        }
+        throw new MetadataLookupException("The MangaDex listing exceeds the chapter lookup limit.");
+    }
+
     private static MangaDexChapterReference? MapChapter(JsonElement chapter)
     {
         if (ChapterOrSeriesId(chapter) is not { } id || chapter.Text("type", 20) != "chapter") return null;

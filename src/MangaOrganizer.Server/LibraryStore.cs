@@ -139,6 +139,9 @@ internal sealed partial class LibraryStore
         {
             BindSeriesGroup(command, seriesKey, view == "library");
         }
+        var effectiveVolumes = includeCoverage && !suggestCoverage && seriesKey is not null
+            ? ReadChapterVolumes(command, VolumeLinks).ToDictionary(entry => entry.Chapter, entry => entry.Volume, StringComparer.Ordinal)
+            : null;
         if (view == "close") RegisterCloseMetadataSearch(database, ReadMetadataProviderConfiguration(database, transaction).Providers);
         var scope = " WHERE f.root_id = $root" + (seriesKey is null ? "" : " AND " + GroupSeriesKeys) + CatalogVisibility(view);
         if (fileIds is { Length: > 0 })
@@ -275,6 +278,7 @@ internal sealed partial class LibraryStore
                 };
             }
             if (!suggestCoverage && coverage is { Reviewed: true }) coverage = coverage with { Reviewed = false };
+            if (coverage is not null && effectiveVolumes is not null) coverage = InheritFileVolumes(coverage, effectiveVolumes);
             string? intakePath = null;
             if (namingBlocks is not null && confirmed && rows.GetBoolean(17) && title is not null)
             {
