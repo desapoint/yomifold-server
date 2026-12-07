@@ -14,6 +14,7 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
     private const int MaxCachedPageBytes = 12 * 1024 * 1024;
     private readonly MemoryCache manifests = new(new MemoryCacheOptions { SizeLimit = 24_000 });
     private readonly MemoryCache verifiedStamps = new(new MemoryCacheOptions { SizeLimit = 256 });
+    private readonly MemoryCache looseDigests = new(new MemoryCacheOptions { SizeLimit = 8192 });
     private readonly MemoryCache pageImages = new(new MemoryCacheOptions { SizeLimit = 64 * 1024 * 1024 });
 
     public ReaderBook? Open(string contentId, CancellationToken cancellationToken, string? preferredFile = null, Guid? root = null,
@@ -27,7 +28,9 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
             if (file is null) continue;
-            var pages = ReadVerified(file, source, contentId, cancellationToken, stream =>
+            var pages = source.Format == LooseImagePages.Format
+                ? ReadLoose(file, source, cancellationToken, archive => CachedManifest(contentId) ?? BuildManifest(archive, cancellationToken))
+                : ReadVerified(file, source, contentId, cancellationToken, stream =>
                 CachedManifest(contentId) ?? BuildManifest(stream, cancellationToken));
             if (pages is null) continue;
             manifests.Set(contentId, pages, new MemoryCacheEntryOptions { Size = pages.Count, SlidingExpiration = TimeSpan.FromMinutes(12) });
@@ -54,7 +57,9 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
             if (file is null) continue;
-            var page = ReadVerified(file, source, contentId, cancellationToken,
+            var page = source.Format == LooseImagePages.Format
+                ? ReadLoose(file, source, cancellationToken, archive => ReadImage(archive, expected, checkChecksum: false))
+                : ReadVerified(file, source, contentId, cancellationToken,
                 stream => pageImages.TryGetValue<RasterImage>(key, out var cached) ? cached : ReadImage(stream, expected, checkChecksum: false),
                 expected.Checksum.HasValue ? stream => ReadImage(stream, expected, checkChecksum: true) : null);
             if (page is null || page.Width != expected.Width || page.Height != expected.Height) continue;
@@ -71,10 +76,19 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
-            if (file is not null && ReadVerified(file, source, contentId, cancellationToken, _ => source) is not null)
-                return true;
+            if (file is null) continue;
+            var verified = source.Format == LooseImagePages.Format
+                ? ReadLoose(file, source, cancellationToken, _ => source)
+                : ReadVerified(file, source, contentId, cancellationToken, _ => source);
+            if (verified is not null) return true;
         }
         return false;
+    }
+
+    private T? ReadLoose<T>(FileInfo path, ReaderSource source, CancellationToken cancellationToken, Func<ComicArchive, T?> read) where T : class
+    {
+        using var archive = LooseImagePages.Open(path, source.Size, source.ModifiedAt, cancellationToken, out var digest, pageDigests: looseDigests);
+        return archive is not null && digest.AsSpan().SequenceEqual(source.Hash) ? read(archive) : null;
     }
 
     public void Dispose()
@@ -82,6 +96,7 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
         manifests.Dispose();
         verifiedStamps.Dispose();
         pageImages.Dispose();
+        looseDigests.Dispose();
     }
 
     private IReadOnlyList<ArchivePage>? CachedManifest(string contentId) =>
@@ -90,7 +105,11 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
     private static RasterImage? ReadImage(Stream stream, ArchivePage expected, bool checkChecksum)
     {
         using var archive = ArchivePages.Open(stream);
-        if (archive is null) return null;
+        return archive is null ? null : ReadImage(archive, expected, checkChecksum);
+    }
+
+    private static RasterImage? ReadImage(ComicArchive archive, ArchivePage expected, bool checkChecksum)
+    {
         // The manifest already checked name uniqueness and natural order.
         var entry = archive.Entries.FirstOrDefault(entry => entry.FullName == expected.Name);
         if (entry is null || entry.Length != expected.Length || checkChecksum && entry.Checksum != expected.Checksum) return null;
@@ -135,9 +154,13 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
     private static IReadOnlyList<ArchivePage>? BuildManifest(Stream stream, CancellationToken cancellationToken)
     {
         using var archive = ArchivePages.Open(stream);
-        if (archive is null) return null;
+        return archive is null ? null : BuildManifest(archive, cancellationToken);
+    }
+
+    private static IReadOnlyList<ArchivePage>? BuildManifest(ComicArchive archive, CancellationToken cancellationToken)
+    {
         var entries = ArchivePages.Entries(archive).ToArray();
-        var coverCandidates = CoverArt.ArchiveCoverCandidates(archive, entries)
+        var coverCandidates = (archive.PreservePageOrder ? [] : CoverArt.ArchiveCoverCandidates(archive, entries))
             .Distinct().Select((entry, rank) => (entry.FullName, Rank: rank))
             .ToDictionary(candidate => candidate.FullName, candidate => candidate.Rank, StringComparer.Ordinal);
         var pages = new List<ArchivePage>();

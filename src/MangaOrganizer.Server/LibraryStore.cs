@@ -590,21 +590,23 @@ internal sealed partial class LibraryStore
             extension.Value = file.Extension;
             size.Value = file.Size;
             modified.Value = file.ModifiedAt;
-            var title = SeriesSuggestions.CandidateTitle(file.RelativePath, path);
-            seriesKey.Value = SeriesSuggestions.Key(file.RelativePath, title);
+            var loose = file.Extension == LooseImagePages.Format;
+            var namingPath = loose ? file.RelativePath + ".cbz" : file.RelativePath;
+            var title = SeriesSuggestions.CandidateTitle(namingPath, path);
+            seriesKey.Value = SeriesSuggestions.Key(namingPath, title);
             seriesTitle.Value = (object?)title ?? DBNull.Value;
-            directory.Value = file.RelativePath[..Math.Max(file.RelativePath.LastIndexOf('/'), 0)];
-            var hints = BookNumbers.FromPath(file.RelativePath);
+            directory.Value = loose ? file.RelativePath : namingPath[..Math.Max(namingPath.LastIndexOf('/'), 0)];
+            var hints = BookNumbers.FromPath(namingPath);
             volume.Value = (object?)hints.Volume ?? DBNull.Value;
             var creatorRelease = hints.Volume is null && hints.Chapter is null
-                ? SeriesSuggestions.NumberedCreatorRelease(file.RelativePath) : null;
+                ? SeriesSuggestions.NumberedCreatorRelease(namingPath) : null;
             var chapterHint = hints.Chapter ?? (creatorRelease is null && title is not null
-                ? SeriesSuggestions.ChapterForSelectedTitle(file.RelativePath, title) : null);
+                ? SeriesSuggestions.ChapterForSelectedTitle(namingPath, title) : null);
             chapter.Value = (object?)chapterHint ?? DBNull.Value;
             creatorKey.Value = (object?)creatorRelease?.Key ?? DBNull.Value;
             creatorTitle.Value = (object?)creatorRelease?.Title ?? DBNull.Value;
             creatorChapter.Value = (object?)creatorRelease?.Chapter ?? DBNull.Value;
-            var localName = SeriesSuggestions.FolderChapterName(file.RelativePath, hints);
+            var localName = SeriesSuggestions.FolderChapterName(namingPath, hints);
             folderStem.Value = (object?)localName?.Stem ?? DBNull.Value;
             folderTitle.Value = (object?)localName?.Title ?? DBNull.Value;
             bareChapter.Value = (object?)localName?.BareChapter ?? DBNull.Value;
@@ -620,7 +622,14 @@ internal sealed partial class LibraryStore
             foreach (var planned in plan.Files)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (MediaFiles.Resolve(path, planned.RelativePath) is { Exists: true } file &&
+                var file = MediaFiles.Resolve(path, planned.RelativePath);
+                if (file is null) continue;
+                if (planned.Extension == LooseImagePages.Format)
+                {
+                    if (LooseImagePages.Describe(file, planned.RelativePath) is { } refreshed) AddFile(refreshed);
+                    continue;
+                }
+                if (file.Exists &&
                     (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
                     AddFile(planned with { Size = file.Length, ModifiedAt = file.LastWriteTimeUtc });
             }

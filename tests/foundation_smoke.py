@@ -9,6 +9,7 @@ from http.cookiejar import CookieJar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
+import lzma
 import os
 import re
 from shutil import copytree, rmtree
@@ -967,13 +968,13 @@ def webp_dimensions(image):
     return width & 0x3fff, height & 0x3fff
 
 
-def stored_rar(entries, *, rar5=False):
+def stored_rar(entries, *, rar5=False, solid=False):
     """Build a single-volume RAR fixture from synthetic entries without an external encoder."""
     if not rar5:
         def block(header):
             return struct.pack("<H", zlib.crc32(header) & 0xffff) + header
 
-        data = b"Rar!\x1a\x07\0" + block(struct.pack("<BHH", 0x73, 0, 13) + bytes(6))
+        data = b"Rar!\x1a\x07\0" + block(struct.pack("<BHH", 0x73, 8 if solid else 0, 13) + bytes(6))
         for name, body in entries:
             name = name.encode("ascii")
             header = struct.pack("<BHHIIBIIBBHI", 0x74, 0x8000, 32 + len(name), len(body), len(body), 3,
@@ -993,7 +994,7 @@ def stored_rar(entries, *, rar5=False):
         sized = vint(len(header)) + header
         return struct.pack("<I", zlib.crc32(sized)) + sized
 
-    data = b"Rar!\x1a\x07\x01\0" + block(bytes((1, 0, 0)))
+    data = b"Rar!\x1a\x07\x01\0" + block(bytes((1, 0, 4 if solid else 0)))
     for name, body in entries:
         name = name.encode("ascii")
         header = bytes((2, 2)) + vint(len(body)) + bytes((4,)) + vint(len(body)) + bytes((0,))
@@ -2326,6 +2327,116 @@ def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
     finally:
         release.unlink()
         owner.scan(root_id)
+
+
+def solid_7z(entries):
+    def number(value):
+        for count in range(8):
+            if value < (1 << (7 + 7 * count)):
+                prefix = (255 << (8 - count)) & 255
+                return bytes([prefix | (value >> (8 * count))]) + (value % (1 << (8 * count))).to_bytes(count, "little")
+        return b"\xff" + value.to_bytes(8, "little")
+
+    def compress(data):
+        return lzma.compress(data, format=lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 4096}])
+
+    def streams(offset, compressed, sizes):
+        result = b"\x06" + number(offset) + b"\x01\x09" + number(len(compressed)) + b"\x00"
+        result += b"\x07\x0b\x01\x00\x01\x21\x21\x01\x00\x0c" + number(sum(sizes)) + b"\x00"
+        if len(sizes) > 1:
+            result += b"\x08\x0d" + number(len(sizes)) + b"\x09" + b"".join(map(number, sizes[:-1])) + b"\x00"
+        return result + b"\x00"
+
+    bodies = [body for _, body in entries]
+    packed = compress(b"".join(bodies))
+    names = b"\x00" + "".join(name + "\0" for name, _ in entries).encode("utf-16-le")
+    header = b"\x01\x04" + streams(0, packed, list(map(len, bodies)))
+    header += b"\x05" + number(len(entries)) + b"\x11" + number(len(names)) + names + b"\x00\x00"
+    packed_header = compress(header)
+    directory = b"\x17" + streams(len(packed), packed_header, [len(header)])
+    span = struct.pack("<QQI", len(packed) + len(packed_header), len(directory), zlib.crc32(directory))
+    return b"7z\xbc\xaf'\x1c\x00\x04" + struct.pack("<I", zlib.crc32(span)) + span + packed + packed_header + directory
+
+
+def synthetic_pdf():
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 33] /Contents 5 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 45] /Contents 6 0 R >>",
+    ]
+    for drawing in (b"1 0 0 rg 0 0 20 33 re f", b"0 1 0 rg 0 0 30 45 re f"):
+        objects.append(f"<< /Length {len(drawing)} >>\nstream\n".encode() + drawing + b"\nendstream")
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for index, body in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf.extend(f"{index} 0 obj\n".encode() + body + b"\nendobj\n")
+    xref = len(pdf)
+    pdf.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    for offset in offsets:
+        pdf.extend(f"{offset:010d} 00000 n \n".encode())
+    pdf.extend(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    return pdf
+
+
+def verify_reader_formats(owner, root, path):
+    base = path / "Format fixtures"
+    folder = base / "Loose" / "Chapter 2"
+    folder.mkdir(parents=True)
+    first = synthetic_png(63, 96, 17, 23, 34)
+    second = synthetic_png(42, 83, 127, 31, 43)
+    (folder / "10.png").write_bytes(second)
+    (folder / "2.png").write_bytes(first)
+    for version in (4, 5):
+        (base / f"Solid{version}.cbr").write_bytes(stored_rar([("10.png", second), ("2.png", first)], rar5=version == 5, solid=True))
+    (base / "Archive.cb7").write_bytes(solid_7z([("10.png", second), ("2.png", first)]))
+    (base / "Broken.7z").write_bytes(b"7z\xbc\xaf'\x1c\x00\x04")
+    (base / "Document.pdf").write_bytes(synthetic_pdf())
+    with ZipFile(base / "Book.epub", "w", ZIP_DEFLATED) as book:
+        book.writestr("mimetype", "application/epub+zip")
+        book.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+        book.writestr("OPS/book.opf", """<package>
+          <metadata><meta property="rendition:layout">pre-paginated</meta></metadata>
+          <manifest><item id="first" href="pages/z.xhtml"/><item id="last" href="cover.png"/></manifest>
+          <spine><itemref idref="first"/><itemref idref="last"/></spine>
+        </package>""")
+        book.writestr("OPS/pages/z.xhtml", '<html><body><img src="../z.png"/></body></html>')
+        book.writestr("OPS/z.png", first)
+        book.writestr("OPS/cover.png", second)
+
+    owner.scan(root)
+    query = "?" + urlencode({"search": "Format fixtures"})
+    files = {item["relativePath"]: item for item in owner.files(root, query)["items"]}
+    assert len(files) == 7, list(files)
+
+    def reader(path):
+        file = files[f"Format fixtures/{path}"]
+        return file, f"/api/reader/{file['contentId']}"
+
+    for release in ("Loose/Chapter 2", "Archive.cb7", "Book.epub", "Document.pdf", "Solid4.cbr", "Solid5.cbr"):
+        file, url = reader(release)
+        manifest = json.loads(owner.request(url, 200))
+        assert manifest["pageCount"] == 2, (release, manifest)
+        pages = [owner.request(f"{url}/pages/{index}", 200) for index in range(2)]
+        if release == "Document.pdf":
+            assert all(page.startswith(b"\xff\xd8") for page in pages)
+            assert manifest["pageSizes"] == [{"width": 40, "height": 66}, {"width": 60, "height": 90}]
+            assert pages[0] != pages[1]
+        else:
+            assert pages == [first, second], release
+        assert owner.request(f"{LIBRARY_ROOTS}/{root}/files/{file['id']}/cover", 200)
+    _, broken = reader("Broken.7z")
+    owner.request(broken, 422)
+    original, loose = reader("Loose/Chapter 2")
+    assert original["extension"] == "images"
+    (folder / "2.png").write_bytes(synthetic_png(11, 22, 33, 23, 34))
+    owner.request(loose + "/pages/0", 422)
+    owner.scan(root)
+    changed = next(file for file in owner.files(root, query)["items"] if file["relativePath"] == original["relativePath"])
+    assert changed["contentId"] != original["contentId"]
+    rmtree(base)
+    owner.scan(root)
 
 
 def verify_reader(owner, peer, root_id, path):
@@ -4210,6 +4321,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         verify_file_identity(first, media)
         roots = verify_folder_settings(first, media, data_directory)
         verify_reader(first, second, roots[-1]["id"], media / "intake")
+        verify_reader_formats(first, roots[-1]["id"], media / "intake")
         verify_volume_chapters(first, roots[-1]["id"], media / "intake")
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
         verify_yomi_reading(first, roots[-1]["id"], media / "intake")

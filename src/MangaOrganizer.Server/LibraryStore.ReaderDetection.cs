@@ -13,7 +13,7 @@ internal sealed partial class LibraryStore
         JOIN library_folder folder ON folder.root_id = f.root_id AND folder.kind IN ('library', 'both')
         JOIN library_addition addition ON addition.file_id = f.id AND addition.content_id = f.content_id
         WHERE {{LinkedSeriesScope("f", "metadata")}} AND {{ReviewedLocation("f", "link")}}
-            AND f.extension IN ('cbz', 'zip', 'cbr', 'rar')
+            AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images')
         """;
 
     internal static void InitializeReaderDetections(SqliteCommand command) => QueueReaderDetections(command, "1", reconsider: false);

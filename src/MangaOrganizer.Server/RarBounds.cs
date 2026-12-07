@@ -7,6 +7,7 @@ internal static class RarBounds
 {
     private const int MaxHeader = 256 * 1024;
     private const int MaxServiceBytes = 512 * 1024;
+    private const ulong MaxSolidBytes = 2UL * 1024 * 1024 * 1024;
     private const int MaxDictionaryShift = 10; // RAR5's 128 KiB base multiplied by 2^10.
 
     public static bool CanOpen(Stream stream, bool rar5)
@@ -20,6 +21,8 @@ internal static class RarBounds
         const int basicHeader = 7;
         var buffer = new byte[ushort.MaxValue];
         var headerBytes = 0;
+        var solid = false;
+        ulong decoded = 0;
         for (var count = 0; count < ArchivePages.MaxEntryCount + 16 && stream.Position < stream.Length; count++)
         {
             stream.ReadExactly(buffer.AsSpan(0, basicHeader));
@@ -29,7 +32,11 @@ internal static class RarBounds
             headerBytes += size;
             if (size < basicHeader || headerBytes > ArchivePages.MaxCentralDirectory || (count == 0 && type != 0x73)) return false;
             stream.ReadExactly(buffer.AsSpan(basicHeader, size - basicHeader));
-            if (type == 0x73 && (flags & 0x0089) != 0) return false; // Volume, solid, or encrypted headers.
+            if (type == 0x73)
+            {
+                if ((flags & 0x0081) != 0) return false; // Split volumes or encrypted headers.
+                solid = (flags & 8) != 0;
+            }
             if (type == 0x7b) return true;
 
             ulong data = 0;
@@ -43,6 +50,18 @@ internal static class RarBounds
                     data |= (ulong)BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(32)) << 32;
                 }
             }
+            if (solid && type == 0x74)
+            {
+                if (size < 32 || (flags & 7) != 0) return false;
+                ulong unpacked = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(11));
+                if ((flags & 0x0100) != 0)
+                {
+                    if (size < 40) return false;
+                    unpacked |= (ulong)BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(36)) << 32;
+                }
+                if (unpacked > MaxSolidBytes - decoded) return false;
+                decoded += unpacked;
+            }
             if (type == 0x7a && data > MaxServiceBytes || !Skip(stream, data)) return false;
         }
         return stream.Position == stream.Length && headerBytes >= basicHeader;
@@ -53,6 +72,8 @@ internal static class RarBounds
         var buffer = new byte[MaxHeader];
         Span<byte> encoded = stackalloc byte[10];
         var headerBytes = 0;
+        var solid = false;
+        ulong decoded = 0;
         for (var count = 0; count < ArchivePages.MaxEntryCount + 16 && stream.Position < stream.Length; count++)
         {
             if (!Skip(stream, 4)) return false; // Header CRC field.
@@ -78,21 +99,36 @@ internal static class RarBounds
             ulong data = 0;
             if ((flags & 2) != 0 && !ReadNumber(ref header, out data)) return false;
             if (type == 5) return true;
-            if (type == 4 || type == 1 && (!ReadNumber(ref header, out var archiveFlags) || (archiveFlags & 5) != 0)) return false;
-            if (type is 2 or 3 && !CheckFile5(header)) return false;
+            if (type == 4) return false;
+            if (type == 1)
+            {
+                if (!ReadNumber(ref header, out var archiveFlags) || (archiveFlags & 1) != 0) return false;
+                solid = (archiveFlags & 4) != 0;
+            }
+            if (type is 2 or 3)
+            {
+                if (!CheckFile5(header, solid && type == 2, out var unpacked)) return false;
+                if (solid && type == 2)
+                {
+                    if (unpacked > MaxSolidBytes - decoded) return false;
+                    decoded += unpacked;
+                }
+            }
             if (type == 3 && data > MaxServiceBytes || !Skip(stream, data)) return false;
         }
         return false;
     }
 
-    private static bool CheckFile5(ReadOnlySpan<byte> header)
+    private static bool CheckFile5(ReadOnlySpan<byte> header, bool solid, out ulong unpacked)
     {
-        if (!ReadNumber(ref header, out var flags) || !ReadNumber(ref header, out _) || !ReadNumber(ref header, out _)) return false;
+        unpacked = 0;
+        if (!ReadNumber(ref header, out var flags) || !ReadNumber(ref header, out unpacked) ||
+            !ReadNumber(ref header, out _) || solid && (flags & 8) != 0) return false;
         var optionalBytes = ((flags & 2) == 0 ? 0 : 4) + ((flags & 4) == 0 ? 0 : 4);
         if (header.Length < optionalBytes) return false;
         header = header[optionalBytes..];
         return ReadNumber(ref header, out var compression) &&
-            (compression & 0x40) == 0 && ((compression >> 10) & 15) <= MaxDictionaryShift;
+            (solid || (compression & 0x40) == 0) && ((compression >> 10) & 15) <= MaxDictionaryShift;
     }
 
     private static bool ReadNumber(ref ReadOnlySpan<byte> bytes, out ulong value)

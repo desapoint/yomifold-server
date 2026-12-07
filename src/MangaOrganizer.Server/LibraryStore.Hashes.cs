@@ -68,9 +68,11 @@ internal sealed partial class LibraryStore
                 scan.BeginFile(relativePath);
                 var file = MediaFiles.Resolve(root.Path, relativePath);
                 var volumePath = ArchivePages.Supports(rows.GetString(3)) && !rows.IsDBNull(4) && rows.IsDBNull(5) ? relativePath : null;
-                var cached = rows.IsDBNull(7) ? null : new IndexedDigest(rows.GetFieldValue<byte[]>(7), rows.GetString(6),
+                var cached = rows.IsDBNull(7) || rows.IsDBNull(6) ? null : new IndexedDigest(rows.GetFieldValue<byte[]>(7), rows.GetString(6),
                     ReadText(rows, 8), ReadText(rows, 9));
-                var result = file is null ? null : LibraryFileHasher.ReadForIndex(file, rows.GetInt64(1), rows.GetDateTimeOffset(2).UtcDateTime,
+                var result = file is null ? null : rows.GetString(3) == LooseImagePages.Format
+                    ? ReadLoose(file, rows.GetInt64(1), rows.GetDateTimeOffset(2), cancellationToken, scan)
+                    : LibraryFileHasher.ReadForIndex(file, rows.GetInt64(1), rows.GetDateTimeOffset(2).UtcDateTime,
                     buffer, cancellationToken, scan.ReadBytes, volumePath, cached, rows.GetBoolean(10));
                 path.Value = relativePath;
                 sha256.Value = (object?)result?.Digest ?? DBNull.Value;
@@ -88,5 +90,11 @@ internal sealed partial class LibraryStore
         }
 
         transaction.Commit();
+    }
+
+    private static IndexedDigest? ReadLoose(FileInfo path, long size, DateTimeOffset modified, CancellationToken cancellationToken, ScanProgress scan)
+    {
+        using var archive = LooseImagePages.Open(path, size, modified, cancellationToken, out var digest, scan.ReadBytes);
+        return digest is null ? null : new(digest, null, null, null);
     }
 }

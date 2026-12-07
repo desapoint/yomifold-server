@@ -36,7 +36,7 @@ internal sealed partial class LibraryStore
     private const string ReadableGroupFiles = $$"""
         SELECT f.content_id, f.relative_path, f.extension FROM library_file f JOIN library_root r ON r.id = f.root_id
         WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND r.state <> 'unavailable'
-            AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar')
+            AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images')
         """;
 
     private static void AddWorkKey(SqliteCommand command, Guid root)

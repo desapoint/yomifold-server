@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace MangaOrganizer.Server;
 
 internal sealed record ReaderSource(string FileId, Guid RootId, string SeriesKey, string RootPath, string RelativePath, long Size,
-    DateTimeOffset ModifiedAt, byte[] Hash, string? ScanStamp);
+    DateTimeOffset ModifiedAt, byte[] Hash, string? ScanStamp, string Format);
 internal sealed record ReaderSeries(string? Title, string? ReleaseTitle, string? Volume, string[] Chapters, SeriesMetadata? Metadata, bool VolumeArchive);
 internal sealed record ReaderReleaseChoice(string ContentId, string FileId, string RelativePath, string Format, int? PageCount,
     bool HasCover, string? CoverSeriesKey, ReleaseTags Tags);
@@ -33,10 +33,10 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT f.id, r.id, f.series_key, folder.path, f.relative_path, f.size, f.modified_at, c.sha256, f.scan_stamp
+            SELECT f.id, r.id, f.series_key, folder.path, f.relative_path, f.size, f.modified_at, c.sha256, f.scan_stamp, f.extension
             FROM library_file f JOIN library_content c ON c.id = f.content_id
             JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
-            WHERE c.id = $id AND f.extension IN ('cbz', 'zip', 'cbr', 'rar')
+            WHERE c.id = $id AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images')
             """ + (publishedRoot is null ? "" : " AND f.root_id = $publishedRoot " + LibraryVisibility)
             + " ORDER BY r.state = 'complete' DESC, r.last_scanned_at DESC, f.relative_path;";
         command.Parameters.AddWithValue("$id", contentId);
@@ -46,7 +46,7 @@ internal sealed partial class LibraryStore
         while (rows.Read())
         {
             sources.Add(new(rows.GetString(0), rows.GetGuid(1), rows.GetString(2), rows.GetString(3), rows.GetString(4), rows.GetInt64(5),
-                rows.GetDateTimeOffset(6), rows.GetFieldValue<byte[]>(7), ReadText(rows, 8)));
+                rows.GetDateTimeOffset(6), rows.GetFieldValue<byte[]>(7), ReadText(rows, 8), rows.GetString(9)));
         }
         return sources;
     }
@@ -152,7 +152,7 @@ internal sealed partial class LibraryStore
                 SELECT f.id, f.content_id, f.relative_path, f.extension, f.series_key,
                     ROW_NUMBER() OVER (PARTITION BY f.content_id ORDER BY f.id = $file DESC, f.relative_path, f.id) AS representative
                 FROM library_file f WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND
-                    f.extension IN ('cbz', 'zip', 'cbr', 'rar') AND f.content_id IN (SELECT value FROM json_each($contentIds))
+                    f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images') AND f.content_id IN (SELECT value FROM json_each($contentIds))
                 {{SeriesVisibility(published)}}
             )
             SELECT f.content_id, f.id, f.relative_path, f.extension, COALESCE(progress.page_count, content.archive_page_count),
@@ -239,7 +239,7 @@ internal sealed partial class LibraryStore
                 JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
                 LEFT JOIN content_metadata cm ON cm.content_id = f.content_id LEFT JOIN series_metadata m ON m.id = cm.metadata_id
                 WHERE p.owner_id = $owner AND {{ReadingActivity("p")}}
-                    AND f.extension IN ('cbz', 'zip', 'cbr', 'rar') AND r.state <> 'unavailable'
+                    AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images') AND r.state <> 'unavailable'
                     {{SeriesVisibility(true)}}
             ), activity AS (
                 SELECT *, ROW_NUMBER() OVER (PARTITION BY root_id, COALESCE(metadata_id, series_key)
