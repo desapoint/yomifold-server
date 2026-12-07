@@ -27,7 +27,9 @@ internal sealed record MetadataProposal(CatalogMetadataMatch RankedMatch,
 }
 internal sealed record MetadataQueueItem(Guid RootId, string SeriesKey, string Title, bool HasCover, bool Queued, string? Revision,
     bool LookupComplete, string? Message, bool ConflictingMetadata, bool PagePriority, IReadOnlyList<SeriesFileReview> ReviewFiles,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup[]? MetadataSuggestions = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MetadataCandidateGroup[]? MetadataSuggestions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LibraryMatchCandidate[]? LibraryMatches = null,
+    long? ImportRevision = null, string? DraftRevision = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LookupTitle => DoujinFilename.LookupOverride(Title);
@@ -233,24 +235,42 @@ internal sealed partial class LibraryStore
         command.CommandText = filtered + "SELECT COUNT(*) FROM filtered;";
         var total = (long)command.ExecuteScalar()!;
         command.CommandText = filtered + """
-            SELECT f.root_id, f.series_key, f.title,
-                EXISTS(SELECT 1 FROM library_series_cover c WHERE c.root_id = f.root_id AND c.series_key = f.series_key),
-                COALESCE(s.queued, 0), s.revision, s.candidates, s.message, f.conflict, COALESCE(s.priority, 0),
+            SELECT candidate.root_id, candidate.series_key, candidate.title,
+                EXISTS(SELECT 1 FROM library_series_cover c WHERE c.root_id = candidate.root_id AND c.series_key = candidate.series_key),
+                COALESCE(s.queued, 0), s.revision, s.candidates, s.message, candidate.conflict, COALESCE(s.priority, 0),
                 (SELECT json_group_array(json_object('FileId', peer.id, 'ContentId', peer.content_id) ORDER BY peer.id)
-                    FROM library_file peer WHERE peer.root_id = f.root_id AND peer.series_key = f.series_key AND peer.content_id IS NOT NULL),
-                COALESCE(s.lookup_failed, 0)
-            FROM filtered f LEFT JOIN metadata_suggestion s ON s.series_key = f.series_key
-            ORDER BY f.title COLLATE NOCASE, f.root_id, f.series_key LIMIT $limit OFFSET $offset;
+                    FROM library_file peer WHERE peer.root_id = candidate.root_id AND peer.series_key = candidate.series_key AND peer.content_id IS NOT NULL),
+                COALESCE(s.lookup_failed, 0), folder.import_revision, draft.revision, s.lookup_state,
+            """ + " " + SuggestionArchiveEvidence.Replace("groups.", "candidate.", StringComparison.Ordinal) + """
+            FROM filtered candidate LEFT JOIN metadata_suggestion s ON s.series_key = candidate.series_key
+            JOIN library_folder folder ON folder.root_id = candidate.root_id
+            LEFT JOIN import_series_draft draft ON draft.root_id = candidate.root_id AND draft.series_key = candidate.series_key
+            ORDER BY candidate.title COLLATE NOCASE, candidate.root_id, candidate.series_key LIMIT $limit OFFSET $offset;
             """;
         var items = new List<MetadataQueueItem>(limit);
-        using var rows = command.ExecuteReader();
-        while (rows.Read())
+        var evidence = new List<(int Index, MetadataProposal[]? Proposals, Dictionary<string, MetadataLookupState> State, string Archives)>();
+        using (var rows = command.ExecuteReader())
+            while (rows.Read())
+            {
+                var proposals = ReadMetadataProposals(ReadText(rows, 6));
+                if (!rows.GetBoolean(8)) evidence.Add((items.Count, proposals, ReadLookupState(ReadText(rows, 14)), rows.GetString(15)));
+                items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3), rows.GetBoolean(4),
+                    ReadText(rows, 5), proposals is not null && !rows.GetBoolean(4), ReadText(rows, 7), rows.GetBoolean(8), rows.GetBoolean(9),
+                    JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(10)) ?? [],
+                    RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), rows.GetString(2),
+                        settled: !rows.GetBoolean(4) && !rows.GetBoolean(11)), ImportRevision: rows.GetInt64(12), DraftRevision: ReadText(rows, 13)));
+            }
+        if (evidence.Count > 0)
         {
-            var proposals = ReadMetadataProposals(ReadText(rows, 6));
-            items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3), rows.GetBoolean(4),
-                ReadText(rows, 5), proposals is not null && !rows.GetBoolean(4), ReadText(rows, 7), rows.GetBoolean(8), rows.GetBoolean(9), JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(10)) ?? [],
-                RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), rows.GetString(2),
-                    settled: !rows.GetBoolean(4) && !rows.GetBoolean(11))));
+            var library = ReadLibraryMatchIndex(database, transaction);
+            foreach (var (position, proposals, state, archives) in evidence)
+            {
+                var item = items[position];
+                var matches = ResolveLibraryMatches(database, transaction, library, item.RootId, item.SeriesKey, item.LookupTitle ?? item.Title,
+                    RankedCandidates(proposals, preferences, item.RootId, automaticOnly: true),
+                    LocalEvidencePending(SuggestionProviders(preferences, false), item.RootId, archives, state));
+                if (matches.Length > 0) items[position] = item with { LibraryMatches = matches };
+            }
         }
         return new(total, items);
     }
