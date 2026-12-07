@@ -2406,8 +2406,9 @@ def verify_reader_formats(owner, root, path):
         book.writestr("OPS/cover.png", second)
 
     owner.scan(root)
-    files = {item["relativePath"]: item for item in owner.files(root, "?limit=100")["items"]
-             if item["relativePath"].startswith("Format fixtures/")}
+    query = "?" + urlencode({"search": "Format fixtures"})
+    files = {item["relativePath"]: item for item in owner.files(root, query)["items"]}
+    assert len(files) == 7, list(files)
 
     def reader(path):
         file = files[f"Format fixtures/{path}"]
@@ -2432,7 +2433,7 @@ def verify_reader_formats(owner, root, path):
     (folder / "2.png").write_bytes(synthetic_png(11, 22, 33, 23, 34))
     owner.request(loose + "/pages/0", 422)
     owner.scan(root)
-    changed = next(file for file in owner.files(root, "?limit=100")["items"] if file["relativePath"] == original["relativePath"])
+    changed = next(file for file in owner.files(root, query)["items"] if file["relativePath"] == original["relativePath"])
     assert changed["contentId"] != original["contentId"]
     rmtree(base)
     owner.scan(root)
