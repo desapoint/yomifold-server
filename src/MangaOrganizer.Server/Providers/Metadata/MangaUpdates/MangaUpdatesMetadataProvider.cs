@@ -3,25 +3,31 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
-internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
-    RemoteMetadataProvider(new Uri("https://api.mangaupdates.com/"), localEndpoint)
+internal sealed class MangaUpdatesMetadataProvider(MangaUpdatesClient client) : IRemoteMetadataProvider
 {
-    public override string Id => "mangaupdates";
+    public string Id => MangaUpdatesProvider.Definition.Id;
 
-    public override async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
+    public bool IsValidId(string id) =>
+        long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
+
+    public Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken) =>
+        ReadListing(id, cancellationToken, false);
+
+    public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh) =>
+        ReadListing(id, cancellationToken, refresh);
+
+    public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
     {
-        var response = await Request("v1/series/search", cancellationToken, new { search = title, perpage = 8 })
-            ?? throw new MetadataLookupException("MangaUpdates search is unavailable.");
+        var response = await client.SearchSeries(title, cancellationToken);
         return response.Json.RequiredArray("results", Id).EnumerateArray().Take(8)
             .Select(result => Map(result.Get("record"), response.ObservedAt, result.Text("hit_title", 300)))
             .OfType<CatalogMetadataMatch>().ToArray();
     }
 
-    protected override async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
+    private async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
     {
         id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
-        var response = await Request($"v1/series/{id}", cancellationToken, refresh: refresh);
-        if (response is null) return null;
+        if (await client.ReadSeries(id, cancellationToken, refresh) is not { } response) return null;
         var result = Map(response.Json, response.ObservedAt);
         return result?.Id == id ? result : throw new MetadataLookupException("MangaUpdates did not return the requested series.");
     }
@@ -36,7 +42,7 @@ internal sealed class MangaUpdatesMetadataProvider(string? localEndpoint) :
         var tags = series.Items("categories").Select(tag => tag.Text("category", 100)).Names().Select(name => new SeriesTag(name, false)).ToArray();
         var credits = series.Items("authors").Select(author => (Name: author.Text("name", 200), Role: author.Text("type", 80)))
             .Where(author => author.Name is not null).Select(author => new MetadataCredit(author.Name!, author.Role)).ToArray();
-        var candidate = Candidate(id, series.Link("url") ?? $"https://www.mangaupdates.com/series.html?id={id}", observedAt, title, aliases,
+        var candidate = MetadataCandidateFactory.Create(Id, id, series.Link("url") ?? $"https://www.mangaupdates.com/series.html?id={id}", observedAt, title, aliases,
             series.Text("type", 50), series.Text("description", 6000),
             series.Get("completed").ValueKind == JsonValueKind.True ? "FINISHED" : null,
             null, null, series.Number("year", 4000), image.Link("thumb") ?? image.Link("original"),

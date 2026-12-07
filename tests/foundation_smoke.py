@@ -5931,7 +5931,23 @@ def verify_metadata_providers(executable, fixture):
                 owner = Browser(url)
                 owner.request(endpoint, 401)
                 owner.request(search + "?title=Fixture", 401)
+                owner.request("/api/providers", 401)
+                owner.request("/api/providers/mangaupdates", 401)
                 owner.sign_in(password)
+
+                # The pilot registers an actual metadata adapter and shares
+                # one client. Discovery must not contact any upstream service.
+                registry = json.loads(owner.request("/api/providers", 200))["providers"]
+                module = next(item for item in registry if item["descriptor"]["id"] == "mangaupdates")
+                assert module["descriptor"] == {
+                    "id": "mangaupdates", "label": "MangaUpdates",
+                    "website": "https://www.mangaupdates.com/",
+                    "terms": "https://mangaupdates.apidocumentation.com/"}
+                assert module["capabilities"] == [{
+                    "id": "metadata", "features": ["title-search", "id-lookup", "refresh", "series-cover-urls"]}]
+                assert json.loads(owner.request("/api/providers/mangaupdates", 200)) == module
+                owner.request("/api/providers/unknown-provider", 404)
+                assert not calls
                 settings = json.loads(owner.request(endpoint, 200))
                 assert settings["mainProvider"] == "anilist"
                 assert {item["id"]: item["usage"] for item in settings["providers"]} == {

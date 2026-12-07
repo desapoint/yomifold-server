@@ -28,7 +28,8 @@ internal static class MetadataProviderSettings
     internal static readonly MetadataProviderInfo[] Providers =
     [
         new("anilist", "AniList", "https://anilist.co/", "https://docs.anilist.co/guide/terms-of-use"),
-        new("mangaupdates", "MangaUpdates", "https://www.mangaupdates.com/", "https://mangaupdates.apidocumentation.com/"),
+        new(MangaUpdatesProvider.Definition.Id, MangaUpdatesProvider.Definition.Label,
+            MangaUpdatesProvider.Definition.Website, MangaUpdatesProvider.Definition.Terms),
         new("mangabaka", "MangaBaka", "https://mangabaka.org/", "https://mangabaka.org/about/data-license"),
         new("comicinfo", "ComicInfo", "https://anansi-project.github.io/docs/comicinfo/intro", null),
         new("mangadex", "MangaDex", "https://mangadex.org/", null),

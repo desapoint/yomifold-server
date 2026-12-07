@@ -115,16 +115,7 @@ internal abstract class MetadataProviderClient : IDisposable
     protected CatalogMetadataMatch Candidate(string id, string url, DateTimeOffset observedAt, string title, string[] aliases,
         string? format, string? summary, string? status, int? chapters, int? volumes, int? startYear,
         string? thumbnail, string? large, string[] genres, SeriesTag[] tags, MetadataCredit[] credits,
-        IReadOnlyDictionary<string, MetadataSourceIdentity>? upstream = null)
-    {
-        var origin = new MetadataFieldOrigin(Id, observedAt, id);
-        var details = new MetadataDetails(thumbnail, format, null, startYear, null, genres, tags, credits, large);
-        var metadata = new SeriesMetadata(title, format?.Equals("doujinshi", StringComparison.OrdinalIgnoreCase) == true ? "doujin" : "manga",
-            aliases.FirstOrDefault(), MetadataAgent.PlainDescription(summary), status, chapters, volumes, details)
-        {
-            AlternateTitles = aliases,
-            SavedStaff = credits.Select(credit => new SeriesStaffCredit(credit.Name, credit.Role, origin)).Distinct().ToArray(),
-        };
-        return new(Id, id, url, metadata, origin, upstream);
-    }
+        IReadOnlyDictionary<string, MetadataSourceIdentity>? upstream = null) =>
+        MetadataCandidateFactory.Create(Id, id, url, observedAt, title, aliases, format, summary, status,
+            chapters, volumes, startYear, thumbnail, large, genres, tags, credits, upstream);
 }
