@@ -576,15 +576,16 @@ def verify_coverage_suggestions(owner, root, path):
     assert "suggestion" not in before and before["chapters"] == []
     for published in [False, True]:
         result = coverage(published, True)
-        assert result["suggestion"] == {"volume": None, "chapters": ["2"]}
+        assert result["evidence"] == result["suggestion"] == {"volume": None, "chapters": ["2"]}
         assert result["chapters"] == [] and result["revision"] == before["revision"]
 
     assert coverage(True, False) == before
     change = {"fileId": entry["id"], "contentId": entry["contentId"], "seriesKey": entry["seriesKey"],
-              "revision": before["revision"], "volume": "", "chapters": ["2"]}
+              "revision": before["revision"], "volume": "", "chapters": ["4-5"]}
     owner.request(url + "/file-coverage?published=true", 204, method="PUT", token=owner.csrf(), body={"changes": [change]})
     after = coverage(True, True)
-    assert after["chapters"] == ["2"] and "suggestion" not in after
+    assert after["chapters"] == ["4", "5"] and "suggestion" not in after
+    assert after["reviewed"] and after["evidence"] == {"volume": None, "chapters": ["2"]}
 
 
 def verify_folder_chapters(owner, root, path):
@@ -5844,7 +5845,7 @@ def verify_metadata_providers(executable, fixture):
             elif target.path == f"/manga/{dex_id}/feed":
                 assert query["translatedLanguage[]"] == ["en"] and query["offset"] == ["50"], query
                 self.respond({"data": [{"id": chapter_id, "type": "chapter", "attributes": {"volume": "2",
-                    "chapter": "7.5", "title": "A special", "translatedLanguage": "en"},
+                    "chapter": "7.5", "title": "A special", "translatedLanguage": "en", "pages": 28},
                     "relationships": [{"type": "scanlation_group", "attributes": {"name": "Fixture Group"}}]}],
                     "total": 51})
             elif self.path == "/v2/series/search?limit=8&q=Fixture%20Match":
@@ -5964,7 +5965,7 @@ def verify_metadata_providers(executable, fixture):
                 refs = json.loads(owner.request(chapters + "?language=en&offset=50", 200))
                 assert (refs["offset"], refs["total"], refs["limit"]) == (50, 51, 50)
                 assert refs["items"] == [{"id": chapter_id, "volume": "2", "chapter": "7.5", "title": "A special",
-                    "language": "en", "groups": ["Fixture Group"]}]
+                    "language": "en", "groups": ["Fixture Group"], "pageCount": 28}]
                 owner.request(gallery, 400, method="POST", body={"url": gallery_url})
                 owner.request(gallery, 400, method="POST", token=owner.csrf(),
                               body={"url": gallery_url.replace("e-hentai.org", "e-hentai.org.example.test")})

@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 internal sealed record MangaDexChapterReference(string Id, string? Volume, string? Chapter, string? Title,
-    string? Language, string[] Groups);
+    string? Language, string[] Groups, int? PageCount);
 internal sealed record MangaDexReferencePage(int Offset, int Limit, int Total, MangaDexChapterReference[] Items);
 
 internal sealed class MangaDexMetadataProvider(string? localEndpoint, MangaDexPersonalClient personalClient) :
@@ -60,7 +60,8 @@ internal sealed class MangaDexMetadataProvider(string? localEndpoint, MangaDexPe
         var groups = chapter.Items("relationships").Where(entry => entry.Text("type", 24) == "scanlation_group")
             .Select(entry => entry.Get("attributes").Text("name", 200)).Names();
         return new(id, values.Text("volume", 30), values.Text("chapter", 30), values.Text("title", 300),
-            values.Text("translatedLanguage", 20), groups);
+            values.Text("translatedLanguage", 20), groups,
+            values.Get("pages").ValueKind == JsonValueKind.Number && values.Get("pages").TryGetInt32(out var pages) && pages > 0 ? pages : null);
     }
 
     private async Task<CatalogMetadataMatch?> Map(JsonElement series, DateTimeOffset observedAt, CancellationToken cancellationToken, bool refresh = false)

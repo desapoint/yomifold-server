@@ -19,7 +19,7 @@ internal sealed partial class LibraryStore
         var volume = rows.GetString(column);
         var chapters = JsonSerializer.Deserialize<SeriesChapter[]>(rows.GetString(column + 1)) ?? [];
         var wholeVolume = rows.GetBoolean(column + 2);
-        if (chapters.Length == 0 && !wholeVolume) return detected();
+        if (chapters.Length == 0 && !wholeVolume) return detected() with { Reviewed = true };
         return FileCoverage(volume.Length == 0 ? null : volume, null, false, null,
             chapters.Select(chapter => new[] { chapter.Volume ?? "", chapter.Chapter }).ToArray(),
             wholeVolume ? volume : null, null);

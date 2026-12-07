@@ -6,10 +6,10 @@ import { Button, Modal, SearchField } from './ui';
 
 type DialogProps = { onSignedOut: () => void; onClose: () => void };
 type Gallery = { title: string; alternateTitle: string | null; category: string | null; tags: string[] };
-type MangaDexChapter = {
-  id: string; volume: string | null; chapter: string | null; title: string | null; language: string | null; groups: string[];
+export type MangaDexChapter = {
+  id: string; volume: string | null; chapter: string | null; title: string | null; language: string | null; groups: string[]; pageCount: number | null;
 };
-type MangaDexPage = { offset: number; limit: number; total: number; items: MangaDexChapter[] };
+export type MangaDexPage = { offset: number; limit: number; total: number; items: MangaDexChapter[] };
 const providers = '/api/metadata/providers';
 
 export function GalleryMetadataDialog({ onSignedOut, onClose }: DialogProps) {
@@ -148,8 +148,8 @@ export function MangaDexReferenceDialog({ onSignedOut, onClose, linksUrl }: Dial
           <strong>{[chapter.volume && `Vol. ${chapter.volume}`, chapter.chapter && `Ch. ${chapter.chapter}`].filter(Boolean).join(' · ')
             || 'Unnumbered chapter'}</strong>
           {chapter.title && <span> · {chapter.title}</span>}
-          {[chapter.language, ...chapter.groups].some(Boolean) &&
-            <p className="m-0 text-xs text-muted">{[chapter.language, ...chapter.groups].filter(Boolean).join(' · ')}</p>}
+          {(chapter.pageCount || [chapter.language, ...chapter.groups].some(Boolean)) &&
+            <p className="m-0 text-xs text-muted">{[chapter.pageCount && `${chapter.pageCount} pages`, chapter.language, ...chapter.groups].filter(Boolean).join(' · ')}</p>}
         </li>)}
       </ul> : <p className="m-0 text-sm text-muted">MangaDex returned no chapters for this selection.</p>}
       <div className="flex flex-wrap items-center gap-2">

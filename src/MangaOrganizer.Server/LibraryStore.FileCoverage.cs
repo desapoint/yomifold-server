@@ -11,6 +11,12 @@ internal sealed record FileCoverageState(string? Volume, string[] Chapters, bool
 {
     [JsonIgnore]
     public bool WholeVolume { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Reviewed { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FileCoverageSuggestion? Evidence { get; init; }
 }
 internal sealed record FileCoverageEdit(string FileId, string ContentId, string SeriesKey, string Revision,
     string Volume, SeriesChapter[] Chapters);
@@ -44,9 +50,9 @@ internal sealed partial class LibraryStore
             var volumes = assigned.Select(pair => pair[0]).Distinct(StringComparer.Ordinal).ToArray();
             var volume = volumes is [var single] && single.Length > 0 ? single : null;
             return new(volume, assigned.Select(pair => volumes.Length > 1 && pair[0].Length > 0 ? pair[0] + ":" + pair[1] : pair[1]).ToArray(),
-                volumes.Length > 1, revision) { WholeVolume = wholeVolume };
+                volumes.Length > 1, revision) { WholeVolume = wholeVolume, Reviewed = true };
         }
-        if (manualVolume is not null) return new(manualVolume, [], false, revision) { WholeVolume = true };
+        if (manualVolume is not null) return new(manualVolume, [], false, revision) { WholeVolume = true, Reviewed = true };
         if (inferredChapters is not null)
             return new(inferredVolume, JsonSerializer.Deserialize<string[]>(inferredChapters) ?? [], false, revision) { WholeVolume = wholeVolume };
         var chapter = chapterHint ?? (oneShot ? "1" : null);

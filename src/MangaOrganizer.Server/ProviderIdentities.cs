@@ -49,12 +49,12 @@ internal static class ProviderIdentities
 
 internal sealed partial class LibraryStore
 {
-    internal (string SeriesId, ProviderIdentity[] Links)? ReadSeriesProviderLinks(Guid root, string key, bool published = true)
+    internal (string SeriesId, ProviderIdentity[] Links)? ReadSeriesProviderLinks(Guid root, string key, bool published = true, bool allowEmpty = false)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, key, published);
-        if (!GroupExists(command, published)) return null;
+        if (!GroupExists(command, published) && (!allowEmpty || GroupExists(command))) return null;
         command.CommandText = "SELECT " + MetadataIdForGroup;
         return command.ExecuteScalar() is string id ? (id, ReadProviderLinks(database, transaction, id)) : null;
     }

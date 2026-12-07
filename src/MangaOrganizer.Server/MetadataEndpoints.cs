@@ -280,7 +280,7 @@ internal static class MetadataEndpoints
         library.MapPut("/{root:guid}/file-coverage", async (Guid root, bool? published, FileCoverageBatch batch, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context) || batch.Changes is not { Length: > 0 and <= 500 } changes)
+            if (!await antiforgery.IsRequestValidAsync(context) || batch.Changes is not { Length: > 0 and <= 10000 } changes)
                 return Results.BadRequest();
 
             var edits = new List<FileCoverageEdit>(changes.Length);
