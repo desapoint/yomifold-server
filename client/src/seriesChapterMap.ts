@@ -18,7 +18,7 @@ export const mismatchDescriptions = {
   multiple: 'Chapter ranges that span volumes',
 } as const;
 export type Mismatch = keyof typeof mismatchDescriptions;
-export type FileMatch = { labels: Labels; pageCounts: number[]; mismatches: Mismatch[]; volumeOptions?: string[]; splitVolumes?: boolean };
+export type FileMatch = { labels: Labels; pageCounts: number[]; mismatches: Mismatch[]; volumeOptions?: string[]; splitVolumes?: boolean; listedChapters?: string[] };
 
 function number(label: string | null) {
   return label && /^0*\d{1,6}(\.\d{1,6})?$/.test(label.trim()) ? String(Number(label)) : null;
@@ -67,22 +67,34 @@ export function seriesChapterRanges(volumes: ReadonlyMap<string, string>) {
     byVolume.set(volume, chapters);
   }
 
-  return new Map([...byVolume].map(([volume, chapters]) => {
-    const ranges: string[] = [];
-    const sorted = [...new Set(chapters)].sort((left, right) => left - right);
-    let start = sorted[0]!;
-    let end = start;
-    for (const next of sorted.slice(1)) {
-      if (Number.isInteger(end) && next === end + 1) {
-        end = next;
-      } else {
-        ranges.push(start === end ? String(start) : `${start}-${end}`);
-        start = end = next;
-      }
+  return new Map([...byVolume].map(([volume, chapters]) => [volume, formatChapterRanges(chapters)]));
+}
+
+function formatChapterRanges(chapters: number[]) {
+  const sorted = [...new Set(chapters)].sort((left, right) => left - right);
+  const ranges: string[] = [];
+  let start = sorted[0]!;
+  let end = start;
+  for (const next of sorted.slice(1)) {
+    if (Number.isInteger(end) && next === end + 1) {
+      end = next;
+    } else {
+      ranges.push(start === end ? String(start) : `${start}-${end}`);
+      start = end = next;
     }
-    ranges.push(start === end ? String(start) : `${start}-${end}`);
-    return [volume, ranges.join(', ')];
-  }));
+  }
+  if (sorted.length) ranges.push(start === end ? String(start) : `${start}-${end}`);
+  return ranges.join(', ');
+}
+
+export function mangaDexListedRange(match: FileMatch) {
+  return match.listedChapters?.length ? formatChapterRanges(match.listedChapters.map(Number)) : undefined;
+}
+
+export function matchOverrideChapters(match: FileMatch, volumes: ReadonlyMap<string, string>) {
+  if ((match.mismatches.includes('ambiguous') || match.mismatches.includes('saved')) &&
+      match.listedChapters?.some(chapter => volumes.get(chapter) !== match.labels.volume))
+    return mangaDexListedRange(match);
 }
 
 export function inheritedFileVolume(labels: Labels, volumes: ReadonlyMap<string, string>) {
@@ -148,7 +160,7 @@ export function buildChapterMap(references: MangaDexChapter[], files: MapFile[],
     const candidates = copies.map(file => {
       const evidence = localEvidence(file);
       const labels = evidence.chapters.length || evidence.volume ? evidence : file.coverage!;
-      return matchFile(labels, file.pageCount, providerByChapter, providerVolumes);
+      return matchFile(labels, file.pageCount, providerByChapter, providerVolumes, inherited);
     });
     const distinct = new Set(candidates.map(match => JSON.stringify(match?.labels ?? null)));
     copies.forEach((file, index) => {
@@ -159,7 +171,7 @@ export function buildChapterMap(references: MangaDexChapter[], files: MapFile[],
         saved.chapters.length !== match.labels.chapters.length || saved.chapters.some(chapter => !match.labels.chapters.includes(chapter)));
       const mismatches = [...match.mismatches];
       if (distinct.size > 1) mismatches.push('copies');
-      const differsFromSeries = !!match.labels.volume && match.labels.chapters.some(chapter =>
+      const differsFromSeries = !!match.labels.volume && (match.listedChapters ?? match.labels.chapters).some(chapter =>
         inherited.has(chapter) && inherited.get(chapter) !== match.labels.volume);
       if (differsFromSaved || differsFromSeries) mismatches.push('saved');
       matches.set(file.id, { ...match, mismatches });
@@ -170,14 +182,17 @@ export function buildChapterMap(references: MangaDexChapter[], files: MapFile[],
 }
 
 function matchFile(labels: Labels, localPages: number | null, providerByChapter: Map<string, ChapterMapRow[]>,
-  providerVolumes: Map<string, ChapterMapRow[]>): FileMatch | undefined {
+  providerVolumes: Map<string, ChapterMapRow[]>, inherited: ReadonlyMap<string, string>): FileMatch | undefined {
   const volume = number(labels.volume);
   const chapters = labels.chapters.map(number);
   if (!chapters.length) {
     const members = volume ? providerVolumes.get(volume) : undefined;
     if (!volume || !members) return;
     const pageCounts = combinedPages(members.map(entry => [...entry.pageCounts]));
-    return withPageCheck({ volume, chapters: [] }, pageCounts, localPages);
+    const listedChapters = members.flatMap(entry => number(entry.chapter) ?? []);
+    const ambiguous = listedChapters.some(chapter => !inherited.has(chapter) &&
+      (providerByChapter.get(chapter)?.filter(entry => number(entry.volume) !== null).length ?? 0) > 1);
+    return { ...withPageCheck({ volume, chapters: [] }, pageCounts, localPages, ambiguous ? ['ambiguous'] : []), listedChapters };
   }
   if (!chapters.every(chapter => chapter !== null)) return;
   const matched = chapters.map(chapter => providerByChapter.get(chapter) ?? []);

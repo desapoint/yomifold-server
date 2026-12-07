@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allowedMatch, buildChapterMap, seriesChapterRanges } from '../client/src/seriesChapterMap.ts';
+import { allowedMatch, buildChapterMap, mangaDexListedRange, matchOverrideChapters, seriesChapterRanges } from '../client/src/seriesChapterMap.ts';
 
 const reference = (chapter, volume, pageCount) => ({ chapter, volume, pageCount });
 const file = (id, chapters, pageCount, volume = null, contentId = id) => ({
@@ -24,7 +24,7 @@ test('checks chapter and volume page counts without claiming chapter coverage fo
   assert.deepEqual(matches.get('short'), { labels: { volume: '2', chapters: ['4'] }, pageCounts: [23], mismatches: ['pages'] });
   assert.equal(allowedMatch(matches.get('short'), new Set(), ''), null);
   assert.deepEqual(allowedMatch(matches.get('short'), new Set(['pages']), ''), { volume: '2', chapters: ['4'] });
-  assert.deepEqual(matches.get('volume'), { labels: { volume: '2', chapters: [] }, pageCounts: [44], mismatches: [] });
+  assert.deepEqual(matches.get('volume'), { labels: { volume: '2', chapters: [] }, pageCounts: [44], mismatches: [], listedChapters: ['3', '4'] });
 });
 
 test('flags ambiguous source mappings and identical files with different labels', () => {
@@ -77,4 +77,16 @@ test('displays only chapters assigned to the matched volume and preserves gaps a
   assert.equal(ranges.get('2'), '8-10, 11.5, 12-13');
   assert.equal(ranges.get('3'), '11, 14');
   assert.equal(ranges.get('4'), undefined);
+});
+
+test('shows all chapters listed for a volume and requires an override when numbering conflicts', () => {
+  const references = [reference('0', '1', 38), reference('0', '2', 41), reference('1', '1', 41),
+    reference('1', '2', 42), reference('2.5', '1', 7)];
+  const inherited = new Map([['2.5', '1']]);
+  const match = buildChapterMap(references, [file('whole', [], 100, '1')], inherited).matches.get('whole');
+  assert.deepEqual(match.mismatches, ['ambiguous', 'pages']);
+  assert.equal(mangaDexListedRange(match), '0-1, 2.5');
+  assert.equal(allowedMatch(match, new Set(['pages']), '1'), null);
+  assert.ok(allowedMatch(match, new Set(['ambiguous', 'pages']), '1'));
+  assert.equal(matchOverrideChapters(match, inherited), '0-1, 2.5');
 });
