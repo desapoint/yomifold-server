@@ -5497,7 +5497,8 @@ def verify_import_evidence_reset(executable, fixture):
         reader = f"/api/yomi/v1/series/{root}/{blue['key']}"
         chapters = json.loads(owner.request(reader, 200))["chapters"]
         assert [entry["chapter"] for entry in chapters] == ["26", None, None, None], chapters
-        assert sorted(entry["title"].split(" · ")[0] for entry in chapters) == ["Chapter 26", "Volume 1", "Volume 2", "Volume 3"]
+        assert sorted(entry["title"].split(" · ")[0] for entry in chapters) == [
+            "Chapter 26", "Vol. 2, Chapter 1", "Vol. 3, Chapter 1", "Volume 1"], chapters
 
         # The reset clears even a settled proposal.
         def legacy_proposal():
