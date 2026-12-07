@@ -64,6 +64,13 @@ internal sealed partial class LibraryStore
         return (long)lookup.ExecuteScalar()! != 0;
     }
 
+    internal bool HasUniqueLibraryMatch(string title)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        return FindLibraryMatches(database, transaction, title).Length == 1;
+    }
+
     private static AssociationSeries[] FindLibraryMatches(SqliteConnection database, SqliteTransaction transaction, string title)
     {
         var normalized = SeriesSuggestions.Normalize(title);
