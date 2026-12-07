@@ -256,12 +256,14 @@ internal static class MetadataEndpoints
                 fieldReviews.Count > 0 || change.ClearMetadata || !MetadataRefreshPlan.SameReading(cachedReview.Restore(), metadata)))
                 return Results.BadRequest(new { message = "Review the changed fields in the metadata editor before saving." });
             if (tags is not null) metadata = metadata with { ManualTags = tags };
+            string? failure = null;
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
                 change.ReviewFiles, cover, change.ImportRevision, change.DraftRevision, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
                 linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts,
                 suggestionRevision: cachedReview?.SuggestionRevision, suggestionProviders: cachedReview?.SuggestionProviders,
-                attachExisting: change.ConfirmSuggestion || attachExisting) is { } saved
-                ? Results.Ok(saved) : change.ProviderReview is not null || linkEdits is { Length: > 0 }
+                attachExisting: change.ConfirmSuggestion || attachExisting, reportFailure: message => failure = message) is { } saved
+                ? Results.Ok(saved) : failure is not null
+                    ? Results.Conflict(new { message = failure }) : change.ProviderReview is not null || linkEdits is { Length: > 0 }
                     ? Results.Conflict(new { message = "The series changed or a provider ID is already linked to another Library series." })
                     : change.ImportRevision is not null
                     ? Results.Conflict(new { message = "Import or the reviewed files changed. Refresh Import and review the draft again." })
