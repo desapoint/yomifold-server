@@ -11,6 +11,7 @@ import { BulkCoverageRow, useBulkFileCoverage } from './BulkFileCoverage';
 import type { FileCoverageState } from './BulkFileCoverage';
 import { CoverageHelp, SingleFileCoverageDialog } from './FileCoverageEditor';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
+import type { ChapterMapContext } from './SeriesChapterMapDialog';
 import { SeriesProviderLinks } from './SeriesProviderLinks';
 import { CatalogFilters, catalogFilterQuery, defaultCatalogFilters, filterCounts, readingOptions } from './CatalogFilters';
 import type { CatalogFilterValues, ReadingStatus } from './CatalogFilters';
@@ -775,6 +776,11 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const [refreshingProgress, setRefreshingProgress] = useState(false);
   const [progressReview, setProgressReview] = useState<string>();
   const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'metadata-refresh' | 'metadata-search' | 'chapter-volume-map' | 'provider-links' | 'reader-profile' | 'delete' | null>(null);
+  const [mapContext, setMapContext] = useState<ChapterMapContext>({ view: 'files' });
+  function openChapterMap(context: ChapterMapContext = { view: 'files' }) {
+    setMapContext(context);
+    setDialog('chapter-volume-map');
+  }
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
   const catalog = { ...inventory, version: `${inventory.version}:${revision}` };
@@ -845,7 +851,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             {metadata && ` · ${publicationType(metadata)}`}</p>}
           {metadata?.summary && <p className="m-0 line-clamp-3 max-w-prose text-sm text-detail">{metadata.summary}</p>}
           {page?.total === 0 && <div className="action-row">
-            <Button variant="secondary" icon={ListTree} onClick={() => setDialog('chapter-volume-map')}>Chapter and volume map</Button>
+            <Button variant="secondary" icon={ListTree} onClick={() => openChapterMap()}>Chapter and volume map</Button>
           </div>}
           {series && <div className="action-row">
             {reading && <ActionLink icon={BookOpen} href={seriesReaderHref(reading.contentId, rootId, reading.seriesKey ?? seriesKey, !published,
@@ -860,7 +866,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               { label: 'Find metadata', icon: Search, onSelect: () => setDialog('metadata-search') },
               ...(published && metadata ? [{ label: 'Provider links', icon: Link2, onSelect: () => setDialog('provider-links') }] : []),
               ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
-              { label: 'Chapter and volume map', icon: ListTree, onSelect: () => setDialog('chapter-volume-map') },
+              { label: 'Chapter and volume map', icon: ListTree, onSelect: () => openChapterMap() },
               { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
               { label: 'Compare folders in Tools', icon: Folders, href: duplicateFoldersHref({ rootId, seriesKey }) },
               ...(allowDeletion ? [{ label: 'Delete series', icon: Trash2, onSelect: () => setDialog('delete') }] : []),
@@ -903,12 +909,10 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             {volume && <div className="action-row p-3"><span>Volume {volume}{selectedVolumePages != null && ` (${pageCountLabel(selectedVolumePages)})`}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all chapters</Button></div>}
             <SeriesChapterList key={volume ?? 'all-chapters'} {...seriesTools} rootId={rootId} seriesKey={seriesKey} volume={volume}
               canEditDetails={!!details?.metadata}
-              volumes={[...new Set([...(details?.volumes ?? []),
-                ...Array.from({ length: details?.metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))])]
-                .sort((a, b) => Number(a) - Number(b))} />
+              onAssignChapters={assignment => openChapterMap({ view: 'structure', assignment })} />
           </>}
           {view === 'volumes' && details && <SeriesVolumeList {...seriesTools} details={details} rootId={rootId} seriesKey={seriesKey}
-            onBrowse={(kind, number) => { setVolume(number); setView(kind); }} />}
+            onManageVolume={volume => openChapterMap({ view: 'editions', volume })} onBrowse={(kind, number) => { setVolume(number); setView(kind); }} />}
         </div>
       </section>}
       {series && published && <SeriesCollectionMembership rootId={rootId} seriesKey={seriesKey} onSignedOut={onSignedOut} />}
@@ -931,7 +935,9 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'metadata-search' && <RankedMetadataSearchDialog {...editor} onClose={() => setDialog(null)} />}
       {dialog === 'provider-links' && <SeriesProviderLinks rootId={rootId} seriesKey={seriesKey} title={title}
         onSignedOut={onSignedOut} onClose={() => setDialog(null)} onChange={() => { setRevision(value => value + 1); onDataChanged?.(); }} />}
-      {dialog === 'chapter-volume-map' && <SeriesChapterMapDialog {...editor} version={version} onClose={() => setDialog(null)} />}
+      {dialog === 'chapter-volume-map' && <SeriesChapterMapDialog {...editor} version={version} initialContext={mapContext}
+        volumes={[...new Set([...(details?.volumes ?? []), ...Array.from({ length: details?.metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))])]}
+        onClose={() => setDialog(null)} />}
       {dialog === 'reader-profile' && <SeriesReaderProfile seriesUrl={seriesUrl} onClose={() => setDialog(null)} onSignedOut={onSignedOut} />}
       {dialog === 'delete' && <DeleteSelectionDialog rootId={rootId} title="Delete series" onSignedOut={onSignedOut}
         selection={{ scope: published ? 'library-series' : 'import-series', ids: [seriesKey] }}

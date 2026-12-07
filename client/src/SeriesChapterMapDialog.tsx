@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CoverageFieldInputs, CoverageHelp, saveCoverageChanges } from './FileCoverageEditor';
 import { coverageChange, coverageLabels, coverageTarget } from './fileCoverage';
+import { AssignVolumeEditor, EditionCoverage, SeriesChapterList } from './EditionCoverage';
+import type { ChapterVolumeSelection } from './EditionCoverage';
 import { ChapterIdentityReview } from './ChapterMappingEditor';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
@@ -10,9 +12,12 @@ import type { ChapterVolume, FileMatch, Labels, MapFile, Mismatch } from './seri
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
 
+export type ChapterMapContext = { view: 'files' | 'structure' | 'editions'; volume?: string; assignment?: ChapterVolumeSelection };
+
 type Props = {
   rootId: string; seriesKey: string; published?: boolean; version?: string;
   onSignedOut: () => void; onChange?: () => void; onClose: () => void;
+  initialContext?: ChapterMapContext; volumes?: string[];
 };
 type Fields = { volume: string; chapters: string; inheritChapters?: boolean; restore?: boolean; filledMismatches?: Mismatch[] };
 type SavedMap = { providerId: string | null; entries: ChapterVolume[]; reviewed: ChapterVolume[] };
@@ -32,7 +37,8 @@ function filenameOrder(left: string | null, right: string | null) {
   return left === null ? Number(right !== null) : right === null ? -1 : left.localeCompare(right, undefined, { numeric: true });
 }
 
-export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, version = '', onSignedOut, onChange, onClose }: Props) {
+export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, version = '', onSignedOut, onChange, onClose,
+  initialContext, volumes = [] }: Props) {
   const linksUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}/provider-links?published=${published}&allowEmpty=true`;
   const mapUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}/chapter-volume-map?published=${published}`;
   const [savedMap, setSavedMap] = useState<SavedMap>();
@@ -46,7 +52,13 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   const [allowedMismatches, setAllowedMismatches] = useState<Set<Mismatch>>(new Set());
   const [loadingReferences, setLoadingReferences] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [view, setView] = useState<ChapterMapContext['view']>(initialContext?.view ?? 'files');
   const [identityReview, setIdentityReview] = useState(false);
+  const [assignment, setAssignment] = useState(initialContext?.assignment);
+  const [editionVolume, setEditionVolume] = useState(initialContext?.volume);
+  const [editingEdition, setEditingEdition] = useState(false);
+  const seriesUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
+  const changed = () => onChange?.();
   const [progress, setProgress] = useState<{ loaded: number; total: number }>();
   const [lookupFailed, setLookupFailed] = useState(false);
   const notify = useToast();
@@ -67,6 +79,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   useEffect(() => {
     const request = new AbortController();
     setFiles(null);
+    setSavedMap(undefined);
     setDrafts(new Map());
     setFileError('');
     setProviderId(undefined);
@@ -133,7 +146,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       }
     }).finally(() => { if (!request.signal.aborted) setLoadingReferences(false); });
     return () => request.abort();
-  }, [linksUrl, mapUrl, onSignedOut, published, revision, rootId, seriesKey]);
+  }, [linksUrl, mapUrl, onSignedOut, published, revision, rootId, seriesKey, version]);
 
   const editable = (file: MapFile) => !!file.contentId && !!file.coverage;
   const initial = (file: MapFile) => {
@@ -222,22 +235,50 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
     (drafts.get(keyFor(file)) ?? initial(file)).volume));
   const detectedMismatches = new Set([...map.matches.values()].flatMap(match => match.mismatches));
 
-  return <Modal title="Chapter and volume map" wide onClose={() => { if (!saving) onClose(); }}>
+  const availableVolumes = [...new Set([...volumes, ...counts.flatMap(([volume]) => volume ? [volume] : [])])]
+    .sort((left, right) => filenameOrder(left, right));
+  const editingStructure = !!assignment && published;
+  const editing = saving || editingEdition || editingStructure;
+
+  return <Modal title="Chapter and volume management" wide onClose={() => { if (!editing) onClose(); }}>
     <div className="grid gap-4">
       <div className="action-row" aria-label="Chapter map views">
-        <Button variant="secondary" aria-pressed={!identityReview} onClick={() => setIdentityReview(false)}>Files and volumes</Button>
-        <Button variant="secondary" aria-pressed={identityReview} onClick={() => setIdentityReview(true)}>Chapter identities</Button>
+        <Button variant="secondary" disabled={editing} aria-pressed={view === 'files'} onClick={() => setView('files')}>Files and provider map</Button>
+        <Button variant="secondary" disabled={editing || drafts.size > 0} aria-pressed={view === 'structure'} onClick={() => setView('structure')}>Series structure</Button>
+        <Button variant="secondary" disabled={editing || drafts.size > 0} aria-pressed={view === 'editions'} onClick={() => setView('editions')}>Editions</Button>
       </div>
-      {loadingReferences && <p role="status" className="m-0 text-sm text-muted">
+      {view === 'files' && loadingReferences && <p role="status" className="m-0 text-sm text-muted">
         {progress?.total ? `Loading MangaDex chapters… ${progress.loaded.toLocaleString()} of ${progress.total.toLocaleString()} listings`
           : 'Loading MangaDex chapters…'}
       </p>}
-      {providerMessage && <p className="m-0 text-sm text-muted">{providerMessage}</p>}
-      {identityReview && saveSeriesMap && <p className="m-0 text-sm text-muted">
-        Confirm the series map in Files and volumes to make newly listed chapters available for identity review.
-      </p>}
-      {identityReview ? <ChapterIdentityReview rootId={rootId} seriesKey={seriesKey} version={version}
-        published={published} references={references.length ? references : fallback} onSignedOut={onSignedOut} onChange={onChange} /> : <>
+      {view === 'files' && providerMessage && <p className="m-0 text-sm text-muted">{providerMessage}</p>}
+      {view === 'structure' && <>
+        <p className="m-0 text-sm text-muted">Manage chapter-to-volume assignments independently of file coverage. Chapter identity review is for equivalent numbering across editions.</p>
+        {saveSeriesMap && <p className="m-0 text-sm text-muted">Confirm the provider map in Files and provider map to make newly listed chapters available for identity review.</p>}
+        {assignment && published ? <AssignVolumeEditor {...assignment} volumes={availableVolumes} url={seriesUrl}
+          onSignedOut={onSignedOut} onChange={changed} onClose={() => setAssignment(undefined)} /> : <>
+          <div className="action-row">
+            <Button variant="secondary" aria-pressed={!identityReview} onClick={() => setIdentityReview(false)}>Chapter assignments</Button>
+            <Button variant="secondary" aria-pressed={identityReview} onClick={() => setIdentityReview(true)}>Advanced: chapter identities</Button>
+          </div>
+          {identityReview ? <ChapterIdentityReview rootId={rootId} seriesKey={seriesKey} version={version}
+            published={published} references={references.length ? references : fallback} onSignedOut={onSignedOut} onChange={onChange} /> :
+            <>
+              {!published && <p className="m-0 text-sm text-muted">Series chapter assignments are available after publication. Use Files and provider map to review Import coverage.</p>}
+              <SeriesChapterList rootId={rootId} seriesKey={seriesKey} url={seriesUrl} version={version}
+                onSignedOut={onSignedOut} onChange={changed} published={published} volume={null} canEditDetails={false}
+                managementOnly onAssignChapters={setAssignment} />
+            </>}
+        </>}
+      </>}
+      {view === 'editions' && <>
+        <p className="m-0 text-sm text-muted">Define an edition's volume membership and link verified local releases. This does not set physical chapter page boundaries.</p>
+        {editionVolume && <div className="action-row"><strong>Volume {editionVolume}</strong>
+          <Button variant="ghost" disabled={editingEdition} onClick={() => setEditionVolume(undefined)}>Show all editions</Button></div>}
+        <EditionCoverage key={editionVolume ?? 'all-editions'} url={seriesUrl} version={version} published={published}
+          volume={editionVolume} onSignedOut={onSignedOut} onChange={changed} onEditStateChange={setEditingEdition} />
+      </>}
+      {view === 'files' && <>
       {saveSeriesMap && <p className="m-0 text-sm text-muted">Confirm to update the series map. Chapter files can use this map for their volumes.</p>}
       {counts.length > 0 && <details open={files?.length === 0} className="rounded-lg border border-line p-3">
         <summary className="cursor-pointer font-semibold">Series map</summary>
@@ -321,11 +362,12 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       </ul>
       </>}
     </div>
-    {!identityReview && <ModalFooter>
+    {view === 'files' && <ModalFooter>
       <Button variant="secondary" disabled={saving} onClick={onClose}>Cancel</Button>
       <Button disabled={saving || (!changes.length && !saveSeriesMap) || changes.length > 10000} onClick={() => void confirm()}>
         {saving ? 'Saving…' : changes.length ? `Confirm ${changes.length} ${changes.length === 1 ? 'file' : 'files'}` : saveSeriesMap ? 'Confirm series map' : 'Confirm'}
       </Button>
     </ModalFooter>}
+    {view !== 'files' && <ModalFooter><Button variant="secondary" disabled={editing} onClick={onClose}>Close</Button></ModalFooter>}
   </Modal>;
 }
