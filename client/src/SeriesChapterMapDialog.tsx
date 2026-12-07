@@ -176,6 +176,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
 
   const canFill = editableFiles.some(file => allowedMatch(map.matches.get(file.id), allowedMismatches,
     (drafts.get(keyFor(file)) ?? initial(file)).volume));
+  const detectedMismatches = new Set([...map.matches.values()].flatMap(match => match.mismatches));
 
   return <Modal title="Chapter and volume map" wide onClose={() => { if (!saving) onClose(); }}>
     <div className="grid gap-4">
@@ -202,10 +203,10 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
         <Button variant="secondary" disabled={saving || !canFill} onClick={fillAll}>Apply all MangaDex matches</Button>
         <Button variant="ghost" disabled={saving || !files || drafts.size > 0} onClick={() => setRevision(value => value + 1)}>Refresh map</Button>
       </div>
-      <fieldset className="grid gap-1 rounded-lg border border-line px-3 pb-2">
+      {detectedMismatches.size > 0 && <fieldset className="grid gap-1 rounded-lg border border-line px-3 pb-2">
         <legend className="px-1 text-sm font-semibold">Allow matches with</legend>
         <div className="flex flex-wrap gap-x-5">
-          {(Object.keys(mismatchDescriptions) as Mismatch[]).map(kind => (
+          {(Object.keys(mismatchDescriptions) as Mismatch[]).filter(kind => detectedMismatches.has(kind)).map(kind => (
             <label key={kind} className="flex min-h-11 items-center gap-2 text-sm">
               <input type="checkbox" checked={allowedMismatches.has(kind)} disabled={saving}
                 onChange={event => {
@@ -221,7 +222,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
             </label>
           ))}
         </div>
-      </fieldset>
+      </fieldset>}
       {changes.length > 10000 && <p role="alert" className="m-0 text-sm text-danger">This selection exceeds the 10,000-file save limit.</p>}
       {fileError && <p role="alert" className="m-0 text-sm text-danger">{fileError}</p>}
       {!files && !fileError && <p role="status" className="m-0 text-sm text-muted">Loading all series files…</p>}
