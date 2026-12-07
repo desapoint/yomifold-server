@@ -328,7 +328,7 @@ internal sealed partial class LibraryStore
                     LocalEvidencePending(SuggestionProviders(configuration.Providers, false), item.RootId, archiveEvidence, state));
                 if (matches.Length == 0) continue;
                 item = item with { LibraryMatches = matches };
-                if (matches.FirstOrDefault(match => match.Preferred) is { } match)
+                if (matches.FirstOrDefault(candidate => candidate.Preferred) is { } match)
                 {
                     using var saved = database.CreateCommand();
                     saved.Transaction = transaction;

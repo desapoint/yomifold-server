@@ -98,7 +98,7 @@ internal sealed partial class LibraryStore
             {
                 // Preserve the same file-only attachment contract as individual and bulk confirmation.
                 AttachExistingWork(command, root, targetMetadata!, bindGroup: group.LibraryWorkId is not null,
-                    scoped: true, clearDraft: true);
+                    scoped: true, clearDraft: false);
                 return null;
             }
         }

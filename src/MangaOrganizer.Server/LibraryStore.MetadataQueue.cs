@@ -111,18 +111,17 @@ internal sealed partial class LibraryStore
             while (rows.Read()) scopes.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2)));
         var preferences = SuggestionProviders(ReadMetadataProviderConfiguration(database, transaction).Providers, work.RequestedByOwner);
         var skipRemote = false;
-        if (!work.RequestedByOwner && scopes.Count > 0)
+        if (!work.RequestedByOwner && scopes.Count > 0 && scopes.All(scope => !LocalEvidencePending(preferences, scope.RootId, scope.Evidence, work.State)))
         {
             var index = ReadLibraryMatchIndex(database, transaction);
-            skipRemote = scopes.All(scope => !LocalEvidencePending(preferences, scope.RootId, scope.Evidence, work.State) &&
-                ResolveLibraryMatches(database, transaction, index, scope.RootId, work.SeriesKey, scope.Title,
+            skipRemote = scopes.All(scope => ResolveLibraryMatches(database, transaction, index, scope.RootId, work.SeriesKey, scope.Title,
                     RankedCandidates(work.Candidates, preferences, scope.RootId, automaticOnly: true)).Any(match => match.Preferred));
         }
         return preferences.SelectMany(preference => preference.Id == "comicinfo"
             ? scopes.Where(scope => scope.Evidence != "[]" || work.State.ContainsKey(MetadataLookupTarget.KeyFor(preference.Id, scope.RootId)) ||
                     work.Candidates.Any(candidate => candidate.RootId == scope.RootId))
                 .Select(scope => new MetadataLookupTarget(preference, scope.RootId, scope.Evidence))
-            : skipRemote ? [] : new[] { new MetadataLookupTarget(preference) }).ToArray();
+            : skipRemote ? Enumerable.Empty<MetadataLookupTarget>() : new[] { new MetadataLookupTarget(preference) }).ToArray();
     }
 
     // Called after scan publication has updated file identities, and when automatic provider eligibility changes.

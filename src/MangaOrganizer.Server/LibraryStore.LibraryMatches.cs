@@ -100,7 +100,7 @@ internal sealed partial class LibraryStore
         lookup.Parameters.AddWithValue("$local", root.ToString("D").ToLowerInvariant() + "/" + key);
         lookup.CommandText = "SELECT work_id FROM catalog_work_alias WHERE work_key = $local;";
         var canonical = lookup.ExecuteScalar() as string;
-        var canonicalIds = canonical is not null && index.Canonical.TryGetValue(canonical, out var canonicalWorks) ? canonicalWorks : [];
+        HashSet<string> canonicalIds = canonical is not null && index.Canonical.TryGetValue(canonical, out var canonicalWorks) ? canonicalWorks : [];
         var exactGroups = MetadataCandidateGroups.Group(evidence.Where(item => item.Provider != "comicinfo" &&
             MetadataProposal.MatchTitle(item.Metadata, title) is not null).ToArray());
         var identityIds = new HashSet<string>(StringComparer.Ordinal);

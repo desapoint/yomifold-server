@@ -47,14 +47,16 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, RankedMetadat
 
         // First inspect folder-scoped embedded evidence. It can contradict a
         // title-only Library match and must never be skipped by that match.
-        foreach (var target in due.Where(target => target.RootId is not null))
+        var localTargets = due.Where(target => target.RootId is not null).ToArray();
+        foreach (var target in localTargets)
         {
             var archives = store.ReadProviderArchives(target.RootId!.Value, work.SeriesKey, false, true);
             var result = await catalog.Search(work.Title, [target.Preference], archives ?? [], stoppingToken, queued: true);
             Record(target, result);
         }
 
-        targets = store.ReadMetadataLookupTargets(work with { State = state, Candidates = proposals.ToArray() });
+        if (localTargets.Length > 0)
+            targets = store.ReadMetadataLookupTargets(work with { State = state, Candidates = proposals.ToArray() });
         foreach (var target in targets)
             if (!state.TryGetValue(target.Key, out var saved) || saved.Evidence != target.Evidence)
                 state[target.Key] = new(target.Evidence);

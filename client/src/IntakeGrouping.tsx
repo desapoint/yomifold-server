@@ -115,7 +115,7 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
   const notify = useToast();
   const saved = series.filter(item => item.hasMetadata);
   const [pendingTargetKey, setPendingTargetKey] = useState(
-    libraryTargets.length === 1 && libraryTargets[0].preferred ? 'library/' + libraryTargets[0].id : pendingTargets[0]?.key ?? 'new');
+    libraryTargets.length === 1 && libraryTargets[0]?.preferred ? 'library/' + libraryTargets[0].id : pendingTargets[0]?.key ?? 'new');
   const libraryTarget = saved.length === 0 ? libraryTargets.find(match => 'library/' + match.id === pendingTargetKey) : undefined;
   const pendingTarget = saved.length === 0 ? pendingTargets.find(item => item.key === pendingTargetKey) : undefined;
   const target = saved.length === 1 ? saved[0] : pendingTarget;
