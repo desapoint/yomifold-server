@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allowedMatch, buildChapterMap, mangaDexListedRange, matchOverrideChapters, seriesChapterRanges } from '../client/src/seriesChapterMap.ts';
+import { allowedMatch, buildChapterMap, buildSeriesStructure, mangaDexListedRange, matchOverrideChapters, seriesChapterRanges } from '../client/src/seriesChapterMap.ts';
 
 const reference = (chapter, volume, pageCount) => ({ chapter, volume, pageCount });
 const file = (id, chapters, pageCount, volume = null, contentId = id) => ({
@@ -89,4 +89,55 @@ test('shows all chapters listed for a volume and requires an override when numbe
   assert.equal(allowedMatch(match, new Set(['pages']), '1'), null);
   assert.ok(allowedMatch(match, new Set(['ambiguous', 'pages']), '1'));
   assert.equal(matchOverrideChapters(match, inherited), '0-1, 2.5');
+});
+
+const structure = (options = {}) => buildSeriesStructure({ references: [], saved: [], reviewed: [], files: [],
+  indexedVolumes: [], totalVolumes: null, ...options });
+
+test('series overview includes reported volumes without files or chapter data', () => {
+  const result = structure({ totalVolumes: 4, references: [reference('1', '1', 20), reference('2', '1', 20)] });
+  assert.deepEqual(result.volumes.map(item => item.volume), ['1', '2', '3', '4']);
+  assert.equal(result.volumes[3].chapters.length, 0);
+  assert.equal(result.volumes[3].files.size, 0);
+  assert.deepEqual([...result.volumes[3].sources], ['Reported volume total']);
+});
+
+test('known chapter labels count distinct decimals, zero, and named extras, not a final chapter number', () => {
+  const result = structure({ references: [reference('0', '1', 8), reference('1', '1', 20), reference('01.0', '1', 21),
+    reference('1.5', '1', 5), reference('Extra: Afterword', '1', null), reference('56', null, 12), reference(null, '2', null)] });
+  assert.equal(result.knownChapterLabels, 5);
+  assert.deepEqual(result.volumes[0].chapters.map(chapter => chapter.label), ['0', '1', '1.5', 'Extra: Afterword']);
+  assert.equal(result.unassignedChapters[0].label, '56');
+  assert.equal(result.unnumberedListings, 1);
+});
+
+test('provider conflicts stay unresolved and manual assignments take priority', () => {
+  const references = [reference('5.5', '1', 8), reference('5.5', '2', 8)];
+  const conflict = structure({ references, files: [file('copy', ['5.5'], 8, '1')] });
+  assert.equal(conflict.knownChapterLabels, 1);
+  assert.equal(conflict.unassignedChapters[0].label, '5.5');
+  assert.deepEqual(conflict.unassignedChapters[0].volumeOptions, ['1', '2']);
+  assert.equal(conflict.volumes[0].conflicts.length, 1);
+  const reviewed = structure({ references, reviewed: [{ chapter: '5.5', volume: '2' }] });
+  assert.equal(reviewed.unassignedChapters.length, 0);
+  assert.equal(reviewed.volumes[1].chapters[0].label, '5.5');
+});
+
+test('local coverage links files without manufacturing chapter membership or volume page counts', () => {
+  const result = structure({ totalVolumes: 3, references: [reference('3', '1', 21)],
+    files: [file('volume', [], 200, '1'), file('chapter', ['3'], 21), file('unknown', [], 20),
+      file('localExtra', ['Extra: Bonus'], 5, '2')] });
+  assert.deepEqual([...result.volumes[0].files].sort(), ['chapter', 'volume']);
+  assert.equal(result.volumes[0].chapters.length, 1);
+  assert.deepEqual([...result.volumes[0].chapters[0].files], ['chapter']);
+  assert.deepEqual([...result.unassignedFiles], ['unknown']);
+  assert.equal(result.volumes[1].chapters[0].label, 'Extra: Bonus');
+  assert.equal(result.volumes[2].chapters.length, 0);
+});
+
+test('saved maps preserve publication labels when the live provider is unavailable', () => {
+  const result = structure({ saved: [{ chapter: '4.5', volume: '2' }], files: [] });
+  assert.equal(result.volumes[0].volume, '2');
+  assert.equal(result.volumes[0].chapters[0].label, '4.5');
+  assert.equal(result.knownChapterLabels, 1);
 });

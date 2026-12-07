@@ -779,8 +779,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const [refreshingProgress, setRefreshingProgress] = useState(false);
   const [progressReview, setProgressReview] = useState<string>();
   const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'metadata-refresh' | 'metadata-search' | 'chapter-volume-map' | 'provider-links' | 'reader-profile' | 'delete' | null>(null);
-  const [mapContext, setMapContext] = useState<ChapterMapContext>({ view: 'files' });
-  function openChapterMap(context: ChapterMapContext = { view: 'files' }) {
+  const [mapContext, setMapContext] = useState<ChapterMapContext>({ view: 'structure' });
+  function openChapterMap(context: ChapterMapContext = { view: 'structure' }) {
     setMapContext(context);
     setDialog('chapter-volume-map');
   }
@@ -938,8 +938,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'metadata-search' && <RankedMetadataSearchDialog {...editor} onClose={() => setDialog(null)} />}
       {dialog === 'provider-links' && <SeriesProviderLinks rootId={rootId} seriesKey={seriesKey} title={title}
         onSignedOut={onSignedOut} onClose={() => setDialog(null)} onChange={() => { setRevision(value => value + 1); onDataChanged?.(); }} />}
-      {dialog === 'chapter-volume-map' && <SeriesChapterMapDialog {...editor} version={version} initialContext={mapContext}
-        volumes={[...new Set([...(details?.volumes ?? []), ...Array.from({ length: details?.metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))])]}
+      {dialog === 'chapter-volume-map' && <SeriesChapterMapDialog {...editor} version={version} initialContext={mapContext} details={details}
+        volumes={details?.volumes ?? []}
         onClose={() => setDialog(null)} />}
       {dialog === 'reader-profile' && <SeriesReaderProfile seriesUrl={seriesUrl} onClose={() => setDialog(null)} onSignedOut={onSignedOut} />}
       {dialog === 'delete' && <DeleteSelectionDialog rootId={rootId} title="Delete series" onSignedOut={onSignedOut}

@@ -243,3 +243,136 @@ export function allowedMatch(match: FileMatch | undefined, allowed: ReadonlySet<
   const volume = number(selectedVolume);
   return volume && match.volumeOptions?.includes(volume) ? { ...match.labels, volume } : null;
 }
+
+export type StructureChapter = {
+  label: string; volume: string | null; volumeOptions: string[]; sources: Set<string>;
+  titles: Set<string>; pageCounts: Set<number>; files: Set<string>;
+  providerVolumes: Set<string>; savedVolumes: Set<string>; reviewedVolumes: Set<string>; localVolumes: Set<string>;
+};
+export type StructureVolume = {
+  volume: string; sources: Set<string>; chapters: StructureChapter[]; conflicts: StructureChapter[]; files: Set<string>;
+};
+
+function compareStructureLabels(left: string, right: string) {
+  const a = number(left), b = number(right);
+  if (a !== null && b !== null) return Number(a) - Number(b);
+  if (a !== null) return -1;
+  if (b !== null) return 1;
+  return left.localeCompare(right, undefined, { numeric: true });
+}
+
+// Publication evidence is independent of inventory. A reported chapter total is
+// deliberately NOT an input: it is a count, not the final chapter label.
+export function buildSeriesStructure({ references, saved, reviewed, files, indexedVolumes, totalVolumes }: {
+  references: MangaDexChapter[]; saved: ChapterVolume[]; reviewed: ChapterVolume[];
+  files: MapFile[]; indexedVolumes: string[]; totalVolumes: number | null;
+}) {
+  const volumes = new Map<string, StructureVolume>();
+  const chapters = new Map<string, StructureChapter>();
+  const unassignedFiles = new Set<string>();
+  const filesWithoutVolume = new Map<string, Set<string>>();
+  let unnumberedListings = 0;
+
+  function volumeRecord(label: string, source: string) {
+    const key = number(label) ?? label.trim();
+    let entry = volumes.get(key);
+    if (!entry) {
+      entry = { volume: key, sources: new Set(), chapters: [], conflicts: [], files: new Set() };
+      volumes.set(key, entry);
+    }
+    entry.sources.add(source);
+    return entry;
+  }
+
+  function chapterRecord(label: string, source: string) {
+    const key = chapterReferenceKey(label);
+    let entry = chapters.get(key);
+    if (!entry) {
+      entry = { label: number(label) ?? label.trim(), volume: null, volumeOptions: [], sources: new Set(),
+        titles: new Set(), pageCounts: new Set(), files: new Set(), providerVolumes: new Set(),
+        savedVolumes: new Set(), reviewedVolumes: new Set(), localVolumes: new Set() };
+      chapters.set(key, entry);
+    }
+    entry.sources.add(source);
+    return entry;
+  }
+
+  // Numbered slots based on a reported volume total are not verified individual
+  // publication records. Preserve explicit decimal and special volume labels too.
+  if (totalVolumes !== null && Number.isSafeInteger(totalVolumes) && totalVolumes > 0 && totalVolumes <= 100000)
+    for (let index = 1; index <= totalVolumes; index++) volumeRecord(String(index), 'Reported volume total');
+  for (const label of indexedVolumes) if (label.trim()) volumeRecord(label, 'Catalog');
+
+  for (const reference of references) {
+    const volume = reference.volume?.trim() ? number(reference.volume) ?? reference.volume.trim() : null;
+    if (volume) volumeRecord(volume, 'MangaDex');
+    if (!reference.chapter?.trim()) { unnumberedListings++; continue; }
+    const entry = chapterRecord(reference.chapter, 'MangaDex');
+    if (volume) entry.providerVolumes.add(volume);
+    if (reference.title?.trim()) entry.titles.add(reference.title.trim());
+    if (reference.pageCount && reference.pageCount > 0) entry.pageCounts.add(reference.pageCount);
+  }
+
+  for (const item of saved) {
+    if (!item.chapter.trim() || !item.volume.trim()) continue;
+    const volume = volumeRecord(item.volume, 'Saved MangaDex map').volume;
+    chapterRecord(item.chapter, 'Saved MangaDex map').savedVolumes.add(volume);
+  }
+  for (const item of reviewed) {
+    if (!item.chapter.trim() || !item.volume.trim()) continue;
+    const volume = volumeRecord(item.volume, 'Manual assignment').volume;
+    chapterRecord(item.chapter, 'Manual assignment').reviewedVolumes.add(volume);
+  }
+
+  for (const file of files) {
+    if (!file.contentId || !file.coverage) { unassignedFiles.add(file.id); continue; }
+    const coverage = file.coverage;
+    const defaultVolume = coverage.volume?.trim() ? number(coverage.volume) ?? coverage.volume.trim() : null;
+    if (defaultVolume) volumeRecord(defaultVolume, 'Local coverage').files.add(file.id);
+    let hasLabel = !!defaultVolume;
+    for (const raw of coverage.chapters) {
+      const separator = coverage.multipleVolumes ? raw.indexOf(':') : -1;
+      const explicit = separator > 0 ? number(raw.slice(0, separator)) : null;
+      const label = (explicit ? raw.slice(separator + 1) : raw).trim();
+      if (!label) continue;
+      hasLabel = true;
+      const entry = chapterRecord(label, 'Local coverage');
+      entry.files.add(file.id);
+      const volume = explicit ?? defaultVolume;
+      if (volume) {
+        entry.localVolumes.add(volume);
+        volumeRecord(volume, 'Local coverage').files.add(file.id);
+      } else {
+        const key = chapterReferenceKey(label);
+        const pending = filesWithoutVolume.get(key) ?? new Set<string>();
+        pending.add(file.id);
+        filesWithoutVolume.set(key, pending);
+      }
+    }
+    if (!hasLabel) unassignedFiles.add(file.id);
+  }
+
+  const unassignedChapters: StructureChapter[] = [];
+  const orderedChapters = [...chapters.values()].sort((a, b) => compareStructureLabels(a.label, b.label));
+  for (const entry of orderedChapters) {
+    // A reviewed assignment outranks provider evidence. Local evidence must
+    // not silently decide between conflicting provider volume candidates.
+    const choices = entry.reviewedVolumes.size ? entry.reviewedVolumes : entry.providerVolumes.size ? entry.providerVolumes :
+      entry.savedVolumes.size ? entry.savedVolumes : entry.localVolumes;
+    entry.volumeOptions = [...choices].sort(compareStructureLabels);
+    if (entry.volumeOptions.length === 1) {
+      entry.volume = entry.volumeOptions[0]!;
+      const volume = volumes.get(entry.volume)!;
+      volume.chapters.push(entry);
+      for (const file of filesWithoutVolume.get(chapterReferenceKey(entry.label)) ?? []) volume.files.add(file);
+    } else {
+      unassignedChapters.push(entry);
+      for (const choice of entry.volumeOptions) volumes.get(choice)?.conflicts.push(entry);
+    }
+  }
+
+  return {
+    volumes: [...volumes.values()].sort((a, b) => compareStructureLabels(a.volume, b.volume)),
+    knownChapterLabels: orderedChapters.length, unassignedChapters, unassignedFiles, unnumberedListings,
+  };
+}

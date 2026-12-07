@@ -33,3 +33,9 @@ The expanded series work includes canonical chapter counts, independent volume m
 
 - [ ] Reuse the existing cover, inventory, catalog, progress and managed-operation contracts. Add versioned migrations for any new metadata fields, release ordering or chapter-level progress records.
 - [ ] Verify layouts and dialog keyboard behavior, missing metadata and covers, unknown release totals, file variants, reading handoff, and that reviewed file actions still revalidate and preserve recovery. Scope any release-manifest source or expanded metadata ingestion separately.
+
+### Series-first chapter and volume management
+
+The chapter and volume dialog opens on a publication-first overview. Reported volume totals provide explicitly labelled, unverified numbered slots; provider and reviewed chapter labels, decimal volumes, and local coverage remain distinct evidence. Files can be inspected under each volume, including volumes with no files or unknown composition. Count distinct explicit chapter labels (including zero, fractional labels and named extras), not the highest label or a sequence manufactured from the reported chapter count. Conflicting provider assignments stay unresolved unless reviewed. File associations, edition management and metadata source details are separate tabs. Confirm the provider map independently of file edits; bulk file matching preserves existing drafts. Physical page ranges and published edition page counts are not established by this overview.
+
+Qualification: focused structure model tests in `tests/series_chapter_map.test.mjs`; WebUI build and runtime/browser verification remain required.
