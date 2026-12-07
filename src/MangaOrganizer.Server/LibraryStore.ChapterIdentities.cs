@@ -172,7 +172,7 @@ internal sealed partial class LibraryStore
 
     // Scope generic coverage to the requested group. An archive assigned to an edition
     // belongs to that edition's resolved chapters, even when another edition reuses its labels.
-    private const string ChapterAssets = """
+    private static string ChapterAssets => $$"""
         edition_assets AS MATERIALIZED (
             SELECT DISTINCT member.canonical_id, asset.content_id, member.volume, member.label
             FROM chapter_edition_member member JOIN chapter_refs ref ON ref.id = member.reference_id
@@ -188,6 +188,16 @@ internal sealed partial class LibraryStore
                 AND e.volume = c.volume AND e.label = c.chapter AND e.canonical_id <> tuple.canonical_id)
             UNION
             SELECT canonical_id, content_id FROM edition_assets
+            UNION
+            SELECT ref.canonical_id, alignment.release_content_id
+            FROM reader_chapter_alignment alignment JOIN chapter_refs ref ON ref.id = alignment.chapter_id
+            JOIN volume_archives archive ON archive.content_id = alignment.release_content_id
+            JOIN chapter_tuples tuple ON tuple.canonical_id = ref.canonical_id
+            JOIN library_file_numbered f ON f.content_id = archive.content_id AND f.volume_hint = tuple.volume
+                AND f.root_id = $root AND {{GroupSeriesKeys}}
+            JOIN coverage c ON c.content_id = alignment.chapter_content_id AND c.volume = tuple.volume AND c.chapter = tuple.label
+            WHERE alignment.page_revision = {{BookReader.PageRevision}}
+                AND NOT EXISTS (SELECT 1 FROM coverage actual WHERE actual.content_id = archive.content_id)
         )
         """;
 

@@ -89,6 +89,8 @@ internal static class DatabaseMigrations
         new("0075-provider-suggestion-cache", (_, command, _) => LibraryStore.MigrateProviderSuggestions(command)),
         new("0076-series-title-variants"),
         new("0077-series-chapter-volume-map"),
+        new("0078-reader-chapter-alignment"),
+        new("0079-yomi-chapter-slices"),
     ];
 
     public static int Apply(string dataDirectory)

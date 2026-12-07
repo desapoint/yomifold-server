@@ -12,8 +12,8 @@ type Release = { contentId: string; fileId: string; relativePath: string; format
   hasCover: boolean; coverSeriesKey: string | null; tags: ReleaseTags };
 type ReleaseList = { rootId: string; seriesKey: string; chapter: string | null; volume: string | null; items: Release[] };
 
-export function ReaderReleaseMenu({ url, source, contentId, preview, doNotTrack, context, revision, className, onSignedOut }: {
-  url: string; source: string; contentId: string; preview: boolean; doNotTrack: boolean; context: ReaderReleaseContext; revision: number;
+export function ReaderReleaseMenu({ url, source, contentId, preview, doNotTrack, context, page, revision, className, onSignedOut }: {
+  url: string; source: string; contentId: string; preview: boolean; doNotTrack: boolean; context: ReaderReleaseContext; page: number; revision: number;
   className: string; onSignedOut: () => void;
 }) {
   const query = new URLSearchParams(source);
@@ -84,7 +84,8 @@ export function ReaderReleaseMenu({ url, source, contentId, preview, doNotTrack,
       if (book.file.id !== release.fileId) throw new Error();
       if (currentWebLocation() !== activeLocation) return;
       navigate(seriesReaderHref(release.contentId, list.rootId, list.seriesKey, preview,
-        { chapter: list.chapter ?? undefined, volume: list.volume, fileId: release.fileId, doNotTrack }));
+        { chapter: list.chapter ?? undefined, volume: list.volume, fileId: release.fileId, doNotTrack,
+          switchFrom: doNotTrack || preview ? undefined : contentId, switchPage: page }));
     } catch {
       setError('This release could not be opened. The current file is still available.');
     } finally {

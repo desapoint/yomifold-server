@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 internal sealed record ArchivePage(string Name, int Width, int Height, long Length, uint? Checksum);
 internal sealed record ReaderBook(string Title, IReadOnlyList<ArchivePage> Pages, ReaderSource Source);
 
-internal sealed class BookReader(LibraryStore store) : IDisposable
+internal sealed partial class BookReader(LibraryStore store) : IDisposable
 {
     // Increment when changes to page order or rendering need new client cache keys.
     public const int PageRevision = 1;
@@ -97,6 +97,7 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
         verifiedStamps.Dispose();
         pageImages.Dispose();
         looseDigests.Dispose();
+        alignmentCache.Dispose();
     }
 
     private IReadOnlyList<ArchivePage>? CachedManifest(string contentId) =>
