@@ -53,8 +53,13 @@ export function TitleLanguageBadge({ variant }: { variant?: TitleVariant }) {
   const language = variant?.language ? languageName(variant.language) : undefined;
   const label = variant?.romanized ? (language ? language + ' · Romanized' : 'Romanized')
     : language ?? (variant?.original ? 'Original' : undefined);
-  return label ? <span className="shrink-0 rounded border border-line bg-inset px-1.5 py-0.5 text-xs text-muted">{label}</span> : null;
+  const code = variant?.language?.toUpperCase();
+  const badge = variant?.romanized ? (code ? code + ' · ROM' : 'ROM') : code ?? (variant?.original ? 'ORIG' : undefined);
+  return label ? <span title={label} aria-label={label}
+    className="shrink-0 rounded border border-line bg-inset px-1 text-[10px] font-semibold leading-4 text-muted">{badge}</span> : null;
 }
+
+const pillAction = 'grid size-6 place-items-center rounded-full border-0 bg-transparent p-0 text-muted enabled:cursor-pointer enabled:hover:bg-nav-hover enabled:hover:text-ink focus-visible:outline-offset-0 disabled:opacity-65';
 
 export function AlternateTitleEditor({ values, variants, defaultLanguage, options, onSave, onRemove, onPromote, disabled, fieldAction }: {
   values: string[]; variants: TitleVariant[]; defaultLanguage: string; options: TitleOption[];
@@ -89,21 +94,24 @@ export function AlternateTitleEditor({ values, variants, defaultLanguage, option
       <h3 className="m-0 text-base font-medium">Alternate titles</h3>
       {fieldAction}
     </div>
-    {!!values.length && <ul className="m-0 grid list-none gap-1.5 p-0">
-      {values.map(title => <li key={title} className={`flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-inset px-2.5 py-1.5
-        ${editing === title ? 'border-accent' : 'border-line'}`}>
-        <span className="min-w-0 flex-1 text-sm wrap-anywhere">{title}</span>
+    {!!values.length && <ul className="m-0 flex min-w-0 list-none flex-wrap items-center gap-1.5 rounded-lg border border-control bg-field p-1.5">
+      {values.map(title => <li key={title} className={`inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-full border
+        bg-nav-active py-0.5 ps-2.5 pe-0.5 text-sm leading-tight text-ink ${editing === title ? 'border-accent' : 'border-nav-line'}`}>
+        <span className="min-w-0 wrap-anywhere">{title}</span>
         <TitleLanguageBadge variant={titleVariant(title, variants)} />
-        <div className="flex shrink-0 items-center gap-1">
-          <Button type="button" size="compact" variant="ghost" icon={ArrowUpDown}
-            title="Use as main title" aria-label={'Use ' + title + ' as main title'} disabled={disabled}
-            onClick={() => { onPromote(title); reset(); }}><span className="hidden sm:inline">Use as main</span></Button>
-          <Button type="button" size="compact" variant="ghost" icon={Pencil}
-            aria-label={'Edit alternate title ' + title} title="Edit alternate title" disabled={disabled}
-            onClick={() => { setEditing(title); setEntry(title); setLanguage(variantChoice(titleVariant(title, variants))); setError(''); }} />
-          <Button type="button" size="compact" variant="ghost" icon={Trash2}
-            aria-label={'Remove alternate title ' + title} title="Remove alternate title" disabled={disabled}
-            onClick={() => { onRemove(title); if (editing === title) reset(); }} />
+        <div className="flex shrink-0 items-center">
+          <button type="button" className={pillAction} title="Use as main title" aria-label={'Use ' + title + ' as main title'}
+            disabled={disabled} onClick={() => { onPromote(title); reset(); }}>
+            <ArrowUpDown className="size-3.5" aria-hidden="true" />
+          </button>
+          <button type="button" className={pillAction} aria-label={'Edit alternate title ' + title} title="Edit alternate title"
+            disabled={disabled} onClick={() => { setEditing(title); setEntry(title); setLanguage(variantChoice(titleVariant(title, variants))); setError(''); }}>
+            <Pencil className="size-3.5" aria-hidden="true" />
+          </button>
+          <button type="button" className={pillAction} aria-label={'Remove alternate title ' + title} title="Remove alternate title"
+            disabled={disabled} onClick={() => { onRemove(title); if (editing === title) reset(); }}>
+            <Trash2 className="size-3.5" aria-hidden="true" />
+          </button>
         </div>
       </li>)}
     </ul>}
@@ -125,7 +133,7 @@ export function AlternateTitleEditor({ values, variants, defaultLanguage, option
 
 export function AlternateTitleBadges({ titles, variants }: { titles: string[]; variants: TitleVariant[] }) {
   return <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-    {titles.map(title => <li key={title} className="inline-flex min-w-0 flex-wrap items-center gap-1.5 rounded border border-line px-2 py-1 text-xs">
+    {titles.map(title => <li key={title} className="inline-flex min-w-0 flex-wrap items-center gap-1.5 rounded-full border border-line px-2 py-1 text-xs">
       <span className="min-w-0 wrap-anywhere">{title}</span><TitleLanguageBadge variant={titleVariant(title, variants)} />
     </li>)}
   </ul>;
