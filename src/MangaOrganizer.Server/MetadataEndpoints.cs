@@ -22,7 +22,7 @@ internal sealed record EditablePublicationFacts(string? Format, string? Country,
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes, SeriesChapterMapRequest? SeriesMap = null);
-internal sealed record ExistingMatchConfirmation(string? MetadataId, SeriesFileReview[]? ReviewFiles, long? ImportRevision);
+internal sealed record ExistingMatchConfirmation(string? MetadataId, SeriesFileReview[]? ReviewFiles, long? ImportRevision, string? DraftRevision = null, bool SelectLibraryWork = false);
 internal sealed record AssociationConfirmation(string? FileId, string? ContentId);
 
 internal static class MetadataEndpoints
@@ -64,9 +64,11 @@ internal static class MetadataEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
                 || !IsContentId(change.MetadataId) || change.ReviewFiles is not { Length: > 0 } files
                 || !SeriesFileReview.IsValid(files)) return Results.BadRequest();
-            return store.ConfirmExistingMatch(root, seriesKey.ToLowerInvariant(), change.MetadataId!.ToLowerInvariant(), files, change.ImportRevision)
+            string? failure = null;
+            return store.ConfirmExistingMatch(root, seriesKey.ToLowerInvariant(), change.MetadataId!.ToLowerInvariant(), files, change.ImportRevision,
+                message => failure = message, change.DraftRevision, change.SelectLibraryWork)
                 ? Results.NoContent()
-                : Results.Conflict(new { message = "The files or saved series changed. Refresh the inventory and review the match again." });
+                : Results.Conflict(new { message = failure ?? "The files or saved series changed. Refresh the inventory and review the match again." });
         }).WithMetadata(new RequestSizeLimitAttribute(1024 * 1024));
         series.MapPost("/split-file", async (Guid root, string seriesKey, AssociationConfirmation change, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>
