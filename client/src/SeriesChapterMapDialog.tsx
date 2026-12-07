@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getCsrfToken } from './api';
+import { CoverageFieldInputs, CoverageHelp, saveCoverageChanges } from './FileCoverageEditor';
+import { coverageChange, coverageLabels, coverageTarget } from './fileCoverage';
+import { AssignVolumeEditor, EditionCoverage, SeriesChapterList } from './EditionCoverage';
+import type { ChapterVolumeSelection } from './EditionCoverage';
 import { ChapterIdentityReview } from './ChapterMappingEditor';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
@@ -9,9 +12,12 @@ import type { ChapterVolume, FileMatch, Labels, MapFile, Mismatch } from './seri
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
 
+export type ChapterMapContext = { view: 'files' | 'structure' | 'editions'; volume?: string; assignment?: ChapterVolumeSelection };
+
 type Props = {
   rootId: string; seriesKey: string; published?: boolean; version?: string;
   onSignedOut: () => void; onChange?: () => void; onClose: () => void;
+  initialContext?: ChapterMapContext; volumes?: string[];
 };
 type Fields = { volume: string; chapters: string; inheritChapters?: boolean; restore?: boolean; filledMismatches?: Mismatch[] };
 type SavedMap = { providerId: string | null; entries: ChapterVolume[]; reviewed: ChapterVolume[] };
@@ -19,7 +25,7 @@ type FilePage = { items: MapFile[]; total: number };
 const empty = { volume: '', chapters: '' };
 
 function fields(labels: Labels, inheritVolume = false): Fields {
-  return { volume: labels.volume ?? '', chapters: labels.chapters.join(', '),
+  return { ...coverageLabels(labels),
     inheritChapters: inheritVolume && !!labels.volume && !labels.chapters.length };
 }
 
@@ -31,7 +37,8 @@ function filenameOrder(left: string | null, right: string | null) {
   return left === null ? Number(right !== null) : right === null ? -1 : left.localeCompare(right, undefined, { numeric: true });
 }
 
-export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, version = '', onSignedOut, onChange, onClose }: Props) {
+export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, version = '', onSignedOut, onChange, onClose,
+  initialContext, volumes = [] }: Props) {
   const linksUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}/provider-links?published=${published}&allowEmpty=true`;
   const mapUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}/chapter-volume-map?published=${published}`;
   const [savedMap, setSavedMap] = useState<SavedMap>();
@@ -45,7 +52,13 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   const [allowedMismatches, setAllowedMismatches] = useState<Set<Mismatch>>(new Set());
   const [loadingReferences, setLoadingReferences] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [view, setView] = useState<ChapterMapContext['view']>(initialContext?.view ?? 'files');
   const [identityReview, setIdentityReview] = useState(false);
+  const [assignment, setAssignment] = useState(initialContext?.assignment);
+  const [editionVolume, setEditionVolume] = useState(initialContext?.volume);
+  const [editingEdition, setEditingEdition] = useState(false);
+  const seriesUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
+  const changed = () => onChange?.();
   const [progress, setProgress] = useState<{ loaded: number; total: number }>();
   const [lookupFailed, setLookupFailed] = useState(false);
   const notify = useToast();
@@ -66,6 +79,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   useEffect(() => {
     const request = new AbortController();
     setFiles(null);
+    setSavedMap(undefined);
     setDrafts(new Map());
     setFileError('');
     setProviderId(undefined);
@@ -132,7 +146,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       }
     }).finally(() => { if (!request.signal.aborted) setLoadingReferences(false); });
     return () => request.abort();
-  }, [linksUrl, mapUrl, onSignedOut, published, revision, rootId, seriesKey]);
+  }, [linksUrl, mapUrl, onSignedOut, published, revision, rootId, seriesKey, version]);
 
   const editable = (file: MapFile) => !!file.contentId && !!file.coverage;
   const initial = (file: MapFile) => {
@@ -162,9 +176,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
     if (!draft?.restore && value.chapters === original.chapters && (value.volume === original.volume || value.volume === defaultVolume) &&
         (value.chapters.length > 0 || !draft || file.coverage?.reviewed || !formatMatch(localEvidence(file))))
       return [];
-    return [{ fileId: file.id, contentId: file.contentId, seriesKey: file.seriesKey, revision: file.coverage!.revision,
-      volume: draft?.restore ? '' : value.volume,
-      chapters: draft?.restore ? [] : value.chapters.split(/[,\n]/).map(chapter => chapter.trim()).filter(Boolean) }];
+    const target = coverageTarget(file);
+    return target ? [coverageChange(target, draft?.restore ? empty : value)] : [];
   });
 
   function setRow(file: MapFile, value: Fields) {
@@ -206,15 +219,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       const linkedProvider = providerId ?? savedMap?.providerId;
       const seriesMap = !restoring && linkedProvider ? { seriesKey, providerId: linkedProvider,
         ...(saveSeriesMap ? { entries: liveEntries } : {}) } : undefined;
-      const response = await fetch(`${ROOTS_URL}/${rootId}/file-coverage?published=${published}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ changes, seriesMap }),
-      });
-      if (response.status === 401) return onSignedOut();
-      if (!response.ok) {
-        const failure = await response.json().catch(() => null) as { message?: string } | null;
-        throw new Error(failure?.message ?? 'Could not save the file links. Check the volume numbers and chapter ranges.');
-      }
+      if (!await saveCoverageChanges(rootId, published, changes, onSignedOut, seriesMap)) return;
       notify('success', saveSeriesMap ? 'Series chapter and volume map saved.' :
         `Updated coverage for ${changes.length} ${changes.length === 1 ? 'file' : 'files'}.`);
       onChange?.();
@@ -230,22 +235,50 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
     (drafts.get(keyFor(file)) ?? initial(file)).volume));
   const detectedMismatches = new Set([...map.matches.values()].flatMap(match => match.mismatches));
 
-  return <Modal title="Chapter and volume map" wide onClose={() => { if (!saving) onClose(); }}>
+  const availableVolumes = [...new Set([...volumes, ...counts.flatMap(([volume]) => volume ? [volume] : [])])]
+    .sort((left, right) => filenameOrder(left, right));
+  const editingStructure = !!assignment && published;
+  const editing = saving || editingEdition || editingStructure;
+
+  return <Modal title="Chapter and volume management" wide onClose={() => { if (!editing) onClose(); }}>
     <div className="grid gap-4">
       <div className="action-row" aria-label="Chapter map views">
-        <Button variant="secondary" aria-pressed={!identityReview} onClick={() => setIdentityReview(false)}>Files and volumes</Button>
-        <Button variant="secondary" aria-pressed={identityReview} onClick={() => setIdentityReview(true)}>Chapter identities</Button>
+        <Button variant="secondary" disabled={editing} aria-pressed={view === 'files'} onClick={() => setView('files')}>Files and provider map</Button>
+        <Button variant="secondary" disabled={editing || drafts.size > 0} aria-pressed={view === 'structure'} onClick={() => setView('structure')}>Series structure</Button>
+        <Button variant="secondary" disabled={editing || drafts.size > 0} aria-pressed={view === 'editions'} onClick={() => setView('editions')}>Editions</Button>
       </div>
-      {loadingReferences && <p role="status" className="m-0 text-sm text-muted">
+      {view === 'files' && loadingReferences && <p role="status" className="m-0 text-sm text-muted">
         {progress?.total ? `Loading MangaDex chapters… ${progress.loaded.toLocaleString()} of ${progress.total.toLocaleString()} listings`
           : 'Loading MangaDex chapters…'}
       </p>}
-      {providerMessage && <p className="m-0 text-sm text-muted">{providerMessage}</p>}
-      {identityReview && saveSeriesMap && <p className="m-0 text-sm text-muted">
-        Confirm the series map in Files and volumes to make newly listed chapters available for identity review.
-      </p>}
-      {identityReview ? <ChapterIdentityReview rootId={rootId} seriesKey={seriesKey} version={version}
-        published={published} references={references.length ? references : fallback} onSignedOut={onSignedOut} onChange={onChange} /> : <>
+      {view === 'files' && providerMessage && <p className="m-0 text-sm text-muted">{providerMessage}</p>}
+      {view === 'structure' && <>
+        <p className="m-0 text-sm text-muted">Manage chapter-to-volume assignments independently of file coverage. Chapter identity review is for equivalent numbering across editions.</p>
+        {saveSeriesMap && <p className="m-0 text-sm text-muted">Confirm the provider map in Files and provider map to make newly listed chapters available for identity review.</p>}
+        {assignment && published ? <AssignVolumeEditor {...assignment} volumes={availableVolumes} url={seriesUrl}
+          onSignedOut={onSignedOut} onChange={changed} onClose={() => setAssignment(undefined)} /> : <>
+          <div className="action-row">
+            <Button variant="secondary" aria-pressed={!identityReview} onClick={() => setIdentityReview(false)}>Chapter assignments</Button>
+            <Button variant="secondary" aria-pressed={identityReview} onClick={() => setIdentityReview(true)}>Advanced: chapter identities</Button>
+          </div>
+          {identityReview ? <ChapterIdentityReview rootId={rootId} seriesKey={seriesKey} version={version}
+            published={published} references={references.length ? references : fallback} onSignedOut={onSignedOut} onChange={onChange} /> :
+            <>
+              {!published && <p className="m-0 text-sm text-muted">Series chapter assignments are available after publication. Use Files and provider map to review Import coverage.</p>}
+              <SeriesChapterList rootId={rootId} seriesKey={seriesKey} url={seriesUrl} version={version}
+                onSignedOut={onSignedOut} onChange={changed} published={published} volume={null} canEditDetails={false}
+                managementOnly onAssignChapters={setAssignment} />
+            </>}
+        </>}
+      </>}
+      {view === 'editions' && <>
+        <p className="m-0 text-sm text-muted">Define an edition's volume membership and link verified local releases. This does not set physical chapter page boundaries.</p>
+        {editionVolume && <div className="action-row"><strong>Volume {editionVolume}</strong>
+          <Button variant="ghost" disabled={editingEdition} onClick={() => setEditionVolume(undefined)}>Show all editions</Button></div>}
+        <EditionCoverage key={editionVolume ?? 'all-editions'} url={seriesUrl} version={version} published={published}
+          volume={editionVolume} onSignedOut={onSignedOut} onChange={changed} onEditStateChange={setEditingEdition} />
+      </>}
+      {view === 'files' && <>
       {saveSeriesMap && <p className="m-0 text-sm text-muted">Confirm to update the series map. Chapter files can use this map for their volumes.</p>}
       {counts.length > 0 && <details open={files?.length === 0} className="rounded-lg border border-line p-3">
         <summary className="cursor-pointer font-semibold">Series map</summary>
@@ -290,7 +323,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       {fileError && <p role="alert" className="m-0 text-sm text-danger">{fileError}</p>}
       {!files && !fileError && <p role="status" className="m-0 text-sm text-muted">Loading all series files…</p>}
       {files?.length === 0 && <p className="m-0 text-sm text-muted">This series has no indexed files.</p>}
-      {files && files.length > 0 && <p className="m-0 text-sm text-muted">Use a hyphen for ranges, such as 8-14. Identical files share one assignment.</p>}
+      {files && files.length > 0 && <><CoverageHelp /><p className="m-0 text-sm text-muted">Identical files share one assignment.</p></>}
       <ul className="m-0 grid list-none gap-3 p-0" aria-label="Series files">
         {files?.map(file => {
           const match = map.matches.get(file.id);
@@ -315,15 +348,9 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
               {!editable(file) && <p className="m-0 text-sm text-muted">File identity unavailable. Scan the folder to enable editing.</p>}
             </div>
             <div className="grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] gap-2">
-              <label className="grid gap-1 text-sm">Volume
-                <input aria-label={`Volume for ${file.relativePath}`} maxLength={13} inputMode="decimal" value={value.volume} disabled={locked}
-                  onChange={event => setRow(file, { ...value, volume: event.target.value, restore: false })} />
-              </label>
-              <label className="grid min-w-0 gap-1 text-sm">Chapters
-                <input aria-label={`Chapters for ${file.relativePath}`} maxLength={7500} placeholder="8-14, 14.5" value={inheritedRange ?? value.chapters} disabled={locked}
-                  onChange={event => setRow(file, { ...value, chapters: event.target.value, inheritChapters: false, restore: false })} />
-                {inheritedRange && <span className="text-xs text-muted">From the series map. Edit to override for this file.</span>}
-              </label>
+              <CoverageFieldInputs relativePath={file.relativePath} value={value} disabled={locked} inheritedChapters={inheritedRange}
+                onChange={(field, next) => setRow(file, { ...value, [field]: next, restore: false,
+                  ...(field === 'chapters' ? { inheritChapters: false } : {}) })} />
               <div className="action-row col-span-2 justify-end">
                 <Button variant="ghost" size="compact" disabled={locked} onClick={() => restoreEvidence([file])}>Restore evidence</Button>
                 <Button variant="secondary" size="compact" disabled={locked || !chosen}
@@ -335,11 +362,12 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       </ul>
       </>}
     </div>
-    {!identityReview && <ModalFooter>
+    {view === 'files' && <ModalFooter>
       <Button variant="secondary" disabled={saving} onClick={onClose}>Cancel</Button>
       <Button disabled={saving || (!changes.length && !saveSeriesMap) || changes.length > 10000} onClick={() => void confirm()}>
         {saving ? 'Saving…' : changes.length ? `Confirm ${changes.length} ${changes.length === 1 ? 'file' : 'files'}` : saveSeriesMap ? 'Confirm series map' : 'Confirm'}
       </Button>
     </ModalFooter>}
+    {view !== 'files' && <ModalFooter><Button variant="secondary" disabled={editing} onClick={onClose}>Close</Button></ModalFooter>}
   </Modal>;
 }
