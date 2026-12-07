@@ -82,9 +82,17 @@ internal sealed partial class LibraryStore
                 AND metadata.status = 'FINISHED' COLLATE NOCASE AND metadata.total_chapters = 1 AND
         """ + " " + LinkedSeriesScope("f", "metadata") + " AND " + ReviewedLocation("f", "association") + ")";
 
-    private const string VolumeLinks = """
-        SELECT chapter, MIN(volume) AS volume FROM chapter_volume_link f WHERE f.root_id = $root AND
-        """ + " " + GroupSeriesKeys + " GROUP BY chapter HAVING COUNT(DISTINCT volume) = 1";
+    private static string VolumeLinks => $$"""
+        WITH reviewed AS (
+            SELECT chapter, MIN(volume) AS volume, COUNT(DISTINCT volume) AS count
+            FROM chapter_volume_link f WHERE f.root_id = $root AND {{GroupSeriesKeys}} GROUP BY chapter
+        )
+        SELECT chapter, volume FROM reviewed WHERE count = 1
+        UNION ALL
+        SELECT provider.chapter, provider.volume FROM active_series_provider_chapter_volume provider
+        WHERE provider.series_id = ({{MetadataIdForGroup}})
+            AND NOT EXISTS (SELECT 1 FROM reviewed WHERE reviewed.chapter = provider.chapter)
+        """;
 
     private static string GroupCoverage =>
         "SELECT DISTINCT raw.content_id, COALESCE(link.volume, raw.volume) AS volume, raw.chapter FROM (" +
@@ -147,7 +155,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
-        if (!GroupExists(command, published)) return null;
+        if (!GroupExists(command, published) && !HasFilelessSeriesMap(command)) return null;
 
         var metadata = ReadMetadata(command);
         command.Parameters.AddWithValue("$owner", owner);

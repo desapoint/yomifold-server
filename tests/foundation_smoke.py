@@ -245,6 +245,8 @@ def verify_web_setup(executable, fixture, media):
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
         drop_reading_summary_schema(database)
         database.executescript("""
+            DROP TABLE yomi_chapter_slice;
+            DROP TABLE reader_chapter_alignment;
             DROP TABLE reader_page_delivery;
             DROP TABLE import_release_draft;
             DROP TABLE import_file_coverage;
@@ -264,6 +266,8 @@ def verify_web_setup(executable, fixture, media):
             DROP TABLE volume_completion;
             DROP TABLE chapter_volume_link;
             DROP VIEW existing_chapter_labels;
+            DROP VIEW active_series_provider_chapter_volume;
+            DROP TABLE series_provider_chapter_volume;
             DROP VIEW canonical_legacy_coverage;
             DROP VIEW chapter_location_work;
             DROP TABLE canonical_chapter_mapping;
@@ -576,15 +580,16 @@ def verify_coverage_suggestions(owner, root, path):
     assert "suggestion" not in before and before["chapters"] == []
     for published in [False, True]:
         result = coverage(published, True)
-        assert result["suggestion"] == {"volume": None, "chapters": ["2"]}
+        assert result["evidence"] == result["suggestion"] == {"volume": None, "chapters": ["2"]}
         assert result["chapters"] == [] and result["revision"] == before["revision"]
 
     assert coverage(True, False) == before
     change = {"fileId": entry["id"], "contentId": entry["contentId"], "seriesKey": entry["seriesKey"],
-              "revision": before["revision"], "volume": "", "chapters": ["2"]}
+              "revision": before["revision"], "volume": "", "chapters": ["4-5"]}
     owner.request(url + "/file-coverage?published=true", 204, method="PUT", token=owner.csrf(), body={"changes": [change]})
     after = coverage(True, True)
-    assert after["chapters"] == ["2"] and "suggestion" not in after
+    assert after["chapters"] == ["4", "5"] and "suggestion" not in after
+    assert after["reviewed"] and after["evidence"] == {"volume": None, "chapters": ["2"]}
 
 
 def verify_folder_chapters(owner, root, path):
@@ -5492,7 +5497,8 @@ def verify_import_evidence_reset(executable, fixture):
         reader = f"/api/yomi/v1/series/{root}/{blue['key']}"
         chapters = json.loads(owner.request(reader, 200))["chapters"]
         assert [entry["chapter"] for entry in chapters] == ["26", None, None, None], chapters
-        assert sorted(entry["title"].split(" · ")[0] for entry in chapters) == ["Chapter 26", "Volume 1", "Volume 2", "Volume 3"]
+        assert sorted(entry["title"].split(" · ")[0] for entry in chapters) == [
+            "Chapter 26", "Vol. 2, Chapter 1", "Vol. 3, Chapter 1", "Volume 1"], chapters
 
         # The reset clears even a settled proposal.
         def legacy_proposal():
@@ -5844,7 +5850,7 @@ def verify_metadata_providers(executable, fixture):
             elif target.path == f"/manga/{dex_id}/feed":
                 assert query["translatedLanguage[]"] == ["en"] and query["offset"] == ["50"], query
                 self.respond({"data": [{"id": chapter_id, "type": "chapter", "attributes": {"volume": "2",
-                    "chapter": "7.5", "title": "A special", "translatedLanguage": "en"},
+                    "chapter": "7.5", "title": "A special", "translatedLanguage": "en", "pages": 28},
                     "relationships": [{"type": "scanlation_group", "attributes": {"name": "Fixture Group"}}]}],
                     "total": 51})
             elif self.path == "/v2/series/search?limit=8&q=Fixture%20Match":
@@ -5964,7 +5970,7 @@ def verify_metadata_providers(executable, fixture):
                 refs = json.loads(owner.request(chapters + "?language=en&offset=50", 200))
                 assert (refs["offset"], refs["total"], refs["limit"]) == (50, 51, 50)
                 assert refs["items"] == [{"id": chapter_id, "volume": "2", "chapter": "7.5", "title": "A special",
-                    "language": "en", "groups": ["Fixture Group"]}]
+                    "language": "en", "groups": ["Fixture Group"], "pageCount": 28}]
                 owner.request(gallery, 400, method="POST", body={"url": gallery_url})
                 owner.request(gallery, 400, method="POST", token=owner.csrf(),
                               body={"url": gallery_url.replace("e-hentai.org", "e-hentai.org.example.test")})
@@ -6354,6 +6360,302 @@ def verify_metadata_providers(executable, fixture):
             thread.join()
 
 
+def verify_series_volume_map(executable, fixture):
+    primary = fixture / "chapter-map-media" / "primary"
+    primary.mkdir(parents=True)
+    (primary.parent / "archive").mkdir()
+    data = fixture / "chapter-map-data"
+    provider_id = str(uuid4())
+
+    def book(label, pages, color):
+        with ZipFile(primary / f"Series Map Ch.{label}.cbz", "w") as archive:
+            for number in range(pages):
+                archive.writestr(f"{number:02}.png", synthetic_png(color, 20, 30))
+
+    (primary / "Independent Title.cbz").write_bytes(b"Separate catalog fixture")
+    book("1 [English]", 2, 90)
+    book("1 [French]", 3, 95)
+    book("3", 2, 100)
+    book("4", 2, 105)
+    book("5", 2, 110)
+
+    class Provider(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert urlsplit(self.path).path == f"/manga/{provider_id}/feed", self.path
+            releases = [("1", "2", 2, "en"), ("1", "2", 3, "fr"), ("2", "2", 4, "en"),
+                        ("3", "3", 2, "en"), ("4", "3", 2, "en"), ("5", "4", 2, "en")]
+            body = json.dumps({"total": len(releases), "data": [
+                {"id": str(uuid4()), "type": "chapter", "attributes": {
+                    "chapter": chapter, "volume": volume, "pages": pages, "translatedLanguage": language}}
+                for chapter, volume, pages, language in releases]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
+        threading.Thread(target=provider.serve_forever, daemon=True).start()
+        password = uuid4().hex
+        with start_app(executable, data, primary.parent, password, provider_service=f"http://127.0.0.1:{provider.server_port}") as url:
+            wait_for_server(url)
+            owner = Browser(url)
+            owner.sign_in(password)
+            settings = "/api/metadata/providers"
+            current = json.loads(owner.request(settings, 200))["providers"]
+            owner.request(settings, 200, method="PUT", token=owner.csrf(), body={"providers": [
+                {"id": item["id"], "usage": "manual" if item["id"] == "mangadex" else item["usage"]} for item in current]})
+            root = owner.roots()[0]["id"]
+            owner.scan(root)
+            (series,) = owner.series(root, "?search=Series+Map")["items"]
+            key = series["key"]
+            base = f"{LIBRARY_ROOTS}/{root}/series/{key}"
+            owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(),
+                          body={"title": "Series Map", "kind": "manga"})
+            with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
+                saved = db.execute("""
+                    INSERT INTO series_metadata_provider(series_id, provider, external_id)
+                    SELECT metadata_id, 'mangadex', ? FROM series_metadata_binding WHERE series_key = ?
+                    """, (provider_id, key))
+                assert saved.rowcount == 1
+
+            files = owner.files(root, f"?seriesKey={key}&view=library&includeCoverage=true")["items"]
+            assert len(files) == 5, files
+            third = next(file for file in files if file["relativePath"].endswith("Ch.3.cbz"))
+            fourth = next(file for file in files if file["relativePath"].endswith("Ch.4.cbz"))
+            fifth = next(file for file in files if file["relativePath"].endswith("Ch.5.cbz"))
+            write = f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true"
+
+            def coverage(file, volume, chapters):
+                return {"fileId": file["id"], "contentId": file["contentId"], "seriesKey": file["seriesKey"],
+                        "revision": file["coverage"]["revision"], "volume": volume, "chapters": chapters}
+
+            owner.request(write, 204, method="PUT", token=owner.csrf(), body={"changes": [coverage(third, "9", ["3"]), coverage(fifth, "4", ["5"])]})
+            owner.request(base + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
+                          body={"volume": "4", "chapter": "5", "completed": True})
+            entries = [{"chapter": chapter, "volume": volume} for chapter, volume in [("1", "2"), ("2", "2"), ("3", "3"), ("4", "3"), ("5", "4")]]
+            scope = {"seriesKey": key, "providerId": provider_id, "entries": entries}
+            owner.request(write, 409, method="PUT", token=owner.csrf(),
+                          body={"changes": [], "seriesMap": dict(scope, entries=entries[:1])})
+            owner.request(write, 204, method="PUT", token=owner.csrf(),
+                          body={"changes": [coverage(fourth, "3", ["4", "4.5"])], "seriesMap": scope})
+
+            with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+                assert db.execute("SELECT volume, chapter FROM content_chapter ORDER BY chapter").fetchall() == [
+                    ("9", "3"), ("", "4"), ("3", "4.5"), ("4", "5")]
+            saved = json.loads(owner.request(base + "/chapter-volume-map?published=true", 200))
+            assert saved["entries"] == entries
+
+            def chapter_catalog():
+                return json.loads(owner.request(base + "/chapters?published=true", 200))["items"]
+
+            items = chapter_catalog()
+            chapter_one = next(item for item in items if item["chapter"] == "1" and item["volume"] == "2")
+            assert chapter_one["readableFiles"] == 2, items
+            release_url = base + "/chapter-model/" + chapter_one["chapterId"] + "/releases?published=true"
+            variants = json.loads(owner.request(release_url, 200))
+            assert {variant["contentId"] for variant in variants} == {
+                file["contentId"] for file in files if "Ch.1 " in file["relativePath"]}
+            assert any(item["chapter"] == "2" and item["volume"] == "2" and item["missing"] for item in items)
+            assert any(item["chapter"] == "3" and item["volume"] == "9" and item["readableFiles"] == 1 for item in items)
+            assert any(item["chapter"] == "4" and item["volume"] == "3" and item["readableFiles"] == 1 for item in items)
+            assert any(item["chapter"] == "5" and item["volume"] == "4" and item["readableFiles"] == 1
+                       and item["completed"] for item in items), items
+            owner.request(base + "/chapter-model/" + chapter_one["chapterId"] + "/progress?published=true", 204,
+                          method="PUT", token=owner.csrf(), body={"completed": True})
+            owner.request(base + "/chapter-volume", 204, method="PUT", token=owner.csrf(),
+                          body={"chapter": "1", "expectedVolume": "2", "volume": "7"})
+            revised = next(item for item in chapter_catalog() if item["chapter"] == "1" and item["volume"] == "7")
+            assert revised["chapterId"] == chapter_one["chapterId"] and revised["completed"] and revised["readableFiles"] == 2
+            assert json.loads(owner.request(base + "/chapter-volume-map?published=true", 200))["reviewed"] == [
+                {"chapter": "1", "volume": "7"}]
+            owner.request(write, 204, method="PUT", token=owner.csrf(), body={"changes": [], "seriesMap": scope})
+            for release in primary.glob("Series Map *.cbz"):
+                release.unlink()
+            owner.scan(root)
+            after_removal = chapter_catalog()
+            assert any(item["chapter"] == "1" and item["volume"] == "7" and item["missing"] for item in after_removal)
+            assert any(item["chapter"] == "2" and item["volume"] == "2" and item["missing"] for item in after_removal)
+        provider.shutdown()
+
+
+def verify_exact_reader_alignment(executable, fixture, verify_web=None):
+    primary = fixture / "alignment-media" / "primary"
+    primary.mkdir(parents=True)
+    (primary.parent / "archive").mkdir()
+    data = fixture / "alignment-data"
+
+    def book(label, colors):
+        with ZipFile(primary / f"Aligned Story {label}.cbz", "w") as archive:
+            for number, color in enumerate(colors, start=1):
+                archive.writestr("cover.png" if label == "Volume 2" and number == 1 else f"{number:02}.png", synthetic_png(color, 30, 40))
+
+    book("Chapter 1 [English]", [45, 46])
+    book("Chapter 1 [French]", [45, 46])
+    book("Chapter 1 [Different layout]", [54, 55])
+    book("Chapter 2", [47, 48])
+    book("Volume 2", [44, 45, 46, 47, 48])
+
+    # Identical decoded pages should remain separate release files for this test.
+    with ZipFile(primary / "Aligned Story Chapter 1 [French].cbz", "a") as archive:
+        archive.comment = b"French archive packaging"
+    password = uuid4().hex
+    with start_app(executable, data, primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        (series,) = owner.series(root, "?search=Aligned+Story")["items"]
+        key = series["key"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{key}"
+        owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(),
+                      body={"title": "Aligned Story", "kind": "manga"})
+        files = {item["relativePath"].removeprefix("Aligned Story ").removesuffix(".cbz"): item
+                 for item in owner.files(root, f"?seriesKey={key}&view=library&includeCoverage=true")["items"]}
+        assert len(files) == 5, files
+        english, french, other, second, volume = (files[name] for name in (
+            "Chapter 1 [English]", "Chapter 1 [French]", "Chapter 1 [Different layout]", "Chapter 2", "Volume 2"))
+        changes = [{
+            "fileId": file["id"], "contentId": file["contentId"], "seriesKey": file["seriesKey"],
+            "revision": file["coverage"]["revision"], "volume": "2", "chapters": chapter_labels,
+        } for file, chapter_labels in ((english, ["1"]), (french, ["1"]), (other, ["1"]), (second, ["2"]), (volume, ["1-2"]))]
+        owner.request(f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true", 204, method="PUT",
+                      token=owner.csrf(), body={"changes": changes})
+
+        def read(file, **extra):
+            query = urlencode({"continuity": "true", "root": root, "series": key, "file": file["id"], **extra})
+            return json.loads(owner.request(f"/api/reader/{file['contentId']}?{query}", 200))
+
+        def progress(file, page, revision, **flags):
+            query = urlencode({"file": file["id"], "root": root, "series": key})
+            return json.loads(owner.request(f"/api/reader/{file['contentId']}/progress?{query}", 200, method="PUT",
+                  token=owner.csrf(), body={"pageIndex": page, "baseRevision": revision, "updateId": str(uuid4()), **flags}))
+
+        yomi_series = f"/api/yomi/v1/series/{root}/{key}"
+        before = json.loads(owner.request(yomi_series, 200))["chapters"]
+        assert volume["contentId"] in {entry["contentId"] for entry in before}
+
+        whole = read(volume)
+        assert [(span["chapter"], span["firstPage"], span["lastPage"]) for span in whole["continuity"]["chapters"]] == [
+            ("1", 1, 2), ("2", 3, 4)], whole["continuity"]
+        assert read(other, chapter="1", volume="2", fromContent=english["contentId"], fromPage=1)["continuity"]["resume"] is None
+        assert read(french, chapter="1", volume="2", fromContent=english["contentId"], fromPage=1)["continuity"]["resume"]["pageIndex"] == 1
+        assert read(volume, chapter="1", volume="2", fromContent=english["contentId"], fromPage=1)["continuity"]["resume"]["pageIndex"] == 2
+
+        progress(english, 1, 0)
+        projected = read(volume, chapter="1", volume="2")
+        assert projected["continuity"]["resume"]["pageIndex"] == 2 and projected["progress"]["revision"] == 0
+        if verify_web:
+            verify_web(url, root, key, password, english, volume)
+
+        skipped = progress(volume, 3, 0)
+        reached_end = progress(volume, 4, skipped["revision"], completed=True, finishBoundary=True)
+        assert reached_end["completed"] is False
+        status = json.loads(owner.request(base + "/details?published=true", 200))["volumeStatus"]
+        assert status["2"] is False
+        owner.request(base + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
+                      body={"volume": "2", "chapter": "2", "completed": False})
+        reset = progress(volume, 0, reached_end["revision"], completed=False)
+        current = progress(volume, 1, reset["revision"])
+        current = progress(volume, 2, current["revision"])
+        current = progress(volume, 3, current["revision"])
+        chapters = json.loads(owner.request(base + "/chapters?published=true&volume=2", 200))["items"]
+        assert {chapter["chapter"]: chapter["completed"] for chapter in chapters} == {"1": True, "2": False}
+        assert read(second, chapter="2", volume="2", fromContent=volume["contentId"], fromPage=4)["continuity"]["resume"]["pageIndex"] == 1
+        status = json.loads(owner.request(base + "/details?published=true", 200))["volumeStatus"]
+        assert status["2"] is False
+        progress(second, 1, 0, completed=True, finishBoundary=True)
+        status = json.loads(owner.request(base + "/details?published=true", 200))["volumeStatus"]
+        assert status["2"] is True
+
+        existing = json.loads(owner.request(yomi_series, 200))["chapters"]
+        assert volume["contentId"] not in {entry["contentId"] for entry in existing}, existing
+        assert english["contentId"] in {entry["contentId"] for entry in existing}
+        for label in ("Chapter 1 [English]", "Chapter 1 [French]", "Chapter 1 [Different layout]", "Chapter 2"):
+            (primary / f"Aligned Story {label}.cbz").unlink()
+        owner.scan(root)
+        slices = json.loads(owner.request(yomi_series, 200))["chapters"]
+        assert [entry["chapter"] for entry in slices] == ["2", "1"], slices
+        assert volume["contentId"] not in {entry["contentId"] for entry in slices}
+        token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        mihon = Browser(url)
+        first = "/api/yomi/v1/chapters/" + root + "/" + slices[1]["contentId"]
+        assert json.loads(mihon.request(first, 200, bearer=token))["pageCount"] == 2
+        assert mihon.request(first + "/pages/0", 200, bearer=token) == synthetic_png(45, 30, 40)
+        assert mihon.request(first + "/pages/1", 200, bearer=token) == synthetic_png(46, 30, 40)
+        mihon.request(first + "/pages/2", 404, bearer=token)
+        old_url = f"/api/yomi/v1/chapters/{root}/{volume['contentId']}"
+        assert json.loads(mihon.request(old_url, 200, bearer=token))["pageCount"] == 5
+
+
+def verify_archive_chapter_folders(executable, fixture):
+    primary = fixture / "folder-chapters-media" / "primary"
+    series_folder = primary / "Folder Chapters"
+    covers = series_folder / "CoVeRs"
+    loose = primary / "Loose Pages" / "Chapter 1"
+    for folder in (covers, loose):
+        folder.mkdir(parents=True)
+        for page in range(1, 3):
+            (folder / f"{page:03}.png").write_bytes(synthetic_png(page, 30, 40))
+    (series_folder / "cover.png").write_bytes(synthetic_png(10, 30, 40))
+    volume_name = "Folder Chapters - Volume_01.cbz"
+    with ZipFile(series_folder / volume_name, "w") as archive:
+        for chapter in reversed(range(1, 10)):
+            for page in reversed(range(2)):
+                archive.writestr(f"Vol.1 Ch.{chapter} - Chapter Title/{page:03}.png", synthetic_png(chapter * 2 + page, 30, 40))
+    incomplete_name = "Incomplete Layout - Volume 2 Ch.1-2.cbz"
+    with ZipFile(primary / incomplete_name, "w") as archive:
+        for folder in ("Vol.2 Ch.1 - Start", "Vol.3 Ch.2 - Wrong Volume"):
+            archive.writestr(f"{folder}/001.png", synthetic_png(38, 30, 40))
+    password = uuid4().hex
+    with start_app(executable, fixture / "folder-chapters-data", primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root, full=True)
+        inventory = owner.files(root, "?view=all&includeCoverage=true")["items"]
+        by_path = {entry["relativePath"]: entry for entry in inventory}
+        assert set(by_path) == {f"Folder Chapters/{volume_name}", incomplete_name, "Loose Pages/Chapter 1"}, by_path
+        file = by_path[f"Folder Chapters/{volume_name}"]
+        assert file["coverage"]["chapters"] == [str(number) for number in range(1, 10)], file
+        key = file["seriesKey"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{key}"
+        owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(),
+                      body={"title": "Folder Chapters", "kind": "manga"})
+        release_context = urlencode({"root": root, "series": key, "file": file["id"]})
+        reader = f"/api/reader/{file['contentId']}"
+        def manifest():
+            return json.loads(owner.request(f"{reader}?{release_context}&continuity=true&volume=1&chapter=3", 200))
+        state = manifest()
+        assert state["continuity"]["resume"]["pageIndex"] == 4, state
+        assert [(span["chapter"], span["firstPage"], span["lastPage"]) for span in state["continuity"]["chapters"]] == [
+            (str(chapter), (chapter - 1) * 2, chapter * 2 - 1) for chapter in range(1, 10)]
+        revision = state["progress"]["revision"]
+        for index in (4, 5, 6):
+            progress = json.loads(owner.request(f"{reader}/progress?{release_context}", 200, method="PUT",
+                token=owner.csrf(), body={"pageIndex": index, "baseRevision": revision, "updateId": str(uuid4())}))
+            revision = progress["revision"]
+        chapters = json.loads(owner.request(base + "/chapters?published=true&volume=1", 200))["items"]
+        assert [chapter["chapter"] for chapter in chapters if chapter["completed"]] == ["3"], chapters
+        yomi = json.loads(owner.request(f"/api/yomi/v1/series/{root}/{key}", 200))["chapters"]
+        assert [chapter["chapter"] for chapter in yomi] == [str(number) for number in range(9, 0, -1)], yomi
+        assert file["contentId"] not in {chapter["contentId"] for chapter in yomi}
+        for chapter, entry in zip(range(9, 0, -1), yomi):
+            endpoint = f"/api/yomi/v1/chapters/{root}/{entry['contentId']}"
+            assert json.loads(owner.request(endpoint, 200))["pageCount"] == 2
+            assert owner.request(endpoint + "/pages/0", 200) == synthetic_png(chapter * 2, 30, 40)
+            assert owner.request(endpoint + "/pages/1", 200) == synthetic_png(chapter * 2 + 1, 30, 40)
+        invalid = by_path[incomplete_name]
+        owner.request(f"{LIBRARY_ROOTS}/{root}/series/{invalid['seriesKey']}/metadata", 200, method="PUT",
+                      token=owner.csrf(), body={"title": "Incomplete Layout", "kind": "manga"})
+        fallback = json.loads(owner.request(f"/api/yomi/v1/series/{root}/{invalid['seriesKey']}", 200))["chapters"]
+        assert [entry["contentId"] for entry in fallback] == [invalid["contentId"]], fallback
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -6370,6 +6672,9 @@ def main():
             verify_web_setup(executable, Path(fixture), media)
             verify_external_metadata(executable, Path(fixture))
             verify_metadata_providers(executable, Path(fixture))
+            verify_series_volume_map(executable, Path(fixture))
+            verify_exact_reader_alignment(executable, Path(fixture))
+            verify_archive_chapter_folders(executable, Path(fixture))
             verify_metadata_queue(executable, Path(fixture))
             verify_scan_checkpoints(executable, Path(fixture))
             verify_import_evidence_reset(executable, Path(fixture))

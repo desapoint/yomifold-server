@@ -14,7 +14,8 @@ internal static class LooseImagePages
 
     public static LibraryFileFact? Describe(string relativePath, IReadOnlyList<FileInfo> pages)
     {
-        if (pages.Count is < 2 or > ArchivePages.MaxEntryCount ||
+        if (Path.GetFileName(relativePath).Equals("Covers", StringComparison.OrdinalIgnoreCase) ||
+            pages.Count is < 2 or > ArchivePages.MaxEntryCount ||
             pages.Any(file => file.Length is < 2 or > ArchivePages.MaxPageBytes) ||
             pages.All(file => CoverArt.SidecarNumber(file.Name) is not null)) return null;
         var size = pages.Sum(file => file.Length);

@@ -21,7 +21,7 @@ internal sealed record EditablePublicationFacts(string? Format, string? Country,
 }
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
-internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
+internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes, SeriesChapterMapRequest? SeriesMap = null);
 internal sealed record AssociationConfirmation(string? FileId, string? ContentId);
 
 internal static class MetadataEndpoints
@@ -41,6 +41,9 @@ internal static class MetadataEndpoints
             return LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadSeriesDetails(root, seriesKey.ToLowerInvariant(), owner, published == true) is { } details
                 ? Results.Ok(details) : Results.NotFound();
         });
+        series.MapGet("/chapter-volume-map", (Guid root, string seriesKey, bool? published, LibraryStore store) =>
+            LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadSeriesChapterMap(root, seriesKey.ToLowerInvariant(), published == true) is { } map
+                ? Results.Ok(map) : Results.NotFound());
         series.MapGet("/coverage", (Guid root, string seriesKey, string? contentId, bool? published, LibraryStore store) =>
             LibraryEndpoints.IsSeriesKey(seriesKey) && IsContentId(contentId) &&
                 store.ReadCoverage(root, seriesKey.ToLowerInvariant(), contentId!.ToLowerInvariant(), published == true) is { } coverage
@@ -278,9 +281,10 @@ internal static class MetadataEndpoints
     public static void MapFileCoverage(this RouteGroupBuilder library)
     {
         library.MapPut("/{root:guid}/file-coverage", async (Guid root, bool? published, FileCoverageBatch batch, LibraryStore store,
-            HttpContext context, IAntiforgery antiforgery) =>
+            HttpContext context, IAntiforgery antiforgery, MangaDexMetadataProvider mangaDex, CancellationToken cancellationToken) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context) || batch.Changes is not { Length: > 0 and <= 500 } changes)
+            if (!await antiforgery.IsRequestValidAsync(context) || batch.Changes is not { Length: <= 10000 } changes ||
+                changes.Length == 0 && batch.SeriesMap?.Entries is null)
                 return Results.BadRequest();
 
             var edits = new List<FileCoverageEdit>(changes.Length);
@@ -298,7 +302,42 @@ internal static class MetadataEndpoints
                 edits.Add(new(change.FileId!.ToLowerInvariant(), change.ContentId!.ToLowerInvariant(), change.SeriesKey.ToLowerInvariant(),
                     revision.ToLowerInvariant(), labels.Volume, labels.Chapters));
             }
-            return store.SaveFileCoverage(root, edits, published == true) ? Results.NoContent() :
+            SeriesChapterMapEdit? map = null;
+            if (batch.SeriesMap is { } requested)
+            {
+                if (requested.SeriesKey is not { } seriesKey || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
+                    !Guid.TryParseExact(requested.ProviderId, "D", out var provider) || provider == Guid.Empty)
+                    return Results.BadRequest();
+                seriesKey = seriesKey.ToLowerInvariant();
+                var providerId = provider.ToString("D");
+                if (store.ReadSeriesChapterMap(root, seriesKey, published == true)?.ProviderId != providerId)
+                    return Results.Conflict(new { message = "The MangaDex link changed. Refresh the map and review the assignments again." });
+
+                ChapterVolume[]? verified = null;
+                if (requested.Entries is { } entries)
+                {
+                    if (entries.Length > 10000 || entries.Any(entry => entry is null || entry.Chapter is null || entry.Volume is null ||
+                        !BookNumbers.IsNumber(entry.Chapter) || !BookNumbers.IsNumber(entry.Volume)))
+                        return Results.BadRequest();
+                    if (!MetadataProviderSettings.IsEnabled(store, mangaDex.Id))
+                        return Results.Conflict(new { message = "Enable MangaDex before refreshing its chapter and volume map." });
+                    try
+                    {
+                        verified = await mangaDex.ReadChapterVolumes(provider, cancellationToken);
+                    }
+                    catch (MetadataLookupException error)
+                    {
+                        return MetadataProviderEndpoints.LookupFailure(error);
+                    }
+                    var reviewed = entries.Select(entry => new ChapterVolume(BookNumbers.Canonical(entry!.Chapter), BookNumbers.Canonical(entry.Volume)))
+                        .OrderBy(entry => entry.Chapter, StringComparer.Ordinal);
+                    if (!verified.SequenceEqual(reviewed))
+                        return Results.Conflict(new { message = "The MangaDex chapter map changed. Refresh the map and review the assignments again." });
+                }
+                map = new(seriesKey, providerId, verified);
+            }
+
+            return store.SaveFileCoverage(root, edits, published == true, map) ? Results.NoContent() :
                 Results.Conflict(new { message = "A release or its coverage changed. Refresh the file list and review the batch again." });
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
     }

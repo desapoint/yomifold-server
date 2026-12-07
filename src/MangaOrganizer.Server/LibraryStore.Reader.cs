@@ -106,12 +106,9 @@ internal sealed partial class LibraryStore
             coverage = FileCoverage(ReadText(rows, 1), ReadText(rows, 2), rows.GetBoolean(3), ReadText(rows, 4),
                 JsonSerializer.Deserialize<string[][]>(rows.GetString(5)) ?? [], ReadText(rows, 6), ReadText(rows, 7));
         }
-        if (coverage.Volume is null && !coverage.MultipleVolumes && coverage.Chapters is [var unnumbered])
-        {
-            command.Parameters.AddWithValue("$unnumbered", unnumbered);
-            command.CommandText = "SELECT volume FROM (" + VolumeLinks + ") WHERE chapter = $unnumbered;";
-            if (command.ExecuteScalar() is string volume) coverage = coverage with { Volume = volume };
-        }
+        if (coverage.Volume is null && coverage.Chapters.Length > 0)
+            coverage = InheritFileVolumes(coverage, ReadChapterVolumes(command, VolumeLinks)
+                .ToDictionary(entry => entry.Chapter, entry => entry.Volume, StringComparer.Ordinal));
         var metadata = ReadMetadata(command);
         string? releaseTitle = null;
         if (metadata is not null && !coverage.MultipleVolumes && (coverage.Volume is not null || coverage.Chapters.Length == 1))
@@ -183,7 +180,8 @@ internal sealed partial class LibraryStore
         return ReadProgress(command);
     }
 
-    public ReadingResult SaveProgress(Guid owner, string content, ReadingChange change, int pageCount)
+    public ReadingResult SaveProgress(Guid owner, string content, ReadingChange change, int pageCount,
+        ReaderSource? source = null, IReadOnlyList<ChapterSpan>? spans = null)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -201,13 +199,42 @@ internal sealed partial class LibraryStore
         if (change.BaseRevision != progress.Revision) return new(progress, true);
         if (change.PageIndex == 0 && progress.PageIndex == 0 && change.Completed is null) return new(progress, false);
 
+        var completed = change.Completed ?? progress.Completed;
+        if (source is not null && spans is { Count: > 0 } && change.Completed != false &&
+            (change.FinishBoundary || change.PageIndex > progress.PageIndex && change.PageIndex - progress.PageIndex <= 2))
+        {
+            using var group = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published: true);
+            AddWorkKey(group, source.RootId);
+            group.Parameters.AddWithValue("$owner", owner);
+            var finished = spans.Where(span => progress.PageIndex >= span.FirstPage && progress.PageIndex <= span.LastPage &&
+                (change.PageIndex > span.LastPage || change.FinishBoundary && change.PageIndex == span.LastPage))
+                .Select(span => span.ChapterId).Distinct().ToArray();
+            if (finished.Length > 0)
+            {
+                group.Parameters.AddWithValue("$completed", true);
+                SaveCanonicalChapterCompletions(group, finished);
+            }
+            var volumes = spans.Where(span => span.Volume.Length > 0 && (span.FirstPage > 0 || span.LastPage < pageCount - 1))
+                .Select(span => span.Volume).Distinct().ToArray();
+            if (change.FinishBoundary && volumes.Length > 0 && !progress.Completed)
+            {
+                group.Parameters.AddWithValue("$released", ReadMetadata(group)?.TotalChapters ?? 0);
+                group.Parameters.AddWithValue("$finishedVolumes", JsonSerializer.Serialize(volumes));
+                group.CommandText = VolumeStatusCatalog(true, progressOnly: true) + """
+                    SELECT COUNT(*) FROM volume_status WHERE completed
+                        AND volume IN (SELECT value FROM json_each($finishedVolumes));
+                    """;
+                completed = Convert.ToInt64(group.ExecuteScalar()) == volumes.Length;
+            }
+        }
+
         var scrollOffset = change.ScrollOffset ?? (change.PageIndex == progress.PageIndex ? progress.ScrollOffset : null);
-        var next = new ReadingProgress(change.PageIndex, checked(progress.Revision + 1), change.Completed ?? progress.Completed, scrollOffset);
+        var next = new ReadingProgress(change.PageIndex, checked(progress.Revision + 1), completed, scrollOffset);
         command.Parameters.AddWithValue("$position", next.PageIndex);
         command.Parameters.AddWithValue("$pageCount", pageCount);
         command.Parameters.AddWithValue("$revision", next.Revision);
         command.Parameters.AddWithValue("$complete", next.Completed);
-        command.Parameters.AddWithValue("$ending", change.FinishBoundary);
+        command.Parameters.AddWithValue("$ending", change.FinishBoundary && next.Completed);
         command.Parameters.AddWithValue("$setCompleted", change.Completed.HasValue);
         command.Parameters.AddWithValue("$offset", (object?)next.ScrollOffset ?? DBNull.Value);
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow);

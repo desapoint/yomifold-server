@@ -11,7 +11,7 @@ internal sealed partial class LibraryStore
         WHERE manifest.work_key IN (
         """ + " " + GroupWorkKeys + ")";
 
-    private const string VerifiedChapterLabels = ManifestChapterLabels + " UNION SELECT volume, chapter FROM (" + VolumeLinks + ")";
+    private static string VerifiedChapterLabels = ManifestChapterLabels + " UNION SELECT volume, chapter FROM (" + VolumeLinks + ")";
 
     private const string CompletedChapterNumbers = """
         SELECT DISTINCT CAST(tuple.label AS INTEGER) FROM chapter_tuples tuple JOIN chapter_state state USING(canonical_id)
@@ -105,7 +105,7 @@ internal sealed partial class LibraryStore
         RegisterTitleSearch(database);
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, series, published);
-        if (!GroupExists(command, published)) return null;
+        if (!GroupExists(command, published) && !HasFilelessSeriesMap(command)) return null;
 
         var metadata = ReadMetadata(command);
         AddWorkKey(command, root);
@@ -152,7 +152,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published: true);
-        if (!GroupExists(command, published: true) || GroupHasActiveDeletion(command)) return stale;
+        if ((!GroupExists(command, published: true) && !HasFilelessSeriesMap(command)) || GroupHasActiveDeletion(command)) return stale;
 
         var metadata = ReadMetadata(command);
         AddWorkKey(command, root);
@@ -165,11 +165,16 @@ internal sealed partial class LibraryStore
             , requested AS (
                 SELECT json_extract(value, '$.Chapter') AS chapter, json_extract(value, '$.Volume') AS expected
                 FROM json_each($chapters)
-            ), current_links AS (
+            ), volume_map AS ({{VolumeLinks}}), current_manual_links AS (
                 SELECT f.chapter, MIN(f.volume) AS volume, COUNT(DISTINCT f.volume) AS alternatives
                 FROM chapter_volume_link f JOIN requested ON requested.chapter = f.chapter
                 WHERE f.root_id = $root AND {{GroupSeriesKeys}}
                 GROUP BY f.chapter
+            ), current_links AS (
+                SELECT chapter, volume, alternatives, 1 AS manual FROM current_manual_links
+                UNION ALL
+                SELECT volume_map.chapter, volume_map.volume, 1, 0 FROM volume_map JOIN requested USING(chapter)
+                WHERE NOT EXISTS (SELECT 1 FROM current_manual_links manual WHERE manual.chapter = volume_map.chapter)
             ), fixed_labels AS (
                 SELECT volume, chapter FROM ({{indexed}})
                 UNION {{ManifestChapterLabels}}
@@ -180,10 +185,11 @@ internal sealed partial class LibraryStore
                     EXISTS(SELECT 1 FROM labels WHERE labels.volume = '' AND labels.chapter = requested.chapter)
                 ELSE 1 END,
                 EXISTS(SELECT 1 FROM labels WHERE labels.volume = $volume AND labels.chapter = requested.chapter),
-                EXISTS(SELECT 1 FROM fixed_labels WHERE fixed_labels.volume = current_links.volume AND fixed_labels.chapter = requested.chapter)
+                EXISTS(SELECT 1 FROM fixed_labels WHERE fixed_labels.volume = current_links.volume AND fixed_labels.chapter = requested.chapter),
+                COALESCE(current_links.manual, 0)
             FROM requested LEFT JOIN current_links USING(chapter);
             """;
-        var pending = new List<(string Chapter, string PreviousVolume)>();
+        var pending = new List<(string Chapter, string PreviousVolume, bool Manual)>();
         using (var rows = command.ExecuteReader())
         {
             while (rows.Read())
@@ -195,7 +201,7 @@ internal sealed partial class LibraryStore
                 var label = rows.GetString(0);
                 if (rows.GetBoolean(5)) return $"Volume {volume} already has chapter {label}. Choose another volume or edit the file coverage directly.";
                 if (rows.GetBoolean(6)) return $"Chapter {label} in volume {current} also has indexed or verified coverage. Edit the file coverage directly to separate it.";
-                pending.Add((label, current));
+                pending.Add((label, current, rows.GetBoolean(7)));
             }
         }
 
@@ -219,7 +225,7 @@ internal sealed partial class LibraryStore
                     """;
                 command.ExecuteNonQuery();
             }
-            command.CommandText = target.PreviousVolume.Length == 0 ? """
+            command.CommandText = !target.Manual ? """
                 INSERT INTO chapter_volume_link(root_id, series_key, chapter, volume)
                 VALUES($root, $series, $chapter, $volume);
                 """ : """

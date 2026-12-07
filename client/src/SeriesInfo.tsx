@@ -2,6 +2,7 @@ import { Bookmark, Check, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ChapterMappingEditor } from './ChapterMappingEditor';
+import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import type { ComparisonFile } from './MetadataComparison';
 import { getCsrfToken } from './api';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
@@ -1053,6 +1054,7 @@ export function SeriesMetadataDialog({ metadata, fallbackTitle = 'Series metadat
 export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupTitle, coverDraft, onCoverDraftChange, ...context }: SeriesContext & CoverDraftProps & IntakeDraftProps & {
   onChange: () => void; suggestion?: Metadata; actions?: ReactNode; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
 }) {
+  const [chapterVolumeMap, setChapterVolumeMap] = useState(false);
   const { details, error } = useSeriesDetails(context);
   const metadata = details?.metadata ?? null;
   return <section className="grid min-w-0 gap-4 border-t border-line p-4" aria-label="Series details">
@@ -1076,6 +1078,9 @@ export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupT
         stage={!!suggestion} coverDraft={coverDraft} onCoverDraftChange={onCoverDraftChange}
         onSignedOut={context.onSignedOut} onSaved={onChange} />
       {actions}
+      <Button variant="secondary" onClick={() => setChapterVolumeMap(true)}>Chapter and volume map</Button>
+      {chapterVolumeMap && <SeriesChapterMapDialog rootId={context.rootId} seriesKey={context.seriesKey}
+        onSignedOut={context.onSignedOut} onChange={onChange} onClose={() => setChapterVolumeMap(false)} />}
       <ChapterMappingEditor rootId={context.rootId} seriesKey={context.seriesKey}
         version={context.version} onSignedOut={context.onSignedOut} onChange={onChange} />
     </div>

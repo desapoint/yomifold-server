@@ -139,6 +139,9 @@ internal sealed partial class LibraryStore
         {
             BindSeriesGroup(command, seriesKey, view == "library");
         }
+        var effectiveVolumes = includeCoverage && !suggestCoverage && seriesKey is not null
+            ? ReadChapterVolumes(command, VolumeLinks).ToDictionary(entry => entry.Chapter, entry => entry.Volume, StringComparer.Ordinal)
+            : null;
         if (view == "close") RegisterCloseMetadataSearch(database, ReadMetadataProviderConfiguration(database, transaction).Providers);
         var scope = " WHERE f.root_id = $root" + (seriesKey is null ? "" : " AND " + GroupSeriesKeys) + CatalogVisibility(view);
         if (fileIds is { Length: > 0 })
@@ -182,6 +185,7 @@ internal sealed partial class LibraryStore
 
             LEFT JOIN series_metadata m ON m.id = COALESCE(linked.id, binding.metadata_id)
             """;
+        if (suggestCoverage) sources += " LEFT JOIN library_file scan_evidence ON scan_evidence.id = f.id";
         var namingBlocks = view == "library" ? null : IntakeNaming.ReadBlocks(ReadIntakeNaming(command) ?? IntakeNaming.DefaultPattern);
         var searchFilter = $"""
              AND ($search = '' OR title_contains(f.relative_path, $search) OR title_contains(COALESCE(f.series_title, ''), $search)
@@ -223,6 +227,7 @@ internal sealed partial class LibraryStore
                     FROM release_tag tag WHERE tag.content_id = f.content_id) AS intake_release_tags,
                 """ + IntakeDestination + " AS intake_destination")
             + ", c.archive_page_count AS archive_page_count, draft.volume AS draft_volume, draft.chapters, draft.whole_volume "
+            + (suggestCoverage ? ", scan_evidence.volume_hint AS local_scan_volume, scan_evidence.chapter_hint AS local_scan_chapter, scan_evidence.scan_chapters AS local_scan_chapters " : "")
             + sources + " " + DraftCoverageJoin + scope + " ORDER BY " + ordering + ", f.id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
@@ -234,6 +239,9 @@ internal sealed partial class LibraryStore
         var destinationColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_destination");
         var draftColumn = rows.GetOrdinal("draft_volume");
         var pageCountColumn = rows.GetOrdinal("archive_page_count");
+        var scanVolumeColumn = suggestCoverage ? rows.GetOrdinal("local_scan_volume") : -1;
+        var scanChapterColumn = suggestCoverage ? rows.GetOrdinal("local_scan_chapter") : -1;
+        var scanChaptersColumn = suggestCoverage ? rows.GetOrdinal("local_scan_chapters") : -1;
         while (rows.Read())
         {
             var verified = !rows.IsDBNull(5);
@@ -252,12 +260,25 @@ internal sealed partial class LibraryStore
                 volumeHint = draftCoverage.Volume;
                 chapterHint = draftCoverage.Chapters is [var label] ? label : null;
             }
-            if (suggestCoverage && coverage is not null && assigned.Length == 0 && rows.IsDBNull(22))
+            if (suggestCoverage && coverage is not null)
             {
-                coverage = coverage with { Suggestion = SuggestFileCoverage(path, coverage,
-                    ReadText(rows, 24), ReadAlternateTitles(rows, 25), ReadText(rows, 26),
-                    groupedChapters?.GetValueOrDefault(rows.GetString(0))) };
+                var groupedChapter = groupedChapters?.GetValueOrDefault(rows.GetString(0));
+                var scannedChapters = ReadText(rows, scanChaptersColumn);
+                var evidence = FileCoverage(ReadText(rows, scanVolumeColumn), ReadText(rows, scanChapterColumn), rows.GetBoolean(18),
+                    scannedChapters is not null ? ReadText(rows, scanVolumeColumn) : ReadText(rows, 20),
+                    [], null, scannedChapters ?? ReadText(rows, 23));
+                var suggestedEvidence = SuggestFileCoverage(path, evidence,
+                    ReadText(rows, 24), ReadAlternateTitles(rows, 25), ReadText(rows, 26), groupedChapter);
+                coverage = coverage with
+                {
+                    Evidence = suggestedEvidence ?? new(evidence.Volume, evidence.Chapters),
+                    Suggestion = assigned.Length == 0 && rows.IsDBNull(22)
+                        ? SuggestFileCoverage(path, coverage, ReadText(rows, 24), ReadAlternateTitles(rows, 25), ReadText(rows, 26), groupedChapter)
+                        : null,
+                };
             }
+            if (!suggestCoverage && coverage is { Reviewed: true }) coverage = coverage with { Reviewed = false };
+            if (coverage is not null && effectiveVolumes is not null) coverage = InheritFileVolumes(coverage, effectiveVolumes);
             string? intakePath = null;
             if (namingBlocks is not null && confirmed && rows.GetBoolean(17) && title is not null)
             {

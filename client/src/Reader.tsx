@@ -26,6 +26,7 @@ type ReadingPosition = { pageIndex: number; scrollOffset?: number };
 type Progress = ReadingPosition & { revision: number; completed: boolean };
 type Book = { title: string; pageCount: number; pageRevision: number; progress: Progress;
   pageSizes: ReaderPageSize[];
+  continuity?: { resume: ReadingPosition | null; chapters: { chapter: string; volume: string; firstPage: number; lastPage: number }[] } | null;
   canSaveProfile: boolean;
   preferences: ReaderPreferences;
   series: { title: string | null; releaseTitle: string | null; volume: string | null; chapters: string[]; metadata: Metadata | null; volumeArchive: boolean } | null;
@@ -84,9 +85,9 @@ function updateId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey, intake, doNotTrack, resumeEnding, releaseContext }: {
+export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey, intake, doNotTrack, resumeEnding, releaseContext, switchFrom, switchPage }: {
   contentId: string; back: string; backLabel: string; onSignedOut: () => void; fileId?: string; rootId?: string; seriesKey?: string;
-  intake: boolean; doNotTrack: boolean; resumeEnding: boolean; releaseContext: ReaderReleaseContext;
+  intake: boolean; doNotTrack: boolean; resumeEnding: boolean; releaseContext: ReaderReleaseContext; switchFrom?: string; switchPage?: string;
 }) {
   const initialUrl = '/api/reader/' + contentId;
   const source = new URLSearchParams();
@@ -94,6 +95,15 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   if (rootId) source.set('root', rootId);
   if (seriesKey) source.set('series', seriesKey);
   if (intake) source.set('preview', 'true');
+  if (!doNotTrack && !intake) {
+    source.set('continuity', 'true');
+    if (releaseContext.chapter) source.set('chapter', releaseContext.chapter);
+    if (releaseContext.volume) source.set('volume', releaseContext.volume);
+    if (switchFrom && /^[a-f0-9]{32}$/i.test(switchFrom) && switchPage && /^\d{1,4}$/.test(switchPage)) {
+      source.set('fromContent', switchFrom);
+      source.set('fromPage', switchPage);
+    }
+  }
   const bookUrl = source.size ? initialUrl + '?' + source.toString() : initialUrl;
   const [releaseRevision, setReleaseRevision] = useState(0);
   const [releases, setReleases] = useState<ReaderRelease[]>([]);
@@ -137,6 +147,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const visibilityButton = useRef<HTMLButtonElement>(null);
   const restoreControlsFocus = useRef(false);
   const series = book?.series;
+  const activeChapter = book?.continuity?.chapters.find(chapter => page >= chapter.firstPage && page <= chapter.lastPage);
+  const activeReleaseContext = activeChapter ? { volume: activeChapter.volume, chapter: activeChapter.chapter }
+    : release?.context ?? releaseContext;
   const seriesCover = book && `${ROOTS_URL}/${book.file.rootId}/series/${book.file.seriesKey}/cover`;
   const heading = book ? releaseHeading(book) : 'Reader';
   const controlDirection = mode === 'vertical' ? 'ltr' : direction;
@@ -208,14 +221,17 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       if (request.signal.aborted) return;
       setProfileChoice(chosenProfile(details.preferences));
       setReaderSettings(resolveReaderPreferences(details.preferences));
+      const synced = doNotTrack || resumeEnding ? null : details.continuity?.resume;
       if (!doNotTrack) {
-        const page = resumeEnding ? details.pageCount - 1 : Math.min(details.progress.pageIndex, details.pageCount - 1);
+        const page = resumeEnding ? details.pageCount - 1 : Math.min(synced?.pageIndex ?? details.progress.pageIndex, details.pageCount - 1);
         setNavigation({ page, forward: false });
         setScrollTarget({ release: contentId, page: resumeEnding ? details.pageCount : page,
-          offset: resumeEnding ? 0 : details.progress.scrollOffset ?? 0, resume: true });
+          offset: resumeEnding ? 0 : (synced ? synced.scrollOffset : details.progress.scrollOffset) ?? 0, resume: true });
         if (resumeEnding) setAtEnding(true);
       }
-      setReleases([readerRelease(contentId, details, new URLSearchParams(bookUrl.split('?', 2)[1]), releaseContext, initialHref.current)]);
+      const release = readerRelease(contentId, details, new URLSearchParams(bookUrl.split('?', 2)[1]), releaseContext, initialHref.current);
+      if (synced) release.qualified = synced;
+      setReleases([release]);
     }
 
     void open().catch(error => {
@@ -448,7 +464,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     current.saving = true;
     if (active.current) redraw();
     try {
-      const response = await fetch(`/api/reader/${current.id}/progress`, {
+      const response = await fetch(`/api/reader/${current.id}/progress?${current.query}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
         body: JSON.stringify(update),
       });
@@ -463,7 +479,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       }
       if (!response.ok) throw new Error();
       current.progress = await response.json() as Progress;
-      if (current.progress.completed) current.finishWanted = false;
+      if (current.progress.completed || update.finishBoundary) current.finishWanted = false;
       current.retry = null;
     } catch {
       current.retry = update;
@@ -587,7 +603,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
           <Button className={headerButton} ref={visibilityButton} variant="ghost" icon={EyeOff} aria-label="Hide controls" title="Hide controls" onClick={toggleControls} />
           <Button className={headerButton} variant="ghost" icon={BookOpen} aria-label="Series metadata" title="Series metadata" onClick={() => setDialog('series')} />
           <ReaderReleaseMenu url={url + '/releases'} source={release?.query ?? ''} contentId={visibleRelease}
-            preview={intake} doNotTrack={doNotTrack} context={release?.context ?? releaseContext} revision={releaseRevision} className={headerButton} onSignedOut={onSignedOut} />
+            preview={intake} doNotTrack={doNotTrack} context={activeReleaseContext} page={page} revision={releaseRevision} className={headerButton} onSignedOut={onSignedOut} />
           <EditReleaseTags rootId={book.file.rootId} fileId={book.file.id} iconOnly className={headerButton}
             onSignedOut={onSignedOut} onSaved={() => setReleaseRevision(value => value + 1)} />
           <Button className={headerButton} variant="ghost" icon={Info} aria-label="File details" title="File details" onClick={() => setDialog('file')} />

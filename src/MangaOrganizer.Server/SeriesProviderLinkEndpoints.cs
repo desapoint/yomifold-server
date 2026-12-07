@@ -14,9 +14,9 @@ internal static class SeriesProviderLinkEndpoints
     public static void MapSeriesProviderLinks(this RouteGroupBuilder series)
     {
         var group = series.MapGroup("/provider-links");
-        group.MapGet("", (Guid root, string seriesKey, bool? published, LibraryStore store) =>
+        group.MapGet("", (Guid root, string seriesKey, bool? published, bool? allowEmpty, LibraryStore store) =>
         {
-            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || store.ReadSeriesProviderLinks(root, seriesKey.ToLowerInvariant(), published != false) is not { } work)
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || store.ReadSeriesProviderLinks(root, seriesKey.ToLowerInvariant(), published != false, allowEmpty == true) is not { } work)
                 return Results.NotFound();
             return Results.Ok(work.Links);
         });

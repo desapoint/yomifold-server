@@ -1,0 +1,226 @@
+using System.Security.Cryptography;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace MangaOrganizer.Server;
+
+internal sealed partial class BookReader
+{
+    private readonly MemoryCache alignmentCache = new(new MemoryCacheOptions { SizeLimit = 512 });
+    private const int MaxComparisons = 12;
+    private const int MaxChapterPages = 160;
+    private const int MaxReleasePages = 1400;
+    private const long MaxVerificationBytes = 96L * 1024 * 1024;
+
+    internal bool HasManifestChapterFolders(string contentId) =>
+        CachedManifest(contentId)?.Take(2).Any(page => VolumeChapterDetection.ReadChapterFolder(page.Name, null, out _) is not null) == true;
+
+    public ReaderContinuity ReadContinuity(ReaderBook book, string contentId, Guid owner, string? requestedChapter,
+        string? requestedVolume, string? fromContent, int? fromPage, CancellationToken cancellationToken, bool discover = true)
+    {
+        var existing = store.ReadChapterAlignments(contentId);
+        if (!discover && existing.Count == 0 && !HasManifestChapterFolders(contentId)) return new(null, []);
+        var assets = store.ReadContinuityAssets(book.Source, owner);
+        var target = assets.Where(asset => asset.ContentId == contentId).ToArray();
+        if (target.Length == 0) return new(null, []);
+
+        var targetIds = target.Select(asset => asset.ChapterId).ToHashSet(StringComparer.Ordinal);
+        var otherAssets = assets.Where(asset => asset.ContentId != contentId && targetIds.Contains(asset.ChapterId)).ToArray();
+        var targetsByChapter = target.ToDictionary(asset => asset.ChapterId, StringComparer.Ordinal);
+        if (discover)
+        {
+            var ordered = otherAssets.OrderByDescending(asset => asset.ContentId == fromContent)
+                .ThenByDescending(asset => asset.Chapter == requestedChapter && (requestedVolume is null || asset.Volume == requestedVolume))
+                .ThenByDescending(asset => asset.SavedAt);
+            var remaining = MaxVerificationBytes;
+            var comparisons = 0;
+            foreach (var other in ordered.Where(asset => asset.WholeChapter || targetsByChapter[asset.ChapterId].WholeChapter))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var here = targetsByChapter[other.ChapterId];
+                var targetIsChapter = here.WholeChapter && (!other.WholeChapter || string.CompareOrdinal(contentId, other.ContentId) < 0);
+                var chapterId = targetIsChapter ? contentId : other.ContentId;
+                var releaseId = targetIsChapter ? other.ContentId : contentId;
+                var key = (other.ChapterId, chapterId, releaseId);
+                if (existing.Any(item => item.ChapterId == key.ChapterId && item.ChapterContentId == chapterId && item.ReleaseContentId == releaseId)
+                    || alignmentCache.TryGetValue(key, out _)) continue;
+                if (comparisons++ == MaxComparisons) break;
+                var sibling = Open(other.ContentId, cancellationToken, other.FileId, book.Source.RootId, other.SeriesKey, book.Source.RootId);
+                if (sibling?.Source.FileId != other.FileId) continue;
+                var chapterBook = targetIsChapter ? book : sibling;
+                var volumeBook = targetIsChapter ? sibling : book;
+                var offset = FindVerifiedChapter(chapterId, chapterBook, releaseId, volumeBook, cancellationToken, ref remaining);
+                if (offset is { } verified)
+                    store.SaveChapterAlignment(new(other.ChapterId, chapterId, releaseId, chapterBook.Pages.Count, volumeBook.Pages.Count, verified));
+                if (remaining <= 0) break;
+                alignmentCache.Set(key, true, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5) });
+            }
+            existing = store.ReadChapterAlignments(contentId);
+        }
+
+        var scoped = existing.Where(alignment => targetIds.Contains(alignment.ChapterId) &&
+            otherAssets.Any(asset => asset.ChapterId == alignment.ChapterId && asset.ContentId ==
+                (alignment.ChapterContentId == contentId ? alignment.ReleaseContentId : alignment.ChapterContentId)) &&
+            (alignment.ChapterContentId == contentId ? alignment.ChapterPages : alignment.ReleasePages) == book.Pages.Count).ToArray();
+        var folderSpans = FolderChapterSpans(book, target, cancellationToken);
+        var spans = scoped.Select(alignment =>
+        {
+            var here = targetsByChapter[alignment.ChapterId];
+            var first = alignment.ChapterContentId == contentId ? 0 : alignment.FirstPage;
+            return new ChapterSpan(here.ChapterId, here.Chapter, here.Volume, first, first + alignment.ChapterPages - 1);
+        }).Concat(folderSpans).Distinct().ToArray();
+        var verifiedSpans = spans.Where(span => !spans.Any(other => other != span &&
+            (other.ChapterId == span.ChapterId || other.FirstPage <= span.LastPage && other.LastPage >= span.FirstPage)))
+            .OrderBy(span => span.FirstPage).ToArray();
+
+        var targetSaved = target[0];
+        var scopedChapters = verifiedSpans.Where(span => span.Chapter == requestedChapter &&
+            (requestedVolume is null || span.Volume == requestedVolume)).ToArray();
+        var requested = scopedChapters is [var single] ? single : null;
+        var matched = new List<(ReaderResumePosition Position, DateTimeOffset? SavedAt, bool Explicit)>();
+        foreach (var alignment in scoped)
+        {
+            var span = Array.Find(verifiedSpans, item => item.ChapterId == alignment.ChapterId);
+            if (span is null || requestedChapter is not null && span != requested) continue;
+            var weAreChapter = alignment.ChapterContentId == contentId;
+            var sourceId = weAreChapter ? alignment.ReleaseContentId : alignment.ChapterContentId;
+            var other = Array.Find(otherAssets, asset => asset.ContentId == sourceId && asset.ChapterId == alignment.ChapterId);
+            if (other is null) continue;
+            var explicitSwitch = fromContent == sourceId && fromPage.HasValue;
+            if (fromContent is not null && !explicitSwitch) continue;
+            var sourcePages = weAreChapter ? alignment.ReleasePages : alignment.ChapterPages;
+            var page = explicitSwitch ? fromPage!.Value : other.SavedPage;
+            if (page < 0 || page >= sourcePages || !explicitSwitch && (other.SavedAt is null ||
+                other.SavedPageCount != sourcePages || other.SavedAt <= targetSaved.SavedAt && requested is null))
+                continue;
+            var relative = page - (weAreChapter ? alignment.FirstPage : 0);
+            if (relative >= 0 && relative < alignment.ChapterPages)
+                matched.Add((new(span.FirstPage + relative, explicitSwitch ? null : other.ScrollOffset), other.SavedAt, explicitSwitch));
+        }
+        var savedInChapter = requested is not null && targetSaved.SavedAt is not null &&
+            targetSaved.SavedPage >= requested.FirstPage && targetSaved.SavedPage <= requested.LastPage;
+        var projected = matched.Where(item => item.Explicit || !savedInChapter || item.SavedAt > targetSaved.SavedAt)
+            .OrderByDescending(item => item.Explicit).ThenByDescending(item => item.SavedAt).FirstOrDefault().Position;
+        return new(projected ?? (requested is not null && !savedInChapter ? new(requested.FirstPage) : null), verifiedSpans);
+    }
+
+    private static ChapterSpan[] FolderChapterSpans(ReaderBook book, ContinuityAsset[] expected, CancellationToken cancellationToken)
+    {
+        if (expected.Length == 0 || expected[0].Volume.Length == 0 ||
+            expected.Any(asset => asset.WholeChapter || asset.Volume != expected[0].Volume)) return [];
+
+        var volume = expected[0].Volume;
+        var ranges = VolumeChapterDetection.ReadFolders(book.Pages.Select(page => page.Name), volume, cancellationToken);
+        if (ranges.Count != expected.Length) return [];
+        var byChapter = ranges.ToDictionary(range => range.Chapter, StringComparer.Ordinal);
+        var spans = new List<ChapterSpan>(ranges.Count);
+        foreach (var chapter in expected)
+        {
+            if (!byChapter.TryGetValue(chapter.Chapter, out var range)) return [];
+            spans.Add(new(chapter.ChapterId, chapter.Chapter, volume, range.FirstPage, range.LastPage));
+        }
+        return spans.OrderBy(span => span.FirstPage).ToArray();
+    }
+
+    internal IReadOnlyList<(ChapterSpan Span, string? StandaloneId)> WholeVolumeChapters(ReaderBook book, string contentId,
+        string volume, IReadOnlyList<ChapterAlignment> verified, IReadOnlySet<string> standalone, CancellationToken cancellationToken)
+    {
+        var expected = store.ReadContinuityAssets(book.Source, Guid.Empty)
+            .Where(asset => asset.ContentId == contentId).ToArray();
+        if (expected.Length == 0 || expected.Any(asset => asset.Volume != volume)) return [];
+        var aligned = AlignedVolumeChapters(book, contentId, verified, standalone, expected);
+        if (aligned.Count > 0) return aligned;
+
+        var spans = FolderChapterSpans(book, expected, cancellationToken);
+        return spans.Select(span =>
+        {
+            var match = verified.FirstOrDefault(item => item.ReleaseContentId == contentId && item.ChapterId == span.ChapterId &&
+                item.ReleasePages == book.Pages.Count && item.FirstPage == span.FirstPage &&
+                item.ChapterPages == span.LastPage - span.FirstPage + 1 && standalone.Contains(item.ChapterContentId));
+            return (span, match?.ChapterContentId);
+        }).ToArray();
+    }
+
+    private static IReadOnlyList<(ChapterSpan Span, string? StandaloneId)> AlignedVolumeChapters(ReaderBook book, string contentId,
+        IReadOnlyList<ChapterAlignment> verified, IReadOnlySet<string> standalone, ContinuityAsset[] expected)
+    {
+        var expectedIds = expected.Select(chapter => chapter.ChapterId).ToHashSet(StringComparer.Ordinal);
+        var alignments = verified.Where(item => item.ReleaseContentId == contentId && item.ReleasePages == book.Pages.Count && expectedIds.Contains(item.ChapterId))
+            .GroupBy(item => item.ChapterId, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
+        var chapters = new List<(ChapterSpan Span, string? StandaloneId)>();
+        foreach (var chapter in expected)
+        {
+            if (!alignments.TryGetValue(chapter.ChapterId, out var candidates) ||
+                candidates.Select(item => (item.FirstPage, item.ChapterPages)).Distinct().Count() != 1) return [];
+            var chosen = candidates.FirstOrDefault(item => standalone.Contains(item.ChapterContentId)) ?? candidates[0];
+            chapters.Add((new(chapter.ChapterId, chapter.Chapter, chapter.Volume, chosen.FirstPage,
+                chosen.FirstPage + chosen.ChapterPages - 1), chosen.ChapterContentId));
+        }
+        chapters.Sort((left, right) => left.Span.FirstPage.CompareTo(right.Span.FirstPage));
+
+        // Keep the whole release available if any interior or trailing pages remain unassigned.
+        // A designated first cover can sit before the chapter pages.
+        var next = chapters[0].Span.FirstPage == 1 && CoverArt.IsNamedCover(Path.GetFileName(book.Pages[0].Name)) ? 1 : 0;
+        foreach (var (span, _) in chapters)
+        {
+            if (span.FirstPage != next) return [];
+            next = span.LastPage + 1;
+        }
+        return next == book.Pages.Count ? chapters : [];
+    }
+
+    private int? FindVerifiedChapter(string chapterId, ReaderBook chapter, string releaseId, ReaderBook release,
+        CancellationToken cancellationToken, ref long remaining)
+    {
+        if (chapter.Pages.Count > MaxChapterPages || release.Pages.Count > MaxReleasePages || chapter.Pages.Count > release.Pages.Count)
+            return null;
+        var candidates = new List<int>();
+        for (var first = 0; first <= release.Pages.Count - chapter.Pages.Count; first++)
+        {
+            var compatible = true;
+            for (var page = 0; compatible && page < chapter.Pages.Count; page++)
+            {
+                var source = chapter.Pages[page];
+                var target = release.Pages[first + page];
+                compatible = source.Width == target.Width && source.Height == target.Height &&
+                    (source.Length == 0 || target.Length == 0 || source.Length == target.Length) &&
+                    (!source.Checksum.HasValue || !target.Checksum.HasValue || source.Checksum == target.Checksum);
+            }
+            if (compatible) candidates.Add(first);
+            if (candidates.Count > 8) return null;
+        }
+        if (candidates.Count == 0) return null;
+
+        var hashes = new List<byte[]>(chapter.Pages.Count);
+        foreach (var page in chapter.Pages)
+        {
+            var hash = ReadPageHash(chapterId, chapter, page, cancellationToken, ref remaining);
+            if (hash is null) return null;
+            hashes.Add(hash);
+        }
+        int? match = null;
+        foreach (var first in candidates)
+        {
+            var equal = true;
+            for (var index = 0; equal && index < hashes.Count; index++)
+            {
+                var hash = ReadPageHash(releaseId, release, release.Pages[first + index], cancellationToken, ref remaining);
+                if (hash is null) return null;
+                equal = hash.AsSpan().SequenceEqual(hashes[index]);
+            }
+            if (!equal) continue;
+            if (match.HasValue) return null;
+            match = first;
+        }
+        return match;
+    }
+
+    private byte[]? ReadPageHash(string id, ReaderBook book, ArchivePage page, CancellationToken cancellationToken, ref long remaining)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (remaining <= 0 || page.Length > remaining) { remaining = 0; return null; }
+        var image = Page(id, page, cancellationToken, book.Source.RootId);
+        if (image is null) return null;
+        remaining -= image.Bytes.Length;
+        return remaining >= 0 ? SHA256.HashData(image.Bytes) : null;
+    }
+}

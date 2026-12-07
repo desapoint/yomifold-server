@@ -51,6 +51,10 @@ def restore_tuple_reading_schema(database):
     database.executescript("DROP VIEW existing_chapter_labels; CREATE VIEW existing_chapter_labels AS" +
                            labels.split("CREATE VIEW existing_chapter_labels AS", 1)[1])
     database.execute("DROP TRIGGER cover_reading_canonical_chapter_state_update")
+    database.execute("DROP TABLE yomi_chapter_slice")
+    database.execute("DROP TABLE reader_chapter_alignment")
+    database.execute("DROP VIEW active_series_provider_chapter_volume")
+    database.execute("DROP TABLE series_provider_chapter_volume")
     for column in ("imported_completed", "imported_preferred_content_id"):
         database.execute(f"ALTER TABLE canonical_chapter_state DROP COLUMN {column}")
     database.executescript("""

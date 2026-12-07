@@ -48,7 +48,8 @@ internal static class ReaderEndpoints
             return Results.NoContent();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
-        reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, bool? preview, HttpContext context,
+        reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, bool? preview, bool? continuity,
+            string? chapter, string? volume, string? fromContent, int? fromPage, HttpContext context,
             LibraryStore store, BookReader books, ReaderProfileDetector detector, CancellationToken cancellationToken) =>
         {
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
@@ -56,6 +57,15 @@ internal static class ReaderEndpoints
             if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
             var workKey = preview == true ? null : store.PublishedReaderDetectionKey(book.Source);
             if (workKey is not null) detector.Check(workKey, cancellationToken);
+            ReaderContinuity? readingContinuity = null;
+            if (continuity == true && preview != true)
+            {
+                if (chapter is not null && !BookNumbers.IsChapter(chapter) || volume is not null && !BookNumbers.IsNumber(volume) ||
+                    fromContent is not null && !TryContentId(fromContent, out _) || fromPage < 0) return Results.BadRequest();
+                readingContinuity = books.ReadContinuity(book, content, owner,
+                    chapter is null ? null : BookNumbers.ChapterLabel(chapter), volume is null ? null : BookNumbers.Canonical(volume),
+                    fromContent?.ToLowerInvariant(), fromPage, cancellationToken);
+            }
 
             return Results.Ok(new
             {
@@ -64,6 +74,7 @@ internal static class ReaderEndpoints
                 BookReader.PageRevision,
                 PageSizes = book.Pages.Select(page => new { page.Width, page.Height }),
                 Progress = store.ReadProgress(owner, content),
+                Continuity = readingContinuity,
                 Series = store.ReadReaderSeries(book.Source, content),
                 Preferences = store.ReadReaderPreferences(owner, book.Source),
                 CanSaveProfile = workKey is not null,
@@ -140,7 +151,8 @@ internal static class ReaderEndpoints
             BookReader books, LibraryStore store, CancellationToken cancellationToken) =>
             ReadPage(context, books, store, contentId, index, revision, cancellationToken));
 
-        reader.MapPut("/{contentId}/progress", async (string contentId, ReadingChange change, HttpContext context, IAntiforgery antiforgery,
+        reader.MapPut("/{contentId}/progress", async (string contentId, string? file, Guid? root, string? series,
+            ReadingChange change, HttpContext context, IAntiforgery antiforgery,
             LibraryStore store, BookReader books, CancellationToken cancellationToken) =>
         {
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
@@ -154,7 +166,16 @@ internal static class ReaderEndpoints
                 return Results.BadRequest();
             if (page is null) return Unavailable();
 
-            var result = store.SaveProgress(owner, content, change, count);
+            ReaderBook? release = null;
+            ChapterSpan[]? chapters = null;
+            if (file is not null && root is { } releaseRoot &&
+                (books.HasManifestChapterFolders(content) || store.ReadChapterAlignments(content).Count > 0))
+            {
+                release = books.Open(content, cancellationToken, file, releaseRoot, series, releaseRoot);
+                if (release?.Source.FileId == file)
+                    chapters = books.ReadContinuity(release, content, owner, null, null, null, null, cancellationToken, discover: false).Chapters;
+            }
+            var result = store.SaveProgress(owner, content, change, count, release?.Source, chapters);
             return result.Conflict ? Results.Conflict(result.Progress) : Results.Ok(result.Progress);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
     }

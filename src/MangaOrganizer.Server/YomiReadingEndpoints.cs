@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Antiforgery;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace MangaOrganizer.Server;
 
@@ -45,10 +47,10 @@ internal static class YomiReadingEndpoints
         reading.MapGet("/series/latest", (int? offset, int? limit, LibraryStore store) =>
             ReadSeries(store, offset, limit, SeriesFilters.Empty, sort: "added"));
 
-        reading.MapGet("/series/{root:guid}/{key}", (Guid root, string key, LibraryStore store, CancellationToken cancellation) =>
+        reading.MapGet("/series/{root:guid}/{key}", (Guid root, string key, LibraryStore store, BookReader books, CancellationToken cancellation) =>
         {
             if (ReadPublishedSeries(store, root, key, includeCoverRevision: true) is not { } series) return Results.NotFound();
-            var chapters = ReadItems(store, root, series.Key, cancellation)
+            var chapters = ReadItems(store, books, root, series.Key, cancellation)
                 .Select(item => new { item.ContentId, item.Title, item.Chapter });
             var metadata = store.ReadPublishedMetadata(root, series.Key);
             return Results.Ok(new
@@ -70,16 +72,26 @@ internal static class YomiReadingEndpoints
             return LibraryEndpoints.CoverResult(context, data);
         });
 
-        reading.MapGet("/chapters/{root:guid}/{contentId}", (Guid root, string contentId, BookReader books, CancellationToken cancellation) =>
+        reading.MapGet("/chapters/{root:guid}/{contentId}", (Guid root, string contentId, BookReader books,
+            LibraryStore store, CancellationToken cancellation) =>
         {
             if (!ReaderEndpoints.TryContentId(contentId, out var content)) return Results.NotFound();
-            return books.Open(content, cancellation, publishedRoot: root) is { } book
-                ? Results.Ok(new { PageCount = book.Pages.Count, BookReader.PageRevision }) : ReaderEndpoints.Unavailable();
+            var slice = store.ReadYomiChapterSlice(root, content);
+            var book = books.Open(slice?.ContentId ?? content, cancellation, publishedRoot: root);
+            if (book is null || slice is not null && slice.FirstPage + slice.PageCount > book.Pages.Count)
+                return ReaderEndpoints.Unavailable();
+            return Results.Ok(new { PageCount = slice?.PageCount ?? book.Pages.Count, BookReader.PageRevision });
         });
 
         reading.MapGet("/chapters/{root:guid}/{contentId}/pages/{index:int}", (Guid root, string contentId, int index,
             string? revision, BookReader books, LibraryStore store, HttpContext context, CancellationToken cancellation) =>
-            ReaderEndpoints.ReadPage(context, books, store, contentId, index, revision, cancellation, publishedRoot: root));
+        {
+            if (!ReaderEndpoints.TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
+            var slice = store.ReadYomiChapterSlice(root, content);
+            if (slice is not null && index >= slice.PageCount) return Results.NotFound();
+            return ReaderEndpoints.ReadPage(context, books, store, slice?.ContentId ?? content, index + (slice?.FirstPage ?? 0),
+                revision, cancellation, publishedRoot: root);
+        });
     }
 
     private static bool IsReaderRequest(HttpContext context) => HttpMethods.IsGet(context.Request.Method) &&
@@ -101,10 +113,12 @@ internal static class YomiReadingEndpoints
         LibraryEndpoints.IsSeriesKey(key) ? store.ReadSeries(root, 0, 1, SeriesFilters.Empty, seriesKey: key.ToLowerInvariant(),
             view: "library", includeCoverRevision: includeCoverRevision).Items.FirstOrDefault() : null;
 
-    private static IReadOnlyList<ReadingItem> ReadItems(LibraryStore store, Guid root, string key, CancellationToken cancellation)
+    private static IReadOnlyList<ReadingItem> ReadItems(LibraryStore store, BookReader books, Guid root, string key, CancellationToken cancellation)
     {
         const int pageSize = 500;
         var items = new Dictionary<string, ReadingItem>(StringComparer.Ordinal);
+        var volumes = new List<(CatalogEntry File, string Volume)>();
+        var standalone = new HashSet<string>(StringComparer.Ordinal);
         for (var offset = 0; ; offset += pageSize)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -120,6 +134,11 @@ internal static class YomiReadingEndpoints
                     : chapters is [var chapter] ? volume is null ? $"Chapter {chapter}" : $"Vol. {volume}, Chapter {chapter}"
                     : volume is not null ? $"Volume {volume}"
                     : chapters.Length != 0 ? $"Chapters {string.Join(", ", chapters)}" : name;
+                if (volume is not null && file.Coverage?.MultipleVolumes != true &&
+                    (file.Coverage?.WholeVolume == true || chapters.Length > 1))
+                    volumes.Add((file, volume));
+                else if (chapters.Length == 1 && file.Coverage?.MultipleVolumes != true)
+                    standalone.Add(file.ContentId);
                 items.TryAdd(file.ContentId, new(file.ContentId, title == name ? name : $"{title} · {name}", volume,
                     volume is null && file.Coverage?.MultipleVolumes != true && chapters is [var single] ? single : null,
                     chapters.OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).FirstOrDefault()));
@@ -127,7 +146,46 @@ internal static class YomiReadingEndpoints
             if (page.Items.Count < pageSize || offset + page.Items.Count >= page.Total) break;
         }
 
-        // Mihon expects newest items first. Whole volumes remain a single readable archive.
+        var chapterEntries = new HashSet<string>(StringComparer.Ordinal);
+        var slices = new List<YomiChapterSlice>();
+        foreach (var (file, volume) in volumes.DistinctBy(item => item.File.ContentId))
+        {
+            var content = file.ContentId!;
+            var verified = store.ReadChapterAlignments(content);
+            if (file.Coverage?.Chapters.Length is not > 0 && !verified.Any(item => item.ReleaseContentId == content)) continue;
+            var book = books.Open(content, cancellation, file.Id, root, file.SeriesKey, root);
+            if (book?.Source.FileId != file.Id) continue;
+            var chapters = books.WholeVolumeChapters(book, content, volume, verified, standalone, cancellation);
+            if (chapters.Count == 0) continue;
+
+            items.Remove(content);
+            foreach (var (span, proof) in chapters)
+            {
+                if (proof is not null && standalone.Contains(proof))
+                {
+                    chapterEntries.Add(proof);
+                    continue;
+                }
+                var hash = SHA256.HashData(Encoding.UTF8.GetBytes(
+                    FormattableString.Invariant($"yomi-chapter:{content}:{span.ChapterId}:{BookReader.PageRevision}:{span.FirstPage}:{span.LastPage}")));
+                var id = Convert.ToHexStringLower(hash.AsSpan(0, 16));
+                chapterEntries.Add(id);
+                if (items.TryAdd(id, new(id, $"Vol. {volume}, Chapter {span.Chapter} · {Path.GetFileNameWithoutExtension(file.RelativePath)}",
+                    volume, null, span.Chapter)))
+                    slices.Add(new(id, content, span.FirstPage, span.LastPage - span.FirstPage + 1));
+            }
+        }
+        store.SaveYomiChapterSlices(root, slices);
+
+        var repeated = items.Values.Where(item => item.FirstChapter is not null)
+            .GroupBy(item => item.FirstChapter, StringComparer.Ordinal)
+            .Where(group => group.Select(item => item.Volume).Distinct().Count() > 1)
+            .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in chapterEntries)
+            if (items.TryGetValue(id, out var item) && !repeated.Contains(item.FirstChapter))
+                items[id] = item with { Chapter = item.FirstChapter };
+
+        // Mihon expects newest items first.
         var volumeOrder = items.Values.All(item => item.Volume is not null);
         return items.Values.OrderByDescending(item => volumeOrder && item.Volume is { } volume ? BookNumbers.SortKey(volume) : "", StringComparer.Ordinal)
             .ThenByDescending(item => item.FirstChapter is not null)
