@@ -1,0 +1,56 @@
+using System.Text.Json;
+
+namespace MangaOrganizer.Server;
+
+internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClient personalClient)
+    : MetadataProviderClient(new Uri("https://api.mangadex.org/"), localEndpoint)
+{
+    private const string Includes = "includes%5B%5D=author&includes%5B%5D=artist&includes%5B%5D=cover_art";
+
+    public override string Id => MangaDexProvider.Definition.Id;
+    protected override ValueTask<string?> Authorize(Uri apiOrigin, string? rejected, CancellationToken cancellationToken) =>
+        personalClient.Authorize(apiOrigin, rejected, cancellationToken);
+
+    internal async Task<(JsonElement Json, DateTimeOffset ObservedAt)> SearchSeries(string title,
+        CancellationToken cancellationToken)
+    {
+        var response = await Request($"manga?limit=8&title={Uri.EscapeDataString(title)}&{Includes}", cancellationToken)
+            ?? throw new MetadataLookupException("MangaDex search is unavailable.");
+        return (response.Json, response.ObservedAt);
+    }
+
+    internal async Task<(JsonElement Json, DateTimeOffset ObservedAt)?> ReadSeries(string id,
+        CancellationToken cancellationToken, bool refresh)
+    {
+        var response = await Request($"manga/{id}?{Includes}", cancellationToken, refresh: refresh);
+        return response is null ? null : (response.Json, response.ObservedAt);
+    }
+
+    internal async Task<string?> ReadCover(string mangaId, JsonElement relationship, CancellationToken cancellationToken, bool refresh)
+    {
+        var filename = relationship.Get("attributes").Text("fileName", 200);
+        if (!IsCoverFilename(filename) && ResourceId(relationship) is { } coverId)
+        {
+            try
+            {
+                var response = await Request($"cover/{coverId}", cancellationToken, refresh: refresh);
+                var cover = response?.Json.Get("data") ?? default;
+                if (ResourceId(cover) == coverId && cover.Text("type", 20) == "cover_art")
+                    filename = cover.Get("attributes").Text("fileName", 200);
+            }
+            catch (MetadataLookupException)
+            {
+                // The listing is usable when its optional cover lookup is unavailable.
+            }
+        }
+        return IsCoverFilename(filename) ? $"https://uploads.mangadex.org/covers/{mangaId}/{filename}" : null;
+    }
+
+    internal static bool IsCoverFilename(string? filename) => filename is { Length: > 0 and <= 200 } &&
+        filename[0] != '.' && !filename.Contains("..", StringComparison.Ordinal) &&
+        filename.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_') &&
+        Path.GetExtension(filename).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";
+
+    internal static string? ResourceId(JsonElement item) =>
+        Guid.TryParseExact(item.Text("id", 36), "D", out var id) && id != Guid.Empty ? id.ToString("D") : null;
+}

@@ -33,7 +33,8 @@ internal static class MetadataProviderSettings
         new(MangaBakaProvider.Definition.Id, MangaBakaProvider.Definition.Label,
             MangaBakaProvider.Definition.Website, MangaBakaProvider.Definition.Terms),
         new("comicinfo", "ComicInfo", "https://anansi-project.github.io/docs/comicinfo/intro", null),
-        new("mangadex", "MangaDex", "https://mangadex.org/", null),
+        new(MangaDexProvider.Definition.Id, MangaDexProvider.Definition.Label,
+            MangaDexProvider.Definition.Website, MangaDexProvider.Definition.Terms),
         new("e-hentai", "E-Hentai", "https://e-hentai.org/", null, LinkOnly: true),
     ];
 

@@ -125,7 +125,7 @@ internal sealed partial class MetadataAgent
         {
             "mangadex" => url.Host == "uploads.mangadex.org" && url.Query.Length == 0 &&
                 url.AbsolutePath.Split('/') is ["", "covers", var mangaId, var file] &&
-                Guid.TryParseExact(mangaId, "D", out _) && MangaDexMetadataProvider.IsCoverFilename(file),
+                Guid.TryParseExact(mangaId, "D", out _) && MangaDexClient.IsCoverFilename(file),
             "mangaupdates" => url.Host == "cdn.mangaupdates.com",
             "mangabaka" => url.Host is "cdn.mangabaka.dev" or "images.mangabaka.dev",
             _ => false,
