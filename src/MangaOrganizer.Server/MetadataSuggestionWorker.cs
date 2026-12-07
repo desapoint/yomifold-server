@@ -31,6 +31,11 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, RankedMetadat
 
     private async Task LookUp(MetadataWork work, CancellationToken stoppingToken)
     {
+        if (!work.RequestedByOwner && store.HasUniqueLibraryMatch(work.Title))
+        {
+            store.FinishMetadataSuggestion(work, work.Candidates, work.State, null, null, false);
+            return;
+        }
         var targets = store.ReadMetadataLookupTargets(work);
         var state = work.State;
         var proposals = work.Candidates.ToList();
