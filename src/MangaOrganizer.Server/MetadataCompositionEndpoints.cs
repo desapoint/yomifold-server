@@ -92,7 +92,7 @@ internal static class MetadataCompositionEndpoints
                 int Priority(CatalogMetadataMatch item) => Array.FindIndex(preferences, preference => preference.Id == item.Provider);
                 var ordered = request.Ordered ? usable.ToArray() : usable.Take(1).Concat(usable.Skip(1).OrderBy(Priority)).ToArray();
                 return ReviewResponse(CreateReview(root, key, ordered, mode, request.CombineLists ?? configuration.CombineLists,
-                    coverPriority: preferences), protection);
+                    coverPriority: preferences, titleOrder: configuration.PreferredTitles), protection);
             }
             catch (MetadataLookupException error)
             {
@@ -103,11 +103,12 @@ internal static class MetadataCompositionEndpoints
 
     // The same field selection, provenance, list-merging and cover rules apply to live and cached matches.
     internal static MetadataReviewDocument CreateReview(Guid root, string key, CatalogMetadataMatch[] ordered,
-        string mode, bool combineLists, string? suggestionRevision = null, MetadataProviderPreference[]? coverPriority = null)
+        string mode, bool combineLists, string? suggestionRevision = null, MetadataProviderPreference[]? coverPriority = null, string[]? titleOrder = null)
     {
         var sources = mode == "single" ? ordered.Take(1) : ordered;
+        if (titleOrder is not null) sources = sources.Select(match => MetadataTitlePreferences.Apply(match, titleOrder));
         var metadata = MetadataRefreshPlan.Compose(sources.Select(match => new MetadataSourceReading(match.Metadata, match.ListingOrigin)).ToArray(),
-            mode == "combined" && combineLists);
+            mode == "combined" && combineLists, titleOrder);
         var links = ordered.SelectMany(MetadataCandidateGroups.Identities).Distinct().ToDictionary(identity => identity.Provider,
             identity => new MetadataSourceIdentity(identity.Id, null));
         var covers = ordered.Select(ReviewedProviderCover.From).OfType<ReviewedProviderCover>()

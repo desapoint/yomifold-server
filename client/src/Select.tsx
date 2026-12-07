@@ -12,7 +12,7 @@ export type SelectOption<Value extends string> = {
   description?: string;
 };
 
-export function Select<Value extends string>({ label, value, options, onChange, disabled, hideLabel = false, iconOnly = false, emptyLabel, showOptionCount = false, onOpenChange, iconPlacement = 'start', className = '' }: {
+export function Select<Value extends string>({ label, value, options, onChange, disabled, hideLabel = false, iconOnly = false, emptyLabel, placeholder, showOptionCount = false, onOpenChange, iconPlacement = 'start', className = '' }: {
   label: string;
   value: Value;
   options: readonly SelectOption<Value>[];
@@ -21,6 +21,7 @@ export function Select<Value extends string>({ label, value, options, onChange, 
   hideLabel?: boolean;
   iconOnly?: boolean;
   emptyLabel?: string;
+  placeholder?: string;
   showOptionCount?: boolean;
   onOpenChange?: (open: boolean) => void;
   iconPlacement?: 'start' | 'end';
@@ -42,7 +43,7 @@ export function Select<Value extends string>({ label, value, options, onChange, 
           className={`select-trigger group relative flex w-full items-center gap-2 text-start enabled:cursor-pointer
             enabled:hover:border-accent disabled:opacity-65 [&>span:first-child]:truncate [&_.select-option-label]:truncate
             ${iconOnly ? 'justify-center px-0' : 'justify-between'}`}>
-          {!iconOnly && <SelectPrimitive.Value />}
+          {!iconOnly && <SelectPrimitive.Value placeholder={placeholder} />}
           <SelectPrimitive.Icon asChild>
             <ChevronDown className="size-4 shrink-0 text-muted group-data-[state=open]:rotate-180" aria-hidden="true" />
           </SelectPrimitive.Icon>

@@ -14,12 +14,13 @@ internal static class MetadataProviderEndpoints
         group.MapPut("", async (MetadataProviderSettingsChange change, LibraryStore store, HttpContext context,
             IAntiforgery antiforgery) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context) || !MetadataProviderSettings.IsValid(change.Providers) || change.Mode is not (null or "single" or "combined"))
+            if (!await antiforgery.IsRequestValidAsync(context) || !MetadataProviderSettings.IsValid(change.Providers) || change.Mode is not (null or "single" or "combined") ||
+                change.TitleOrder is { } order && !MetadataTitlePreferences.IsValid(order))
                 return Results.BadRequest();
             var preferences = change.Providers!.OfType<MetadataProviderPreference>()
                 .Select(entry => entry with { Usage = entry.EffectiveUsage, Enabled = entry.AllowsManual }).ToArray();
             var current = store.ReadMetadataProviderConfiguration();
-            var configuration = new MetadataProviderConfiguration(preferences, change.Mode ?? current.Mode, change.CombineLists ?? current.CombineLists);
+            var configuration = new MetadataProviderConfiguration(preferences, change.Mode ?? current.Mode, change.CombineLists ?? current.CombineLists, change.TitleOrder ?? current.PreferredTitles);
             store.SaveMetadataProviderConfiguration(configuration);
             return Settings(configuration);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
@@ -30,7 +31,8 @@ internal static class MetadataProviderEndpoints
             if (string.IsNullOrWhiteSpace(title ?? id) || title is { Length: > 300 } || id is { Length: > 64 } || provider is { Length: > 32 } || exclude is { Length: > 512 } || (root.HasValue != (seriesKey is not null)) ||
                 (seriesKey is not null && !LibraryEndpoints.IsSeriesKey(seriesKey))) return Results.BadRequest();
 
-            var preferences = store.ReadMetadataProviderPreferences();
+            var configuration = store.ReadMetadataProviderConfiguration();
+            var preferences = configuration.Providers;
             if (exclude is not null)
             {
                 var excluded = exclude.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
@@ -64,7 +66,7 @@ internal static class MetadataProviderEndpoints
                     try
                     {
                         var match = await adapter!.Read(normalized!.Id, cancellationToken);
-                        return Results.Ok(new RankedMetadataResult(match is null ? [] : [match], []));
+                        return Results.Ok(new RankedMetadataResult(match is null ? [] : [MetadataTitlePreferences.Apply(match, configuration.PreferredTitles)], []));
                     }
                     catch (MetadataLookupException error) { return LookupFailure(error); }
                 }
@@ -136,7 +138,8 @@ internal static class MetadataProviderEndpoints
             if (!agent.IsValidId(id)) return Results.BadRequest();
             try
             {
-                return await agent.Read(id, cancellationToken) is { } match ? Results.Ok(match) : Results.NotFound();
+                return await agent.Read(id, cancellationToken) is { } match
+                    ? Results.Ok(MetadataTitlePreferences.Apply(match, store.ReadMetadataProviderConfiguration().PreferredTitles)) : Results.NotFound();
             }
             catch (MetadataLookupException error)
             {
@@ -152,6 +155,8 @@ internal static class MetadataProviderEndpoints
     {
         configuration.Mode,
         configuration.CombineLists,
+        TitleOrder = configuration.PreferredTitles,
+        TitleOptions = MetadataTitlePreferences.Options.Select(option => new { option.Value, option.Label }),
         MainProvider = configuration.Providers.FirstOrDefault(preference => preference.AllowsManual &&
             MetadataProviderSettings.Providers.Any(provider => provider.Id == preference.Id && !provider.LinkOnly))?.Id,
         Providers = configuration.Providers.Select(preference =>

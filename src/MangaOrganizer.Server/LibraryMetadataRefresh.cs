@@ -371,7 +371,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
             .OrderByDescending(source => source.Id == batch.Lead)
             .Select(source => readings.GetValueOrDefault(source.Id)).OfType<MetadataSourceReading>().ToArray();
         if (ordered.Length > 0)
-            readings["combined"] = CombinedLibraryMetadata.Compose(ordered, configuration.CombineLists);
+            readings["combined"] = CombinedLibraryMetadata.Compose(ordered, configuration.CombineLists, configuration.PreferredTitles);
     }
 
     private async Task<(Dictionary<string, MetadataArtworkProposal> Candidates, string[] Errors)> CompareArtwork(

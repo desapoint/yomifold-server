@@ -174,10 +174,13 @@ internal static class MetadataRefreshPlan
             current = field.Set(current, value.Metadata);
             origins[field.Key] = value.Metadata.FieldOrigins?.GetValueOrDefault(field.Key) ?? value.Origin;
         }
-        return NormalizeAlternateTitles(current with { FieldOrigins = origins });
+        var titles = MetadataTitlePreferences.Combine(current.TitleVariants, choices.GetValueOrDefault("title")?.Metadata.TitleVariants,
+            choices.GetValueOrDefault("alternateTitles")?.Metadata.TitleVariants);
+        return NormalizeAlternateTitles(current with { FieldOrigins = origins,
+            TitleVariants = titles.Length > 0 ? titles : current.TitleVariants });
     }
 
-    public static SeriesMetadata Compose(MetadataSourceReading[] sources, bool combineLists)
+    public static SeriesMetadata Compose(MetadataSourceReading[] sources, bool combineLists, string[]? titleOrder = null)
     {
         var choices = new Dictionary<string, MetadataSourceReading>();
         foreach (var field in Fields)
@@ -191,7 +194,8 @@ internal static class MetadataRefreshPlan
             switch (field.Key)
             {
                 case "alternateTitles":
-                    choices[field.Key] = new(primary with { AlternateTitles = available.SelectMany(item => item.Metadata.AlternateTitles)
+                    choices[field.Key] = new(primary with { TitleVariants = MetadataTitlePreferences.Combine(available.Select(item => item.Metadata.TitleVariants).ToArray()),
+                        AlternateTitles = available.SelectMany(item => item.Metadata.AlternateTitles)
                         .Where(value => !value.Equals(sources[0].Metadata.Title, StringComparison.OrdinalIgnoreCase))
                         .DistinctBy(ValueKey).Take(32).ToArray() }, origin);
                     break;
@@ -225,6 +229,34 @@ internal static class MetadataRefreshPlan
             }
             metadata = metadata with { SavedStaff = staff };
         }
+        if (titleOrder is not null && sources.Where(source => source.Metadata.Title.Length > 0)
+            .OrderBy(source => MetadataTitlePreferences.Rank(source.Metadata, titleOrder)).FirstOrDefault() is { } preferred)
+        {
+            var previousTitle = metadata.Title;
+            var labels = MetadataTitlePreferences.Combine(preferred.Metadata.TitleVariants, metadata.TitleVariants);
+            if (preferred.Metadata.Title != previousTitle)
+            {
+                var origins = metadata.FieldOrigins!;
+                var existingOrigin = origins.GetValueOrDefault("alternateTitles");
+                var previousOrigin = origins.GetValueOrDefault("title");
+                var preferredOrigin = preferred.Metadata.FieldOrigins?.GetValueOrDefault("alternateTitles") ?? preferred.Origin;
+                var aliases = FilterAlternateTitles(preferred.Metadata.Title,
+                    preferred.Metadata.AlternateTitles.Concat(metadata.AlternateTitles).Append(previousTitle))
+                    .Where(value => value.Length > 0).Take(32).ToArray();
+                var attributed = aliases.Select(alias =>
+                {
+                    var item = existingOrigin?.Items?.FirstOrDefault(entry => ValueKey(entry.Value) == ValueKey(alias));
+                    var origin = alias == previousTitle ? previousOrigin :
+                        preferred.Metadata.AlternateTitles.Contains(alias) ? preferredOrigin : existingOrigin;
+                    return (alias, item is not null ? new MetadataFieldOrigin("combined", Sources: item.Sources) : origin ?? preferred.Origin);
+                }).ToArray();
+                if (attributed.Length > 0)
+                    origins["alternateTitles"] = CombinedOrigin(attributed.Select(item => item.Item2), attributed);
+                metadata = metadata with { Title = preferred.Metadata.Title, AlternateTitles = aliases };
+                origins["title"] = preferred.Metadata.FieldOrigins?.GetValueOrDefault("title") ?? preferred.Origin;
+            }
+            metadata = NormalizeAlternateTitles(metadata with { TitleVariants = labels.Length == 0 ? null : labels });
+        }
         if (cover is null) return metadata;
         metadata.FieldOrigins!["cover"] = cover.Origin;
         return Details(metadata, details => details with
@@ -243,8 +275,9 @@ internal static class MetadataRefreshPlan
 
     internal static SeriesMetadata NormalizeAlternateTitles(SeriesMetadata metadata)
     {
-        var alternates = FilterAlternateTitles(metadata.Title, metadata.AlternateTitles);
-        if (alternates.SequenceEqual(metadata.AlternateTitles)) return metadata;
+        var alternates = FilterAlternateTitles(metadata.Title, metadata.AlternateTitles).Where(value => value.Length > 0).Take(32).ToArray();
+        if (alternates.SequenceEqual(metadata.AlternateTitles))
+            return metadata with { AlternateTitle = alternates.FirstOrDefault(), TitleVariants = MetadataTitlePreferences.Visible(metadata) };
         var origins = metadata.FieldOrigins;
         if (origins?.GetValueOrDefault("alternateTitles") is { Items: { } items } origin)
         {
@@ -252,10 +285,11 @@ internal static class MetadataRefreshPlan
             origins = new(origins) { ["alternateTitles"] = origin with
                 { Items = items.Where(item => keys.Contains(ValueKey(item.Value))).ToArray() } };
         }
-        return metadata with { AlternateTitles = alternates, AlternateTitle = alternates.FirstOrDefault(), FieldOrigins = origins };
+        var normalized = metadata with { AlternateTitles = alternates, AlternateTitle = alternates.FirstOrDefault(), FieldOrigins = origins };
+        return normalized with { TitleVariants = MetadataTitlePreferences.Visible(normalized) };
     }
 
-    private static string ValueKey(string value) =>
+    internal static string ValueKey(string value) =>
         string.Join(' ', value.Normalize().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
 
     private static IEnumerable<string> ItemNames(object? value) => value switch
@@ -366,6 +400,7 @@ internal static class MetadataRefreshPlan
         var value = planned with
         {
             Title = edited.Title, Kind = edited.Kind, AlternateTitle = edited.AlternateTitle, AlternateTitles = edited.AlternateTitles,
+            TitleVariants = edited.TitleVariants ?? planned.TitleVariants,
             Summary = edited.Summary, SummaryMarkup = edited.SummaryMarkup, Status = edited.Status,
             TotalChapters = edited.TotalChapters, TotalVolumes = edited.TotalVolumes,
             SavedStaff = staff ?? planned.Staff, ManualAuthor = edited.ManualAuthor, ManualArtist = edited.ManualArtist,

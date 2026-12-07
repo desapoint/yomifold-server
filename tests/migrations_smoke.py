@@ -43,6 +43,7 @@ def verified_snapshot(data, source_schema, target_schema):
 
 
 def restore_tuple_reading_schema(database):
+    database.execute("ALTER TABLE series_metadata DROP COLUMN title_variants")
     for name in ("0012-chapter-editions.sql", "0014-preferred-chapter-release.sql"):
         script = (MIGRATIONS / name).read_text(encoding="utf-8")
         database.execute(script.split(";", 1)[0])

@@ -192,6 +192,8 @@ Set each provider to **Automatic**, **Manual**, or **Disabled** in Metadata Prov
 
 ### MangaDex and E-Hentai gallery metadata
 
+Under **Settings → Metadata Providers → Title preferences**, order the languages and title types to use for provider metadata. English comes first by default, followed by provider-supplied romanization and original-language titles. Existing saved titles stay as entered until the owner applies an update. In the series metadata editor, change an alternate title or its language, or use **Use as main** to swap it with the current title. New alternate titles start with the first preference. Provider titles without a language label can be assigned one manually.
+
 Both sources are opt-in under **Settings → Metadata Providers**. MangaDex participates in ranked title search and returns the outbound identifiers published for each series. [MangaDex API](https://api.mangadex.org/docs/) Use **MangaDex chapter reference** in **Chapter mappings** to review chapter numbers, volumes, languages, and groups from a MangaDex title URL or ID. Remote feed entries can include multiple translations of the same chapter. Treat them as reference evidence when choosing local mappings.
 
 The server can authenticate MangaDex API calls with an approved personal client. Set all four server environment variables and restart Yomifold. Leave all four unset to use the public API.

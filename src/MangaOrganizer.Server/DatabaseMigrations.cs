@@ -87,6 +87,7 @@ internal static class DatabaseMigrations
         new("0073-import-provider-drafts", (database, command, _) => LibraryStore.MigrateImportProviderDrafts(database, command)),
         new("0074-canonical-reading-state", (database, command, _) => LibraryStore.MigrateCanonicalReadingState(database, command)),
         new("0075-provider-suggestion-cache", (_, command, _) => LibraryStore.MigrateProviderSuggestions(command)),
+        new("0076-series-title-variants"),
     ];
 
     public static int Apply(string dataDirectory)

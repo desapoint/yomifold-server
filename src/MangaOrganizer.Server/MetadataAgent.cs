@@ -10,6 +10,7 @@ namespace MangaOrganizer.Server;
 internal sealed record MetadataMatch(int ProviderId, string Title, string? AlternateTitle, string Kind,
     string? Summary, string? Status, int? TotalChapters, int? TotalVolumes, MetadataDetails ProviderDetails)
 {
+    public MetadataTitleVariant[]? TitleVariants { get; init; }
     public string[] AlternateTitles { get; init; } = AlternateTitle is null ? [] : [AlternateTitle];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SummaryMarkup { get; init; }
@@ -18,8 +19,9 @@ internal sealed record MetadataMatch(int ProviderId, string Title, string? Alter
     [JsonIgnore]
     public IEnumerable<string> LookupTitles => AlternateTitles.Prepend(Title);
 
-    internal SeriesMetadata ToMetadata() => new(Title, Kind, AlternateTitle, Summary,
-        Status, TotalChapters, TotalVolumes, ProviderDetails) { AlternateTitles = AlternateTitles, SummaryMarkup = SummaryMarkup, ProviderIdentities = Upstream };
+    internal SeriesMetadata ToMetadata() => MetadataTitlePreferences.Attach(new SeriesMetadata(Title, Kind, AlternateTitle, Summary,
+        Status, TotalChapters, TotalVolumes, ProviderDetails)
+        { AlternateTitles = AlternateTitles, SummaryMarkup = SummaryMarkup, ProviderIdentities = Upstream }, TitleVariants ?? []);
 }
 
 internal sealed record MetadataDetails(string? CoverUrl, string? Format, string? CountryOfOrigin, int? StartYear, int? EndYear,
@@ -219,6 +221,12 @@ internal sealed partial class MetadataAgent : IDisposable
             Truncate(PlainDescription(media.Description), 6000), Truncate(media.Status, 40), ValidTotal(media.Chapters), ValidTotal(media.Volumes), details)
         {
             AlternateTitles = alternates,
+            TitleVariants = new[]
+            {
+                MetadataTitlePreferences.Variant(Truncate(media.Title?.English, 300), "en"),
+                MetadataTitlePreferences.Variant(Truncate(media.Title?.Romaji, 300), Language(country), romanized: true),
+                MetadataTitlePreferences.Variant(Truncate(media.Title?.Native, 300), Language(country), original: true),
+            }.OfType<MetadataTitleVariant>().ToArray(),
             SummaryMarkup = Truncate(media.Description, 24000),
             Upstream = media.IdMal is > 0 ? new Dictionary<string, MetadataSourceIdentity>
             {
@@ -241,6 +249,11 @@ internal sealed partial class MetadataAgent : IDisposable
 
     [GeneratedRegex(@"</?(?:p|i|b|em|strong|u|s|del|sup|sub|ol|ul|li|div|blockquote|a)\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DescriptionFormatting();
+
+    private static string? Language(string? country) => country switch
+    {
+        "JP" => "ja", "KR" => "ko", "CN" or "TW" or "HK" => "zh", _ => null,
+    };
 
     internal static string? CoverUrl(string? value)
     {

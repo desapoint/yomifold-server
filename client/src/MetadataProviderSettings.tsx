@@ -1,15 +1,16 @@
-import { ArrowDown, ArrowUp, GripVertical, Save } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, Save, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent } from 'react';
 import { getCsrfToken } from './api';
 import { GalleryMetadataDialog } from './ProviderReferenceDialogs';
 import { Button, SectionHeader } from './ui';
 import { Select } from './Select';
+import type { TitleOption } from './MetadataTitles';
 
 type ProviderUsage = 'automatic' | 'manual' | 'disabled';
 type Provider = { id: string; label: string; usage: ProviderUsage; website: string; terms: string | null; linkOnly: boolean; links: string[] };
 type Mode = "single" | "combined";
-type Settings = { providers: Provider[]; mode: Mode; combineLists: boolean };
+type Settings = { providers: Provider[]; mode: Mode; combineLists: boolean; titleOrder: string[]; titleOptions: TitleOption[] };
 const labelFor: Record<string, string> = { anilist: "AniList", mangaupdates: "MangaUpdates", mangabaka: "MangaBaka", mangadex: "MangaDex", myanimelist: "MyAnimeList", kitsu: "Kitsu", animeplanet: "Anime-Planet", shikimori: "Shikimori", bookwalker: "BookWalker" };
 const usageOptions = [
   { value: 'automatic', label: 'Automatic' },
@@ -23,6 +24,8 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<Mode>('combined');
   const [combineLists, setCombineLists] = useState(false);
+  const [titleOrder, setTitleOrder] = useState<string[]>([]);
+  const [titleOptions, setTitleOptions] = useState<TitleOption[]>([]);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -41,6 +44,8 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
         setProviders(settings.providers);
         setMode(settings.mode);
         setCombineLists(settings.combineLists);
+        setTitleOrder(settings.titleOrder);
+        setTitleOptions(settings.titleOptions);
       }
     }
     void load().catch(() => { if (!request.signal.aborted) setError('Could not load metadata providers.'); });
@@ -49,6 +54,10 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
 
   function update(next: Provider[]) {
     setProviders(next);
+    markDirty();
+  }
+
+  function markDirty() {
     setDirty(true);
     setSaved(false);
   }
@@ -98,7 +107,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
       const response = await fetch(endpoint, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ providers: providers.map(({ id, usage }) => ({ id, usage })), mode, combineLists }),
+        body: JSON.stringify({ providers: providers.map(({ id, usage }) => ({ id, usage })), mode, combineLists, titleOrder }),
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
@@ -106,6 +115,8 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
       setProviders(settings.providers);
       setMode(settings.mode);
       setCombineLists(settings.combineLists);
+      setTitleOrder(settings.titleOrder);
+      setTitleOptions(settings.titleOptions);
       setDirty(false);
       setSaved(true);
     } catch {
@@ -134,6 +145,38 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
           }} />
           <span>Automatically combine tags, alternate titles, genres, and credits from matched sources</span>
         </label>
+        <fieldset className="m-0 grid min-w-0 gap-2 rounded-xl border border-line p-3">
+          <legend className="px-1 text-sm font-semibold">Title preferences</legend>
+          <p className="m-0 text-sm text-muted">Use the first available preference for the main title.</p>
+          <ol aria-label="Title priority" className="m-0 grid list-decimal gap-1.5 ps-5">
+            {titleOrder.map((value, index) => {
+              const label = titleOptions.find(option => option.value === value)?.label ?? value;
+              function move(offset: number) {
+                const ordered = [...titleOrder];
+                ordered.splice(index, 1);
+                ordered.splice(index + offset, 0, value);
+                setTitleOrder(ordered);
+                markDirty();
+              }
+              return <li key={value} className="rounded-md border border-line bg-inset px-2.5 py-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{label}</span>
+                  <div className="flex gap-1.5">
+                    <Button variant="secondary" size="icon" type="button" icon={ArrowUp} aria-label={`Move ${label} up`}
+                      disabled={busy || index === 0} onClick={() => move(-1)} />
+                    <Button variant="secondary" size="icon" type="button" icon={ArrowDown} aria-label={`Move ${label} down`}
+                      disabled={busy || index === titleOrder.length - 1} onClick={() => move(1)} />
+                    <Button variant="ghost" size="icon" type="button" icon={Trash2} aria-label={`Remove ${label} preference`}
+                      disabled={busy || titleOrder.length <= 1} onClick={() => { setTitleOrder(titleOrder.filter(item => item !== value)); markDirty(); }} />
+                  </div>
+                </div>
+              </li>;
+            })}
+          </ol>
+          {titleOrder.length < titleOptions.length && <Select label="Add title preference" value="" placeholder="Add a language or title type" disabled={busy}
+            options={titleOptions.filter(option => !titleOrder.includes(option.value))}
+            onChange={value => { setTitleOrder([...titleOrder, value]); markDirty(); }} />}
+        </fieldset>
         <ol ref={priorities} className="m-0 grid list-none gap-2 p-0" aria-label="Provider priority">
           {providers.map((provider, index) => (
             <li key={provider.id} className="relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-xl border border-line bg-inset p-3">

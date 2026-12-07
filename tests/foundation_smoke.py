@@ -5879,7 +5879,7 @@ def verify_metadata_providers(executable, fixture):
                 assert owner.files(root_id, "?view=close")["total"] == 1
                 group = close["automaticSuggestion"]
                 assert group["close"] and [item["provider"] for item in group["members"]] == ["mangabaka", "mangadex"], group
-                assert group["preview"]["metadata"]["title"] == "Another Title"
+                assert group["preview"]["metadata"]["title"] == "Fixture Match"
                 assert group["preview"]["metadata"]["summary"] == "Fixture series"
                 assert group["preview"]["metadata"]["providerDetails"]["genres"] == ["Fantasy"], group
                 cached_compose = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}/metadata/compose"
@@ -5922,11 +5922,12 @@ def verify_metadata_providers(executable, fixture):
                 assert single["covers"][0]["large"] is None
                 combined = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(),
                     body={**request, "mode": "combined"}))
-                assert combined["metadata"]["title"] == "Another Title" and combined["metadata"]["totalChapters"] == 12, combined
+                assert combined["metadata"]["title"] == "Fixture Match" and combined["metadata"]["totalChapters"] == 12, combined
                 assert combined["metadata"]["summary"] == "Fixture series" and combined["metadata"]["author"] == "Local Writer", combined
-                assert combined["origins"]["title"]["source"] == "mangabaka" and combined["origins"]["summary"]["source"] == "mangadex"
+                assert combined["origins"]["title"]["source"] == "mangadex" and combined["origins"]["summary"]["source"] == "mangadex"
                 assert combined["metadata"]["providerDetails"]["genres"] == ["Fantasy", "Adventure"], combined
-                assert "Alternate Dex" in combined["metadata"]["alternateTitles"], combined
+                assert {"Another Title", "Alternate Dex"} <= set(combined["metadata"]["alternateTitles"]), combined
+                assert any(item["title"] == "Alternate Dex" and item["romanized"] for item in combined["metadata"]["titleVariants"])
                 first_only = json.loads(owner.request(compose, 200, method="POST", token=owner.csrf(),
                     body={**request, "mode": "combined", "combineLists": False}))
                 assert first_only["metadata"]["providerDetails"]["genres"] == ["Fantasy"], first_only

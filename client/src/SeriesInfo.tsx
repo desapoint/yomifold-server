@@ -10,6 +10,8 @@ import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, Provide
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
 import { MultiValueField } from './MultiValueField';
+import { AlternateTitleBadges, AlternateTitleEditor, setTitleVariant, TitleLanguageSelect, titleVariant, variantChoice } from './MetadataTitles';
+import type { TitleOption, TitleVariant } from './MetadataTitles';
 import { Select } from './Select';
 import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
@@ -33,6 +35,7 @@ export type Metadata = {
   kind: BookKind;
   alternateTitle: string | null;
   alternateTitles: string[];
+  titleVariants?: TitleVariant[];
   summary: string | null;
   summaryMarkup?: string | null;
   staff?: StaffCredit[];
@@ -171,6 +174,7 @@ function metadataFields(metadata: Partial<Metadata> | null, title: string) {
     title: metadata?.title ?? title,
     kind,
     alternateTitles: alternateTitles(metadata),
+    titleVariants: metadata?.titleVariants ?? [],
     totalChapters: metadata?.totalChapters?.toString() ?? '',
     totalVolumes: metadata?.totalVolumes?.toString() ?? '',
     status: metadata?.status ?? '',
@@ -275,6 +279,10 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [fieldReviews, setFieldReviews] = useState(snapshot?.fieldReviews ?? {});
   const [sourceValues, setSourceValues] = useState<Record<string, ProviderReview | null>>({});
   const sourceRequests = useRef(new Map<string, Promise<ProviderReview | null>>());
+  const [titleOptions, setTitleOptions] = useState<TitleOption[]>([
+    { value: 'en', label: 'English' }, { value: 'romanized', label: 'Romanized' }, { value: 'original', label: 'Original language' },
+  ]);
+  const [defaultTitleLanguage, setDefaultTitleLanguage] = useState('en');
   const [enabled, setEnabled] = useState<string[]>([]);
   const [operation, setOperation] = useState<{ link: ProviderIdentity; field: string }>();
   const notify = useToast();
@@ -305,8 +313,14 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
       if (response.status === 401) return context.onSignedOut();
       if (response.ok) {
-        const result = await response.json() as { providers: { id: string; enabled: boolean; linkOnly: boolean }[] };
-        if (!request.signal.aborted) setEnabled(result.providers.filter(item => item.enabled && !item.linkOnly).map(item => item.id));
+        const result = await response.json() as {
+          providers: { id: string; enabled: boolean; linkOnly: boolean }[]; titleOrder?: string[]; titleOptions?: TitleOption[];
+        };
+        if (!request.signal.aborted) {
+          setEnabled(result.providers.filter(item => item.enabled && !item.linkOnly).map(item => item.id));
+          if (result.titleOptions) setTitleOptions(result.titleOptions);
+          setDefaultTitleLanguage(result.titleOrder?.[0] ?? 'en');
+        }
       }
     }).catch(() => {});
     return () => request.abort();
@@ -425,18 +439,26 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           remember('tags', review.reference, mode);
         } else {
           const name = values[key];
-          if (!name) continue;
+          if (!name || name === 'titleVariants') continue;
           if (name === 'genres' || name === 'alternateTitles') {
             if (!incoming[name].length || mode === 'fill' && fields[name].length) continue;
             next[name] = uniqueValues(mode === 'combine' ? [...fields[name], ...incoming[name]] : incoming[name],
               item => item, name === 'genres' ? 100 : 32);
             if (name === 'genres') setGenreEdited(true);
+            if (name === 'alternateTitles') {
+              const labels = incoming.titleVariants.filter(item => next.alternateTitles.some(title => metadataValueKey(title) === metadataValueKey(item.title)));
+              next.titleVariants = [...next.titleVariants, ...labels];
+            }
           } else {
             const fresh = incoming[name];
             const hasValue = name === 'kind' ? hasKind : !!fields[name];
             if (!fresh || name === 'kind' && !review.origins.kind || mode !== 'replace' && hasValue) continue;
             if (name === 'kind') { next.kind = incoming.kind; setHasKind(true); }
             else next[name] = fresh;
+            if (name === 'title') {
+              const labels = incoming.titleVariants.filter(item => metadataValueKey(item.title) === metadataValueKey(incoming.title));
+              next.titleVariants = [...labels, ...next.titleVariants];
+            }
             if (name === 'summary') next.summaryMarkup = incoming.summaryMarkup;
             if (name === 'format' || name === 'country' || name === 'startYear' || name === 'endYear') setPublicationEdited(true);
           }
@@ -475,6 +497,36 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       }} />;
   }
 
+  function changeMainTitle(title: string) {
+    setFields(current => {
+      const previous = titleVariant(current.title, current.titleVariants);
+      const sameAsAlternate = current.alternateTitles.some(item => metadataValueKey(item) === metadataValueKey(title));
+      const choice = previous ? variantChoice(previous) : defaultTitleLanguage;
+      return { ...current, title, titleVariants: sameAsAlternate ? current.titleVariants :
+        setTitleVariant(current.titleVariants.filter(item => metadataValueKey(item.title) !== metadataValueKey(current.title)), title, choice) };
+    });
+  }
+
+  function saveAlternateTitle(previous: string | undefined, title: string, language: string) {
+    if (metadataValueKey(title) === metadataValueKey(fields.title)) {
+      notify('error', 'This is already the main title.');
+      return;
+    }
+    setFields(current => ({
+      ...current,
+      alternateTitles: distinctAlternateTitles(current.title, previous
+        ? current.alternateTitles.map(item => item === previous ? title : item) : [...current.alternateTitles, title]),
+      titleVariants: setTitleVariant(current.titleVariants, title, language),
+    }));
+  }
+
+  function promoteAlternateTitle(title: string) {
+    setFields(current => {
+      const alternatives = current.alternateTitles.map(item => item === title ? current.title.trim() : item).filter(Boolean);
+      return { ...current, title, alternateTitles: distinctAlternateTitles(title, alternatives) };
+    });
+  }
+
   function resetMetadata() {
     if (!localTitle) return;
     setFields(metadataFields(null, localTitle));
@@ -498,6 +550,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     return {
       ...fields,
       alternateTitles: distinctAlternateTitles(fields.title, fields.alternateTitles),
+      titleVariants: fields.titleVariants.filter(item => [fields.title, ...fields.alternateTitles]
+        .some(title => metadataValueKey(title) === metadataValueKey(item.title))).slice(0, 64),
       genres: genreEdited ? fields.genres : undefined,
       publicationFacts: publicationEdited ? { format: fields.format, country: fields.country,
         startYear: Number(fields.startYear) || null, endYear: Number(fields.endYear) || null } : undefined,
@@ -578,15 +632,19 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       </section>
       <div className="grid gap-1">
         <label htmlFor={titleId}>Series title</label>
-        <div className="flex min-w-0 gap-2">
-          <input id={titleId} name="title" required maxLength={300} value={fields.title} className="flex-1"
-            onChange={event => update('title', event.target.value)} />
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <input id={titleId} name="title" required maxLength={300} value={fields.title} className="min-w-0 flex-1"
+            onChange={event => changeMainTitle(event.target.value)} />
+          <TitleLanguageSelect label="Main title language" value={variantChoice(titleVariant(fields.title, fields.titleVariants))}
+            options={titleOptions} disabled={busy} onChange={choice => update('titleVariants', setTitleVariant(fields.titleVariants, fields.title, choice))} />
           {fieldPicker('title', 'Title')}
         </div>
       </div>
-      <MultiValueField label="Alternate titles" itemLabel="alternate title" values={distinctAlternateTitles(fields.title, fields.alternateTitles)} limit={32} maxLength={300}
-        onChange={value => update('alternateTitles', distinctAlternateTitles(fields.title, value))} disabled={busy}
-        fieldAction={fieldPicker('alternateTitles', 'Alternate titles')} />
+      <AlternateTitleEditor values={distinctAlternateTitles(fields.title, fields.alternateTitles)} variants={fields.titleVariants}
+        defaultLanguage={defaultTitleLanguage} options={titleOptions} onSave={saveAlternateTitle} onPromote={promoteAlternateTitle}
+        onRemove={title => setFields(current => ({ ...current, alternateTitles: current.alternateTitles.filter(item => item !== title),
+          titleVariants: current.titleVariants.filter(item => metadataValueKey(item.title) !== metadataValueKey(title)) }))}
+        disabled={busy} fieldAction={fieldPicker('alternateTitles', 'Alternate titles')} />
       <div className="flex items-start gap-2"><div className="min-w-0 flex-1">
       <SeriesStaffFields rows={staff} disabled={busy}
         onChange={row => { setStaffEdited(true); setStaff(current => current.map(item => item.id === row.id ? row : item)); }}
@@ -857,7 +915,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
       }
       const cover = coverForMetadata(props.coverDraft, metadata) ?? coverForMetadata(saved?.cover, metadata);
       const values = { ...(saved?.values ?? {
-        title: metadata.title, kind: metadata.kind, alternateTitles: metadata.alternateTitles,
+        title: metadata.title, kind: metadata.kind, alternateTitles: metadata.alternateTitles, titleVariants: metadata.titleVariants,
         summary: metadata.summary, summaryMarkup: metadata.summaryMarkup, status: metadata.status,
         totalChapters: metadata.totalChapters, totalVolumes: metadata.totalVolumes,
         providerReview: prepared.reference, confirmSuggestion: !!cached,
@@ -949,8 +1007,8 @@ export function MetadataDescription({ metadata, layout = 'standard', expandAlter
       <h3 className="m-0 font-semibold text-ink">Alternate titles</h3>
       {preview && !expandAlternateTitles && titles.length > 4 ? <details>
         <summary className="cursor-pointer text-muted">Show all {titles.length} alternate titles</summary>
-        <div className="mt-2"><MetadataTags names={titles} /></div>
-      </details> : <MetadataTags names={titles} />}
+        <div className="mt-2"><AlternateTitleBadges titles={titles} variants={metadata.titleVariants ?? []} /></div>
+      </details> : <AlternateTitleBadges titles={titles} variants={metadata.titleVariants ?? []} />}
     </section>}
     {!preview && <MetadataStatus metadata={metadata} showProviderLink />}
     {summary && <section aria-label="Synopsis" className={`grid max-w-prose gap-2 text-sm leading-relaxed text-detail
