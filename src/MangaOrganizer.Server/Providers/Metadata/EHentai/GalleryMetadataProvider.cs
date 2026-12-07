@@ -4,13 +4,12 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record GalleryMetadata(string Title, string? AlternateTitle, string? Category, string[] Tags);
-
-internal sealed partial class GalleryMetadataProvider(string? localEndpoint) :
-    MetadataProviderClient(new Uri("https://api.e-hentai.org/"), localEndpoint)
+internal sealed partial class GalleryMetadataProvider(EHentaiClient client) : IGalleryMetadataProvider
 {
-    public override string Id => "e-hentai";
-    protected override bool CacheResponses => false;
+    public string Id => EHentaiProvider.Definition.Id;
+
+    bool IGalleryMetadataProvider.TryReadGalleryLink(string? input, out long id, out string token) =>
+        TryReadGalleryLink(input, out id, out token);
 
     internal static bool TryReadGalleryLink(string? input, out long id, out string token)
     {
@@ -27,10 +26,8 @@ internal sealed partial class GalleryMetadataProvider(string? localEndpoint) :
 
     public async Task<GalleryMetadata?> ReadGallery(long id, string token, CancellationToken cancellationToken)
     {
-        var request = new { method = "gdata", gidlist = new object[][] { [id, token] }, @namespace = 1 };
-        var response = await Request("api.php", cancellationToken, request)
-            ?? throw new MetadataLookupException("E-Hentai gallery metadata is unavailable.");
-        var results = response.Json.RequiredArray("gmetadata", Id);
+        var response = await client.ReadGallery(id, token, cancellationToken);
+        var results = response.RequiredArray("gmetadata", Id);
         var gallery = results.EnumerateArray().FirstOrDefault();
         if (gallery.Identifier("gid") != id.ToString(CultureInfo.InvariantCulture))
             throw new MetadataLookupException("E-Hentai did not return the requested gallery.");

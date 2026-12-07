@@ -5959,6 +5959,11 @@ def verify_metadata_providers(executable, fixture):
                 comicinfo_module = next(item for item in registry if item["descriptor"]["id"] == "comicinfo")
                 assert comicinfo_module["capabilities"] == [{"id": "metadata", "features": ["embedded-metadata"]}]
                 assert json.loads(owner.request("/api/providers/comicinfo", 200)) == comicinfo_module
+                gallery_module = next(item for item in registry if item["descriptor"]["id"] == "e-hentai")
+                assert gallery_module["capabilities"] == [{"id": "metadata", "features": ["gallery-url-lookup"]}]
+                assert json.loads(owner.request("/api/providers/e-hentai", 200)) == gallery_module
+                assert {item["descriptor"]["id"] for item in registry} == {
+                    "anilist", "mangaupdates", "mangabaka", "comicinfo", "mangadex", "e-hentai"}
                 owner.request("/api/providers/unknown-provider", 404)
                 assert not calls
                 settings = json.loads(owner.request(endpoint, 200))

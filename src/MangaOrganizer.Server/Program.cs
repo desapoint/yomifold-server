@@ -101,8 +101,7 @@ builder.Services.AddProviderModule(new ComicInfoProvider());
 builder.Services.AddProviderModule(new MangaUpdatesProvider());
 builder.Services.AddProviderModule(new MangaBakaProvider());
 builder.Services.AddProviderModule(new MangaDexProvider());
-builder.Services.AddSingleton(_ =>
-    new GalleryMetadataProvider(builder.Configuration["MANGA_ORGANIZER_GALLERY_SERVICE_URL"]));
+builder.Services.AddProviderModule(new EHentaiProvider());
 builder.Services.AddSingleton<ProviderRegistry>();
 builder.Services.AddSingleton<RankedMetadataCatalog>();
 foreach (var (provider, label) in new[] { ("anilist", "AniList"), ("mangaupdates", "MangaUpdates"), ("mangabaka", "MangaBaka"), ("mangadex", "MangaDex") })

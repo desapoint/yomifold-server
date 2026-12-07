@@ -37,7 +37,8 @@ internal static class MetadataProviderSettings
             ComicInfoProvider.Definition.Website, ComicInfoProvider.Definition.Terms),
         new(MangaDexProvider.Definition.Id, MangaDexProvider.Definition.Label,
             MangaDexProvider.Definition.Website, MangaDexProvider.Definition.Terms),
-        new("e-hentai", "E-Hentai", "https://e-hentai.org/", null, LinkOnly: true),
+        new(EHentaiProvider.Definition.Id, EHentaiProvider.Definition.Label,
+            EHentaiProvider.Definition.Website, EHentaiProvider.Definition.Terms, LinkOnly: true),
     ];
 
     internal static MetadataProviderPreference[] Defaults() => Providers

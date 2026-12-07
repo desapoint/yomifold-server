@@ -94,13 +94,15 @@ internal static class MetadataProviderEndpoints
             return LibraryEndpoints.CoverResult(context, image?.Encoded);
         });
 
-        group.MapPost("/e-hentai/gallery", async (GalleryLookupRequest request, HttpContext context,
-            IAntiforgery antiforgery, LibraryStore store, GalleryMetadataProvider provider, CancellationToken cancellationToken) =>
+        group.MapPost("/{providerId}/gallery", async (string providerId, GalleryLookupRequest request, HttpContext context,
+            IAntiforgery antiforgery, LibraryStore store, IEnumerable<IGalleryMetadataProvider> adapters,
+            ProviderRegistry registry, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
-            if (!MetadataProviderSettings.IsEnabled(store, provider.Id)) return Results.NotFound();
-            if (!GalleryMetadataProvider.TryReadGalleryLink(request.Url, out var id, out var token))
-                return Results.BadRequest(new { message = "Enter a public E-Hentai gallery URL." });
+            var provider = adapters.SingleOrDefault(adapter => adapter.Id == providerId);
+            if (provider is null || !MetadataProviderSettings.IsEnabled(store, provider.Id)) return Results.NotFound();
+            if (!provider.TryReadGalleryLink(request.Url, out var id, out var token))
+                return Results.BadRequest(new { message = $"Enter a public {registry.Find(providerId)?.Descriptor.Label ?? providerId} gallery URL." });
             try
             {
                 return await provider.ReadGallery(id, token, cancellationToken) is { } preview ? Results.Ok(preview) : Results.NotFound();
