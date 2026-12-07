@@ -68,7 +68,7 @@ try {
     if ($shortcut.TargetPath -ne "$installation\MangaOrganizer.exe") {
         throw 'The Start menu shortcut did not target the background launcher.'
     }
-    python tests/foundation_smoke.py --app "$installation\MangaOrganizer.Server.exe"
+    python tests/foundation_smoke.py --installed-app "$installation\MangaOrganizer.Server.exe"
 
     $oldStart = Join-Path $programs 'Manga Organizer.lnk'
     $oldShortcut = $shell.CreateShortcut($oldStart)
