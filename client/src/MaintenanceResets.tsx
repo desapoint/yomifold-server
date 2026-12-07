@@ -10,6 +10,7 @@ const levels = [
   { value: 'catalog', label: 'Catalog inventory' },
   { value: 'progress', label: 'Reading progress' },
   { value: 'configuration', label: 'Folder configuration' },
+  { value: 'library', label: 'Reset Library and Import' },
 ] as const;
 type Level = typeof levels[number]['value'];
 type Count = { label: string; count: number };
@@ -19,6 +20,7 @@ type Result = { id: string; level: Level; affected: Count[]; backupDirectory: st
 const descriptions = {
   catalog: 'Clear the selected folders’ indexed files and series links, then rescan to rediscover their files. Saved metadata, release tags and reading progress are retained.',
   progress: 'Clear saved reading positions and read chapter status for your account. Your library and preferred releases are retained.',
+  library: 'Clear all Library and Import data across every folder, including saved metadata, matches, collections, read status, and resume positions. Keep your media, folder roles, settings, and reader key. Scan again to rebuild the inventory.',
   configuration: 'Clear intake targets and display names for the selected folders. Reset their role to Library and access to read-only. Re-enable managed access to restore files through the history if needed.',
 };
 
@@ -34,6 +36,7 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [completed, setCompleted] = useState<Result | null>(null);
+  const needsFolderSelection = level === 'catalog' || level === 'configuration';
   const scope = roots?.filter(folder => selected.includes(folder.id)) ?? [];
 
   useEffect(() => {
@@ -69,7 +72,7 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
     setCompleted(null);
     setBusy(true);
     try {
-      const result = await post<Preview>('/preview', { level, rootIds: level === 'progress' ? [] : scope.map(folder => folder.id) });
+      const result = await post<Preview>('/preview', { level, rootIds: needsFolderSelection ? scope.map(folder => folder.id) : [] });
       if (result) {
         setConfirmation('');
         setPreview(result);
@@ -111,7 +114,7 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
     <SectionHeader id="maintenance-resets" title="Data resets" />
     <Select label="Reset level" value={level} options={levels} disabled={busy} onChange={setLevel} />
     <p className="m-0 text-sm text-muted">{descriptions[level]}</p>
-    {level !== 'progress' && <FormGroup label="Folders to reset">
+    {needsFolderSelection && <FormGroup label="Folders to reset">
       {roots?.map(folder => <label key={folder.id} className="flex min-h-11 items-center gap-2 wrap-anywhere">
         <input type="checkbox" checked={selected.includes(folder.id)} disabled={busy} onChange={event =>
           setSelected(current => event.target.checked ? [...current, folder.id] : current.filter(id => id !== folder.id))} />
@@ -120,7 +123,7 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
     </FormGroup>}
     {error && !preview && <p role="alert" className="m-0 text-danger">{error}</p>}
     {completed && <p role="status" className="m-0 text-positive">Reset completed. Verified backup in <code>maintenance-backups/{completed.backupDirectory}</code>.</p>}
-    <Button variant="secondary" className="justify-self-start" disabled={busy || level !== 'progress' && !scope.length}
+    <Button variant="secondary" className="justify-self-start" disabled={busy || needsFolderSelection && !scope.length}
       onClick={() => void review()}>Preview reset</Button>
     {!!recent.length && <details>
       <summary className="min-h-11 cursor-pointer py-2 font-semibold">Recent resets</summary>
@@ -139,7 +142,7 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
           return folder?.name || folder?.path || id;
         }).join(' · ')}</p>}
         <dl className="m-0 grid gap-2">
-          {preview.affected.map(item => <div key={item.label} className="flex items-baseline justify-between gap-3">
+          {preview.affected.filter(item => preview.level !== 'library' || item.count > 0).map(item => <div key={item.label} className="flex items-baseline justify-between gap-3">
             <dt>{item.label}</dt><dd className="m-0 font-semibold">{item.count.toLocaleString()}</dd>
           </div>)}
         </dl>
