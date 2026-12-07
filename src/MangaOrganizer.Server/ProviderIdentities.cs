@@ -115,7 +115,7 @@ internal sealed partial class LibraryStore
         return command.ExecuteScalar() is string owner && owner != work;
     }
 
-    private static bool CanEditProviderLinks(SqliteCommand command, ProviderLinkEdit[] edits)
+    private static bool CanEditProviderLinks(SqliteCommand command, ProviderLinkEdit[] edits, Action<string>? reportFailure = null)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var work = command.ExecuteScalar() as string;
@@ -127,11 +127,20 @@ internal sealed partial class LibraryStore
         var external = lookup.Parameters.Add("$id", SqliteType.Text);
         foreach (var edit in edits)
         {
-            if (existing.FirstOrDefault(link => link.Provider == edit.Provider)?.Id != edit.Expected) return false;
+            var current = existing.FirstOrDefault(link => link.Provider == edit.Provider)?.Id;
+            if (current != edit.Expected)
+            {
+                reportFailure?.Invoke($"PROVIDER_LINK_CHANGED: {edit.Provider} currently has ID {current ?? "(none)"}, but the review expected {edit.Expected ?? "(none)"}. Reload the metadata editor and review the link again.");
+                return false;
+            }
             if (edit.Id is null) continue;
             provider.Value = edit.Provider;
             external.Value = edit.Id;
-            if (lookup.ExecuteScalar() is string owner && owner != work) return false;
+            if (lookup.ExecuteScalar() is string owner && owner != work)
+            {
+                reportFailure?.Invoke(ProviderOwnerConflict(command, edit.Provider, edit.Id, owner));
+                return false;
+            }
         }
         return true;
     }
@@ -181,14 +190,14 @@ internal sealed partial class LibraryStore
         return work;
     }
 
-    private static bool CanWriteReviewedProviderLinks(SqliteCommand command, IReadOnlyDictionary<string, MetadataSourceIdentity>? sources)
+    private static bool CanWriteReviewedProviderLinks(SqliteCommand command, IReadOnlyDictionary<string, MetadataSourceIdentity>? sources, Action<string>? reportFailure = null)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var work = command.ExecuteScalar() as string;
         using var lookup = command.Connection!.CreateCommand();
         lookup.Transaction = command.Transaction;
         lookup.CommandText = """
-            SELECT 1 FROM series_metadata_provider WHERE provider = $provider AND
+            SELECT series_id, external_id FROM series_metadata_provider WHERE provider = $provider AND
                 ((external_id = $external AND series_id IS NOT $work) OR (series_id = $work AND external_id <> $external));
             """;
         lookup.Parameters.AddWithValue("$work", (object?)work ?? DBNull.Value);
@@ -198,9 +207,34 @@ internal sealed partial class LibraryStore
         {
             provider.Value = link.Provider;
             external.Value = link.Id;
-            if (lookup.ExecuteScalar() is not null) return false;
+            string? owner;
+            string? currentId;
+            using (var rows = lookup.ExecuteReader())
+            {
+                if (!rows.Read()) continue;
+                owner = rows.GetString(0);
+                currentId = rows.GetString(1);
+            }
+            if (reportFailure is not null)
+                reportFailure(owner != work
+                    ? ProviderOwnerConflict(command, link.Provider, link.Id, owner)
+                    : $"PROVIDER_LINK_MISMATCH: This series already has {link.Provider} ID {currentId}; the review requests {link.Id}. Review and explicitly replace the existing link if it is incorrect.");
+            return false;
         }
         return true;
+    }
+
+    private static string ProviderOwnerConflict(SqliteCommand command, string provider, string id, string owner)
+    {
+        using var lookup = command.Connection!.CreateCommand();
+        lookup.Transaction = command.Transaction;
+        lookup.Parameters.AddWithValue("$owner", owner);
+        lookup.CommandText = "SELECT title FROM series_metadata WHERE id = $owner;";
+        var title = lookup.ExecuteScalar() as string ?? "(unknown title)";
+        lookup.CommandText = "SELECT EXISTS(SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id WHERE cm.metadata_id = $owner" + LibraryVisibility + ");";
+        var published = (long)lookup.ExecuteScalar()! != 0;
+        var location = published ? "Library" : "not currently published in Library (Import or retained metadata)";
+        return $"PROVIDER_ID_CONFLICT: {provider} ID {id} is already linked to '{title}' (work {owner}, {location}). If this is the same series, attach the reviewed files to the existing work; otherwise remove or correct the conflicting provider link.";
     }
 
     private static void SaveDiscoveredProviderLinks(SqliteCommand command, string id,
