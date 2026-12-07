@@ -7,7 +7,17 @@ export type MapFile = {
   pageCount: number | null; coverage?: FileCoverageState & { reviewed?: boolean; evidence?: Labels };
 };
 export type ChapterMapRow = { volume: string | null; chapter: string | null; provider: boolean; pageCounts: Set<number>; files: Set<string> };
-export type FileMatch = { labels: Labels; pageCounts: number[]; conflict?: string };
+export const mismatchDescriptions = {
+  pages: 'Different page counts',
+  saved: 'Different saved coverage',
+  copies: 'Identical files with different numbering',
+  volume: 'Different local and MangaDex volumes',
+  ambiguous: 'Chapters listed in multiple volumes',
+  missing: 'Chapters missing from the MangaDex volume map',
+  multiple: 'Chapter ranges that span volumes',
+} as const;
+export type Mismatch = keyof typeof mismatchDescriptions;
+export type FileMatch = { labels: Labels; pageCounts: number[]; mismatches: Mismatch[]; volumeOptions?: string[]; splitVolumes?: boolean };
 
 function number(label: string | null) {
   return label && /^\d{1,6}(\.\d{1,6})?$/.test(label.trim()) ? String(Number(label)) : null;
@@ -78,7 +88,13 @@ export function buildChapterMap(references: MangaDexChapter[], files: MapFile[])
     copies.forEach((file, index) => {
       const match = candidates[index];
       if (!match) return;
-      matches.set(file.id, distinct.size > 1 ? { ...match, conflict: 'Identical copies have different numbering evidence.' } : match);
+      const saved = file.coverage;
+      const differsFromSaved = saved?.reviewed && (saved.volume !== match.labels.volume ||
+        saved.chapters.length !== match.labels.chapters.length || saved.chapters.some(chapter => !match.labels.chapters.includes(chapter)));
+      const mismatches = [...match.mismatches];
+      if (distinct.size > 1) mismatches.push('copies');
+      if (differsFromSaved) mismatches.push('saved');
+      matches.set(file.id, { ...match, mismatches });
     });
   }
 
@@ -98,15 +114,25 @@ function matchFile(labels: Labels, localPages: number | null, providerByChapter:
   if (!chapters.every(chapter => chapter !== null)) return;
   const matched = chapters.map(chapter => providerByChapter.get(chapter) ?? []);
   if (!matched.some(entries => entries.length > 0)) return;
-  const volumes = new Set(matched.flatMap(entries => entries.map(entry => number(entry.volume))));
-  const proposed = [...volumes][0];
-  if (!proposed || volumes.size !== 1 || matched.some(entries => entries.length !== 1) || (volume && proposed !== volume)) {
-    return { labels: { volume: volumes.size === 1 ? proposed ?? null : null, chapters }, pageCounts: [],
-      conflict: 'MangaDex does not provide a single matching volume.' };
-  }
-
-  const counts = matched.map(entries => [...(entries[0]?.pageCounts ?? [])]);
-  return withPageCheck({ volume: proposed, chapters }, combinedPages(counts), localPages);
+  const volumeSets = matched.map(entries => [...new Set(entries.flatMap(entry => number(entry.volume) ?? []))]);
+  const known = volumeSets.filter(options => options.length > 0);
+  const shared = (known[0] ?? []).filter(candidate => known.every(options => options.includes(candidate)));
+  const proposed = shared.length === 1 ? shared[0] : volume && shared.includes(volume) ? volume : null;
+  const splitVolumes = !shared.length && volumeSets.every(options => options.length === 1);
+  const mismatches: Mismatch[] = [];
+  if (volumeSets.some(options => options.length > 1) || (!shared.length && !splitVolumes)) mismatches.push('ambiguous');
+  if (volumeSets.some(options => !options.length)) mismatches.push('missing');
+  if (splitVolumes) mismatches.push('multiple');
+  if (volume && proposed && volume !== proposed) mismatches.push('volume');
+  const chapterLabels = splitVolumes ? chapters.map((chapter, index) => `${volumeSets[index]?.[0]}:${chapter}`) : chapters;
+  const counts = matched.map(entries => [...new Set(entries
+    .filter(entry => !proposed || number(entry.volume) === proposed)
+    .flatMap(entry => [...entry.pageCounts]))]);
+  return {
+    ...withPageCheck({ volume: proposed ?? null, chapters: chapterLabels }, combinedPages(counts), localPages, mismatches),
+    ...(shared.length > 1 ? { volumeOptions: shared } : {}),
+    ...(splitVolumes ? { splitVolumes } : {}),
+  };
 }
 
 function combinedPages(counts: number[][]) {
@@ -115,7 +141,14 @@ function combinedPages(counts: number[][]) {
       ? [counts.reduce((sum, options) => sum + (options[0] ?? 0), 0)] : [];
 }
 
-function withPageCheck(labels: Labels, pageCounts: number[], localPages: number | null): FileMatch {
-  return { labels, pageCounts,
-    ...(localPages && pageCounts.length > 0 && !pageCounts.includes(localPages) ? { conflict: 'Page counts differ.' } : {}) };
+function withPageCheck(labels: Labels, pageCounts: number[], localPages: number | null, mismatches: Mismatch[] = []): FileMatch {
+  return { labels, pageCounts, mismatches: localPages && pageCounts.length > 0 && !pageCounts.includes(localPages)
+    ? [...mismatches, 'pages'] : mismatches };
+}
+
+export function allowedMatch(match: FileMatch | undefined, allowed: ReadonlySet<Mismatch>, selectedVolume: string): Labels | null {
+  if (!match || !match.mismatches.every(kind => allowed.has(kind))) return null;
+  if (match.labels.volume || match.splitVolumes) return match.labels;
+  const volume = number(selectedVolume);
+  return volume && match.volumeOptions?.includes(volume) ? { ...match.labels, volume } : null;
 }

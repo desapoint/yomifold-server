@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildChapterMap } from '../client/src/seriesChapterMap.ts';
+import { allowedMatch, buildChapterMap } from '../client/src/seriesChapterMap.ts';
 
 const reference = (chapter, volume, pageCount) => ({ chapter, volume, pageCount });
 const file = (id, chapters, pageCount, volume = null, contentId = id) => ({
@@ -19,16 +19,39 @@ test('loads a volume map without local files and collapses identical provider re
 test('checks chapter and volume page counts without claiming chapter coverage for a volume file', () => {
   const { matches } = buildChapterMap([reference('3', '2', 21), reference('4', '2', 23)],
     [file('one', ['3'], 21), file('range', ['3', '4'], 44), file('short', ['4'], 11), file('volume', [], 44, '2')]);
-  assert.deepEqual(matches.get('one'), { labels: { volume: '2', chapters: ['3'] }, pageCounts: [21] });
-  assert.deepEqual(matches.get('range'), { labels: { volume: '2', chapters: ['3', '4'] }, pageCounts: [44] });
-  assert.deepEqual(matches.get('short'), { labels: { volume: '2', chapters: ['4'] }, pageCounts: [23], conflict: 'Page counts differ.' });
-  assert.deepEqual(matches.get('volume'), { labels: { volume: '2', chapters: [] }, pageCounts: [44] });
+  assert.deepEqual(matches.get('one'), { labels: { volume: '2', chapters: ['3'] }, pageCounts: [21], mismatches: [] });
+  assert.deepEqual(matches.get('range'), { labels: { volume: '2', chapters: ['3', '4'] }, pageCounts: [44], mismatches: [] });
+  assert.deepEqual(matches.get('short'), { labels: { volume: '2', chapters: ['4'] }, pageCounts: [23], mismatches: ['pages'] });
+  assert.equal(allowedMatch(matches.get('short'), new Set(), ''), null);
+  assert.deepEqual(allowedMatch(matches.get('short'), new Set(['pages']), ''), { volume: '2', chapters: ['4'] });
+  assert.deepEqual(matches.get('volume'), { labels: { volume: '2', chapters: [] }, pageCounts: [44], mismatches: [] });
 });
 
 test('flags ambiguous source mappings and identical files with different labels', () => {
   const { matches } = buildChapterMap([reference('3', '2', 21), reference('3', '4', 21), reference('4', '4', null)],
     [file('ambiguous', ['3'], 21), file('a', ['4'], 21, null, 'copy'), file('b', ['5'], 21, null, 'copy')]);
-  assert.match(matches.get('ambiguous').conflict, /single matching volume/);
-  assert.match(matches.get('a').conflict, /different numbering evidence/);
+  assert.deepEqual(matches.get('ambiguous').mismatches, ['ambiguous']);
+  assert.equal(allowedMatch(matches.get('ambiguous'), new Set(['ambiguous']), ''), null);
+  assert.deepEqual(allowedMatch(matches.get('ambiguous'), new Set(['ambiguous']), '4'), { volume: '4', chapters: ['3'] });
+  assert.deepEqual(matches.get('a').mismatches, ['copies']);
   assert.equal(matches.has('b'), false);
+});
+
+test('requires a separate override for existing saved coverage', () => {
+  const saved = file('saved', ['3'], 21, '8');
+  saved.coverage.reviewed = true;
+  saved.coverage.evidence = { chapters: ['3'], volume: null };
+  const match = buildChapterMap([reference('3', '2', 21)], [saved]).matches.get('saved');
+  assert.deepEqual(match.mismatches, ['saved']);
+  assert.deepEqual(match.labels, { chapters: ['3'], volume: '2' });
+  assert.equal(allowedMatch(match, new Set(['pages']), ''), null);
+  assert.deepEqual(allowedMatch(match, new Set(['saved']), ''), match.labels);
+});
+
+test('requires the corresponding override for missing chapters, conflicting volumes, and multi-volume ranges', () => {
+  const { matches } = buildChapterMap([reference('3', '2', 21), reference('4', '3', 22)],
+    [file('missing', ['3', '5'], null), file('volume', ['3'], 21, '5'), file('range', ['3', '4'], 43)]);
+  assert.deepEqual(allowedMatch(matches.get('missing'), new Set(['missing']), ''), { volume: '2', chapters: ['3', '5'] });
+  assert.deepEqual(allowedMatch(matches.get('volume'), new Set(['volume']), ''), { volume: '2', chapters: ['3'] });
+  assert.deepEqual(allowedMatch(matches.get('range'), new Set(['multiple']), ''), { volume: null, chapters: ['2:3', '3:4'] });
 });

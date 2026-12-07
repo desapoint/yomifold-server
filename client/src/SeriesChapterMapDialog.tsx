@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { getCsrfToken } from './api';
 import { ROOTS_URL } from './library';
 import type { MangaDexChapter, MangaDexPage } from './ProviderReferenceDialogs';
-import { buildChapterMap, localEvidence } from './seriesChapterMap';
-import type { Labels, MapFile } from './seriesChapterMap';
+import { allowedMatch, buildChapterMap, localEvidence, mismatchDescriptions } from './seriesChapterMap';
+import type { Labels, MapFile, Mismatch } from './seriesChapterMap';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
 
@@ -11,7 +11,7 @@ type Props = {
   rootId: string; seriesKey: string; published?: boolean;
   onSignedOut: () => void; onChange?: () => void; onClose: () => void;
 };
-type Fields = { volume: string; chapters: string };
+type Fields = { volume: string; chapters: string; filledMismatches?: Mismatch[] };
 type FilePage = { items: MapFile[]; total: number };
 const empty = { volume: '', chapters: '' };
 
@@ -36,6 +36,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
   const [providerMessage, setProviderMessage] = useState('');
   const [drafts, setDrafts] = useState<Map<string, Fields>>(new Map());
   const [saving, setSaving] = useState(false);
+  const [allowedMismatches, setAllowedMismatches] = useState<Set<Mismatch>>(new Set());
   const [loadingReferences, setLoadingReferences] = useState(true);
   const [revision, setRevision] = useState(0);
   const notify = useToast();
@@ -135,7 +136,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
       const result = new Map(current);
       for (const file of editableFiles) {
         const match = map.matches.get(file.id);
-        if (match && !match.conflict) result.set(keyFor(file), fields(match.labels));
+        const chosen = allowedMatch(match, allowedMismatches, (current.get(keyFor(file)) ?? initial(file)).volume);
+        if (match && chosen) result.set(keyFor(file), { ...fields(chosen), filledMismatches: match.mismatches });
       }
       return result;
     });
@@ -172,10 +174,9 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
     }
   }
 
-  const canFill = editableFiles.some(file => {
-    const match = map.matches.get(file.id);
-    return !!match && !match.conflict;
-  });
+  const canFill = editableFiles.some(file => allowedMatch(map.matches.get(file.id), allowedMismatches,
+    (drafts.get(keyFor(file)) ?? initial(file)).volume));
+  const detectedMismatches = new Set([...map.matches.values()].flatMap(match => match.mismatches));
 
   return <Modal title="Chapter and volume map" wide onClose={() => { if (!saving) onClose(); }}>
     <div className="grid gap-4">
@@ -202,6 +203,26 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
         <Button variant="secondary" disabled={saving || !canFill} onClick={fillAll}>Apply all MangaDex matches</Button>
         <Button variant="ghost" disabled={saving || !files || drafts.size > 0} onClick={() => setRevision(value => value + 1)}>Refresh map</Button>
       </div>
+      {detectedMismatches.size > 0 && <fieldset className="grid gap-1 rounded-lg border border-line px-3 pb-2">
+        <legend className="px-1 text-sm font-semibold">Allow matches with</legend>
+        <div className="flex flex-wrap gap-x-5">
+          {(Object.keys(mismatchDescriptions) as Mismatch[]).filter(kind => detectedMismatches.has(kind)).map(kind => (
+            <label key={kind} className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" checked={allowedMismatches.has(kind)} disabled={saving}
+                onChange={event => {
+                  const checked = event.target.checked;
+                  setAllowedMismatches(previous => {
+                    const next = new Set(previous);
+                    if (checked) next.add(kind);
+                    else next.delete(kind);
+                    return next;
+                  });
+                }} />
+              {mismatchDescriptions[kind]}
+            </label>
+          ))}
+        </div>
+      </fieldset>}
       {changes.length > 10000 && <p role="alert" className="m-0 text-sm text-danger">This selection exceeds the 10,000-file save limit.</p>}
       {fileError && <p role="alert" className="m-0 text-sm text-danger">{fileError}</p>}
       {!files && !fileError && <p role="status" className="m-0 text-sm text-muted">Loading all series files…</p>}
@@ -212,12 +233,17 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
           const match = map.matches.get(file.id);
           const value = drafts.get(keyFor(file)) ?? initial(file);
           const locked = saving || !editable(file);
-          return <li key={file.id} className="grid gap-3 rounded-lg border border-line p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          const chosen = allowedMatch(match, allowedMismatches, value.volume);
+          const filledWithMismatch = !!value.filledMismatches?.length;
+          return <li key={file.id} className={`grid gap-3 rounded-lg border p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]
+            ${filledWithMismatch ? 'border-danger bg-inset' : 'border-line'}`}>
             <div className="min-w-0">
               <strong className="text-sm wrap-anywhere">{file.relativePath}</strong>
+              {filledWithMismatch && <span className="ml-2 inline-flex rounded-full border border-danger px-2 py-0.5 text-xs font-semibold text-danger">Filled with mismatch</span>}
               <p className="m-0 text-sm text-muted">{match ? formatMatch(match.labels) : 'No MangaDex match'}</p>
+              {match?.volumeOptions?.length && !match.labels.volume ? <p className="m-0 text-sm text-muted">Choose a volume from {match.volumeOptions.join(', ')}.</p> : null}
               <p className="m-0 text-xs text-muted">Local pages {file.pageCount ?? 'unknown'} · MangaDex {match && !match.labels.chapters.length ? 'listed volume pages' : 'pages'} {match?.pageCounts.length ? match.pageCounts.join(' or ') : 'unknown'}</p>
-              {match?.conflict && <p className="m-0 text-sm text-danger">{match.conflict}</p>}
+              {!!match?.mismatches.length && <p className="m-0 text-sm text-danger">{match.mismatches.map(kind => mismatchDescriptions[kind]).join(' · ')}</p>}
               {!editable(file) && <p className="m-0 text-sm text-muted">File identity unavailable. Scan the folder to enable editing.</p>}
             </div>
             <div className="grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] gap-2">
@@ -231,8 +257,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
               </label>
               <div className="action-row col-span-2 justify-end">
                 <Button variant="ghost" size="compact" disabled={locked} onClick={() => setRow(file, fields(localEvidence(file)))}>Restore evidence</Button>
-                <Button variant="secondary" size="compact" disabled={locked || !match?.labels.volume}
-                  onClick={() => { if (match) setRow(file, fields(match.labels)); }}>Apply MangaDex match</Button>
+                <Button variant="secondary" size="compact" disabled={locked || !chosen}
+                  onClick={() => { if (match && chosen) setRow(file, { ...fields(chosen), filledMismatches: match.mismatches }); }}>Apply MangaDex match</Button>
               </div>
             </div>
           </li>;
