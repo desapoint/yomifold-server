@@ -31,12 +31,14 @@ internal sealed record ReviewedProviderCover(string Provider, string Id, string 
 
 internal static class ProviderCoverEndpoints
 {
+    private sealed record RefreshedOption(RemoteCoverOption Cover, string Revision, string Digest, int Width, int Height, bool Matches);
     private sealed record ReviewedArtwork(string? Revision, string? Digest);
     private sealed record CoverReview(LinkedMetadata Work, ProviderIdentity Identity, string Revision,
         ReviewedProviderCover Cover, ProviderCoverDownload Download, EncodedCoverFingerprint Fingerprint);
 
     internal static void MapProviderCovers(this RouteGroupBuilder series)
     {
+        series.MapPost("/provider-covers/refresh", CheckAllArtwork);
         var refresh = series.MapGroup("/provider-covers/{provider}/{id}/refresh");
         refresh.MapPost("", CheckArtwork);
         refresh.MapPut("", ConfirmArtwork).WithMetadata(new RequestSizeLimitAttribute(4096));
@@ -79,6 +81,33 @@ internal static class ProviderCoverEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
     }
 
+    private static async Task<IResult> CheckAllArtwork(Guid root, string seriesKey, LibraryStore store,
+        RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
+    {
+        if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
+        var key = seriesKey.ToLowerInvariant();
+        if (store.ReadLibraryMetadata(root, key, readArchives: false, readArtwork: true).Linked is not { } work)
+            return Results.NotFound();
+
+        var providers = store.ReadMetadataProviderPreferences().Where(provider => provider.AllowsManual)
+            .Select(provider => (Provider: provider, Identity: work.ProviderLinks?.FirstOrDefault(link => link.Provider == provider.Id)))
+            .Where(entry => entry.Identity is not null && catalog.Find(entry.Provider.Id) is not null);
+        var results = await Task.WhenAll(providers.Select(async entry =>
+        {
+            var (review, _) = await ReadLatest(root, key, work, entry.Identity!, catalog, agent, cancellationToken);
+            var option = review is null ? null : new RefreshedOption(review.Cover.Option with { Large = review.Download.Url },
+                review.Revision, review.Fingerprint.Sha256, review.Fingerprint.Width, review.Fingerprint.Height,
+                review.Work.Cover?.Matches(review.Download, review.Fingerprint) == true);
+            return (entry.Provider.Id, Option: option);
+        }));
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(new
+        {
+            Covers = results.Select(result => result.Option).OfType<RefreshedOption>(),
+            Unavailable = results.Where(result => result.Option is null).Select(result => result.Id),
+        });
+    }
+
     private static async Task<IResult> CheckArtwork(Guid root, string seriesKey, string provider, string id, LibraryStore store,
         RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
     {
@@ -119,6 +148,13 @@ internal static class ProviderCoverEndpoints
             store.ReadLibraryMetadata(root, key, readArchives: false, readArtwork: true).Linked is not { } work ||
             work.ProviderLinks?.Contains(identity) != true)
             return (null, Results.NotFound(new { message = "Choose an enabled provider linked to this series." }));
+        return await ReadLatest(root, key, work, identity, catalog, agent, cancellationToken, expectedRevision);
+    }
+
+    private static async Task<(CoverReview? Review, IResult? Error)> ReadLatest(Guid root, string key, LinkedMetadata work,
+        ProviderIdentity identity, RankedMetadataCatalog catalog, MetadataAgent agent, CancellationToken cancellationToken,
+        string? expectedRevision = null)
+    {
         var revision = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { root, key, work.Id, work.Revision, work.Cover, identity })));
         if (expectedRevision is not null && revision != expectedRevision) return (null, Changed());

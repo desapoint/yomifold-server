@@ -3,7 +3,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record ProviderCoverDownload(byte[] Encoded, byte[] SourceSha256);
+internal sealed record ProviderCoverDownload(byte[] Encoded, byte[] SourceSha256, string Url);
 
 internal sealed partial class MetadataAgent
 {
@@ -98,7 +98,7 @@ internal sealed partial class MetadataAgent
             }
             var saved = RasterImage.Inspect(encoded) ?? image;
             logger.LogDebug("Prepared {Provider} cover {Variant} {Path}, {Width} by {Height} pixels.", provider, variant, asset.AbsolutePath, saved.Width, saved.Height);
-            return new(encoded, SHA256.HashData(image.Bytes));
+            return new(encoded, SHA256.HashData(image.Bytes), validated);
         }
         catch (Exception error) when (error is HttpRequestException or IOException ||
             error is OperationCanceledException && !cancellationToken.IsCancellationRequested)

@@ -6125,6 +6125,7 @@ def verify_metadata_providers(executable, fixture):
                 assert all(after_progress[key] == value for key, value in before_progress["metadata"].items()
                            if key not in {"totalChapters", "totalVolumes", "status"})
                 assert owner.request(series_url + "/cover?published=true", 200) == latest_cover
+
                 cache_request = {"seriesKeys": [series["key"]], "mode": "all", "sources": ["mangadex"]}
                 owner.request(refresh, 202, method="POST", token=owner.csrf(), body=cache_request)
                 wait_for_provider_batch("ready")
@@ -6201,12 +6202,27 @@ def verify_metadata_providers(executable, fixture):
                 assert cleared["providerDetails"]["startYear"] is None and cleared["providerDetails"]["countryOfOrigin"] is None
                 assert link_map(json.loads(owner.request(other_links, 200))) == {"mangaupdates": "5"}
 
-            with start_app(executable, data, primary.parent, password, provider_service=provider_url) as url:
+            with start_app(executable, data, primary.parent, password, metadata_service=provider_url + "/graphql",
+                           provider_service=provider_url, mangadex_credentials=credentials) as url:
                 wait_for_server(url)
                 owner = Browser(url)
                 owner.sign_in(password)
                 assert json.loads(owner.request(endpoint, 200)) == saved
                 assert link_map(json.loads(owner.request(links, 200))) == expected_ids
+
+                all_covers_url = provider_covers + "/refresh"
+                owner.request(all_covers_url, 400, method="POST")
+                artwork_state["baka"] = synthetic_png(30, 150, 185, 100, 150)
+                updated_covers = json.loads(owner.request(all_covers_url, 200, method="POST", token=owner.csrf()))
+                assert updated_covers["unavailable"] == ["mangaupdates"], updated_covers
+                refreshed_baka, refreshed_dex = updated_covers["covers"]
+                assert refreshed_baka["cover"]["provider"] == "mangabaka" and not refreshed_baka["matches"]
+                assert refreshed_dex["cover"]["provider"] == "mangadex" and refreshed_dex["matches"]
+                assert webp_dimensions(owner.request(baka_thumb, 200)) == (100, 150)
+                assert owner.request(series_url + "/cover?published=true", 200) == latest_cover
+                approval = {key: refreshed_baka[key] for key in ("revision", "digest")}
+                owner.request(provider_covers + "/mangabaka/23/refresh", 204, method="PUT", token=owner.csrf(), body=approval)
+                assert owner.request(series_url + "/cover?published=true", 200) == owner.request(baka_thumb, 200)
 
             legacy = [entry for entry in entries if entry["id"] in {"anilist", "comicinfo", "mangabaka", "mangaupdates"}]
             with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
