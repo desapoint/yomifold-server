@@ -6656,6 +6656,58 @@ def verify_archive_chapter_folders(executable, fixture):
         assert [entry["contentId"] for entry in fallback] == [invalid["contentId"]], fallback
 
 
+def verify_existing_intake_match(executable, fixture):
+    media = fixture / "existing-match-media"
+    series_folder = media / "primary" / "Existing Match"
+    series_folder.mkdir(parents=True)
+    (media / "archive").mkdir()
+    with ZipFile(series_folder / "Existing Match Ch.1.cbz", "w") as book:
+        book.writestr("001.png", synthetic_png(1, 30, 40))
+
+    data = fixture / "existing-match-data"
+    password = uuid4().hex
+    with start_app(executable, data, media, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        folder = owner.roots()[0]
+        root = folder["id"]
+        owner.request(f"{LIBRARY_ROOTS}/{root}", 200, method="PUT", token=owner.csrf(),
+                      body={"path": folder["path"], "kind": "both"})
+        owner.scan(root)
+        (series,) = owner.series(root, "?view=pending")["items"]
+        key = series["key"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{key}"
+        owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(),
+                      body={"reviewFiles": series["reviewFiles"], "title": "Saved Title", "summary": "Saved summary", "kind": "manga"})
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
+            (work,) = database.execute("SELECT id FROM series_metadata WHERE title = 'Saved Title'").fetchone()
+            database.execute("INSERT INTO series_metadata_provider (series_id, provider, external_id) VALUES (?, 'anilist', '934')", (work,))
+
+        for chapter in (2, 3):
+            loose = series_folder / f"Chapter {chapter}"
+            loose.mkdir()
+            for page in range(2):
+                (loose / f"{page:03}.png").write_bytes(synthetic_png(chapter * 2 + page, 30, 40))
+        scanned = owner.scan(root)
+        (pending,) = owner.series(root, "?view=pending")["items"]
+        assert pending["hasMetadata"] and pending["existingMatchId"] == work, pending
+        assert pending["savedProviderLinks"] == [{"provider": "anilist", "id": "934"}], pending
+        assert len(pending["pendingMatchFiles"]) == 2, pending
+        request = {"metadataId": work, "reviewFiles": pending["pendingMatchFiles"], "importRevision": scanned["importRevision"]}
+        endpoint = base + "/association/confirm-match"
+        mixed = request["reviewFiles"] + [{"fileId": uuid4().hex, "contentId": uuid4().hex}]
+        owner.request(endpoint, 409, method="POST", token=owner.csrf(), body=dict(request, reviewFiles=mixed))
+        assert owner.files(root, "?view=library")["total"] == 1
+        owner.request(endpoint, 204, method="POST", token=owner.csrf(), body=request)
+        published = owner.files(root, "?view=library")["items"]
+        assert len(published) == 3 and sum(file["extension"] == "images" for file in published) == 2, published
+        assert owner.series(root, "?view=pending")["total"] == 0
+        details = json.loads(owner.request(base + "/details?published=true", 200))
+        assert (details["metadata"]["title"], details["metadata"]["summary"]) == ("Saved Title", "Saved summary")
+        assert json.loads(owner.request(base + "/provider-links?published=true", 200))[0]["id"] == "934"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -6675,6 +6727,7 @@ def main():
             verify_series_volume_map(executable, Path(fixture))
             verify_exact_reader_alignment(executable, Path(fixture))
             verify_archive_chapter_folders(executable, Path(fixture))
+            verify_existing_intake_match(executable, Path(fixture))
             verify_metadata_queue(executable, Path(fixture))
             verify_scan_checkpoints(executable, Path(fixture))
             verify_import_evidence_reset(executable, Path(fixture))

@@ -22,6 +22,7 @@ internal sealed record EditablePublicationFacts(string? Format, string? Country,
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes, SeriesChapterMapRequest? SeriesMap = null);
+internal sealed record ExistingMatchConfirmation(string? MetadataId, SeriesFileReview[]? ReviewFiles, long? ImportRevision);
 internal sealed record AssociationConfirmation(string? FileId, string? ContentId);
 
 internal static class MetadataEndpoints
@@ -57,6 +58,16 @@ internal static class MetadataEndpoints
                 ? Results.NoContent()
                 : Results.Conflict(new { message = "The file or its series metadata changed. Refresh the inventory and review the association again." });
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
+        series.MapPost("/association/confirm-match", async (Guid root, string seriesKey, ExistingMatchConfirmation change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || !IsContentId(change.MetadataId) || change.ReviewFiles is not { Length: > 0 } files
+                || !SeriesFileReview.IsValid(files)) return Results.BadRequest();
+            return store.ConfirmExistingMatch(root, seriesKey.ToLowerInvariant(), change.MetadataId!.ToLowerInvariant(), files, change.ImportRevision)
+                ? Results.NoContent()
+                : Results.Conflict(new { message = "The files or saved series changed. Refresh the inventory and review the match again." });
+        }).WithMetadata(new RequestSizeLimitAttribute(1024 * 1024));
         series.MapPost("/split-file", async (Guid root, string seriesKey, AssociationConfirmation change, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>
         {

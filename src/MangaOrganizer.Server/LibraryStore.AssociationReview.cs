@@ -50,6 +50,34 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
+    public bool ConfirmExistingMatch(Guid root, string seriesKey, string metadataId, SeriesFileReview[] files, long? importRevision)
+    {
+        using var database = OpenCoverDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        using var command = GroupCommand(database, transaction, root, seriesKey);
+        if (!MatchesImportRevision(command, importRevision) || GroupHasActiveIntakeTransfer(command) ||
+            GroupHasActiveDeletion(command) || !BindReviewedFiles(command, files)) return false;
+        command.CommandText = "SELECT " + MetadataIdForGroup;
+        if (command.ExecuteScalar() is not string current || current != metadataId) return false;
+        command.Parameters.AddWithValue("$id", current);
+        command.CommandText = """
+            WITH eligible AS (
+            """ + ReviewedFiles + """
+            )
+            SELECT COUNT(DISTINCT eligible.id) FROM eligible LEFT JOIN content_metadata link USING(content_id)
+            WHERE link.metadata_id IS NULL OR link.metadata_id = $id;
+            """;
+        if ((long)command.ExecuteScalar()! != files.Length) return false;
+
+        AttachReviewedFiles(command);
+        PublishImportDecisions(command, reviewedOnly: true);
+        RecordGroupAdditions(command);
+        AddWorkKey(command, root);
+        RecordChapterIdentities(database, command, GroupWorkKeys);
+        transaction.Commit();
+        return true;
+    }
+
     private static void StageRenamedReviews(SqliteCommand command)
     {
         // A single missing reviewed location with one new path for the same bytes is a rename.
