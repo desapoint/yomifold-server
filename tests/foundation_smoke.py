@@ -1693,7 +1693,9 @@ def verify_external_metadata(executable, fixture):
                 draft_reply = json.loads(browser.request(draft_url, 200, method="PUT", token=browser.csrf(),
                     body={"importRevision": root["importRevision"], "draft": draft}))
                 reviewed["draftRevision"] = draft_reply["revision"]
-                browser.request(pending_url + "/metadata", 409, method="PUT", token=browser.csrf(), body=reviewed)
+                conflict = json.loads(browser.request(pending_url + "/metadata", 409, method="PUT", token=browser.csrf(), body=reviewed))
+                assert "PROVIDER_ID_CONFLICT" in conflict["message"] and "anilist ID 789" in conflict["message"], conflict
+                assert "Shared work fixture revised" in conflict["message"] and "attach" in conflict["message"], conflict
                 (shared,) = browser.series(root_id, "?view=library&search=Shared+work+fixture")["items"]
                 assert shared["title"] == "Shared work fixture revised" and shared["fileCount"] == 3, shared
                 reviewed.pop("providerReview")
@@ -6332,7 +6334,8 @@ def verify_metadata_providers(executable, fixture):
                 other_url = f"{LIBRARY_ROOTS}/{root_id}/series/{other['key']}"
                 owner.request(other_url + "/metadata", 200, method="PUT", token=owner.csrf(), body={"title": "Other Work"})
                 other_links = other_url + "/provider-links"
-                owner.request(other_links, 409, method="POST", token=owner.csrf(), body={"provider": "mangadex", "id": dex_id})
+                conflict = json.loads(owner.request(other_links, 409, method="POST", token=owner.csrf(), body={"provider": "mangadex", "id": dex_id}))
+                assert "PROVIDER_ID_CONFLICT" in conflict["message"] and dex_id in conflict["message"], conflict
                 assert json.loads(owner.request(other_links, 200)) == []
                 other_review = json.loads(owner.request(other_url + "/metadata/compose?published=true", 200,
                     method="POST", token=owner.csrf(), body={"lead": {"provider": "mangaupdates", "id": "5"}, "candidates": []}))
@@ -6753,16 +6756,21 @@ def verify_existing_intake_match(executable, fixture):
         wait_for_server(url)
         owner = Browser(url)
         owner.sign_in(password)
-        folder = owner.roots()[0]
+        folder = next(folder for folder in owner.roots() if Path(folder["path"]).samefile(media / "primary"))
         root = folder["id"]
         owner.request(f"{LIBRARY_ROOTS}/{root}", 200, method="PUT", token=owner.csrf(),
                       body={"path": folder["path"], "kind": "both"})
+        settings = "/api/metadata/providers"
+        providers = json.loads(owner.request(settings, 200))["providers"]
+        owner.request(settings, 200, method="PUT", token=owner.csrf(),
+                      body={"providers": [{"id": provider["id"], "usage": "disabled"} for provider in providers]})
         owner.scan(root)
         (series,) = owner.series(root, "?view=pending")["items"]
         key = series["key"]
         base = f"{LIBRARY_ROOTS}/{root}/series/{key}"
         owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(),
-                      body={"reviewFiles": series["reviewFiles"], "title": "Saved Title", "summary": "Saved summary", "kind": "manga"})
+                      body={"reviewFiles": series["reviewFiles"], "title": "Saved Title", "summary": "Saved summary",
+                            "alternateTitles": ["Saved Alias", "Another Alias"], "kind": "manga"})
         with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
             (work,) = database.execute("SELECT id FROM series_metadata WHERE title = 'Saved Title'").fetchone()
             database.execute("INSERT INTO series_metadata_provider (series_id, provider, external_id) VALUES (?, 'anilist', '934')", (work,))
@@ -6780,7 +6788,8 @@ def verify_existing_intake_match(executable, fixture):
         request = {"metadataId": work, "reviewFiles": pending["pendingMatchFiles"], "importRevision": scanned["importRevision"]}
         endpoint = base + "/association/confirm-match"
         mixed = request["reviewFiles"] + [{"fileId": uuid4().hex, "contentId": uuid4().hex}]
-        owner.request(endpoint, 409, method="POST", token=owner.csrf(), body=dict(request, reviewFiles=mixed))
+        error = json.loads(owner.request(endpoint, 409, method="POST", token=owner.csrf(), body=dict(request, reviewFiles=mixed)))
+        assert "REVIEWED_FILES_CHANGED" in error["message"] and mixed[-1]["fileId"] in error["message"], error
         assert owner.files(root, "?view=library")["total"] == 1
         owner.request(endpoint, 204, method="POST", token=owner.csrf(), body=request)
         published = owner.files(root, "?view=library")["items"]
@@ -6789,6 +6798,97 @@ def verify_existing_intake_match(executable, fixture):
         details = json.loads(owner.request(base + "/details?published=true", 200))
         assert (details["metadata"]["title"], details["metadata"]["summary"]) == ("Saved Title", "Saved summary")
         assert json.loads(owner.request(base + "/provider-links?published=true", 200))[0]["id"] == "934"
+
+        # A differently named chapter/volume group in a different root must
+        # suggest the saved work, not a provider candidate or a new series.
+        archive_folder = next(folder for folder in owner.roots() if Path(folder["path"]).samefile(media / "archive"))
+        archive_root = archive_folder["id"]
+        archive_url = f"{LIBRARY_ROOTS}/{archive_root}"
+        owner.request(archive_url, 200, method="PUT", token=owner.csrf(),
+                      body={"path": archive_folder["path"], "kind": "both"})
+        alias_folder = media / "archive" / "Saved Alias"
+        alias_folder.mkdir()
+        for index, name in enumerate(("Saved Alias Ch.4.cbz", "Saved Alias Vol.2.cbz")):
+            with ZipFile(alias_folder / name, "w") as book:
+                book.writestr("001.png", synthetic_png(40 + index, 31, 47))
+        archive_scan = owner.scan(archive_root)
+        (alias,) = owner.series(archive_root, "?view=pending")["items"]
+        assert not alias["hasMetadata"] and alias["existingMatchId"] == work, alias
+        assert len(alias["reviewFiles"]) == 2, alias
+        assert alias["libraryMatches"][0]["id"] == work and alias["libraryMatches"][0]["preferred"], alias
+        assert alias["libraryMatches"][0]["rootId"] == root
+        assert owner.files(archive_root, "?view=library")["total"] == 0
+        queued = json.loads(owner.request(f"/api/metadata-suggestions?root={archive_root}", 200))
+        (queued_alias,) = [item for item in queued["items"] if item["seriesKey"] == alias["key"]]
+        assert queued_alias["libraryMatches"][0]["id"] == work
+        assert not queued_alias["queued"], queued_alias
+        search = json.loads(owner.request("/api/file-associations/series?publishedOnly=true&search=anilist%3A934", 200))
+        assert search["total"] == 1 and search["items"][0]["id"] == work, search
+
+        alias_url = archive_url + "/series/" + alias["key"]
+        def validate(url, published, ids):
+            return json.loads(owner.request(url + "/provider-links/validate?published=" + str(published).lower(), 200,
+                                            method="POST", token=owner.csrf(),
+                                            body=[{"provider": "anilist", "id": value} for value in ids]))
+        statuses = validate(alias_url, False, ["934", "935"])
+        statuses = {item["id"]: item for item in statuses}
+        assert statuses["934"]["status"] == "ownedElsewhere", statuses
+        assert statuses["934"]["ownerId"] == work and statuses["934"]["ownerTitle"] == "Saved Title"
+        assert statuses["934"]["ownerLocation"].startswith("Library")
+        assert statuses["935"]["status"] == "available"
+        assert {item["id"]: item["status"] for item in validate(base, True, ["934", "935"])} == {
+            "934": "linked", "935": "replacement"}
+
+        # Select only one file. A stale or missing draft revision must not
+        # publish either file or consume the newly created draft.
+        draft_url = archive_url + "/import-drafts/" + alias["key"]
+        draft = json.loads(owner.request(draft_url, 200, method="PUT", token=owner.csrf(),
+            body={"importRevision": archive_scan["importRevision"],
+                  "draft": {"selected": None, "drafts": {}}}))
+        request = {"metadataId": work, "reviewFiles": alias["reviewFiles"][:1],
+                   "importRevision": archive_scan["importRevision"], "selectLibraryWork": True}
+        endpoint = alias_url + "/association/confirm-match"
+        error = json.loads(owner.request(endpoint, 409, method="POST", token=owner.csrf(), body=request))
+        assert "DRAFT_REVISION_CHANGED" in error["message"], error
+        request["draftRevision"] = draft["revision"]
+        error = json.loads(owner.request(endpoint, 409, method="POST", token=owner.csrf(),
+            body=dict(request, importRevision=request["importRevision"] - 1)))
+        assert "IMPORT_REVISION_CHANGED" in error["message"], error
+        assert owner.files(archive_root, "?view=library")["total"] == 0
+
+        owner.request(base + "/cover-upload?published=true", 204, method="PUT", token=owner.csrf(),
+                      body=synthetic_png(75, 31, 47))
+        cover_before = owner.request(base + "/cover", 200)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            saved_before = database.execute("SELECT * FROM series_metadata WHERE id = ?", (work,)).fetchone()
+            links_before = database.execute("SELECT * FROM series_metadata_provider WHERE series_id = ?", (work,)).fetchall()
+        owner.request(endpoint, 204, method="POST", token=owner.csrf(), body=request)
+        assert owner.files(archive_root, "?view=library")["total"] == 1
+        (remaining,) = owner.series(archive_root, "?view=pending")["items"]
+        assert remaining["existingMatchId"] == work and len(remaining["pendingMatchFiles"]) == 1, remaining
+        revision = next(folder["importRevision"] for folder in owner.roots() if folder["id"] == archive_root)
+        owner.request(endpoint, 204, method="POST", token=owner.csrf(),
+            body={"metadataId": work, "reviewFiles": remaining["pendingMatchFiles"], "importRevision": revision})
+        assert owner.files(archive_root, "?view=library")["total"] == 2
+        assert owner.series(archive_root, "?view=pending")["total"] == 0
+
+        # Grouping uses the same attachment operation after file/numbering review.
+        for index, name in enumerate(("Another Alias Ch.8.cbz", "Unrelated Label Ch.9.cbz")):
+            with ZipFile(media / "archive" / name, "w") as book:
+                book.writestr("001.png", synthetic_png(80 + index, 31, 47))
+        owner.scan(archive_root)
+        groups = owner.series(archive_root, "?view=pending")["items"]
+        assert len(groups) == 2, groups
+        owner.request(archive_url + "/group-series", 204, method="POST", token=owner.csrf(), body={
+            "seriesKeys": [item["key"] for item in groups], "title": "Saved Title", "kind": "manga",
+            "libraryWorkId": work, "confirm": True,
+            "reviewFiles": [{"seriesKey": item["key"], **file} for item in groups for file in item["reviewFiles"]]})
+        assert owner.files(archive_root, "?view=library")["total"] == 4
+        assert owner.series(archive_root, "?view=pending")["total"] == 0
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT * FROM series_metadata WHERE id = ?", (work,)).fetchone() == saved_before
+            assert database.execute("SELECT * FROM series_metadata_provider WHERE series_id = ?", (work,)).fetchall() == links_before
+        assert owner.request(base + "/cover", 200) == cover_before
 
 
 def verify_installed_app(executable, fixture):

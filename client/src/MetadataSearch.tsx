@@ -25,9 +25,9 @@ export const providerNames: Record<string, string> = {
   bookwalker: 'BookWalker', shikimori: 'Shikimori', manual: 'Manual', combined: 'Combined metadata',
 };
 
-export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOut, excluded = '', fixedProvider }: {
+export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOut, excluded = '', fixedProvider, searchLabel }: {
   query: string; setQuery: (query: string) => void; busy: boolean; onSubmit: (provider: string, exact: boolean) => void;
-  onSignedOut: () => void; excluded?: string; fixedProvider?: string;
+  onSignedOut: () => void; excluded?: string; fixedProvider?: string; searchLabel?: string;
 }) {
   const [options, setOptions] = useState<{ value: string; label: string }[]>([]);
   const [provider, setProvider] = useState('all');
@@ -56,7 +56,7 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
       onChange={event => setQuery(event.target.value)} />
     {!fixedProvider && <Select label="Metadata provider" hideLabel value={selected} onChange={setProvider} disabled={busy}
         options={[{ value: 'all', label: 'All available providers' }, ...options]} />}
-    <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{busy ? 'Searching…' : fixedProvider ? 'Search' : 'Search providers'}</Button>
+    <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{busy ? 'Searching…' : searchLabel ?? (fixedProvider ? 'Search' : 'Search providers')}</Button>
     <label className="flex items-center gap-2 text-sm text-muted sm:col-span-full">
       <input type="checkbox" checked={exact} disabled={busy} onChange={event => setExact(event.target.checked)} />
       Look up an exact ID

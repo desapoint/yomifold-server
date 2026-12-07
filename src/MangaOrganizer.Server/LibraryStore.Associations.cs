@@ -1,10 +1,14 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record AssociationSeries(string Id, string Title, string? AlternateTitle, string Kind, ProviderIdentity[] ProviderLinks, string[] AlternateTitles);
+internal sealed record AssociationSeries(string Id, string Title, string? AlternateTitle, string Kind, ProviderIdentity[] ProviderLinks, string[] AlternateTitles,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? RootId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SeriesKey = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasCover = false);
 internal sealed record AssociationLocation(Guid RootId, string Folder, string RelativePath);
 internal sealed record AssociationPreview(string? CurrentTitle, AssociationSeries Target, string SeriesKey, int Count,
     IReadOnlyList<AssociationLocation> Locations, string Revision);
@@ -21,7 +25,7 @@ internal sealed partial class LibraryStore
         )
         """;
 
-    public CatalogPage<AssociationSeries> ReadAssociationSeries(string search, int offset, int limit)
+    public CatalogPage<AssociationSeries> ReadAssociationSeries(string search, int offset, int limit, bool publishedOnly = false, string? provider = null, bool exact = false)
     {
         using var database = OpenDatabase();
         RegisterTitleSearch(database);
@@ -31,6 +35,35 @@ internal sealed partial class LibraryStore
         var filter = $"""
              AND ($search = '' OR title_contains(m.title, $search) OR {AlternateTitleSearch("m")})
             """;
+        if (publishedOnly)
+        {
+            var separator = search.IndexOf(':');
+            var qualified = separator > 0 ? search[..separator].ToLowerInvariant() : null;
+            if (qualified is not null && MetadataProviderSettings.Providers.Any(item => item.Id == qualified))
+            {
+                if (provider is not null && provider != qualified) return new(0, []);
+                provider = qualified;
+                search = search[(separator + 1)..].Trim();
+                exact = true;
+            }
+            if (provider is null && Guid.TryParseExact(search, "D", out _)) provider = "mangadex";
+            var identitySearch = exact || provider is not null && (search.All(char.IsAsciiDigit) || Guid.TryParseExact(search, "D", out _));
+            if (identitySearch)
+            {
+                if (provider is null || ProviderIdentities.Normalize(provider, search) is not { } identity)
+                    return new(0, []);
+                filter = " AND EXISTS(SELECT 1 FROM series_metadata_provider link WHERE link.series_id = m.id AND link.provider = $provider AND link.external_id = $external)";
+                command.Parameters.AddWithValue("$provider", identity.Provider);
+                command.Parameters.AddWithValue("$external", identity.Id);
+            }
+            else
+                filter = $"""
+                     AND ($search = '' OR title_contains(m.title, $search) OR {AlternateTitleSearch("m")}
+                        OR EXISTS(SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
+                            WHERE cm.metadata_id = m.id AND title_contains(f.series_title, $search)
+                    """ + LibraryVisibility + "))";
+            filter += " AND m.id IN (" + PublishedAssociationWorks + ")";
+        }
         command.Parameters.AddWithValue("$search", search);
         command.CommandText = "SELECT COUNT(*)" + AvailableAssociationSeries + filter;
         var total = (long)command.ExecuteScalar()!;
@@ -39,8 +72,27 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var matches = new List<AssociationSeries>(limit);
-        using var rows = command.ExecuteReader();
-        while (rows.Read()) matches.Add(ReadAssociationSeries(rows));
+        using (var rows = command.ExecuteReader())
+            while (rows.Read()) matches.Add(ReadAssociationSeries(rows));
+        if (publishedOnly)
+        {
+            using var location = database.CreateCommand();
+            location.Transaction = transaction;
+            var work = location.Parameters.Add("$work", SqliteType.Text);
+            location.CommandText = """
+                SELECT f.root_id, f.series_key,
+                    EXISTS(SELECT 1 FROM series_cover_preference p WHERE p.series_id = cm.metadata_id)
+                    OR EXISTS(SELECT 1 FROM library_series_cover c WHERE c.root_id = f.root_id AND c.series_key = f.series_key) AS has_cover
+                FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
+                WHERE cm.metadata_id = $work
+                """ + LibraryVisibility + " ORDER BY has_cover DESC, f.root_id, f.series_key LIMIT 1;";
+            for (var i = 0; i < matches.Count; i++)
+            {
+                work.Value = matches[i].Id;
+                using var row = location.ExecuteReader();
+                if (row.Read()) matches[i] = matches[i] with { RootId = row.GetGuid(0), SeriesKey = row.GetString(1), HasCover = row.GetBoolean(2) };
+            }
+        }
         return new(total, matches);
     }
 

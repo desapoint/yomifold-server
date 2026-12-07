@@ -6,6 +6,8 @@ namespace MangaOrganizer.Server;
 internal sealed record ProviderIdentity(string Provider, string Id);
 internal sealed record ProviderLinkEdit(string Provider, string? Expected, string? Id, string? Review = null);
 internal sealed record ProviderLinkConflict(string Provider, string Id);
+internal sealed record ProviderLinkStatus(string Provider, string Id, string Status, string Message,
+    string? CurrentId = null, string? OwnerId = null, string? OwnerTitle = null, string? OwnerLocation = null);
 internal sealed record ProviderLinkResult(ProviderIdentity[] Links, ProviderLinkConflict[] Conflicts);
 
 internal static class ProviderIdentities
@@ -73,14 +75,28 @@ internal sealed partial class LibraryStore
     }
 
     internal ProviderLinkResult? SaveSeriesProviderLinks(Guid root, string key, string expected,
-        ProviderIdentity primary, IReadOnlyDictionary<string, MetadataSourceIdentity>? upstream)
+        ProviderIdentity primary, IReadOnlyDictionary<string, MetadataSourceIdentity>? upstream, Action<string>? reportFailure = null)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, key, published: true);
-        if (!GroupExists(command, published: true) || GroupHasActiveIntakeTransfer(command)) return null;
+        if (!GroupExists(command, published: true) || GroupHasActiveIntakeTransfer(command))
+        {
+            reportFailure?.Invoke("SERIES_UNAVAILABLE: The series is missing or has an active transfer. Refresh the Library after the transfer finishes.");
+            return null;
+        }
         command.CommandText = "SELECT " + MetadataIdForGroup;
-        if (command.ExecuteScalar() as string != expected) return null;
+        if (command.ExecuteScalar() as string != expected)
+        {
+            reportFailure?.Invoke("SERIES_ASSOCIATION_CHANGED: The series association changed. Reopen the editor and review the link again.");
+            return null;
+        }
+        var status = InspectProviderLink(command, expected, primary);
+        if (status.Status is "ownedElsewhere" or "replacement")
+        {
+            reportFailure?.Invoke(status.Message);
+            return null;
+        }
         using var insert = database.CreateCommand();
         insert.Transaction = transaction;
         if (!EnsureProviderLink(insert, expected, primary)) return null;
@@ -90,13 +106,17 @@ internal sealed partial class LibraryStore
         return result;
     }
 
-    internal ProviderIdentity[]? SaveEditedProviderLinks(Guid root, string key, ProviderLinkEdit[] edits)
+    internal ProviderIdentity[]? SaveEditedProviderLinks(Guid root, string key, ProviderLinkEdit[] edits, Action<string>? reportFailure = null)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, key, published: true);
-        if (!GroupExists(command, published: true) || GroupHasActiveIntakeTransfer(command) ||
-            GroupHasActiveDeletion(command) || !CanEditProviderLinks(command, edits)) return null;
+        if (!GroupExists(command, published: true) || GroupHasActiveIntakeTransfer(command) || GroupHasActiveDeletion(command))
+        {
+            reportFailure?.Invoke("SERIES_UNAVAILABLE: The series is missing or has an active file operation. Refresh the Library and try again.");
+            return null;
+        }
+        if (!CanEditProviderLinks(command, edits, reportFailure)) return null;
         command.CommandText = "SELECT " + MetadataIdForGroup;
         if (command.ExecuteScalar() is not string work) return null;
         ApplyProviderLinkEdits(command, work, edits);
@@ -115,25 +135,84 @@ internal sealed partial class LibraryStore
         return command.ExecuteScalar() is string owner && owner != work;
     }
 
-    private static bool CanEditProviderLinks(SqliteCommand command, ProviderLinkEdit[] edits)
+    // The advisory preview and the transactional write use exactly the same ownership check.
+    private static ProviderLinkStatus InspectProviderLink(SqliteCommand command, string? work, ProviderIdentity identity)
+    {
+        using var lookup = command.Connection!.CreateCommand();
+        lookup.Transaction = command.Transaction;
+        lookup.Parameters.AddWithValue("$work", (object?)work ?? DBNull.Value);
+        lookup.Parameters.AddWithValue("$provider", identity.Provider);
+        lookup.Parameters.AddWithValue("$external", identity.Id);
+        lookup.CommandText = "SELECT external_id FROM series_metadata_provider WHERE series_id = $work AND provider = $provider;";
+        var current = lookup.ExecuteScalar() as string;
+        lookup.CommandText = """
+            SELECT m.id, m.title FROM series_metadata_provider link JOIN series_metadata m ON m.id = link.series_id
+            WHERE link.provider = $provider AND link.external_id = $external;
+            """;
+        string? owner = null, title = null;
+        using (var rows = lookup.ExecuteReader())
+            if (rows.Read()) { owner = rows.GetString(0); title = rows.GetString(1); }
+        if (owner is not null && owner != work)
+        {
+            lookup.Parameters.AddWithValue("$owner", owner);
+            lookup.CommandText = "SELECT EXISTS(SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id WHERE cm.metadata_id = $owner" + LibraryVisibility + ");";
+            var published = (long)lookup.ExecuteScalar()! != 0;
+            lookup.CommandText = """
+                SELECT DISTINCT COALESCE(NULLIF(folder.name, ''), folder.path)
+                FROM library_folder folder WHERE EXISTS (
+                    SELECT 1 FROM series_metadata_binding b WHERE b.root_id = folder.root_id AND b.metadata_id = $owner
+                ) OR EXISTS (
+                    SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
+                    WHERE f.root_id = folder.root_id AND cm.metadata_id = $owner
+                ) ORDER BY 1 LIMIT 5;
+                """;
+            var folders = new List<string>();
+            using (var rows = lookup.ExecuteReader())
+                while (rows.Read()) folders.Add(rows.GetString(0));
+            var location = published ? "Library" : "Import or retained metadata (not published)";
+            if (folders.Count > 0) location += " · " + string.Join(", ", folders);
+            return new(identity.Provider, identity.Id, "ownedElsewhere",
+                $"PROVIDER_ID_CONFLICT: {identity.Provider} ID {identity.Id} is already linked to '{title}' (work {owner}, {location}). If this is the same series, attach the reviewed files to the existing work; otherwise correct the provider link.",
+                current, owner, title, location);
+        }
+        if (current == identity.Id)
+            return new(identity.Provider, identity.Id, "linked", "Already linked to this series — safe to reuse.", current);
+        if (current is not null)
+            return new(identity.Provider, identity.Id, "replacement",
+                $"PROVIDER_LINK_MISMATCH: This series currently has {identity.Provider} ID {current}; requested ID {identity.Id}. Review and explicitly replace the existing link if it is incorrect.", current);
+        return new(identity.Provider, identity.Id, "available", "Available — not assigned elsewhere.");
+    }
+
+    internal ProviderLinkStatus[]? ReadProviderLinkStatuses(Guid root, string key, bool published, ProviderIdentity[] identities)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, key, published);
+        if (!GroupExists(command, published)) return null;
+        command.CommandText = "SELECT " + MetadataIdForGroup;
+        var work = command.ExecuteScalar() as string;
+        return identities.Select(identity => InspectProviderLink(command, work, identity)).ToArray();
+    }
+
+    private static bool CanEditProviderLinks(SqliteCommand command, ProviderLinkEdit[] edits, Action<string>? reportFailure = null)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var work = command.ExecuteScalar() as string;
         var existing = work is null ? [] : ReadProviderLinks(command.Connection!, command.Transaction!, work);
-        using var lookup = command.Connection!.CreateCommand();
-        lookup.Transaction = command.Transaction;
-        lookup.CommandText = "SELECT series_id FROM series_metadata_provider WHERE provider = $provider AND external_id = $id;";
-        var provider = lookup.Parameters.Add("$provider", SqliteType.Text);
-        var external = lookup.Parameters.Add("$id", SqliteType.Text);
+        var failures = new List<string>();
         foreach (var edit in edits)
         {
-            if (existing.FirstOrDefault(link => link.Provider == edit.Provider)?.Id != edit.Expected) return false;
-            if (edit.Id is null) continue;
-            provider.Value = edit.Provider;
-            external.Value = edit.Id;
-            if (lookup.ExecuteScalar() is string owner && owner != work) return false;
+            var current = existing.FirstOrDefault(link => link.Provider == edit.Provider)?.Id;
+            if (current != edit.Expected)
+            {
+                failures.Add($"PROVIDER_LINK_CHANGED: {edit.Provider} currently has ID {current ?? "(none)"}, but the review expected {edit.Expected ?? "(none)"}. Reload the metadata editor and review the link again.");
+                continue;
+            }
+            if (edit.Id is { } id && InspectProviderLink(command, work, new(edit.Provider, id)) is { Status: "ownedElsewhere" } conflict)
+                failures.Add(conflict.Message);
         }
-        return true;
+        if (failures.Count > 0) reportFailure?.Invoke(string.Join(" ", failures));
+        return failures.Count == 0;
     }
 
     private static void ApplyProviderLinkEdits(SqliteCommand command, string work, ProviderLinkEdit[] edits)
@@ -177,30 +256,24 @@ internal sealed partial class LibraryStore
             if (work is not null && work != linked) return null;
             work = linked;
         }
-        if (work is null || !MetadataCandidateGroups.Compatible(ReadProviderLinks(database, transaction, work).Concat(links))) return null;
+        if (work is null || !IsPublishedAssociationWork(database, transaction, work) ||
+            !MetadataCandidateGroups.Compatible(ReadProviderLinks(database, transaction, work).Concat(links))) return null;
         return work;
     }
 
-    private static bool CanWriteReviewedProviderLinks(SqliteCommand command, IReadOnlyDictionary<string, MetadataSourceIdentity>? sources)
+    private static bool CanWriteReviewedProviderLinks(SqliteCommand command, IReadOnlyDictionary<string, MetadataSourceIdentity>? sources, Action<string>? reportFailure = null)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var work = command.ExecuteScalar() as string;
-        using var lookup = command.Connection!.CreateCommand();
-        lookup.Transaction = command.Transaction;
-        lookup.CommandText = """
-            SELECT 1 FROM series_metadata_provider WHERE provider = $provider AND
-                ((external_id = $external AND series_id IS NOT $work) OR (series_id = $work AND external_id <> $external));
-            """;
-        lookup.Parameters.AddWithValue("$work", (object?)work ?? DBNull.Value);
-        var provider = lookup.Parameters.Add("$provider", SqliteType.Text);
-        var external = lookup.Parameters.Add("$external", SqliteType.Text);
-        foreach (var link in ProviderIdentities.From(sources))
+        var conflicts = ProviderIdentities.From(sources).Select(link => InspectProviderLink(command, work, link))
+            .Where(status => status.Status is "ownedElsewhere" or "replacement").ToArray();
+        if (conflicts.Length > 0)
         {
-            provider.Value = link.Provider;
-            external.Value = link.Id;
-            if (lookup.ExecuteScalar() is not null) return false;
+            var owners = conflicts.Where(item => item.OwnerId is not null).Select(item => item.OwnerId).Distinct().Count();
+            reportFailure?.Invoke((owners > 1 ? "MULTIPLE_SERIES_MATCH: Provider identities belong to different works. " : "") +
+                string.Join(" ", conflicts.Select(conflict => conflict.Message)));
         }
-        return true;
+        return conflicts.Length == 0;
     }
 
     private static void SaveDiscoveredProviderLinks(SqliteCommand command, string id,

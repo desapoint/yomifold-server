@@ -24,7 +24,8 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesMetadata? SavedMetadata = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? SavedProviderLinks = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExistingMatchId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesFileReview[]? PendingMatchFiles = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesFileReview[]? PendingMatchFiles = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LibraryMatchCandidate[]? LibraryMatches = null);
 
 internal sealed partial class LibraryStore
 {
@@ -240,14 +241,15 @@ internal sealed partial class LibraryStore
             "oldest-indexed" => "addition_date IS NULL, addition_date, latest, ",
             _ => ""
         };
-        const string matchFields = """
+        var matchFields = """
             , (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 (SELECT candidates FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0),
                 can_confirm_match, review_files, has_local_cover, local_cover_id, candidate.work_key,
                 COALESCE((SELECT lookup_failed FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0),
-                pending_match_files
-            """;
+                pending_match_files,
+                (SELECT lookup_state FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
+            """ + " " + SuggestionArchiveEvidence.Replace("groups.", "candidate.", StringComparison.Ordinal);
         var readingFields = includeReading ? ", " + CoverReadingResultFields : "";
         includeCoverRevision = includeCoverRevision && published;
         var coverRevision = includeCoverRevision ? """
@@ -264,6 +266,7 @@ internal sealed partial class LibraryStore
         var items = new List<CatalogSeries>(limit);
         var missingProgress = new List<(int Index, CoverReadingGroup Group)>();
         var savedWorks = new List<(int Index, string Work)>();
+        var libraryCandidates = new List<(int Index, MetadataProposal[]? Proposals, Dictionary<string, MetadataLookupState> State, string Evidence)>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
@@ -278,12 +281,14 @@ internal sealed partial class LibraryStore
                     : DoujinFilename.Parse(Path.GetFileNameWithoutExtension(title))?.Title ?? "";
             }
             var displayTitle = lookupTitle switch { null => title, "" => "Unidentified series", _ => lookupTitle };
-            var readingOffset = includeMatches ? 18 : 8;
+            var readingOffset = includeMatches ? 20 : 8;
             var progress = includeReading ? ReadCoverReadingSummary(rows, readingOffset) : null;
             if (includeReading && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, readingOffset + 4)));
             var existingMatch = includeMatches && hasMetadata ? ReadText(rows, 15) : null;
             var pending = existingMatch is null ? null : JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(17));
             if (existingMatch is not null) savedWorks.Add((items.Count, existingMatch));
+            else if (includeMatches && !hasMetadata && rows.GetBoolean(11))
+                libraryCandidates.Add((items.Count, proposals, ReadLookupState(ReadText(rows, 18)), rows.GetString(19)));
             items.Add(new(rows.GetGuid(0), rows.GetString(1), displayTitle, rows.GetInt64(3), suggested, rows.GetBoolean(5),
                 hasMetadata, includeMatches && rows.GetBoolean(11) && rows.GetBoolean(10),
                 published ? ReadText(rows, 7) : null, lookupTitle,
@@ -308,6 +313,30 @@ internal sealed partial class LibraryStore
                 idParameter.Value = work;
                 items[index] = items[index] with { SavedMetadata = ReadMetadataById(saved, "$savedWork"),
                     SavedProviderLinks = ReadProviderLinks(database, transaction, work) };
+            }
+        }
+
+        if (libraryCandidates.Count > 0)
+        {
+            var index = ReadLibraryMatchIndex(database, transaction);
+            foreach (var (position, proposals, state, archiveEvidence) in libraryCandidates)
+            {
+                var item = items[position];
+                if (item.ReviewFiles is not { Count: > 0 }) continue;
+                var matches = ResolveLibraryMatches(database, transaction, index, item.RootId, item.Key, item.LookupTitle ?? item.Title,
+                    RankedCandidates(proposals, configuration.Providers, item.RootId, automaticOnly: true),
+                    LocalEvidencePending(SuggestionProviders(configuration.Providers, false), item.RootId, archiveEvidence, state));
+                if (matches.Length == 0) continue;
+                item = item with { LibraryMatches = matches };
+                if (matches.FirstOrDefault(candidate => candidate.Preferred) is { } match)
+                {
+                    using var saved = database.CreateCommand();
+                    saved.Transaction = transaction;
+                    saved.Parameters.AddWithValue("$savedWork", match.Id);
+                    item = item with { ExistingMatchId = match.Id, PendingMatchFiles = item.ReviewFiles.ToArray(),
+                        SavedMetadata = ReadMetadataById(saved, "$savedWork"), SavedProviderLinks = match.ProviderLinks };
+                }
+                items[position] = item;
             }
         }
 

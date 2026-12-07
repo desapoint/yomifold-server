@@ -45,18 +45,27 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, RankedMetadat
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var due = targets.Where(target => !state[target.Key].Complete && (state[target.Key].RetryAt ?? 0) <= now).ToArray();
 
-        // Both interactive and automatic lookup use the same adapter selection, search, ranking and grouping.
-        var remote = due.Where(target => target.RootId is null).ToArray();
-        if (remote.Length > 0)
-        {
-            var result = await catalog.Search(work.Title, remote.Select(target => target.Preference).ToArray(), [], stoppingToken, queued: true);
-            foreach (var target in remote) Record(target, result);
-        }
-        foreach (var target in due.Where(target => target.RootId is not null))
+        // First inspect folder-scoped embedded evidence. It can contradict a
+        // title-only Library match and must never be skipped by that match.
+        var localTargets = due.Where(target => target.RootId is not null).ToArray();
+        foreach (var target in localTargets)
         {
             var archives = store.ReadProviderArchives(target.RootId!.Value, work.SeriesKey, false, true);
             var result = await catalog.Search(work.Title, [target.Preference], archives ?? [], stoppingToken, queued: true);
             Record(target, result);
+        }
+
+        if (localTargets.Length > 0)
+            targets = store.ReadMetadataLookupTargets(work with { State = state, Candidates = proposals.ToArray() });
+        foreach (var target in targets)
+            if (!state.TryGetValue(target.Key, out var saved) || saved.Evidence != target.Evidence)
+                state[target.Key] = new(target.Evidence);
+        var remote = targets.Where(target => target.RootId is null && !state[target.Key].Complete &&
+            (state[target.Key].RetryAt ?? 0) <= now).ToArray();
+        if (remote.Length > 0)
+        {
+            var result = await catalog.Search(work.Title, remote.Select(target => target.Preference).ToArray(), [], stoppingToken, queued: true);
+            foreach (var target in remote) Record(target, result);
         }
 
         var required = targets.Select(target => state[target.Key]).ToArray();

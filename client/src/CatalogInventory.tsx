@@ -18,9 +18,10 @@ import type { CatalogFilterValues, ReadingStatus } from './CatalogFilters';
 import { CollectionForm, SeriesCollectionMembership, useTagNames } from './CollectionControls';
 import { DeleteSelectionAction, DeleteSelectionDialog } from './DeleteSelection';
 import { FileAssociationEditor } from './FileAssociationEditor';
+import { librarySourceKey, type SavedSeriesMatch } from './LibraryAssociation';
 import { FileMove } from './FileOperations';
 import { IntakeChanges, IntakeGroupingDialog } from './IntakeGrouping';
-import { hasIntakeSuggestion, resolveIntakeMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
+import { hasIntakeSuggestion, resolveIntakeMatch, selectedLibraryMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
 import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
@@ -76,7 +77,7 @@ type CatalogEntry = {
 export type Series = { metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
   metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
   savedMetadata?: Metadata; savedProviderLinks?: import("./MetadataSearch").ProviderIdentity[]; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
-  lookupTitle?: string; reviewFiles?: ReviewedFile[]; existingMatchId?: string; pendingMatchFiles?: ReviewedFile[]; readingProgress?: CoverReading };
+  lookupTitle?: string; reviewFiles?: ReviewedFile[]; existingMatchId?: string; pendingMatchFiles?: ReviewedFile[]; libraryMatches?: SavedSeriesMatch[]; readingProgress?: CoverReading };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
 type InventoryProps = { rootId: string; version: string; onSignedOut: () => void };
 type FileManagement = { onDataChanged: () => void; managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[]; allowDeletion?: boolean;
@@ -641,7 +642,9 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
 
   const draft = inventory.intakeReview?.props(series.key) ?? {};
   const selectedMatch = resolveIntakeMatch(series, draft);
-  const coverDraft = coverForMetadata(draft.coverDraft, selectedMatch);
+  const libraryMatch = selectedLibraryMatch(series, draft);
+  const attaching = !!libraryMatch || !!series.existingMatchId && !draft.intakeDraft && !draft.selectionCleared;
+  const coverDraft = attaching ? undefined : coverForMetadata(draft.coverDraft, selectedMatch);
   const reviewed = () => { inventory.intakeReview?.clear(series.key); inventory.onDataChanged(); };
   const remoteArtwork = coverDraft?.kind === 'provider' && coverDraft.sourceKey === selectedMatch?.sourceKey
     ? selectedMatch?.remoteCovers?.find(cover => cover.provider === coverDraft.source && (!coverDraft.id || cover.id === coverDraft.id)) ??
@@ -659,8 +662,8 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
             available={coverDraft?.kind === 'automatic' ? !!series.hasLocalCover : series.hasCover || coverDraft?.kind === 'local'}
             localOnly={coverDraft?.kind === 'automatic' || !series.hasMetadata} candidateId={coverDraft?.kind === 'local' ? coverDraft.candidateId : undefined}
             revision={coverVersion} className="intake-series-thumbnail" />}
-        <ChooseSeriesCover {...draft} coverDraft={coverDraft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
-          candidate={selectedMatch} stage={!series.hasMetadata} published={series.hasMetadata} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
+        {!attaching && <ChooseSeriesCover {...draft} coverDraft={coverDraft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
+          candidate={selectedMatch} stage={!series.hasMetadata} published={series.hasMetadata} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />}
         <button type="button" className="intake-series-title flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg
           border-0 bg-transparent p-1 text-start text-ink hover:bg-nav-hover"
           title={series.title} aria-expanded={open} aria-controls={filesId} onClick={() => setOpen(value => !value)}>
@@ -681,7 +684,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
         <FileInventory {...inventory} seriesKey={series.key} onInspect={onInspect} management={inventory} catalogView={catalogView}
           importGroupSize={series.fileCount} seriesToolbar={actions => <SeriesInfo {...draft} rootId={inventory.rootId} seriesKey={series.key}
             title={series.title} lookupTitle={series.lookupTitle} version={inventory.version} onChange={reviewed} onSignedOut={inventory.onSignedOut}
-            suggestion={!series.hasMetadata ? selectedMatch : undefined} reviewFiles={series.reviewFiles} actions={<>
+            suggestion={!series.hasMetadata && !attaching ? selectedMatch : undefined} attachingExisting={attaching} reviewFiles={series.reviewFiles} actions={<>
               {actions}
               {inventory.allowDeletion && <DeleteSelectionAction rootId={inventory.rootId}
                 title="Delete this series" selection={{ scope: 'import-series', ids: [series.key] }}
@@ -1030,7 +1033,7 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
       onClearIntakeSelection: () => persist(key, { ...state, selected: undefined, selectionCleared: true }),
       readIntakeDraft: id => state?.drafts?.[id?.toString() ?? 'local'],
       onIntakeDraft: draft => {
-        const id = draft.pendingProvider ? `pending/${draft.pendingProvider.provider}/${draft.pendingProvider.id}` : draft.candidate?.sourceKey ?? 'local';
+        const id = draft.libraryMatch ? librarySourceKey(draft.libraryMatch) : draft.pendingProvider ? `pending/${draft.pendingProvider.provider}/${draft.pendingProvider.id}` : draft.candidate?.sourceKey ?? 'local';
         const drafts = { ...state?.drafts, [id]: draft };
         if (state?.selected && state.selected !== id && state.drafts?.[state.selected]?.pendingProvider) delete drafts[state.selected];
         return persist(key, { selected: id, cover: draft.cover, drafts });
@@ -1074,7 +1077,8 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   const coverSelections = selected;
   const suggestionKeys = canSelect ? page?.items.filter(item => {
     const draft = intakeReview?.props(item.key).intakeDraft;
-    return !!(draft?.candidate || draft?.values);
+    const review = intakeReview?.props(item.key);
+    return !review?.selectionCleared && !!(draft?.candidate || draft?.values || draft?.libraryMatch || (!draft && item.existingMatchId));
   }).map(item => item.key) ?? [] : [];
   const allSuggestionsSelected = suggestionKeys.length > 0 && suggestionKeys.every(key => selection.selected.has(key));
   const suggestionLabel = allSuggestionsSelected ? 'Deselect suggestions' : 'Select suggestions';
@@ -1112,7 +1116,11 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
           disabled={batchBusy} onSignedOut={onSignedOut} onChanged={() => { selection.stop(); inventory.onDataChanged(); }} />}
       </StickyActionBar>}
       {grouping && <IntakeGroupingDialog rootId={rootId} series={grouping}
-        pendingTargets={grouping.filter(item => !intakeReview?.props(item.key).intakeDraft && hasIntakeSuggestion(item))} onSignedOut={onSignedOut}
+        pendingTargets={grouping.filter(item => !intakeReview?.props(item.key).intakeDraft && !item.libraryMatches?.length && hasIntakeSuggestion(item))}
+        libraryTargets={[...new Map(grouping.flatMap(item => {
+          const selected = selectedLibraryMatch(item, intakeReview?.props(item.key));
+          return [...(item.libraryMatches ?? []), ...(selected ? [selected] : [])].map(match => [match.id, match] as const);
+        })).values()]} onSignedOut={onSignedOut}
         onClose={() => setGrouping(null)} onSaved={() => { setGrouping(null); selection.stop(); inventory.onDataChanged(); }} />}
       {page?.total === 0 && (focusSeriesKey ? <p>This series is no longer in this Import folder.</p> :
         search || reading !== 'all' || filterCounts(filters).total ?

@@ -22,7 +22,7 @@ internal sealed record EditablePublicationFacts(string? Format, string? Country,
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes, SeriesChapterMapRequest? SeriesMap = null);
-internal sealed record ExistingMatchConfirmation(string? MetadataId, SeriesFileReview[]? ReviewFiles, long? ImportRevision);
+internal sealed record ExistingMatchConfirmation(string? MetadataId, SeriesFileReview[]? ReviewFiles, long? ImportRevision, string? DraftRevision = null, bool SelectLibraryWork = false);
 internal sealed record AssociationConfirmation(string? FileId, string? ContentId);
 
 internal static class MetadataEndpoints
@@ -64,9 +64,11 @@ internal static class MetadataEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
                 || !IsContentId(change.MetadataId) || change.ReviewFiles is not { Length: > 0 } files
                 || !SeriesFileReview.IsValid(files)) return Results.BadRequest();
-            return store.ConfirmExistingMatch(root, seriesKey.ToLowerInvariant(), change.MetadataId!.ToLowerInvariant(), files, change.ImportRevision)
+            string? failure = null;
+            return store.ConfirmExistingMatch(root, seriesKey.ToLowerInvariant(), change.MetadataId!.ToLowerInvariant(), files, change.ImportRevision,
+                message => failure = message, change.DraftRevision, change.SelectLibraryWork)
                 ? Results.NoContent()
-                : Results.Conflict(new { message = "The files or saved series changed. Refresh the inventory and review the match again." });
+                : Results.Conflict(new { message = failure ?? "The files or saved series changed. Refresh the inventory and review the match again." });
         }).WithMetadata(new RequestSizeLimitAttribute(1024 * 1024));
         series.MapPost("/split-file", async (Guid root, string seriesKey, AssociationConfirmation change, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>
@@ -256,20 +258,17 @@ internal static class MetadataEndpoints
                 fieldReviews.Count > 0 || change.ClearMetadata || !MetadataRefreshPlan.SameReading(cachedReview.Restore(), metadata)))
                 return Results.BadRequest(new { message = "Review the changed fields in the metadata editor before saving." });
             if (tags is not null) metadata = metadata with { ManualTags = tags };
+            string? failure = null;
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
                 change.ReviewFiles, cover, change.ImportRevision, change.DraftRevision, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
                 linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts,
                 suggestionRevision: cachedReview?.SuggestionRevision, suggestionProviders: cachedReview?.SuggestionProviders,
-                attachExisting: change.ConfirmSuggestion || attachExisting) is { } saved
-                ? Results.Ok(saved) : change.ProviderReview is not null || linkEdits is { Length: > 0 }
-                    ? Results.Conflict(new { message = "The series changed or a provider ID is already linked to another Library series." })
-                    : change.ImportRevision is not null
-                    ? Results.Conflict(new { message = "Import or the reviewed files changed. Refresh Import and review the draft again." })
-                    : cover is not null
-                    ? Results.Conflict(new { message = "The reviewed files or cover changed. Refresh the inventory and review again." })
-                    : change.ReviewFiles is not null
-                        ? Results.Conflict(new { message = "The reviewed files changed. Refresh the inventory and review the files again." })
-                        : Results.NotFound();
+                attachExisting: change.ConfirmSuggestion || attachExisting, reportFailure: message => failure = message) is { } saved
+                ? Results.Ok(saved)
+                : change.ProviderReview is not null || linkEdits is { Length: > 0 } || change.ImportRevision is not null ||
+                    cover is not null || change.ReviewFiles is not null
+                    ? Results.Conflict(new { message = failure ?? "The review changed. Refresh and review the current series again." })
+                    : Results.Json(new { message = failure ?? "The series is no longer available. Refresh the inventory." }, statusCode: 404);
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024 * 1024));
 
         series.MapPut("/coverage", async (Guid root, string seriesKey, CoverageChange change, bool? published, LibraryStore store,

@@ -55,12 +55,13 @@ internal static class MetadataQueueEndpoints
                     if (preparation.Error is { } error) return error;
                     cover = preparation.Cover;
                 }
+                string? failure = null;
                 var saved = store.SaveMetadata(root, key, metadata, published: false, useProviderTags: false,
                     input.ReviewFiles, cover,
                     input.ImportRevision, input.DraftRevision, composedReview: true,
-                    suggestionRevision: reviewedRevision, suggestionProviders: review.SuggestionProviders, attachExisting: true);
+                    suggestionRevision: reviewedRevision, suggestionProviders: review.SuggestionProviders, attachExisting: true, reportFailure: message => failure = message);
                 return saved is not null ? Results.Ok(saved) :
-                    Results.Conflict(new { message = "This match or series changed. Refresh the list and review the current suggestion." });
+                    Results.Conflict(new { message = failure ?? "This match or series changed. Refresh the list and review the current suggestion." });
             }
             catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
             {

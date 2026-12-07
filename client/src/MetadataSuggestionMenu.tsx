@@ -5,11 +5,13 @@ import { CoverImage } from './SeriesCover';
 import { publicationSummary } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
 import { Button } from './ui';
+import { libraryCover, type SavedSeriesMatch } from './LibraryAssociation';
 
-export function MetadataSuggestionMenu({ matches, selected, disabled, onSelect, onReview, onOpen, onSearch, loading, localCover, onClear, onAdd, defaultLabel }: {
+export function MetadataSuggestionMenu({ matches, selected, disabled, onSelect, onReview, onOpen, onSearch, loading, localCover, onClear, onAdd, defaultLabel, libraryMatches = [], selectedLibraryId, onSelectLibrary }: {
   matches: Metadata[]; selected: number; disabled: boolean; onClear?: () => void; onAdd?: (candidate: Metadata) => void; defaultLabel?: string; onSelect: (candidate: Metadata) => void;
   onReview?: (review: CandidateReview) => void;
   onOpen?: () => void; onSearch?: () => void; loading?: boolean; localCover?: string;
+  libraryMatches?: SavedSeriesMatch[]; selectedLibraryId?: string; onSelectLibrary?: (match: SavedSeriesMatch) => void;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -61,8 +63,19 @@ export function MetadataSuggestionMenu({ matches, selected, disabled, onSelect, 
       className="fixed inset-auto m-0 max-h-[50dvh] w-72 overflow-auto overscroll-contain rounded-xl
         border border-control bg-elevated p-1.5 text-ink shadow-lg">
       <ul className="m-0 grid list-none gap-1 p-0" role="list">
-        {onClear && <li><Button variant="ghost" align="start" className="w-full" aria-pressed={selected < 0}
+        {onClear && <li><Button variant="ghost" align="start" className="w-full" aria-pressed={selected < 0 && !selectedLibraryId}
           onClick={() => act(onClear)}>No selection</Button></li>}
+        {onSelectLibrary && libraryMatches.map(match => <li key={'library/' + match.id}>
+          <Button variant="ghost" align="start" className="w-full gap-2 p-1.5 text-start text-ink" disabled={disabled}
+            aria-pressed={selectedLibraryId === match.id} onClick={() => act(() => onSelectLibrary(match))}>
+            <CoverImage src={libraryCover(match)} className="h-12 w-8 shrink-0 rounded" />
+            <span className="min-w-0 flex-1">
+              <strong className="block truncate">{match.title}</strong>
+              <span className="block text-xs text-muted">Existing Library series · {match.evidence ?? 'Selected work'}</span>
+            </span>
+            {selectedLibraryId === match.id && <Check className="size-3.5 shrink-0 text-accent-readable" aria-hidden="true" />}
+          </Button>
+        </li>)}
         {matches.map((candidate, index) => <li key={candidate.sourceKey ?? 'local'}
           className={`flex min-w-0 items-center gap-1 rounded-md pe-0.5 ${index === selected ? 'bg-nav-active' : ''}`}>
           <Button variant="ghost" align="start" className="min-w-0 flex-1 gap-2 p-1.5 text-start text-ink"

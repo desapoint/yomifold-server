@@ -15,11 +15,24 @@ internal sealed partial class LibraryStore
         command.CommandText = "SELECT " + MetadataIdForGroup;
         if (targetMetadata != command.ExecuteScalar() as string)
             return "The destination series association changed. Review the destination again.";
+        if (group.LibraryWorkId is { } libraryWork)
+        {
+            if (!group.Confirm || !IsPublishedAssociationWork(database, transaction, libraryWork))
+                return "The chosen Library work is no longer available. Refresh and review the destination.";
+            targetMetadata = libraryWork;
+        }
         if (files.Any(file => file.MetadataId is not null && file.MetadataId != targetMetadata ||
             file.SeriesKey != groupKey && file.BindingId is not null))
             return "The selection includes a different saved association. Correct that association in Tools before grouping these entries.";
 
-        var existing = group.Target is null ? null : ReadMetadata(command);
+        SeriesMetadata? existing;
+        if (group.LibraryWorkId is { } destination)
+        {
+            command.Parameters.AddWithValue("$destination", destination);
+            existing = ReadMetadataById(command, "$destination");
+            if (existing is null) return "The selected Library metadata no longer exists. Refresh the destination.";
+        }
+        else existing = group.Target is null ? null : ReadMetadata(command);
         var groupTitle = existing?.Title ?? group.Title;
         if (group.PendingMatch is { } pending)
         {
@@ -83,8 +96,10 @@ internal sealed partial class LibraryStore
                 WriteMetadata(command, new(groupTitle, group.Kind, null, null, null, null, null, null, group.Tags), scoped: true);
             else
             {
-                command.Parameters.AddWithValue("$id", targetMetadata!);
-                AttachReviewedFiles(command);
+                // Preserve the same file-only attachment contract as individual and bulk confirmation.
+                AttachExistingWork(command, root, targetMetadata!, bindGroup: group.LibraryWorkId is not null,
+                    scoped: true, clearDraft: false);
+                return null;
             }
         }
         else if (group.Target is null)
