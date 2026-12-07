@@ -6425,6 +6425,7 @@ def verify_series_volume_map(executable, fixture):
     (primary.parent / "archive").mkdir()
     data = fixture / "chapter-map-data"
     provider_id = str(uuid4())
+    feed_requests = []
 
     def book(label, pages, color):
         with ZipFile(primary / f"Series Map Ch.{label}.cbz", "w") as archive:
@@ -6440,7 +6441,11 @@ def verify_series_volume_map(executable, fixture):
 
     class Provider(BaseHTTPRequestHandler):
         def do_GET(self):
-            assert urlsplit(self.path).path == f"/manga/{provider_id}/feed", self.path
+            request = urlsplit(self.path)
+            assert request.path == f"/manga/{provider_id}/feed", self.path
+            query = parse_qs(request.query)
+            assert query.get("limit") == ["500"] and "includes[]" not in query, query
+            feed_requests.append(query["offset"][0])
             releases = [("1", "2", 2, "en"), ("1", "2", 3, "fr"), ("2", "2", 4, "en"),
                         ("3", "3", 2, "en"), ("4", "3", 2, "en"), ("5", "4", 2, "en")]
             body = json.dumps({"total": len(releases), "data": [
@@ -6496,6 +6501,13 @@ def verify_series_volume_map(executable, fixture):
                           body={"volume": "4", "chapter": "5", "completed": True})
             entries = [{"chapter": chapter, "volume": volume} for chapter, volume in [("1", "2"), ("2", "2"), ("3", "3"), ("4", "3"), ("5", "4")]]
             scope = {"seriesKey": key, "providerId": provider_id, "entries": entries}
+            feed = f"/api/metadata/providers/mangadex/{provider_id}/chapters?compact=true"
+            page = json.loads(owner.request(feed, 200))
+            assert (page["limit"], page["total"], len(page["items"])) == (500, 6, 6)
+            assert json.loads(owner.request(feed, 200)) == page
+            assert feed_requests == ["0"]
+            owner.request(feed + "&refresh=true", 200)
+            assert feed_requests == ["0", "0"]
             owner.request(write, 409, method="PUT", token=owner.csrf(),
                           body={"changes": [], "seriesMap": dict(scope, entries=entries[:1])})
             owner.request(write, 204, method="PUT", token=owner.csrf(),
@@ -6531,6 +6543,18 @@ def verify_series_volume_map(executable, fixture):
             assert json.loads(owner.request(base + "/chapter-volume-map?published=true", 200))["reviewed"] == [
                 {"chapter": "1", "volume": "7"}]
             owner.request(write, 204, method="PUT", token=owner.csrf(), body={"changes": [], "seriesMap": scope})
+            assert feed_requests == ["0", "0"], "Confirming the map refetched the cached listing"
+            revised_files = owner.files(root, f"?seriesKey={key}&view=library&includeCoverage=true&suggestCoverage=true")["items"]
+            reviewed = [file for file in revised_files if file["coverage"].get("reviewed")]
+            assert len(reviewed) == 3
+            owner.request(write, 204, method="PUT", token=owner.csrf(), body={
+                "changes": [coverage(file, "", []) for file in reviewed],
+            })
+            assert all(not file["coverage"].get("reviewed") for file in
+                       owner.files(root, f"?seriesKey={key}&view=library&includeCoverage=true&suggestCoverage=true")["items"])
+            retained = json.loads(owner.request(base + "/chapter-volume-map?published=true", 200))
+            assert retained["entries"] == entries and retained["reviewed"] == [{"chapter": "1", "volume": "7"}]
+            assert retained["providerId"] == provider_id
             for release in primary.glob("Series Map *.cbz"):
                 release.unlink()
             owner.scan(root)

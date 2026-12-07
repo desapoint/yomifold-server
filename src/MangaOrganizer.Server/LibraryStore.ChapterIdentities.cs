@@ -65,7 +65,8 @@ internal sealed partial class LibraryStore
             JOIN chapter_state state ON state.canonical_id = c.canonical_id
             """ + scope + """
 
-            ORDER BY c.source <> '', c.source COLLATE NOCASE, chapter_sort(c.volume), edition_position NULLS LAST, chapter_sort(c.label), c.id LIMIT $limit OFFSET $offset;
+            ORDER BY CASE WHEN $currentOnly THEN c.resolution = 'unresolved' OR state.completion_conflict OR state.preference_conflict ELSE 0 END DESC,
+                c.source <> '', c.source COLLATE NOCASE, chapter_sort(c.volume), edition_position NULLS LAST, chapter_sort(c.label), c.id LIMIT $limit OFFSET $offset;
             """;
         var items = new List<ChapterIdentity>(limit);
         using var rows = command.ExecuteReader();

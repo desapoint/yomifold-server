@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getCsrfToken } from './api';
+import { ChapterIdentityReview } from './ChapterMappingEditor';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
-import type { MangaDexChapter, MangaDexPage } from './ProviderReferenceDialogs';
+import type { MangaDexChapter, MangaDexPage } from './seriesChapterMap';
 import { allowedMatch, buildChapterMap, effectiveChapterVolumes, inheritedFileVolume, localEvidence, mangaDexListedRange, mangaDexVolumeEntries, matchOverrideChapters, mismatchDescriptions, seriesChapterRanges } from './seriesChapterMap';
 import type { ChapterVolume, FileMatch, Labels, MapFile, Mismatch } from './seriesChapterMap';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
 
 type Props = {
-  rootId: string; seriesKey: string; published?: boolean;
+  rootId: string; seriesKey: string; published?: boolean; version?: string;
   onSignedOut: () => void; onChange?: () => void; onClose: () => void;
 };
-type Fields = { volume: string; chapters: string; inheritChapters?: boolean; filledMismatches?: Mismatch[] };
+type Fields = { volume: string; chapters: string; inheritChapters?: boolean; restore?: boolean; filledMismatches?: Mismatch[] };
 type SavedMap = { providerId: string | null; entries: ChapterVolume[]; reviewed: ChapterVolume[] };
 type FilePage = { items: MapFile[]; total: number };
 const empty = { volume: '', chapters: '' };
@@ -30,7 +31,7 @@ function filenameOrder(left: string | null, right: string | null) {
   return left === null ? Number(right !== null) : right === null ? -1 : left.localeCompare(right, undefined, { numeric: true });
 }
 
-export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, onSignedOut, onChange, onClose }: Props) {
+export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, version = '', onSignedOut, onChange, onClose }: Props) {
   const linksUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}/provider-links?published=${published}&allowEmpty=true`;
   const mapUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}/chapter-volume-map?published=${published}`;
   const [savedMap, setSavedMap] = useState<SavedMap>();
@@ -44,28 +45,33 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
   const [allowedMismatches, setAllowedMismatches] = useState<Set<Mismatch>>(new Set());
   const [loadingReferences, setLoadingReferences] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [identityReview, setIdentityReview] = useState(false);
+  const [progress, setProgress] = useState<{ loaded: number; total: number }>();
+  const [lookupFailed, setLookupFailed] = useState(false);
   const notify = useToast();
   const liveEntries = useMemo(() => mangaDexVolumeEntries(references), [references]);
-  const providerEntries = providerId ? liveEntries : savedMap?.entries;
+  const useLiveMap = !!providerId && liveEntries.length > 0;
+  const providerEntries = useLiveMap ? liveEntries : savedMap?.entries;
   const effective = useMemo(() => effectiveChapterVolumes(providerEntries ?? [], savedMap?.reviewed ?? []), [providerEntries, savedMap]);
   const chapterRanges = useMemo(() => seriesChapterRanges(effective), [effective]);
   const fallback = useMemo(() => (savedMap?.entries ?? []).map(entry => ({
     id: entry.chapter, ...entry, title: null, language: null, groups: [], pageCount: null,
   })), [savedMap]);
-  const map = useMemo(() => buildChapterMap(providerId ? references : fallback, files ?? [], effective, savedMap?.reviewed),
-    [providerId, references, fallback, files, effective, savedMap]);
+  const map = useMemo(() => buildChapterMap(useLiveMap ? references : [...references, ...fallback], files ?? [], effective, savedMap?.reviewed),
+    [useLiveMap, references, fallback, files, effective, savedMap]);
   const savedVolumes = useMemo(() => new Map(savedMap?.entries.map(entry => [entry.chapter, entry.volume])), [savedMap]);
-  const mapChanged = !!providerId && !!savedMap && (liveEntries.length !== savedMap.entries.length ||
+  const mapChanged = useLiveMap && !!savedMap && (liveEntries.length !== savedMap.entries.length ||
     liveEntries.some(entry => savedVolumes.get(entry.chapter) !== entry.volume));
 
   useEffect(() => {
     const request = new AbortController();
     setFiles(null);
-    setSavedMap(undefined);
     setDrafts(new Map());
     setFileError('');
     setProviderId(undefined);
     setProviderMessage('');
+    setLookupFailed(false);
+    setProgress(undefined);
     setReferences([]);
     setLoadingReferences(true);
     async function read<T>(url: string): Promise<T> {
@@ -99,9 +105,11 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
       }
       const result: MangaDexChapter[] = [];
       for (let offset = 0; ; ) {
-        const page = await read<MangaDexPage>(`/api/metadata/providers/mangadex/${link.id}/chapters?offset=${offset}`);
+        const query = new URLSearchParams({ offset: String(offset), compact: 'true', refresh: String(revision > 0) });
+        const page = await read<MangaDexPage>(`/api/metadata/providers/mangadex/${link.id}/chapters?${query}`);
         result.push(...page.items);
         offset += page.limit;
+        if (!request.signal.aborted) setProgress({ loaded: Math.min(offset, page.total), total: page.total });
         if (offset >= page.total) break;
         if (offset >= 10000 || page.limit <= 0) throw new Error('This MangaDex listing exceeds the chapter lookup limit.');
       }
@@ -118,7 +126,10 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
       if (!request.signal.aborted) setSavedMap(result);
     }).catch(() => { if (!request.signal.aborted) setProviderMessage('Could not read the saved series map.'); });
     void loadReferences().catch((failure: unknown) => {
-      if (!request.signal.aborted) setProviderMessage(failure instanceof Error ? failure.message : 'Could not load MangaDex chapters.');
+      if (!request.signal.aborted) {
+        setLookupFailed(true);
+        setProviderMessage(failure instanceof Error ? failure.message : 'Could not load MangaDex chapters.');
+      }
     }).finally(() => { if (!request.signal.aborted) setLoadingReferences(false); });
     return () => request.abort();
   }, [linksUrl, mapUrl, onSignedOut, published, revision, rootId, seriesKey]);
@@ -140,20 +151,35 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
   }, [map.rows]);
 
   const editableFiles = [...new Map((files ?? []).filter(editable).map(file => [keyFor(file), file])).values()];
+  const restoring = [...drafts.values()].some(draft => draft.restore);
+  const saveSeriesMap = mapChanged && !restoring;
   const changes = editableFiles.flatMap(file => {
     const original = file.coverage ? fields(file.coverage) : empty;
     const draft = drafts.get(keyFor(file));
+    if (restoring && !draft) return [];
     const value = draft ?? initial(file);
     const defaultVolume = file.coverage ? inheritedFileVolume(file.coverage, effective) ?? '' : '';
-    if (value.chapters === original.chapters && (value.volume === original.volume || value.volume === defaultVolume) &&
+    if (!draft?.restore && value.chapters === original.chapters && (value.volume === original.volume || value.volume === defaultVolume) &&
         (value.chapters.length > 0 || !draft || file.coverage?.reviewed || !formatMatch(localEvidence(file))))
       return [];
     return [{ fileId: file.id, contentId: file.contentId, seriesKey: file.seriesKey, revision: file.coverage!.revision,
-      volume: value.volume, chapters: value.chapters.split(/[,\n]/).map(chapter => chapter.trim()).filter(Boolean) }];
+      volume: draft?.restore ? '' : value.volume,
+      chapters: draft?.restore ? [] : value.chapters.split(/[,\n]/).map(chapter => chapter.trim()).filter(Boolean) }];
   });
 
   function setRow(file: MapFile, value: Fields) {
     setDrafts(current => new Map(current).set(keyFor(file), value));
+  }
+
+  function restoreEvidence(filesToRestore: MapFile[]) {
+    setDrafts(current => {
+      const updated = new Map(current);
+      for (const file of filesToRestore) {
+        if (file.coverage?.reviewed) updated.set(keyFor(file), { ...fields(localEvidence(file)), restore: true });
+        else updated.delete(keyFor(file));
+      }
+      return updated;
+    });
   }
 
   function matchedFields(match: FileMatch, chosen: Labels): Fields {
@@ -174,11 +200,12 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
   }
 
   async function confirm() {
-    if (saving || (!changes.length && !mapChanged)) return;
+    if (saving || (!changes.length && !saveSeriesMap)) return;
     setSaving(true);
     try {
       const linkedProvider = providerId ?? savedMap?.providerId;
-      const seriesMap = linkedProvider ? { seriesKey, providerId: linkedProvider, ...(mapChanged ? { entries: liveEntries } : {}) } : undefined;
+      const seriesMap = !restoring && linkedProvider ? { seriesKey, providerId: linkedProvider,
+        ...(saveSeriesMap ? { entries: liveEntries } : {}) } : undefined;
       const response = await fetch(`${ROOTS_URL}/${rootId}/file-coverage?published=${published}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
         body: JSON.stringify({ changes, seriesMap }),
@@ -188,7 +215,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
         const failure = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(failure?.message ?? 'Could not save the file links. Check the volume numbers and chapter ranges.');
       }
-      notify('success', mapChanged ? 'Series chapter and volume map saved.' :
+      notify('success', saveSeriesMap ? 'Series chapter and volume map saved.' :
         `Updated coverage for ${changes.length} ${changes.length === 1 ? 'file' : 'files'}.`);
       onChange?.();
       onClose();
@@ -205,9 +232,21 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
 
   return <Modal title="Chapter and volume map" wide onClose={() => { if (!saving) onClose(); }}>
     <div className="grid gap-4">
-      {loadingReferences && <p role="status" className="m-0 text-sm text-muted">Loading MangaDex chapters…</p>}
-      {mapChanged && <p className="m-0 text-sm text-muted">Confirm to update the series map. Chapter files can use this map for their volumes.</p>}
+      <div className="action-row" aria-label="Chapter map views">
+        <Button variant="secondary" aria-pressed={!identityReview} onClick={() => setIdentityReview(false)}>Files and volumes</Button>
+        <Button variant="secondary" aria-pressed={identityReview} onClick={() => setIdentityReview(true)}>Chapter identities</Button>
+      </div>
+      {loadingReferences && <p role="status" className="m-0 text-sm text-muted">
+        {progress?.total ? `Loading MangaDex chapters… ${progress.loaded.toLocaleString()} of ${progress.total.toLocaleString()} listings`
+          : 'Loading MangaDex chapters…'}
+      </p>}
       {providerMessage && <p className="m-0 text-sm text-muted">{providerMessage}</p>}
+      {identityReview && saveSeriesMap && <p className="m-0 text-sm text-muted">
+        Confirm the series map in Files and volumes to make newly listed chapters available for identity review.
+      </p>}
+      {identityReview ? <ChapterIdentityReview rootId={rootId} seriesKey={seriesKey} version={version}
+        published={published} references={references.length ? references : fallback} onSignedOut={onSignedOut} onChange={onChange} /> : <>
+      {saveSeriesMap && <p className="m-0 text-sm text-muted">Confirm to update the series map. Chapter files can use this map for their volumes.</p>}
       {counts.length > 0 && <details open={files?.length === 0} className="rounded-lg border border-line p-3">
         <summary className="cursor-pointer font-semibold">Series map</summary>
         <div className="mt-2 grid gap-2">
@@ -227,7 +266,9 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
       <div className="action-row">
         <strong>Files {files && `(${files.length})`}</strong>
         <Button variant="secondary" disabled={saving || !canFill} onClick={fillAll}>Apply all MangaDex matches</Button>
-        <Button variant="ghost" disabled={saving || !files || drafts.size > 0} onClick={() => setRevision(value => value + 1)}>Refresh map</Button>
+        <Button variant="secondary" disabled={saving || !(drafts.size || editableFiles.some(file => file.coverage?.reviewed))}
+          onClick={() => restoreEvidence(editableFiles)}>Restore all from local evidence</Button>
+        <Button variant="ghost" disabled={saving || loadingReferences || !files || drafts.size > 0} onClick={() => setRevision(value => value + 1)}>Refresh map</Button>
       </div>
       {detectedMismatches.size > 0 && <fieldset className="grid gap-1 rounded-lg border border-line px-3 pb-2">
         <legend className="px-1 text-sm font-semibold">Allow matches with</legend>
@@ -264,7 +305,9 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
             <div className="min-w-0">
               <strong className="text-sm wrap-anywhere">{file.relativePath}</strong>
               {filledWithMismatch && <span className="ml-2 inline-flex rounded-full border border-danger px-2 py-0.5 text-xs font-semibold text-danger">Filled with mismatch</span>}
-              <p className="m-0 text-sm text-muted">{match ? formatMatch(match.labels) : 'No MangaDex match'}</p>
+              <p className="m-0 text-sm text-muted">{match ? formatMatch(match.labels) : loadingReferences ? 'Checking MangaDex for a match…' :
+                lookupFailed || !providerId ? 'MangaDex matches unavailable' : 'No MangaDex match'}</p>
+              {value.restore && <p className="m-0 text-sm text-muted">Restoring local evidence on confirm</p>}
               {listedRange && <p className="m-0 text-sm text-muted">MangaDex lists chapters {listedRange}</p>}
               {match?.volumeOptions?.length && !match.labels.volume ? <p className="m-0 text-sm text-muted">Choose a volume from {match.volumeOptions.join(', ')}.</p> : null}
               <p className="m-0 text-xs text-muted">Local pages {file.pageCount ?? 'unknown'} · MangaDex {match && !match.labels.chapters.length ? 'listed volume pages' : 'pages'} {match?.pageCounts.length ? match.pageCounts.join(' or ') : 'unknown'}</p>
@@ -274,15 +317,15 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
             <div className="grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] gap-2">
               <label className="grid gap-1 text-sm">Volume
                 <input aria-label={`Volume for ${file.relativePath}`} maxLength={13} inputMode="decimal" value={value.volume} disabled={locked}
-                  onChange={event => setRow(file, { ...value, volume: event.target.value })} />
+                  onChange={event => setRow(file, { ...value, volume: event.target.value, restore: false })} />
               </label>
               <label className="grid min-w-0 gap-1 text-sm">Chapters
                 <input aria-label={`Chapters for ${file.relativePath}`} maxLength={7500} placeholder="8-14, 14.5" value={inheritedRange ?? value.chapters} disabled={locked}
-                  onChange={event => setRow(file, { ...value, chapters: event.target.value, inheritChapters: false })} />
+                  onChange={event => setRow(file, { ...value, chapters: event.target.value, inheritChapters: false, restore: false })} />
                 {inheritedRange && <span className="text-xs text-muted">From the series map. Edit to override for this file.</span>}
               </label>
               <div className="action-row col-span-2 justify-end">
-                <Button variant="ghost" size="compact" disabled={locked} onClick={() => setRow(file, fields(localEvidence(file)))}>Restore evidence</Button>
+                <Button variant="ghost" size="compact" disabled={locked} onClick={() => restoreEvidence([file])}>Restore evidence</Button>
                 <Button variant="secondary" size="compact" disabled={locked || !chosen}
                   onClick={() => { if (match && chosen) setRow(file, matchedFields(match, chosen)); }}>Apply MangaDex match</Button>
               </div>
@@ -290,12 +333,13 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
           </li>;
         })}
       </ul>
+      </>}
     </div>
-    <ModalFooter>
+    {!identityReview && <ModalFooter>
       <Button variant="secondary" disabled={saving} onClick={onClose}>Cancel</Button>
-      <Button disabled={saving || (!changes.length && !mapChanged) || changes.length > 10000} onClick={() => void confirm()}>
-        {saving ? 'Saving…' : changes.length ? `Confirm ${changes.length} ${changes.length === 1 ? 'file' : 'files'}` : mapChanged ? 'Confirm series map' : 'Confirm'}
+      <Button disabled={saving || (!changes.length && !saveSeriesMap) || changes.length > 10000} onClick={() => void confirm()}>
+        {saving ? 'Saving…' : changes.length ? `Confirm ${changes.length} ${changes.length === 1 ? 'file' : 'files'}` : saveSeriesMap ? 'Confirm series map' : 'Confirm'}
       </Button>
-    </ModalFooter>
+    </ModalFooter>}
   </Modal>;
 }

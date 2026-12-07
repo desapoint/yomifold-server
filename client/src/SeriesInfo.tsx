@@ -1,7 +1,6 @@
 import { Bookmark, Check, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { ChapterMappingEditor } from './ChapterMappingEditor';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import type { ComparisonFile } from './MetadataComparison';
 import { getCsrfToken } from './api';
@@ -1079,10 +1078,8 @@ export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupT
         onSignedOut={context.onSignedOut} onSaved={onChange} />
       {actions}
       <Button variant="secondary" onClick={() => setChapterVolumeMap(true)}>Chapter and volume map</Button>
-      {chapterVolumeMap && <SeriesChapterMapDialog rootId={context.rootId} seriesKey={context.seriesKey}
+      {chapterVolumeMap && <SeriesChapterMapDialog rootId={context.rootId} seriesKey={context.seriesKey} version={context.version}
         onSignedOut={context.onSignedOut} onChange={onChange} onClose={() => setChapterVolumeMap(false)} />}
-      <ChapterMappingEditor rootId={context.rootId} seriesKey={context.seriesKey}
-        version={context.version} onSignedOut={context.onSignedOut} onChange={onChange} />
     </div>
   </section>;
 }
