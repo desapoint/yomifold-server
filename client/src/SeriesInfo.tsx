@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import type { ComparisonFile } from './MetadataComparison';
-import { getCsrfToken } from './api';
+import { getCsrfToken, metadataProviderRoutes } from './api';
 import { attachExistingSeries, SavedSeriesRows, searchSavedSeries } from './LibraryAssociation';
 import type { SavedSeriesMatch, SavedSeriesPage } from './LibraryAssociation';
 import { usePageSize } from './PageSize';
@@ -313,7 +313,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       if (!result.title) throw new Error();
       if (!request.signal.aborted) setLocalTitle(result.title);
     }).catch(() => { if (!request.signal.aborted) setLocalTitleError(true); });
-    void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
+    void fetch(metadataProviderRoutes.settings, { signal: request.signal }).then(async response => {
       if (response.status === 401) return context.onSignedOut();
       if (response.ok) {
         const result = await response.json() as {
@@ -903,7 +903,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
 
   useEffect(() => {
     const request = new AbortController();
-    void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
+    void fetch(metadataProviderRoutes.settings, { signal: request.signal }).then(async response => {
       if (response.status === 401) return props.onSignedOut();
       if (!response.ok) throw new Error();
       const settings = await response.json() as { mode: 'single' | 'combined'; combineLists: boolean };

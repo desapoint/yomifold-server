@@ -28,7 +28,7 @@ Use stable work and chapter IDs with exact numbering, edition-specific mappings 
 
 ## Provider source organization
 
-Provider source files are organized by capability under `src/MangaOrganizer.Server/Providers/`, with one folder per service and shared infrastructure kept separate. The current refactor is limited to existing metadata providers; future capabilities require their own approved implementation. See [Provider source organization](METADATA-PROVIDERS.md).
+Provider modules and shared service clients live at the root of `src/MangaOrganizer.Server/Providers/`, while capability-specific adapters live under the corresponding capability directory. `ProviderModules` registers each service once, the registry reports its implemented typed contracts, and endpoints are grouped under `/api/providers/{capability}`. Future capabilities require their own approved implementation. See [Provider source organization](METADATA-PROVIDERS.md).
 
 ## WebUI design requirements
 

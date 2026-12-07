@@ -9,9 +9,9 @@ internal static class MetadataProviderEndpoints
 {
     public static void MapMetadataProviders(this RouteGroupBuilder api)
     {
-        var group = api.MapGroup("/metadata/providers").RequireAuthorization();
-        group.MapGet("", (LibraryStore store) => Settings(store.ReadMetadataProviderConfiguration()));
-        group.MapPut("", async (MetadataProviderSettingsChange change, LibraryStore store, HttpContext context,
+        var group = api.MapGroup("/providers/metadata").RequireAuthorization();
+        group.MapGet("/settings", (LibraryStore store) => Settings(store.ReadMetadataProviderConfiguration()));
+        group.MapPut("/settings", async (MetadataProviderSettingsChange change, LibraryStore store, HttpContext context,
             IAntiforgery antiforgery) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !MetadataProviderSettings.IsValid(change.Providers) || change.Mode is not (null or "single" or "combined") ||

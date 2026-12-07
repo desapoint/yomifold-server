@@ -1,4 +1,4 @@
-import { getCsrfToken } from './api';
+import { getCsrfToken, metadataProviderRoutes } from './api';
 import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
@@ -35,7 +35,7 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
   useEffect(() => {
     if (fixedProvider) return;
     const request = new AbortController();
-    void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
+    void fetch(metadataProviderRoutes.settings, { signal: request.signal }).then(async response => {
       if (response.status === 401) return onSignedOut();
       if (!response.ok) return;
       const settings = await response.json() as { providers: { id: string; enabled: boolean; label: string; linkOnly: boolean }[] };
@@ -69,7 +69,7 @@ export async function searchProviders(query: string, provider: string, scope: Re
   const params = new URLSearchParams({ ...scope, title: value });
   if (provider) params.set('provider', provider);
   if (exact && !value.includes(':')) params.set('id', value);
-  const response = await fetch('/api/metadata/providers/search?' + params);
+  const response = await fetch(metadataProviderRoutes.search + '?' + params);
   if (response.status === 401) { onSignedOut(); return null; }
   if (!response.ok) {
     const issue = await response.json().catch(() => null) as { message?: string } | null;

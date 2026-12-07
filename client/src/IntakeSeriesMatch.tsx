@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { MetadataCandidateReview } from './MetadataCandidateReview';
 import type { CandidateReview } from './MetadataCandidateReview';
 import { MetadataSuggestionMenu } from './MetadataSuggestionMenu';
-import { getCsrfToken } from './api';
+import { getCsrfToken, metadataProviderRoutes } from './api';
 import { attachExistingSeries, libraryCover, libraryMetadata, type SavedSeriesMatch } from './LibraryAssociation';
 import type { Series } from './CatalogInventory';
 import { cachedGroupMetadata, prepareProviderReview, providerNames } from './MetadataSearch';
@@ -160,7 +160,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       const incoming = metadataReferences(item);
       const references = [...selected, ...incoming.filter(entry => !selected.some(old => old.provider === entry.provider))];
       if (!references.length || add && references.length === selected.length) return;
-      const response = await fetch('/api/metadata/providers');
+      const response = await fetch(metadataProviderRoutes.settings);
       if (response.status === 401) { onSignedOut(); return; }
       if (!response.ok) throw new Error('Could not load metadata provider settings.');
       const settings = await response.json() as { mode: 'single' | 'combined'; combineLists: boolean };
@@ -460,7 +460,7 @@ export function IntakeCoverActions({ series, reviewFor, onSignedOut, onSaved, on
     try {
       let priority: string[] = [];
       if (source === 'remote') {
-        const response = await fetch('/api/metadata/providers');
+        const response = await fetch(metadataProviderRoutes.settings);
         if (response.status === 401) { onSignedOut(); return; }
         if (!response.ok) throw new Error('Could not load metadata provider settings.');
         const settings = await response.json() as { providers: { id: string; usage: string; linkOnly?: boolean }[] };

@@ -1,3 +1,4 @@
+import { metadataProviderRoutes } from './api';
 import { BookOpen } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -94,7 +95,7 @@ function Cover({ rootId, path, available, revision, className, title, highResolu
 
 function providerPreviewUrl(src?: string) {
   return src && /^(?:https?:)?\/\//i.test(src)
-    ? '/api/metadata/providers/cover-preview?url=' + encodeURIComponent(src)
+    ? metadataProviderRoutes.coverPreview(src)
     : src;
 }
 

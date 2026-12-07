@@ -1,6 +1,6 @@
 import { ArrowLeft, ChevronDown, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
-import { getCsrfToken } from './api';
+import { getCsrfToken, metadataProviderRoutes } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import { CoverImage, CoverPreview } from './SeriesCover';
@@ -103,7 +103,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const available = await response.json() as Source[];
-      const preferenceResponse = await fetch('/api/metadata/providers', { signal: request.signal });
+      const preferenceResponse = await fetch(metadataProviderRoutes.settings, { signal: request.signal });
       if (preferenceResponse.status === 401) return onSignedOut();
       const preferences = preferenceResponse.ok ? await preferenceResponse.json() as {
         mode: 'single' | 'combined'; providers: { id: string; enabled: boolean }[]
