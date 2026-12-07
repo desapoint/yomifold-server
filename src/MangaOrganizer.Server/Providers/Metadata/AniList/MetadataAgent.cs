@@ -1,9 +1,6 @@
 using System.Net;
-using System.Net.Http.Json;
-using System.Net.Http.Headers;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using static MangaOrganizer.Server.AniListClient;
 
 namespace MangaOrganizer.Server;
 
@@ -16,42 +13,20 @@ internal sealed partial class MetadataAgent : IDisposable
         staff(page:1,perPage:12) { edges { role node { name { full } } } }
         """;
     private const string SearchQuery = "query($title:String!){Page(page:1,perPage:8){media(search:$title,type:MANGA){" + MediaFields + "}}}";
-    private readonly HttpClient client;
+    private readonly AniListClient client;
     private readonly ILogger<MetadataAgent> logger;
-    private readonly Uri endpoint;
-    private static readonly TimeSpan MinimumRequestSpacing = TimeSpan.FromSeconds(3);
-    private readonly SemaphoreSlim requestGate = new(1);
-    private int interactiveRequests;
-    private DateTimeOffset rateLimitUntil;
-    private DateTimeOffset nextRequestAt;
 
-    public MetadataAgent(string? localEndpoint, ILogger<MetadataAgent> logger)
+    public MetadataAgent(AniListClient client, ILogger<MetadataAgent> logger)
     {
+        this.client = client;
         this.logger = logger;
-        endpoint = new Uri("https://graphql.anilist.co");
-        if (!string.IsNullOrEmpty(localEndpoint))
-        {
-            if (!Uri.TryCreate(localEndpoint, UriKind.Absolute, out var local) || !local.IsLoopback ||
-                local.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(local.UserInfo))
-            {
-                throw new InvalidOperationException("The metadata service override must be a loopback HTTP(S) endpoint.");
-            }
-            endpoint = local;
-        }
-
-        client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            Timeout = TimeSpan.FromSeconds(12),
-            MaxResponseContentBufferSize = 1024 * 1024,
-        };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("MangaOrganizer/0.1");
     }
 
     public async Task<IReadOnlyList<MetadataMatch>> Search(string title, CancellationToken cancellationToken) =>
-        ReadMatches(await Request(SearchQuery, new { title }, cancellationToken));
+        ReadMatches(await client.Request(SearchQuery, new { title }, cancellationToken));
 
     public async Task<IReadOnlyList<MetadataMatch>?> SearchQueued(string title, CancellationToken cancellationToken) =>
-        await Request(SearchQuery, new { title }, cancellationToken, queued: true) is { } data ? ReadMatches(data) : null;
+        await client.Request(SearchQuery, new { title }, cancellationToken, queued: true) is { } data ? ReadMatches(data) : null;
 
     private static MetadataMatch[] ReadMatches(MetadataData? data) =>
         (data?.Page?.Media ?? []).OfType<ProviderMedia>().Select(ToMatch).OfType<MetadataMatch>().ToArray();
@@ -59,107 +34,25 @@ internal sealed partial class MetadataAgent : IDisposable
     public async Task<MetadataMatch?> Read(int id, CancellationToken cancellationToken)
     {
         var query = "query($id:Int!){Media(id:$id,type:MANGA){" + MediaFields + "}}";
-        var data = await Request(query, new { id }, cancellationToken);
+        var data = await client.Request(query, new { id }, cancellationToken);
         return data?.Media is { } media ? ToMatch(media) : null;
     }
 
     public async Task<AniListReleaseProgress?> ReadReleaseProgress(int id, CancellationToken cancellationToken)
     {
         const string query = "query($id:Int!){Media(id:$id,type:MANGA){id status chapters volumes}}";
-        var data = await Request(query, new { id }, cancellationToken);
+        var data = await client.Request(query, new { id }, cancellationToken);
         return data?.Media is { } media && media.Id == id
             ? new(id, Truncate(media.Status, 40), ValidTotal(media.Chapters), ValidTotal(media.Volumes)) : null;
     }
 
     public void Dispose()
     {
-        client.Dispose();
-        requestGate.Dispose();
         providerArtwork.Dispose();
         artworkRequests.Dispose();
     }
 
     public static string ListingUrl(int id) => $"https://anilist.co/manga/{id}";
-
-    private async Task<MetadataData?> Request(string query, object variables, CancellationToken cancellationToken, bool queued = false)
-    {
-        if (!queued) Interlocked.Increment(ref interactiveRequests);
-        try
-        {
-            if (queued)
-            {
-                if (Volatile.Read(ref interactiveRequests) != 0 || !await requestGate.WaitAsync(0, cancellationToken))
-                    return null;
-            }
-            else
-            {
-                await requestGate.WaitAsync(cancellationToken);
-            }
-
-            try
-            {
-                if (queued && Volatile.Read(ref interactiveRequests) != 0) return null;
-                var now = DateTimeOffset.UtcNow;
-                if (rateLimitUntil > now)
-                    throw RateLimited(rateLimitUntil);
-                var wait = nextRequestAt - now;
-                if (wait > TimeSpan.Zero)
-                {
-                    if (queued) return null;
-                    await Task.Delay(wait, cancellationToken);
-                }
-                nextRequestAt = DateTimeOffset.UtcNow + MinimumRequestSpacing;
-                return await SendRequest(query, variables, cancellationToken);
-            }
-            finally
-            {
-                requestGate.Release();
-            }
-        }
-        finally
-        {
-            if (!queued) Interlocked.Decrement(ref interactiveRequests);
-        }
-    }
-
-    private async Task<MetadataData?> SendRequest(string query, object variables, CancellationToken cancellationToken)
-    {
-        try
-        {
-            using var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { query, variables }));
-            content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            using var response = await client.PostAsync(endpoint, content, cancellationToken);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            {
-                var now = DateTimeOffset.UtcNow;
-                var retry = response.Headers.RetryAfter;
-                var resume = retry?.Date ?? now.Add(retry?.Delta ?? TimeSpan.FromSeconds(60));
-                if (resume <= now) resume = now.AddSeconds(3);
-                rateLimitUntil = resume;
-                throw RateLimited(resume);
-            }
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new MetadataLookupException("The metadata provider is unavailable. You can enter details manually.");
-            }
-
-            var body = await response.Content.ReadFromJsonAsync<MetadataResponse>(cancellationToken);
-            if (body?.Data is null)
-            {
-                throw new MetadataLookupException("The metadata provider did not return a usable result.");
-            }
-
-            return body.Data;
-        }
-        catch (Exception error) when (error is HttpRequestException or JsonException ||
-            error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
-        {
-            throw new MetadataLookupException("The metadata provider could not be reached. Try again or enter details manually.");
-        }
-    }
-
-    private static MetadataLookupException RateLimited(DateTimeOffset retryAt) =>
-        new("AniList is rate-limiting requests. Queued lookups will retry later.", retryAt);
 
     private static MetadataMatch? ToMatch(ProviderMedia media)
     {
@@ -244,18 +137,5 @@ internal sealed partial class MetadataAgent : IDisposable
     private static int? ValidTotal(int? value) => value is > 0 and <= 100_000 ? value : null;
     private static int? ValidYear(ProviderDate? value) => value?.Year is > 0 and <= 9999 ? value.Year : null;
 
-    private sealed record MetadataResponse(MetadataData? Data);
-    private sealed record MetadataData(ProviderPage? Page, ProviderMedia? Media);
-    private sealed record ProviderPage(ProviderMedia?[]? Media);
-    private sealed record ProviderMedia(int Id, ProviderTitle? Title, string? Description, string? Status, int? Chapters,
-        int? Volumes, ProviderTag?[]? Tags, string?[]? Genres, string? Format, string? CountryOfOrigin, ProviderDate? StartDate,
-        ProviderDate? EndDate, ProviderCover? CoverImage, ProviderStaff? Staff, string?[]? Synonyms, int? IdMal);
-    private sealed record ProviderTitle(string? English, string? Romaji, string? Native);
-    private sealed record ProviderTag(string? Name, bool? IsMediaSpoiler, bool? IsGeneralSpoiler);
-    private sealed record ProviderDate(int? Year);
-    private sealed record ProviderCover(string? Medium, string? Large, string? ExtraLarge);
-    private sealed record ProviderStaff(ProviderCredit?[]? Edges);
-    private sealed record ProviderCredit(string? Role, ProviderPerson? Node);
-    private sealed record ProviderPerson(ProviderName? Name);
-    private sealed record ProviderName(string? Full);
+
 }

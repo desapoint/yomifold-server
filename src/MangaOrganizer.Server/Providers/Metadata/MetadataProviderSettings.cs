@@ -27,7 +27,8 @@ internal static class MetadataProviderSettings
 {
     internal static readonly MetadataProviderInfo[] Providers =
     [
-        new("anilist", "AniList", "https://anilist.co/", "https://docs.anilist.co/guide/terms-of-use"),
+        new(AniListProvider.Definition.Id, AniListProvider.Definition.Label,
+            AniListProvider.Definition.Website, AniListProvider.Definition.Terms),
         new(MangaUpdatesProvider.Definition.Id, MangaUpdatesProvider.Definition.Label,
             MangaUpdatesProvider.Definition.Website, MangaUpdatesProvider.Definition.Terms),
         new(MangaBakaProvider.Definition.Id, MangaBakaProvider.Definition.Label,

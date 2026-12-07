@@ -58,14 +58,11 @@ internal sealed partial class MetadataAgent
         CancellationToken cancellationToken)
     {
         var asset = new Uri(validated);
-        var url = endpoint.IsLoopback
-            ? new UriBuilder(endpoint) { Path = asset.AbsolutePath, Query = asset.Query }.Uri
-            : asset;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
-            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            using var response = await client.GetArtwork(asset, deadline.Token);
             if (!response.IsSuccessStatusCode)
             {
                 logger.LogDebug("{Provider} cover {Variant} {Path} returned HTTP {StatusCode}.", provider, variant, asset.AbsolutePath, (int)response.StatusCode);

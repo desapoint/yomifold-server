@@ -5952,6 +5952,10 @@ def verify_metadata_providers(executable, fixture):
                 dex_module = next(item for item in registry if item["descriptor"]["id"] == "mangadex")
                 assert dex_module["capabilities"] == module["capabilities"]
                 assert json.loads(owner.request("/api/providers/mangadex", 200)) == dex_module
+                anilist_module = next(item for item in registry if item["descriptor"]["id"] == "anilist")
+                assert anilist_module["capabilities"] == [{"id": "metadata", "features":
+                    [*module["capabilities"][0]["features"], "prioritized-queued-search", "lightweight-release-progress"]}]
+                assert json.loads(owner.request("/api/providers/anilist", 200)) == anilist_module
                 owner.request("/api/providers/unknown-provider", 404)
                 assert not calls
                 settings = json.loads(owner.request(endpoint, 200))

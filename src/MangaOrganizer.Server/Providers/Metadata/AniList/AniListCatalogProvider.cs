@@ -4,7 +4,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetadataProvider
 {
-    public string Id => "anilist";
+    public string Id => AniListProvider.Definition.Id;
     public bool IsValidId(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0;
 
     public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken) =>
