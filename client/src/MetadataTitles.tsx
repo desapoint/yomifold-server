@@ -89,11 +89,9 @@ export function AlternateTitleEditor({ values, variants, defaultLanguage, option
     reset();
   }
 
-  return <section aria-label="Alternate titles" className="grid min-w-0 gap-2">
-    <div className="flex min-w-0 items-center justify-between gap-2">
-      <h3 className="m-0 text-base font-medium">Alternate titles</h3>
-      {fieldAction}
-    </div>
+  return <section aria-label="Alternate titles" className={`grid min-w-0 items-start gap-2
+    ${fieldAction ? 'grid-cols-[minmax(0,1fr)_auto]' : ''}`}>
+    <h3 className="col-span-full m-0 text-base font-medium">Alternate titles</h3>
     {!!values.length && <ul className="m-0 flex min-w-0 list-none flex-wrap items-center gap-1.5 rounded-lg border border-control bg-field p-1.5">
       {values.map(title => <li key={title} className={`inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-full border
         bg-nav-active py-0.5 ps-2.5 pe-0.5 text-sm leading-tight text-ink ${editing === title ? 'border-accent' : 'border-nav-line'}`}>
@@ -115,7 +113,8 @@ export function AlternateTitleEditor({ values, variants, defaultLanguage, option
         </div>
       </li>)}
     </ul>}
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+    {fieldAction && <div className="col-start-2 row-start-2">{fieldAction}</div>}
+    <div className={`flex min-w-0 flex-wrap items-center gap-2 ${values.length ? 'col-span-full' : 'col-start-1 row-start-2'}`}>
       <input className="min-w-0 flex-1" aria-label={editing ? 'Edit alternate title' : 'New alternate title'}
         placeholder={editing ? 'Edit alternate title' : 'Add alternate title'} maxLength={300} value={entry}
         disabled={disabled || (!editing && values.length >= 32)} onChange={event => { setEntry(event.target.value); setError(''); }}
@@ -127,7 +126,7 @@ export function AlternateTitleEditor({ values, variants, defaultLanguage, option
       </Button>
       {editing && <Button type="button" variant="ghost" icon={X} aria-label="Cancel title edit" onClick={reset} />}
     </div>
-    {error && <p className="m-0 text-sm text-danger" role="alert">{error}</p>}
+    {error && <p className="col-span-full m-0 text-sm text-danger" role="alert">{error}</p>}
   </section>;
 }
 
