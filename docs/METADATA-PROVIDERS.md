@@ -144,3 +144,14 @@ Migration sequence (each requires its own validation gate):
 No publication-structure, tracking, content or identification implementation
 is introduced by these initial steps. Do not migrate subsequent providers
 before the pilot's build and fixture tests pass.
+
+## Docker build context qualification
+
+The first MangaUpdates pilot passed native Windows and Linux CI, including the
+fixture-backed metadata provider smoke tests. Docker builds failed before runtime
+because the root .dockerignore allowlisted only top-level server C# files and
+excluded the nested provider source tree (CS0246 missing provider types). The
+Docker context now explicitly allows C# source files recursively under Providers/.
+Keep this narrow allowlist when adding capability and service folders; do not add
+secrets, local configuration or build outputs to the context. Require successful
+Docker builds and the non-root Docker smoke test before the next provider migration.
