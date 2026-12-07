@@ -152,16 +152,16 @@ internal static class YomiReadingEndpoints
         {
             var content = file.ContentId!;
             var verified = store.ReadChapterAlignments(content);
-            if (!verified.Any(item => item.ReleaseContentId == content)) continue;
+            if (file.Coverage?.Chapters.Length is not > 0 && !verified.Any(item => item.ReleaseContentId == content)) continue;
             var book = books.Open(content, cancellation, file.Id, root, file.SeriesKey, root);
             if (book?.Source.FileId != file.Id) continue;
-            var chapters = books.WholeVolumeChapters(book, content, volume, verified, standalone);
+            var chapters = books.WholeVolumeChapters(book, content, volume, verified, standalone, cancellation);
             if (chapters.Count == 0) continue;
 
             items.Remove(content);
             foreach (var (span, proof) in chapters)
             {
-                if (standalone.Contains(proof))
+                if (proof is not null && standalone.Contains(proof))
                 {
                     chapterEntries.Add(proof);
                     continue;

@@ -168,7 +168,8 @@ internal static class ReaderEndpoints
 
             ReaderBook? release = null;
             ChapterSpan[]? chapters = null;
-            if (file is not null && root is { } releaseRoot && store.ReadChapterAlignments(content).Count > 0)
+            if (file is not null && root is { } releaseRoot &&
+                (books.HasManifestChapterFolders(content) || store.ReadChapterAlignments(content).Count > 0))
             {
                 release = books.Open(content, cancellationToken, file, releaseRoot, series, releaseRoot);
                 if (release?.Source.FileId == file)

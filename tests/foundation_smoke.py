@@ -245,6 +245,10 @@ def verify_web_setup(executable, fixture, media):
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
         drop_reading_summary_schema(database)
         database.executescript("""
+            DROP TABLE yomi_chapter_slice;
+            DROP TABLE reader_chapter_alignment;
+            DROP VIEW active_series_provider_chapter_volume;
+            DROP TABLE series_provider_chapter_volume;
             DROP TABLE reader_page_delivery;
             DROP TABLE import_release_draft;
             DROP TABLE import_file_coverage;
@@ -6586,6 +6590,71 @@ def verify_exact_reader_alignment(executable, fixture, verify_web=None):
         assert json.loads(mihon.request(old_url, 200, bearer=token))["pageCount"] == 5
 
 
+def verify_archive_chapter_folders(executable, fixture):
+    primary = fixture / "folder-chapters-media" / "primary"
+    series_folder = primary / "Folder Chapters"
+    covers = series_folder / "CoVeRs"
+    loose = primary / "Loose Pages" / "Chapter 1"
+    for folder in (covers, loose):
+        folder.mkdir(parents=True)
+        for page in range(1, 3):
+            (folder / f"{page:03}.png").write_bytes(synthetic_png(page, 30, 40))
+    (series_folder / "cover.png").write_bytes(synthetic_png(10, 30, 40))
+    volume_name = "Folder Chapters - Volume_01.cbz"
+    with ZipFile(series_folder / volume_name, "w") as archive:
+        for chapter in reversed(range(1, 10)):
+            for page in reversed(range(2)):
+                archive.writestr(f"Vol.1 Ch.{chapter} - Chapter Title/{page:03}.png", synthetic_png(chapter * 2 + page, 30, 40))
+    incomplete_name = "Incomplete Layout - Volume 2 Ch.1-2.cbz"
+    with ZipFile(primary / incomplete_name, "w") as archive:
+        for folder in ("Vol.2 Ch.1 - Start", "Vol.3 Ch.2 - Wrong Volume"):
+            archive.writestr(f"{folder}/001.png", synthetic_png(38, 30, 40))
+    password = uuid4().hex
+    with start_app(executable, fixture / "folder-chapters-data", primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root, full=True)
+        inventory = owner.files(root, "?view=all&includeCoverage=true")["items"]
+        by_path = {entry["relativePath"]: entry for entry in inventory}
+        assert set(by_path) == {f"Folder Chapters/{volume_name}", incomplete_name, "Loose Pages/Chapter 1"}, by_path
+        file = by_path[f"Folder Chapters/{volume_name}"]
+        assert file["coverage"]["chapters"] == [str(number) for number in range(1, 10)], file
+        key = file["seriesKey"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{key}"
+        owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(),
+                      body={"title": "Folder Chapters", "kind": "manga"})
+        release_context = urlencode({"root": root, "series": key, "file": file["id"]})
+        reader = f"/api/reader/{file['contentId']}"
+        def manifest():
+            return json.loads(owner.request(f"{reader}?{release_context}&continuity=true&volume=1&chapter=3", 200))
+        state = manifest()
+        assert state["continuity"]["resume"]["pageIndex"] == 4, state
+        assert [(span["chapter"], span["firstPage"], span["lastPage"]) for span in state["continuity"]["chapters"]] == [
+            (str(chapter), (chapter - 1) * 2, chapter * 2 - 1) for chapter in range(1, 10)]
+        revision = state["progress"]["revision"]
+        for index in (4, 5, 6):
+            progress = json.loads(owner.request(f"{reader}/progress?{release_context}", 200, method="PUT",
+                token=owner.csrf(), body={"pageIndex": index, "baseRevision": revision, "updateId": str(uuid4())}))
+            revision = progress["revision"]
+        chapters = json.loads(owner.request(base + "/chapters?published=true&volume=1", 200))["items"]
+        assert [chapter["chapter"] for chapter in chapters if chapter["completed"]] == ["3"], chapters
+        yomi = json.loads(owner.request(f"/api/yomi/v1/series/{root}/{key}", 200))["chapters"]
+        assert [chapter["chapter"] for chapter in yomi] == [str(number) for number in range(9, 0, -1)], yomi
+        assert file["contentId"] not in {chapter["contentId"] for chapter in yomi}
+        for chapter, entry in zip(range(9, 0, -1), yomi):
+            endpoint = f"/api/yomi/v1/chapters/{root}/{entry['contentId']}"
+            assert json.loads(owner.request(endpoint, 200))["pageCount"] == 2
+            assert owner.request(endpoint + "/pages/0", 200) == synthetic_png(chapter * 2, 30, 40)
+            assert owner.request(endpoint + "/pages/1", 200) == synthetic_png(chapter * 2 + 1, 30, 40)
+        invalid = by_path[incomplete_name]
+        owner.request(f"{LIBRARY_ROOTS}/{root}/series/{invalid['seriesKey']}/metadata", 200, method="PUT",
+                      token=owner.csrf(), body={"title": "Incomplete Layout", "kind": "manga"})
+        fallback = json.loads(owner.request(f"/api/yomi/v1/series/{root}/{invalid['seriesKey']}", 200))["chapters"]
+        assert [entry["contentId"] for entry in fallback] == [invalid["contentId"]], fallback
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -6604,6 +6673,7 @@ def main():
             verify_metadata_providers(executable, Path(fixture))
             verify_series_volume_map(executable, Path(fixture))
             verify_exact_reader_alignment(executable, Path(fixture))
+            verify_archive_chapter_folders(executable, Path(fixture))
             verify_metadata_queue(executable, Path(fixture))
             verify_scan_checkpoints(executable, Path(fixture))
             verify_import_evidence_reset(executable, Path(fixture))

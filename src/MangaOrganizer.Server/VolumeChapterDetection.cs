@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record ArchiveChapterRange(string Chapter, int FirstPage, int LastPage);
+
 internal sealed record DetectedVolumeChapters(string[] Chapters, string Source);
 
 internal static partial class VolumeChapterDetection
@@ -18,10 +20,13 @@ internal static partial class VolumeChapterDetection
         if (pages.Length == 0) return null;
 
         var filename = FromFilename(Path.GetFileNameWithoutExtension(relativePath));
-        var folders = FromPageFolders(pages, cancellationToken);
-        if (filename is not null && folders is not null && !filename.SequenceEqual(folders)) return null;
+        var volume = BookNumbers.FromPath(relativePath).Volume;
+        var folders = ReadFolders(pages.Select(page => page.FullName), volume, cancellationToken, scan: true)
+            .Select(range => range.Chapter).OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).ToArray();
+        if (folders.Length == 0) return filename is null ? null : new(filename, "filename");
+        if (filename is not null && !filename.SequenceEqual(folders)) return null;
 
-        return folders is not null ? new(folders, "archive") : filename is not null ? new(filename, "filename") : null;
+        return new(folders, "archive");
     }
 
     private static string[]? FromFilename(string name)
@@ -36,29 +41,58 @@ internal static partial class VolumeChapterDetection
             ? Enumerable.Range(start, count).Select(number => number.ToString(CultureInfo.InvariantCulture)).ToArray() : null;
     }
 
-    private static string[]? FromPageFolders(IReadOnlyList<ComicEntry> pages, CancellationToken cancellationToken)
+    internal static IReadOnlyList<ArchiveChapterRange> ReadFolders(IEnumerable<string> names, string? volume,
+        CancellationToken cancellationToken, bool scan = false)
     {
-        var chapters = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var page in pages)
+        if (volume is null) return [];
+        var ranges = new List<ArchiveChapterRange>();
+        var folders = new HashSet<string>(StringComparer.Ordinal);
+        var index = 0;
+        string? previous = null;
+        foreach (var name in names)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (CoverArt.IsNamedCover(page)) continue;
-            var parents = page.FullName.Split('/');
-            var chapter = "";
-            foreach (var folder in parents.SkipLast(1))
+            var folder = ReadChapterFolder(name, volume, out var chapter);
+            if (folder is null)
             {
-                var match = ChapterFolder().Match(folder);
-                if (!match.Success) continue;
-                var label = BookNumbers.Canonical(match.Groups[1].Value);
-                if (chapter.Length != 0 && chapter != label) return null;
-                chapter = label;
+                if ((scan || index == 0) && CoverArt.IsNamedCover(Path.GetFileName(name)))
+                {
+                    index++;
+                    continue;
+                }
+                return [];
             }
-            if (chapter.Length == 0) return null;
-            chapters.Add(chapter);
-            if (chapters.Count > MaxChapters) return null;
+            if (folder == previous)
+                ranges[^1] = ranges[^1] with { LastPage = index };
+            else
+            {
+                if (!folders.Add(chapter!) || ranges.Count == MaxChapters) return [];
+                ranges.Add(new(chapter!, index, index));
+                previous = folder;
+            }
+            index++;
         }
+        return ranges;
+    }
 
-        return chapters.Count > 0 ? chapters.OrderBy(label => decimal.Parse(label, CultureInfo.InvariantCulture)).ToArray() : null;
+    internal static string? ReadChapterFolder(string path, string? volume, out string? chapter)
+    {
+        chapter = null;
+        string? folder = null;
+        var start = 0;
+        for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', start))
+        {
+            var match = ChapterFolder().Match(path[start..slash]);
+            start = slash + 1;
+            if (!match.Success) continue;
+            var label = BookNumbers.Canonical(match.Groups["chapter"].Value);
+            var volumeText = match.Groups["volume"];
+            if ((volumeText.Success && volume is not null && BookNumbers.Canonical(volumeText.Value) != volume) ||
+                (chapter is not null && chapter != label)) return null;
+            chapter = label;
+            folder ??= path[..slash];
+        }
+        return folder;
     }
 
     [GeneratedRegex(@"(?:^|[\s._–—-])(?:" + BookNumbers.ChapterMarker +
@@ -66,6 +100,8 @@ internal static partial class VolumeChapterDetection
         @")(?![0-9]|\.[0-9]|\s*[-–—]\s*[0-9])(?=$|[\s.\[()_–—-])", Parsing)]
     private static partial Regex ExplicitRange();
 
-    [GeneratedRegex(@"^(?:" + BookNumbers.ChapterMarker + @")[\s._-]*(" + BookNumbers.Number + @")(?:\s+[-–—]\s+\S.*)?$", Parsing)]
+    [GeneratedRegex(@"^(?:(?:" + BookNumbers.VolumeMarker + @")[\s._-]*(?<volume>" + BookNumbers.Number +
+        @")[\s._-]+)?(?:" + BookNumbers.ChapterMarker + @")[\s._-]*(?<chapter>" + BookNumbers.Number +
+        @")(?:\s+[-–—]\s+\S.*)?$", Parsing)]
     private static partial Regex ChapterFolder();
 }

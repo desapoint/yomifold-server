@@ -11,11 +11,14 @@ internal sealed partial class BookReader
     private const int MaxReleasePages = 1400;
     private const long MaxVerificationBytes = 96L * 1024 * 1024;
 
+    internal bool HasManifestChapterFolders(string contentId) =>
+        CachedManifest(contentId)?.Take(2).Any(page => VolumeChapterDetection.ReadChapterFolder(page.Name, null, out _) is not null) == true;
+
     public ReaderContinuity ReadContinuity(ReaderBook book, string contentId, Guid owner, string? requestedChapter,
         string? requestedVolume, string? fromContent, int? fromPage, CancellationToken cancellationToken, bool discover = true)
     {
         var existing = store.ReadChapterAlignments(contentId);
-        if (!discover && existing.Count == 0) return new(null, []);
+        if (!discover && existing.Count == 0 && !HasManifestChapterFolders(contentId)) return new(null, []);
         var assets = store.ReadContinuityAssets(book.Source, owner);
         var target = assets.Where(asset => asset.ContentId == contentId).ToArray();
         if (target.Length == 0) return new(null, []);
@@ -58,12 +61,13 @@ internal sealed partial class BookReader
             otherAssets.Any(asset => asset.ChapterId == alignment.ChapterId && asset.ContentId ==
                 (alignment.ChapterContentId == contentId ? alignment.ReleaseContentId : alignment.ChapterContentId)) &&
             (alignment.ChapterContentId == contentId ? alignment.ChapterPages : alignment.ReleasePages) == book.Pages.Count).ToArray();
+        var folderSpans = FolderChapterSpans(book, target, cancellationToken);
         var spans = scoped.Select(alignment =>
         {
             var here = targetsByChapter[alignment.ChapterId];
             var first = alignment.ChapterContentId == contentId ? 0 : alignment.FirstPage;
             return new ChapterSpan(here.ChapterId, here.Chapter, here.Volume, first, first + alignment.ChapterPages - 1);
-        }).Distinct().ToArray();
+        }).Concat(folderSpans).Distinct().ToArray();
         var verifiedSpans = spans.Where(span => !spans.Any(other => other != span &&
             (other.ChapterId == span.ChapterId || other.FirstPage <= span.LastPage && other.LastPage >= span.FirstPage)))
             .OrderBy(span => span.FirstPage).ToArray();
@@ -99,17 +103,50 @@ internal sealed partial class BookReader
         return new(projected ?? (requested is not null && !savedInChapter ? new(requested.FirstPage) : null), verifiedSpans);
     }
 
-    internal IReadOnlyList<(ChapterSpan Span, string StandaloneId)> WholeVolumeChapters(ReaderBook book, string contentId,
-        string volume, IReadOnlyList<ChapterAlignment> verified, IReadOnlySet<string> standalone)
+    private static ChapterSpan[] FolderChapterSpans(ReaderBook book, ContinuityAsset[] expected, CancellationToken cancellationToken)
+    {
+        if (expected.Length == 0 || expected[0].Volume.Length == 0 ||
+            expected.Any(asset => asset.WholeChapter || asset.Volume != expected[0].Volume)) return [];
+
+        var volume = expected[0].Volume;
+        var ranges = VolumeChapterDetection.ReadFolders(book.Pages.Select(page => page.Name), volume, cancellationToken);
+        if (ranges.Count != expected.Length) return [];
+        var byChapter = ranges.ToDictionary(range => range.Chapter, StringComparer.Ordinal);
+        var spans = new List<ChapterSpan>(ranges.Count);
+        foreach (var chapter in expected)
+        {
+            if (!byChapter.TryGetValue(chapter.Chapter, out var range)) return [];
+            spans.Add(new(chapter.ChapterId, chapter.Chapter, volume, range.FirstPage, range.LastPage));
+        }
+        return spans.OrderBy(span => span.FirstPage).ToArray();
+    }
+
+    internal IReadOnlyList<(ChapterSpan Span, string? StandaloneId)> WholeVolumeChapters(ReaderBook book, string contentId,
+        string volume, IReadOnlyList<ChapterAlignment> verified, IReadOnlySet<string> standalone, CancellationToken cancellationToken)
     {
         var expected = store.ReadContinuityAssets(book.Source, Guid.Empty)
             .Where(asset => asset.ContentId == contentId).ToArray();
         if (expected.Length == 0 || expected.Any(asset => asset.Volume != volume)) return [];
+        var aligned = AlignedVolumeChapters(book, contentId, verified, standalone, expected);
+        if (aligned.Count > 0) return aligned;
 
+        var spans = FolderChapterSpans(book, expected, cancellationToken);
+        return spans.Select(span =>
+        {
+            var match = verified.FirstOrDefault(item => item.ReleaseContentId == contentId && item.ChapterId == span.ChapterId &&
+                item.ReleasePages == book.Pages.Count && item.FirstPage == span.FirstPage &&
+                item.ChapterPages == span.LastPage - span.FirstPage + 1 && standalone.Contains(item.ChapterContentId));
+            return (span, match?.ChapterContentId);
+        }).ToArray();
+    }
+
+    private static IReadOnlyList<(ChapterSpan Span, string? StandaloneId)> AlignedVolumeChapters(ReaderBook book, string contentId,
+        IReadOnlyList<ChapterAlignment> verified, IReadOnlySet<string> standalone, ContinuityAsset[] expected)
+    {
         var expectedIds = expected.Select(chapter => chapter.ChapterId).ToHashSet(StringComparer.Ordinal);
         var alignments = verified.Where(item => item.ReleaseContentId == contentId && item.ReleasePages == book.Pages.Count && expectedIds.Contains(item.ChapterId))
             .GroupBy(item => item.ChapterId, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
-        var chapters = new List<(ChapterSpan Span, string StandaloneId)>();
+        var chapters = new List<(ChapterSpan Span, string? StandaloneId)>();
         foreach (var chapter in expected)
         {
             if (!alignments.TryGetValue(chapter.ChapterId, out var candidates) ||
@@ -122,8 +159,7 @@ internal sealed partial class BookReader
 
         // Keep the whole release available if any interior or trailing pages remain unassigned.
         // A designated first cover can sit before the chapter pages.
-        var next = chapters[0].Span.FirstPage == 1 && CoverArt.IsNamedCover(
-            new(book.Pages[0].Name, 0, () => Stream.Null, null)) ? 1 : 0;
+        var next = chapters[0].Span.FirstPage == 1 && CoverArt.IsNamedCover(Path.GetFileName(book.Pages[0].Name)) ? 1 : 0;
         foreach (var (span, _) in chapters)
         {
             if (span.FirstPage != next) return [];

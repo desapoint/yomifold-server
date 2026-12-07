@@ -134,8 +134,10 @@ internal static class CoverArt
         }
     }
 
-    internal static bool IsNamedCover(ComicEntry entry) => SidecarNumber(entry.Name) is not null ||
-        Path.GetFileNameWithoutExtension(entry.Name).ToLowerInvariant() is "front-cover" or "front_cover" or "front cover" or "frontcover";
+    internal static bool IsNamedCover(ComicEntry entry) => IsNamedCover(entry.Name);
+
+    internal static bool IsNamedCover(string name) => SidecarNumber(name) is not null ||
+        Path.GetFileNameWithoutExtension(name).ToLowerInvariant() is "front-cover" or "front_cover" or "front cover" or "frontcover";
 
     private static bool IsZeroPage(ComicEntry entry) =>
         Path.GetFileNameWithoutExtension(entry.Name) is { Length: > 0 } name && name.All(character => character == '0');
