@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getCsrfToken } from './api';
+import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import type { MangaDexChapter, MangaDexPage } from './ProviderReferenceDialogs';
 import { allowedMatch, buildChapterMap, localEvidence, mismatchDescriptions } from './seriesChapterMap';
@@ -207,19 +208,15 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, o
         <legend className="px-1 text-sm font-semibold">Allow matches with</legend>
         <div className="flex flex-wrap gap-x-5">
           {(Object.keys(mismatchDescriptions) as Mismatch[]).filter(kind => detectedMismatches.has(kind)).map(kind => (
-            <label key={kind} className="flex min-h-11 items-center gap-2 text-sm">
-              <input type="checkbox" checked={allowedMismatches.has(kind)} disabled={saving}
-                onChange={event => {
-                  const checked = event.target.checked;
-                  setAllowedMismatches(previous => {
-                    const next = new Set(previous);
-                    if (checked) next.add(kind);
-                    else next.delete(kind);
-                    return next;
-                  });
-                }} />
-              {mismatchDescriptions[kind]}
-            </label>
+            <SelectionCheckbox key={kind} label={mismatchDescriptions[kind]} checked={allowedMismatches.has(kind)}
+              disabled={saving} showLabel className="flex min-h-11 items-center gap-2 text-sm" onChange={() => {
+                setAllowedMismatches(previous => {
+                  const next = new Set(previous);
+                  if (next.has(kind)) next.delete(kind);
+                  else next.add(kind);
+                  return next;
+                });
+              }} />
           ))}
         </div>
       </fieldset>}
