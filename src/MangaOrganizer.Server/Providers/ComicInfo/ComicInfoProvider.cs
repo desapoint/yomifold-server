@@ -1,0 +1,19 @@
+namespace MangaOrganizer.Server;
+
+internal sealed class ComicInfoProvider : IProviderModule
+{
+    internal static readonly ProviderDescriptor Definition = new("comicinfo", "ComicInfo",
+        "https://anansi-project.github.io/docs/comicinfo/intro");
+
+    public ProviderDescriptor Descriptor => Definition;
+
+    public void Register(ProviderBuilder builder)
+    {
+        builder.AddCapability<IEmbeddedMetadataProvider>(MetadataProviderCapabilities.Embedded,
+            _ => new LibraryComicInfoMetadata());
+        // The embedded adapter has no disposable resources; expose the same
+        // instance to the existing library metadata review workflow.
+        builder.AddShared<ILibraryMetadataSource>(services =>
+            services.GetServices<IEmbeddedMetadataProvider>().Single(adapter => adapter.Id == Definition.Id));
+    }
+}

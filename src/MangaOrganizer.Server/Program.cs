@@ -97,7 +97,7 @@ builder.Services.AddSingleton<BookReader>();
 builder.Services.AddSingleton<ReaderProfileDetector>();
 builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(), dataDirectory));
 builder.Services.AddProviderModule(new AniListProvider());
-builder.Services.AddSingleton<ILibraryMetadataSource, LibraryComicInfoMetadata>();
+builder.Services.AddProviderModule(new ComicInfoProvider());
 builder.Services.AddProviderModule(new MangaUpdatesProvider());
 builder.Services.AddProviderModule(new MangaBakaProvider());
 builder.Services.AddProviderModule(new MangaDexProvider());

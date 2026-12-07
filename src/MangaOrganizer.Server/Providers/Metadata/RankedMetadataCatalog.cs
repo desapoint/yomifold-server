@@ -9,9 +9,11 @@ internal sealed record RankedMetadataResult(CatalogMetadataMatch[] Matches, Meta
     public MetadataCandidateGroup[] Groups => MetadataCandidateGroups.Group(Matches);
 }
 
-internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters, LibraryStore store)
+internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters,
+    IEnumerable<IEmbeddedMetadataProvider> embeddedAdapters, LibraryStore store)
 {
     private readonly Dictionary<string, IRemoteMetadataProvider> remote = adapters.ToDictionary(adapter => adapter.Id);
+    private readonly Dictionary<string, IEmbeddedMetadataProvider> embedded = embeddedAdapters.ToDictionary(adapter => adapter.Id);
 
     public async Task<RankedMetadataResult> Search(string title, MetadataProviderPreference[] preferences,
         ReaderDetectionSource[] archives, CancellationToken cancellationToken, bool queued = false)
@@ -19,7 +21,7 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
         var titleOrder = store.ReadMetadataProviderConfiguration().PreferredTitles;
         var titleKey = SeriesSuggestions.Key("", title);
         var results = await Task.WhenAll(preferences.Where(preference => preference.AllowsManual &&
-                (preference.Id == "comicinfo" || remote.ContainsKey(preference.Id)))
+                (embedded.ContainsKey(preference.Id) || remote.ContainsKey(preference.Id)))
             .Select(preference => SearchProvider(preference.Id)));
 
         return new(results.SelectMany(result => result.Matches).ToArray(),
@@ -27,9 +29,9 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
 
         async Task<RankedMetadataResult> SearchProvider(string id)
         {
-            if (id == "comicinfo")
+            if (FindEmbedded(id) is { } source)
             {
-                var reading = LibraryComicInfoMetadata.ReadArchives(archives, cancellationToken);
+                var reading = source.ReadArchives(archives, cancellationToken);
                 if (reading is null) return new([], []);
                 var metadata = reading.Metadata with
                 {
@@ -57,6 +59,7 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
     }
 
     internal IRemoteMetadataProvider? Find(string provider) => remote.GetValueOrDefault(provider);
+    internal IEmbeddedMetadataProvider? FindEmbedded(string provider) => embedded.GetValueOrDefault(provider);
 
     private static int MatchRank(SeriesMetadata metadata, string title) =>
         title.Length != 0 && (SeriesSuggestions.Key("", metadata.Title) == title ||

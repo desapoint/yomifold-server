@@ -1,8 +1,12 @@
 namespace MangaOrganizer.Server;
 
-internal sealed class LibraryComicInfoMetadata : ILibraryMetadataSource
+internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider
 {
     private const string Source = "comicinfo";
+    public string Id => ComicInfoProvider.Definition.Id;
+
+    MetadataSourceReading? IEmbeddedMetadataProvider.ReadArchives(ReaderDetectionSource[] archives,
+        CancellationToken cancellationToken) => ReadArchives(archives, cancellationToken);
     public LibraryMetadataSourceInfo Info { get; } = new(Source, "ComicInfo", "Read embedded series title, creators, and genres from indexed archives.");
 
     public ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false)

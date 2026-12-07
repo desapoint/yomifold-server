@@ -47,9 +47,9 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
         MetadataLookupException? failure = null;
         foreach (var preference in configuration.Providers.Where(item => item.AllowsManual).OrderByDescending(item => item.Id == lead))
         {
-            if (preference.Id == "comicinfo")
+            if (catalog.FindEmbedded(preference.Id) is { } embedded)
             {
-                if (LibraryComicInfoMetadata.ReadArchives(current.Archives, cancellationToken) is { } local) sources.Add(local);
+                if (embedded.ReadArchives(current.Archives, cancellationToken) is { } local) sources.Add(local);
                 continue;
             }
             var link = current.ProviderLinks?.FirstOrDefault(link => link.Provider == preference.Id);

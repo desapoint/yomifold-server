@@ -8,6 +8,9 @@ internal static class MetadataProviderCapabilities
 
     // Returning cover URLs as series metadata is not an independent artwork
     // capability. That requires its own operation contract and implementation.
+    internal static readonly ProviderCapabilityContract<IEmbeddedMetadataProvider> Embedded =
+        new("metadata", ["embedded-metadata"], []);
+
     internal static readonly ProviderCapabilityContract<IRemoteMetadataProvider> Remote =
         new("metadata", ["title-search", "id-lookup", "refresh"], [SeriesCoverUrls, PrioritizedQueuedSearch, LightweightReleaseProgress]);
 }

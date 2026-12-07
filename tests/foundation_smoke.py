@@ -5956,6 +5956,9 @@ def verify_metadata_providers(executable, fixture):
                 assert anilist_module["capabilities"] == [{"id": "metadata", "features":
                     [*module["capabilities"][0]["features"], "prioritized-queued-search", "lightweight-release-progress"]}]
                 assert json.loads(owner.request("/api/providers/anilist", 200)) == anilist_module
+                comicinfo_module = next(item for item in registry if item["descriptor"]["id"] == "comicinfo")
+                assert comicinfo_module["capabilities"] == [{"id": "metadata", "features": ["embedded-metadata"]}]
+                assert json.loads(owner.request("/api/providers/comicinfo", 200)) == comicinfo_module
                 owner.request("/api/providers/unknown-provider", 404)
                 assert not calls
                 settings = json.loads(owner.request(endpoint, 200))
