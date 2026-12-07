@@ -1116,7 +1116,11 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
           disabled={batchBusy} onSignedOut={onSignedOut} onChanged={() => { selection.stop(); inventory.onDataChanged(); }} />}
       </StickyActionBar>}
       {grouping && <IntakeGroupingDialog rootId={rootId} series={grouping}
-        pendingTargets={grouping.filter(item => !intakeReview?.props(item.key).intakeDraft && hasIntakeSuggestion(item))} onSignedOut={onSignedOut}
+        pendingTargets={grouping.filter(item => !intakeReview?.props(item.key).intakeDraft && !item.libraryMatches?.length && hasIntakeSuggestion(item))}
+        libraryTargets={[...new Map(grouping.flatMap(item => {
+          const selected = selectedLibraryMatch(item, intakeReview?.props(item.key));
+          return [...(item.libraryMatches ?? []), ...(selected ? [selected] : [])].map(match => [match.id, match] as const);
+        })).values()]} onSignedOut={onSignedOut}
         onClose={() => setGrouping(null)} onSaved={() => { setGrouping(null); selection.stop(); inventory.onDataChanged(); }} />}
       {page?.total === 0 && (focusSeriesKey ? <p>This series is no longer in this Import folder.</p> :
         search || reading !== 'all' || filterCounts(filters).total ?

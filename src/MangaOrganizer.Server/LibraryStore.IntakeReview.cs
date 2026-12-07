@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record IntakeFileReview(string SeriesKey, string FileId, string ContentId);
 internal sealed record IntakeGroupPlan(string Title, string? Target, bool Confirm, string Kind, SeriesTag[]? Tags,
-    PendingMetadataMatch? PendingMatch, IntakeNumberingEdit[]? Numbering = null);
+    PendingMetadataMatch? PendingMatch, IntakeNumberingEdit[]? Numbering = null, string? LibraryWorkId = null);
 internal sealed record IntakeReviewResult(string? Error = null, long? QueuedId = null, IntakeNumberingRow[]? Numbering = null);
 internal sealed record IntakeReviewStatus(long Id, string Kind, string Label, int FileCount, string State, string? Problem);
 

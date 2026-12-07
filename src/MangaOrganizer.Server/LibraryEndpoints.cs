@@ -9,7 +9,7 @@ internal sealed record IntakeTargetChange(Guid? TargetRoot);
 internal sealed record PendingMetadataMatch(string Revision, MetadataCandidateRef? Reference = null);
 internal sealed record IntakeGroupChange(string[]? SeriesKeys, string? Title, string? TargetSeriesKey, bool Confirm, string? Kind,
     SeriesTag?[]? Tags = null, PendingMetadataMatch? PendingMatch = null, IntakeFileReview[]? ReviewFiles = null,
-    bool PreviewNumbering = false, IntakeNumberingEdit[]? Numbering = null);
+    bool PreviewNumbering = false, IntakeNumberingEdit[]? Numbering = null, string? LibraryWorkId = null);
 
 internal static class LibraryEndpoints
 {
@@ -152,6 +152,10 @@ internal static class LibraryEndpoints
                 return Results.BadRequest();
             var selected = keys.Select(key => key.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray();
             var target = change.TargetSeriesKey?.ToLowerInvariant();
+            var libraryWork = change.LibraryWorkId?.ToLowerInvariant();
+            if (libraryWork is not null && (!IsFileId(libraryWork) || target is not null ||
+                !change.Confirm || change.PendingMatch is not null || change.ReviewFiles is not { Length: > 0 }))
+                return Results.BadRequest(new { message = "Choose a published Library work and review all selected files before grouping." });
             if (selected.Length != keys.Length || (target is null && string.IsNullOrEmpty(title))
                 || (target is not null && !selected.Contains(target, StringComparer.Ordinal))) return Results.BadRequest();
 
@@ -159,7 +163,7 @@ internal static class LibraryEndpoints
                 pending.Revision is not { Length: 32 } revision || !revision.All(char.IsAsciiHexDigit))) return Results.BadRequest();
             if (!SeriesTag.TryNormalize(change.Tags, out var tags))
                 return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
-            if (tags is not null && (!change.Confirm || target is not null)) return Results.BadRequest();
+            if (tags is not null && (!change.Confirm || target is not null || libraryWork is not null)) return Results.BadRequest();
 
             var reviewed = change.ReviewFiles;
             var numbering = change.Numbering;
@@ -193,7 +197,7 @@ internal static class LibraryEndpoints
                     return Results.BadRequest();
             }
             var result = store.GroupIntakeSeries(id, selected, reviewed,
-                new(title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch, numbering),
+                new(title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch, numbering, libraryWork),
                 change.PreviewNumbering);
             return IntakeReviewResponse(result);
         }).WithMetadata(new RequestSizeLimitAttribute(4 * 1024 * 1024));

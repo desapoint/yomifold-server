@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
 import { intakeSuggestion } from './IntakeSeriesMatch';
+import type { SavedSeriesMatch } from './LibraryAssociation';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import { Select } from './Select';
@@ -95,10 +96,11 @@ export function IntakeChanges({ rootId, version, onSignedOut }: {
 
 type IntakeNumbering = { fileId: string; path: string; revision: string; chapter: string | null; volume: string | null; inferred: boolean };
 
-export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, onSaved, onSignedOut }: {
+export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTargets = [], onClose, onSaved, onSignedOut }: {
   rootId: string;
   series: Series[];
   pendingTargets: Series[];
+  libraryTargets?: SavedSeriesMatch[];
   onClose: () => void;
   onSaved: () => void;
   onSignedOut: () => void;
@@ -112,7 +114,9 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
   const [busy, setBusy] = useState(false);
   const notify = useToast();
   const saved = series.filter(item => item.hasMetadata);
-  const [pendingTargetKey, setPendingTargetKey] = useState(pendingTargets[0]?.key ?? 'new');
+  const [pendingTargetKey, setPendingTargetKey] = useState(
+    libraryTargets.length === 1 && libraryTargets[0].preferred ? 'library/' + libraryTargets[0].id : pendingTargets[0]?.key ?? 'new');
+  const libraryTarget = saved.length === 0 ? libraryTargets.find(match => 'library/' + match.id === pendingTargetKey) : undefined;
   const pendingTarget = saved.length === 0 ? pendingTargets.find(item => item.key === pendingTargetKey) : undefined;
   const target = saved.length === 1 ? saved[0] : pendingTarget;
   const pendingMatch = pendingTarget && intakeSuggestion(pendingTarget);
@@ -123,10 +127,10 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
     event.preventDefault();
     setBusy(true);
     try {
-      const manualTags = confirm && !target ? tagsFromDraft(tags) : [];
+      const manualTags = confirm && !target && !libraryTarget ? tagsFromDraft(tags) : [];
       const token = await getCsrfToken();
-      const group = { seriesKeys: series.map(item => item.key), reviewFiles: reviewed, title: title.trim(), kind,
-        targetSeriesKey: target?.key, confirm: confirm && !pendingTarget,
+      const group = { seriesKeys: series.map(item => item.key), reviewFiles: reviewed, title: libraryTarget?.title ?? title.trim(), kind,
+        targetSeriesKey: target?.key, libraryWorkId: libraryTarget?.id, confirm: confirm && !pendingTarget,
         pendingMatch: pendingMatch?.cachedSuggestion && pendingMatch.references?.[0] ? {
           revision: pendingMatch.cachedSuggestion.revision, reference: pendingMatch.references[0] } : undefined,
         tags: manualTags.length > 0 ? manualTags : undefined };
@@ -180,21 +184,22 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
       {saved.length > 1 ? <p role="alert" className="m-0 text-sm text-danger">
         This selection has multiple saved associations. Select at most one saved series as the destination.
       </p> : <>
-        {saved.length === 0 && pendingTargets.length > 0 && <Select label="Group into"
+        {saved.length === 0 && (pendingTargets.length > 0 || libraryTargets.length > 0) && <Select label="Group into"
           value={pendingTargetKey} disabled={busy} onChange={value => { setPendingTargetKey(value); setNumbering(null); }}
-          options={[...pendingTargets.map(item => ({ value: item.key, label: item.title })), { value: 'new', label: 'Create a new group' }]} />}
-        {target ? <p className="m-0 text-sm">Add the selected files to <strong>{target.title}</strong>.</p> :
+          options={[...libraryTargets.map(match => ({ value: 'library/' + match.id, label: match.title + ' (Library)' })),
+            ...pendingTargets.map(item => ({ value: item.key, label: item.title })), { value: 'new', label: 'Create a new group' }]} />}
+        {target || libraryTarget ? <p className="m-0 text-sm">Add the selected files to <strong>{libraryTarget?.title ?? target?.title}</strong>{libraryTarget ? ' without replacing saved metadata.' : '.'}</p> :
           <label className="grid gap-1">Series title<input required maxLength={300} value={title} disabled={busy}
             onChange={event => { setTitle(event.target.value); setNumbering(null); }} /></label>}
         {pendingMatch ? <p className="m-0 text-sm text-muted">
           <strong>{pendingMatch.title}</strong> will stay selected for confirmation on the Import list.
-        </p> : <SelectionCheckbox label={target ? 'Confirm the selected files for this series' : 'Confirm with manual metadata'}
+        </p> : <SelectionCheckbox label={libraryTarget ? 'Confirm files and attach to the existing Library series' : target ? 'Confirm the selected files for this series' : 'Confirm with manual metadata'}
           checked={confirm} disabled={busy} showLabel onChange={() => setConfirm(!confirm)} />}
-        {confirm && !target && <>
+        {confirm && !target && !libraryTarget && <>
           <Select label="Publication type" value={kind} onChange={setKind} options={kinds} />
           <SeriesTagFields draft={tags} onChange={setTags} disabled={busy} />
         </>}
-        {!target && <p className="m-0 text-sm text-muted">You can link the grouped series to a metadata provider from its Import row.</p>}
+        {!target && !libraryTarget && <p className="m-0 text-sm text-muted">You can link the grouped series to a metadata provider from its Import row.</p>}
         {numbering && <section aria-label="Review chapter and volume assignments" className="grid gap-2">
           <h3 className="m-0 text-sm font-semibold">Review chapter and volume assignments</h3>
           <p className="m-0 text-sm text-muted">Edit the suggestions or leave the fields blank.</p>
@@ -212,8 +217,8 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
           </div>
         </section>}
         <ModalFooter>
-          <Button type="submit" form={formId} icon={Group} disabled={busy || !canReview || (!target && !title.trim())}>
-            {busy ? numbering ? 'Grouping…' : 'Checking numbering…' : numbering ? 'Group selected' : 'Review and group'}
+          <Button type="submit" form={formId} icon={Group} disabled={busy || !canReview || (libraryTarget ? !confirm : !target && !title.trim())}>
+            {busy ? numbering ? 'Grouping…' : 'Checking numbering…' : numbering ? libraryTarget ? 'Group and attach' : 'Group selected' : 'Review and group'}
           </Button>
         </ModalFooter>
       </>}
