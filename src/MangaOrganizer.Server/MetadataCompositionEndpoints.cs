@@ -25,7 +25,7 @@ internal static class MetadataCompositionEndpoints
             var requested = candidates.Prepend(lead).OfType<MetadataCandidateRef>().Distinct().ToArray();
             if (requested.Any(reference => reference.Provider is not { Length: > 0 and <= 32 } ||
                 !preferences.Any(preference => preference.Id == reference.Provider) ||
-                (reference.Provider == "comicinfo" ? reference.Id is not null :
+                (catalog.FindEmbedded(reference.Provider) is not null ? reference.Id is not null :
                     reference.Id is not { Length: > 0 and <= 64 } id || catalog.Find(reference.Provider)?.IsValidId(id) != true)))
                 return Results.BadRequest(new { message = "Choose an enabled metadata source." });
 
@@ -38,21 +38,22 @@ internal static class MetadataCompositionEndpoints
                 return cached is null ? Results.Conflict(new { message = "The metadata suggestions changed. Review the current matches again." }) :
                     ReviewResponse(cached, protection);
             }
-            var includeLocal = mode == "combined" && preferences.Any(item => item.Id == "comicinfo");
+            var localSources = mode == "combined" ? preferences.Select(item => catalog.FindEmbedded(item.Id))
+                .OfType<IEmbeddedMetadataProvider>().ToArray() : [];
             var archives = store.ReadProviderArchives(root, key, published == true,
-                includeLocal || requested.Any(reference => reference.Provider == "comicinfo"));
+                localSources.Length != 0 || requested.Any(reference => catalog.FindEmbedded(reference.Provider) is not null));
             if (archives is null) return Results.NotFound();
             try
             {
                 var matches = await Task.WhenAll(requested.Select(async reference =>
                 {
-                    if (reference.Provider != "comicinfo")
+                    if (catalog.FindEmbedded(reference.Provider) is { } source)
                     {
-                        try { return await catalog.Find(reference.Provider)!.Read(reference.Id!, cancellationToken); }
-                        catch (MetadataLookupException) when (mode == "single" && reference != lead) { return null; }
+                        var local = source.ReadArchives(archives, cancellationToken);
+                        return local is null ? null : new CatalogMetadataMatch(source.Id, null, null, local.Metadata, local.Origin);
                     }
-                    var local = LibraryComicInfoMetadata.ReadArchives(archives, cancellationToken);
-                    return local is null ? null : new CatalogMetadataMatch("comicinfo", null, null, local.Metadata, local.Origin);
+                    try { return await catalog.Find(reference.Provider)!.Read(reference.Id!, cancellationToken); }
+                    catch (MetadataLookupException) when (mode == "single" && reference != lead) { return null; }
                 }));
                 if (matches[0] is not { } primary || mode == "combined" && matches.Any(match => match is null))
                     return Results.NotFound(new { message = "A selected metadata source is no longer available." });
@@ -62,9 +63,9 @@ internal static class MetadataCompositionEndpoints
                     var group = MetadataCandidateGroups.Group(usable.ToArray()).First(item => item.Members.Contains(primary));
                     usable = group.Members.ToList();
                 }
-                if (includeLocal && !requested.Any(reference => reference.Provider == "comicinfo") &&
-                    LibraryComicInfoMetadata.ReadArchives(archives, cancellationToken) is { } local)
-                    usable.Add(new("comicinfo", null, null, local.Metadata, local.Origin));
+                foreach (var source in localSources.Where(source => !requested.Any(reference => reference.Provider == source.Id)))
+                    if (source.ReadArchives(archives, cancellationToken) is { } local)
+                        usable.Add(new(source.Id, null, null, local.Metadata, local.Origin));
                 var online = usable.Where(match => match.Id is not null).ToArray();
                 if (!MetadataCandidateGroups.Compatible(online.SelectMany(MetadataCandidateGroups.Identities)) ||
                     (!request.Ordered && online.Length > 1 && MetadataCandidateGroups.Group(online).Length != 1))

@@ -5974,6 +5974,8 @@ def verify_metadata_providers(executable, fixture):
                               token=owner.csrf(), body={"url": gallery_url})
                 assert not calls
                 settings = json.loads(owner.request(settings_endpoint, 200))
+                assert {entry["id"] for entry in settings["providers"]} == {
+                    item["descriptor"]["id"] for item in registry}
                 assert settings["mainProvider"] == "anilist"
                 assert {item["id"]: item["usage"] for item in settings["providers"]} == {
                     "anilist": "automatic", "comicinfo": "automatic", "mangaupdates": "disabled",

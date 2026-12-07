@@ -77,7 +77,7 @@ internal static class MetadataProviderEndpoints
             if (root is { } rootId && seriesKey is not null)
             {
                 var evidence = store.ReadProviderArchives(rootId, seriesKey.ToLowerInvariant(), published == true,
-                    preferences.Any(provider => provider.Id == "comicinfo" && provider.AllowsManual));
+                    preferences.Any(provider => provider.AllowsManual && catalog.FindEmbedded(provider.Id) is not null));
                 if (evidence is null) return Results.NotFound();
                 archives = evidence;
             }
