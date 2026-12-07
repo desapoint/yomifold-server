@@ -37,7 +37,9 @@ export function resolveIntakeMatch(series: Series, review: IntakeDraftProps = {}
   }
   if (review.selectionCleared) return undefined;
   if (series.hasMetadata || series.existingMatchId) return series.savedMetadata ? { ...series.savedMetadata, providerLinks: series.savedProviderLinks,
+    sourceKey: series.existingMatchId ? `library/${series.existingMatchId}` : undefined,
     sourceLabel: series.existingMatchId ? 'Existing Library / saved series' : 'Saved metadata' } : undefined;
+  if ((series.libraryMatches?.length ?? 0) > 1) return undefined;
   return intakeSuggestion(series);
 }
 
@@ -300,7 +302,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
             title="Edit metadata" aria-label="Edit metadata" disabled={saving || disabled}
             onClick={() => provider ? setCandidateEditor(provider) : suggestion ? void reviewProvider(suggestion) : setEditorOpen(true)} />}
         </> : <span className="min-w-0 flex-1 truncate text-xs text-muted">
-          No selection
+          {(series.libraryMatches?.length ?? 0) > 1 ? 'Multiple Library matches — choose existing series' : 'No selection'}
         </span>}
         {!series.hasMetadata && <MetadataSuggestionMenu matches={options}
           selected={visible ? 0 : intakeDraft ? matches.length : -1} defaultLabel={candidates[0]?.title}
@@ -316,7 +318,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
           onReview={view => {
             const item = matches[view.index];
             if (!item) return;
-            if (view.view === 'compare') setPreview(view);
+            if (existingMatch && item === leading) viewDraft(item);
+            else if (view.view === 'compare') setPreview(view);
             else if (item === provider) viewDraft(item);
             else setReadOnly(item);
           }} />}
@@ -328,7 +331,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
         onClick={() => void (existingMatch ? confirmSavedMatch() : apply())} />}
       <Button variant="ghost" icon={ListChecks} size="icon" aria-label="Review metadata" title="Review metadata"
         disabled={saving || disabled} onClick={() => {
-          if (leading) setPreview({ index: 0, view: 'compare' });
+          if (existingMatch && leading) viewDraft(leading);
+          else if (leading) setPreview({ index: 0, view: 'compare' });
           else if (intakeDraft) setEditorOpen(true);
           else if (ranked?.length) setRankedOpen(true);
           else setEditorOpen(true);
@@ -350,8 +354,10 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
         <input aria-label="Search Library series" value={librarySearch} onChange={event => setLibrarySearch(event.target.value)} maxLength={160} />
         <Button disabled={busy} type="submit">Search</Button>
       </form>
-      {libraryResults.map(match => <Button key={match.id} variant="secondary" disabled={busy}
-        onClick={() => setLibraryTarget(match)}>{match.title}{libraryTarget?.id === match.id ? ' (selected)' : ''}</Button>)}
+      {libraryResults.map(match => <div key={match.id} className="flex items-center justify-between gap-2">
+        <div><strong>{match.title}</strong><p className="m-0 text-xs text-muted">{match.alternateTitles.join(' · ')} {match.providerLinks.map(link => (providerNames[link.provider] ?? link.provider) + ': ' + link.id).join(' · ')}</p></div>
+        <Button variant="secondary" disabled={busy} onClick={() => setLibraryTarget(match)}>{libraryTarget?.id === match.id ? 'Selected' : 'Review'}</Button>
+      </div>)}
       {!libraryResults.length && !busy && <p>No matching Library series.</p>}
       {libraryTarget && <p className="text-sm">Attach {series.reviewFiles?.length ?? 0} reviewed files to {libraryTarget.title}?</p>}
       <Button disabled={busy || !libraryTarget || !series.reviewFiles?.length} onClick={() => void attachLibraryTarget()}>Confirm files and attach</Button>
@@ -374,7 +380,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       onClose={() => setPreview(null)}
       canConfirm={candidate => candidate === leading && canConfirm && !series.hasMetadata}
       onConfirm={existingMatch ? () => confirmSavedMatch() : apply}
-      onSelectForLater={!series.hasMetadata ? async (candidate, cover) => {
+      onSelectForLater={!series.hasMetadata && !existingMatch ? async (candidate, cover) => {
         await reviewProvider(candidate, false, cover);
       } : undefined} />}
   </>;
