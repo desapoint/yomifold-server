@@ -1174,7 +1174,7 @@ export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupT
       {attachingExisting && <p className="m-0 text-sm text-muted">The selected existing series keeps its saved metadata and cover.</p>}
       {actions}
       <Button variant="secondary" onClick={() => setChapterVolumeMap(true)}>Chapter and volume map</Button>
-      {chapterVolumeMap && <SeriesChapterMapDialog rootId={context.rootId} seriesKey={context.seriesKey} version={context.version}
+      {chapterVolumeMap && <SeriesChapterMapDialog rootId={context.rootId} seriesKey={context.seriesKey} version={context.version} details={details}
         onSignedOut={context.onSignedOut} onChange={onChange} onClose={() => setChapterVolumeMap(false)} />}
     </div>
   </section>;

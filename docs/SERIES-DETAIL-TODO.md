@@ -33,3 +33,9 @@ The expanded series work includes canonical chapter counts, independent volume m
 
 - [ ] Reuse the existing cover, inventory, catalog, progress and managed-operation contracts. Add versioned migrations for any new metadata fields, release ordering or chapter-level progress records.
 - [ ] Verify layouts and dialog keyboard behavior, missing metadata and covers, unknown release totals, file variants, reading handoff, and that reviewed file actions still revalidate and preserve recovery. Scope any release-manifest source or expanded metadata ingestion separately.
+
+### Series-first chapter and volume management
+
+The chapter and volume dialog opens on a publication-first overview. Reported volume totals provide explicitly labelled, unverified numbered slots; reviewed chapter links, edition manifests and local coverage remain distinct evidence. Volumes can appear without files or known chapter composition. Count distinct explicit chapter labels (including zero, fractions and named extras), not the highest label or a sequence manufactured from the reported chapter count. File associations, editions and metadata source details are separate tabs. MangaDex is a series-level metadata source only. No remote structure provider or physical page matching is introduced here.
+
+Qualification: focused structure model tests in `tests/series_chapter_map.test.mjs`; WebUI build and runtime/browser verification remain required.

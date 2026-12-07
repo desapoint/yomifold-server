@@ -94,26 +94,6 @@ internal static class MetadataProviderEndpoints
             return LibraryEndpoints.CoverResult(context, image?.Encoded);
         });
 
-        group.MapGet("/mangadex/{id:guid}/chapters", async (Guid id, string? language, int? offset, bool? compact, bool? refresh, LibraryStore store,
-            MangaDexMetadataProvider provider, CancellationToken cancellationToken) =>
-        {
-            if (!MetadataProviderSettings.IsEnabled(store, provider.Id))
-                return Results.Json(new { message = "Enable MangaDex in Metadata Providers." }, statusCode: 403);
-            var limit = compact == true ? MangaDexMetadataProvider.MapPageSize : MangaDexMetadataProvider.ReferencePageSize;
-            if (id == Guid.Empty || offset < 0 || offset > 10_000 - limit || compact == true && language is not null ||
-                (language is not null && (language.Length is < 2 or > 12 || !language.All(value => char.IsAsciiLetterLower(value) || value == '-'))))
-                return Results.BadRequest();
-            try
-            {
-                return await provider.Chapters(id, offset ?? 0, language, cancellationToken, compact == true, refresh == true) is { } page
-                    ? Results.Ok(page) : Results.NotFound();
-            }
-            catch (MetadataLookupException error)
-            {
-                return LookupFailure(error);
-            }
-        });
-
         group.MapPost("/e-hentai/gallery", async (GalleryLookupRequest request, HttpContext context,
             IAntiforgery antiforgery, LibraryStore store, GalleryMetadataProvider provider, CancellationToken cancellationToken) =>
         {
