@@ -422,31 +422,34 @@ internal sealed partial class LibraryStore
         if (!published && !BindReviewedFiles(command, reviewFiles))
             return Reject("REVIEWED_FILES_CHANGED: None of the reviewed file/content identities still match this group. Refresh Import and review the files again.");
 
-        var existingSuggestionWork = attachExisting && ReadMetadata(command) is null ? FindCompatibleSuggestionWork(database, transaction, metadata.ProviderIdentities) : null;
+        command.CommandText = "SELECT " + MetadataIdForGroup;
+        var currentWork = command.ExecuteScalar() as string;
+        var compatibleWork = !published && attachExisting && linkEdits is null
+            ? FindCompatibleSuggestionWork(database, transaction, metadata.ProviderIdentities) : null;
+        var existingSuggestionWork = currentWork is null || currentWork == compatibleWork ? compatibleWork : null;
         if (linkEdits is not null && !CanEditProviderLinks(command, linkEdits, reportFailure) ||
             composedReview && existingSuggestionWork is null && !CanWriteReviewedProviderLinks(command, metadata.ProviderIdentities, reportFailure)) return null;
+
+        if (existingSuggestionWork is { } existingWork)
+        {
+            if (GroupHasActiveDeletion(command))
+                return Reject("DELETION_IN_PROGRESS: Wait for the deletion to finish, then refresh Import.");
+            if (!MatchesAttachmentDraftRevision(command, draftRevision))
+                return Reject("DRAFT_REVISION_CHANGED: The import draft changed. Reload and review it before attaching files.");
+            if (reviewFiles is { Length: 0 })
+                return Reject("NO_REVIEWED_FILES: Select files to review before confirming the existing work.");
+            if (ValidateAttachmentFiles(command, existingWork, reviewFiles) is { } error) return Reject(error);
+            AttachExistingWork(command, root, existingWork, currentWork is null, scoped: reviewFiles is not null, clearDraft: true);
+            var attached = ReadMetadataById(command, "$id");
+            transaction.Commit();
+            return attached;
+        }
 
         var picture = cover?.Picture;
         if (cover?.CandidateId is { } candidate && (picture = ReadCoverCandidate(command, candidate, published)) is null)
             return Reject($"COVER_CANDIDATE_CHANGED: Cover candidate {candidate} is no longer available. Refresh the cover picker and choose a current cover.");
 
-        SeriesMetadata saved;
-        if (existingSuggestionWork is { } existingWork)
-        {
-            // Confirming an identity already in the Library attaches reviewed files without overwriting saved edits.
-            command.Parameters.AddWithValue("$id", existingWork);
-            saved = ReadMetadataById(command, "$id")!;
-            using var insert = database.CreateCommand();
-            insert.Transaction = transaction;
-            var conflicts = WriteProviderLinks(insert, existingWork, ProviderIdentities.From(metadata.ProviderIdentities));
-            if (conflicts.Length > 0)
-                return Reject("PROVIDER_LINK_CONFLICT: Could not attach because these provider identities conflict: " +
-                    string.Join(", ", conflicts.Select(conflict => $"{conflict.Provider} ID {conflict.Id}")) +
-                    ". Review the existing series and attach without replacing its provider links.");
-            BindMetadataToGroup(command, null, attachFiles: true, scoped: reviewFiles is not null);
-            saved = ReadMetadataById(command, "$id")!;
-        }
-        else saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags,
+        var saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags,
             scoped: !published && reviewFiles is not null,
             clearMetadata: clearMetadata, fieldReviews: fieldReviews, genres: genres, publicationFacts: publicationFacts);
         WriteReviewedCover(command, root, cover, picture);

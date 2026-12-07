@@ -256,7 +256,8 @@ internal sealed partial class LibraryStore
             if (work is not null && work != linked) return null;
             work = linked;
         }
-        if (work is null || !MetadataCandidateGroups.Compatible(ReadProviderLinks(database, transaction, work).Concat(links))) return null;
+        if (work is null || !IsPublishedAssociationWork(database, transaction, work) ||
+            !MetadataCandidateGroups.Compatible(ReadProviderLinks(database, transaction, work).Concat(links))) return null;
         return work;
     }
 
