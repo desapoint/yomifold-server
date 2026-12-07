@@ -64,34 +64,6 @@ internal sealed partial class LibraryStore
         return (long)lookup.ExecuteScalar()! != 0;
     }
 
-    internal bool HasUniqueLibraryMatch(string title)
-    {
-        using var database = OpenDatabase();
-        using var transaction = database.BeginTransaction(deferred: true);
-        return FindLibraryMatches(database, transaction, title).Length == 1;
-    }
-
-    private static AssociationSeries[] FindLibraryMatches(SqliteConnection database, SqliteTransaction transaction, string title)
-    {
-        var normalized = SeriesSuggestions.Normalize(title);
-        if (normalized.Length == 0) return [];
-        using var lookup = database.CreateCommand();
-        lookup.Transaction = transaction;
-        lookup.CommandText = "SELECT m.id, m.title, m.alternate_title, m.kind, " + AssociationProviderLinks +
-            ", m.alternate_titles FROM series_metadata m WHERE m.id IN (" + PublishedAssociationWorks + ") ORDER BY m.title, m.id;";
-        using var rows = lookup.ExecuteReader();
-        var matches = new List<AssociationSeries>();
-        while (rows.Read())
-        {
-            var match = ReadAssociationSeries(rows);
-            if (SeriesSuggestions.Normalize(match.Title) == normalized ||
-                match.AlternateTitle is { } alternate && SeriesSuggestions.Normalize(alternate) == normalized ||
-                match.AlternateTitles.Any(value => SeriesSuggestions.Normalize(value) == normalized))
-                matches.Add(match);
-        }
-        return matches.ToArray();
-    }
-
     // Unlike ordinary draft edits, attachment consumes the series draft. A null
     // revision must mean there is no draft, not permission to discard a new one.
     private static bool MatchesAttachmentDraftRevision(SqliteCommand command, string? revision)

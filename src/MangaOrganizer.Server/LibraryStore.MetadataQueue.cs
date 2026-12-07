@@ -44,7 +44,7 @@ internal sealed record MetadataLookupTarget(MetadataProviderPreference Preferenc
     internal string Key => KeyFor(Preference.Id, RootId);
     internal static string KeyFor(string provider, Guid? rootId) => rootId is null ? provider : provider + "/" + rootId.Value.ToString("D");
 }
-internal sealed record MetadataSuggestionScope(Guid RootId, string Evidence);
+internal sealed record MetadataSuggestionScope(Guid RootId, string Title, string Evidence);
 internal sealed record MetadataWork(string SeriesKey, string Title, string Revision, bool RequestedByOwner,
     Dictionary<string, MetadataLookupState> State, MetadataProposal[] Candidates);
 internal sealed record MetadataQueueLocation(Guid RootId, string SeriesKey, bool AlreadyQueued = false);
@@ -98,19 +98,29 @@ internal sealed partial class LibraryStore
     internal MetadataLookupTarget[] ReadMetadataLookupTargets(MetadataWork work)
     {
         using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "WITH groups AS (" + SuggestionGroups("f.series_key = $series") +
-            ") SELECT groups.root_id, " + SuggestionArchiveEvidence + " FROM groups ORDER BY groups.root_id;";
+            ") SELECT groups.root_id, groups.title, " + SuggestionArchiveEvidence + " FROM groups ORDER BY groups.root_id;";
         command.Parameters.AddWithValue("$series", work.SeriesKey);
         var scopes = new List<MetadataSuggestionScope>();
         using (var rows = command.ExecuteReader())
-            while (rows.Read()) scopes.Add(new(rows.GetGuid(0), rows.GetString(1)));
-        var preferences = SuggestionProviders(ReadMetadataProviderConfiguration(database).Providers, work.RequestedByOwner);
+            while (rows.Read()) scopes.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2)));
+        var preferences = SuggestionProviders(ReadMetadataProviderConfiguration(database, transaction).Providers, work.RequestedByOwner);
+        var skipRemote = false;
+        if (!work.RequestedByOwner && scopes.Count > 0)
+        {
+            var index = ReadLibraryMatchIndex(database, transaction);
+            skipRemote = scopes.All(scope => !LocalEvidencePending(preferences, scope.RootId, scope.Evidence, work.State) &&
+                ResolveLibraryMatches(database, transaction, index, scope.RootId, work.SeriesKey, scope.Title,
+                    RankedCandidates(work.Candidates, preferences, scope.RootId, automaticOnly: true)).Any(match => match.Preferred));
+        }
         return preferences.SelectMany(preference => preference.Id == "comicinfo"
             ? scopes.Where(scope => scope.Evidence != "[]" || work.State.ContainsKey(MetadataLookupTarget.KeyFor(preference.Id, scope.RootId)) ||
                     work.Candidates.Any(candidate => candidate.RootId == scope.RootId))
                 .Select(scope => new MetadataLookupTarget(preference, scope.RootId, scope.Evidence))
-            : new[] { new MetadataLookupTarget(preference) }).ToArray();
+            : skipRemote ? [] : new[] { new MetadataLookupTarget(preference) }).ToArray();
     }
 
     // Called after scan publication has updated file identities, and when automatic provider eligibility changes.
@@ -123,9 +133,10 @@ internal sealed partial class LibraryStore
         command.CommandText = $$"""
             WITH groups AS ({{SuggestionGroups("f.root_id = $id")}})
             SELECT groups.series_key, groups.title, s.title, COALESCE(s.queued, 0), s.lookup_state,
-                COALESCE(s.lookup_failed, 0), {{SuggestionArchiveEvidence}}
+                COALESCE(s.lookup_failed, 0), {{SuggestionArchiveEvidence}}, s.candidates, COALESCE(s.priority, 0)
             FROM groups LEFT JOIN metadata_suggestion s ON s.series_key = groups.series_key;
             """;
+        var library = ReadLibraryMatchIndex(database, transaction);
         var tracked = new List<string>();
         var updates = new List<(string Key, string Title, Dictionary<string, MetadataLookupState> State, bool ChangedTitle)>();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -143,8 +154,15 @@ internal sealed partial class LibraryStore
                 var changedTitle = previous is not null && previous != title;
                 if (changedTitle) state.Clear();
                 var evidence = rows.GetString(6);
-                var targets = preferences.Where(preference => preference.Id != "comicinfo" || evidence != "[]" ||
-                    state.ContainsKey(MetadataLookupTarget.KeyFor(preference.Id, root)))
+                // Do not mark remote providers complete when a Library match makes
+                // their lookup unnecessary. If that work disappears, the next scan
+                // can schedule the missing providers normally.
+                var skipRemote = !rows.GetBoolean(8) &&
+                    !LocalEvidencePending(preferences, root, evidence, state) &&
+                    ResolveLibraryMatches(database, transaction, library, root, key, title,
+                        RankedCandidates(changedTitle ? null : ReadMetadataProposals(ReadText(rows, 7)), preferences, root, automaticOnly: true)).Any(match => match.Preferred);
+                var targets = preferences.Where(preference => preference.Id == "comicinfo" ? evidence != "[]" ||
+                    state.ContainsKey(MetadataLookupTarget.KeyFor(preference.Id, root)) : !skipRemote)
                     .Select(preference => preference.Id == "comicinfo" ? new MetadataLookupTarget(preference, root, evidence) : new MetadataLookupTarget(preference)).ToArray();
                 var invalidated = false;
                 var needed = false;
