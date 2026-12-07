@@ -24,7 +24,8 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesMetadata? SavedMetadata = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? SavedProviderLinks = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExistingMatchId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesFileReview[]? PendingMatchFiles = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesFileReview[]? PendingMatchFiles = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AssociationSeries[]? LibraryMatches = null);
 
 internal sealed partial class LibraryStore
 {
@@ -308,6 +309,31 @@ internal sealed partial class LibraryStore
                 idParameter.Value = work;
                 items[index] = items[index] with { SavedMetadata = ReadMetadataById(saved, "$savedWork"),
                     SavedProviderLinks = ReadProviderLinks(database, transaction, work) };
+            }
+        }
+
+        if (includeMatches)
+        {
+            var libraryMatches = new Dictionary<string, AssociationSeries[]>(StringComparer.Ordinal);
+            for (var index = 0; index < items.Count; index++)
+            {
+                var item = items[index];
+                if (item.HasMetadata || item.ReviewFiles is not { Count: > 0 }) continue;
+                var title = item.LookupTitle ?? item.Title;
+                if (!libraryMatches.TryGetValue(title, out var matches))
+                    libraryMatches[title] = matches = FindLibraryMatches(database, transaction, title);
+                if (matches.Length == 0) continue;
+                item = item with { LibraryMatches = matches };
+                if (matches.Length == 1)
+                {
+                    var match = matches[0];
+                    using var saved = database.CreateCommand();
+                    saved.Transaction = transaction;
+                    saved.Parameters.AddWithValue("$savedWork", match.Id);
+                    item = item with { ExistingMatchId = match.Id, PendingMatchFiles = item.ReviewFiles.ToArray(),
+                        SavedMetadata = ReadMetadataById(saved, "$savedWork"), SavedProviderLinks = match.ProviderLinks };
+                }
+                items[index] = item;
             }
         }
 
