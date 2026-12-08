@@ -91,6 +91,31 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
         }
     }
 
+    internal async Task<RankedMetadataResult> SearchExact(IRemoteMetadataProvider adapter, string id, string[] titleOrder,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var match = await ProviderRequestTimeouts.RunAsync(adapter.Id, ProviderRequestTimeouts.InteractiveSearch,
+                "overall-timeout", cancellationToken, token => adapter.ReadForSearch(id, token));
+            return new(match is null ? [] : [MetadataTitlePreferences.Apply(match, titleOrder)], []);
+        }
+        catch (MetadataLookupException error)
+        {
+            return new([], [new(adapter.Id, error.RetryAt, Kind: error.Kind)]);
+        }
+        catch (ProviderRequestDeferredException error)
+        {
+            return new([], [new(adapter.Id, error.RetryAt, Deferred: true, Kind: "deferred")]);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception error)
+        {
+            logger.LogWarning(error, "Metadata provider {Provider} exact lookup failed unexpectedly.", adapter.Id);
+            return new([], [new(adapter.Id, null, Kind: "upstream")]);
+        }
+    }
+
     internal IRemoteMetadataProvider? Find(string provider) => remote.GetValueOrDefault(provider);
     internal IEmbeddedMetadataProvider? FindEmbedded(string provider) => embedded.GetValueOrDefault(provider);
 

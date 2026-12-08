@@ -39,6 +39,25 @@ internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClie
         return response is null ? null : (response.Json, response.ObservedAt);
     }
 
+    internal string? CachedCover(string mangaId, JsonElement relationship)
+    {
+        var filename = relationship.Get("attributes").Text("fileName", 200);
+        if (!IsCoverFilename(filename) && ResourceId(relationship) is { } coverId &&
+            CachedGet($"cover/{coverId}") is { } response)
+            filename = CoverFilename(response.Json, coverId);
+        return CoverUrl(mangaId, filename);
+    }
+
+    private static string? CoverFilename(JsonElement response, string coverId)
+    {
+        var cover = response.Get("data");
+        return ResourceId(cover) == coverId && cover.Text("type", 20) == "cover_art"
+            ? cover.Get("attributes").Text("fileName", 200) : null;
+    }
+
+    private static string? CoverUrl(string mangaId, string? filename) =>
+        IsCoverFilename(filename) ? $"https://uploads.mangadex.org/covers/{mangaId}/{filename}" : null;
+
     internal async Task<string?> ReadCover(string mangaId, JsonElement relationship, CancellationToken cancellationToken, bool refresh,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
@@ -48,16 +67,18 @@ internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClie
             try
             {
                 var response = await Request($"cover/{coverId}", cancellationToken, refresh: refresh, priority: priority);
-                var cover = response?.Json.Get("data") ?? default;
-                if (ResourceId(cover) == coverId && cover.Text("type", 20) == "cover_art")
-                    filename = cover.Get("attributes").Text("fileName", 200);
+                if (response is not null) filename = CoverFilename(response.Json, coverId);
             }
             catch (MetadataLookupException)
             {
                 // The listing is usable when its optional cover lookup is unavailable.
             }
+            catch (ProviderRequestDeferredException)
+            {
+                // Optional enrichment must not defer the metadata lookup itself.
+            }
         }
-        return IsCoverFilename(filename) ? $"https://uploads.mangadex.org/covers/{mangaId}/{filename}" : null;
+        return CoverUrl(mangaId, filename);
     }
 
     internal static bool IsCoverFilename(string? filename) => filename is { Length: > 0 and <= 200 } &&

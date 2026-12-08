@@ -70,9 +70,19 @@ internal static class MetadataProviderEndpoints
                     (id is not null || query.All(char.IsAsciiDigit) || Guid.TryParseExact(query, "D", out _));
                 if (lookup)
                 {
+                    if (stream == true)
+                    {
+                        var lookupProvider = provider!;
+                        return StreamSearch(context, cancellationToken, async publish =>
+                        {
+                            await publish(new RankedMetadataResult([], []), [lookupProvider]);
+                            var result = await catalog.SearchExact(adapter!, normalized!.Id, configuration.PreferredTitles, cancellationToken);
+                            await publish(result, []);
+                        });
+                    }
                     try
                     {
-                        var match = await adapter!.Read(normalized!.Id, cancellationToken);
+                        var match = await adapter!.ReadForSearch(normalized!.Id, cancellationToken);
                         return Results.Ok(new RankedMetadataResult(match is null ? [] : [MetadataTitlePreferences.Apply(match, configuration.PreferredTitles)], []));
                     }
                     catch (MetadataLookupException error) { return LookupFailure(error); }
@@ -89,18 +99,10 @@ internal static class MetadataProviderEndpoints
                 archives = evidence;
             }
             if (stream != true) return Results.Ok(await catalog.Search(query, preferences, archives, cancellationToken));
-            context.Response.Headers.CacheControl = "no-store";
-            context.Response.Headers["X-Accel-Buffering"] = "no";
-            return Results.Stream(async output =>
+            return StreamSearch(context, cancellationToken, async publish =>
             {
-                var options = context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
-                await catalog.Search(query, preferences, archives, cancellationToken, onProgress: async (snapshot, pending) =>
-                {
-                    await JsonSerializer.SerializeAsync(output, new { result = snapshot, pending }, options, cancellationToken);
-                    await output.WriteAsync(new byte[] { 10 }, cancellationToken);
-                    await output.FlushAsync(cancellationToken);
-                });
-            }, "application/x-ndjson");
+                await catalog.Search(query, preferences, archives, cancellationToken, onProgress: publish);
+            });
         });
 
         group.MapGet("/cover-preview", async (string? url, bool? action, LibraryStore store, ProviderArtworkService artwork,
@@ -149,6 +151,23 @@ internal static class MetadataProviderEndpoints
                 return LookupFailure(error);
             }
         });
+    }
+
+    private static IResult StreamSearch(HttpContext context, CancellationToken cancellationToken,
+        Func<Func<RankedMetadataResult, string[], Task>, Task> search)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers["X-Accel-Buffering"] = "no";
+        return Results.Stream(async output =>
+        {
+            var options = context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+            await search(async (snapshot, pending) =>
+            {
+                await JsonSerializer.SerializeAsync(output, new { result = snapshot, pending }, options, cancellationToken);
+                await output.WriteAsync(new byte[] { 10 }, cancellationToken);
+                await output.FlushAsync(cancellationToken);
+            });
+        }, "application/x-ndjson");
     }
 
     internal static IResult ArtworkResponse(HttpContext context, ProviderArtworkResult result)

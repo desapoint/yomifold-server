@@ -7,6 +7,10 @@ internal interface IRemoteMetadataProvider : IProviderCapability
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive);
     Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive);
+    // Search may omit optional enrichment requiring additional upstream requests.
+    // Explicit review/read retains full detail.
+    Task<CatalogMetadataMatch?> ReadForSearch(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive) => Read(id, cancellationToken, priority);
     Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive) => Read(id, cancellationToken, priority);
 

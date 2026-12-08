@@ -12,6 +12,10 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
         ReadListing(id, cancellationToken, false, priority);
 
+    public Task<CatalogMetadataMatch?> ReadForSearch(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
+        ReadListing(id, cancellationToken, false, priority, enrichArtwork: false);
+
     public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
         ReadListing(id, cancellationToken, refresh, priority);
@@ -22,15 +26,16 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
         var response = await client.SearchSeries(title, cancellationToken, priority);
         var matches = new List<CatalogMetadataMatch>();
         foreach (var series in response.Json.RequiredArray("data", Id).EnumerateArray().Take(8))
-            if (await Map(series, response.ObservedAt, cancellationToken, priority: priority) is { } match) matches.Add(match);
+            if (await Map(series, response.ObservedAt, cancellationToken, priority: priority, enrichArtwork: false) is { } match) matches.Add(match);
         return matches;
     }
 
-    private async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh, ProviderRequestPriority priority)
+    private async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh,
+        ProviderRequestPriority priority, bool enrichArtwork = true)
     {
         var key = Guid.Parse(id).ToString("D");
         if (await client.ReadSeries(key, cancellationToken, refresh, priority) is not { } response) return null;
-        var result = await Map(response.Json.Get("data"), response.ObservedAt, cancellationToken, refresh, priority);
+        var result = await Map(response.Json.Get("data"), response.ObservedAt, cancellationToken, refresh, priority, enrichArtwork);
         return result?.Id == key ? result : throw new MetadataLookupException("MangaDex did not return the requested series.");
     }
 
@@ -54,8 +59,9 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
     };
 
     private async Task<CatalogMetadataMatch?> Map(JsonElement series, DateTimeOffset observedAt, CancellationToken cancellationToken, bool refresh = false,
-        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive, bool enrichArtwork = true)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (MangaDexClient.ResourceId(series) is not { } id || series.Text("type", 20) != "manga") return null;
         var values = series.Get("attributes");
         var titles = values.Get("title");
@@ -71,7 +77,9 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
             .Where(entry => entry.Name is not null && entry.Type is "author" or "artist")
             .Select(entry => new MetadataCredit(entry.Name!, entry.Type == "author" ? "Story" : "Art")).ToArray();
         var coverArt = relationships.FirstOrDefault(entry => entry.Text("type", 20) == "cover_art");
-        var cover = await client.ReadCover(id, coverArt, cancellationToken, refresh, priority);
+        // Initial search uses inline or already cached artwork only.
+        var cover = enrichArtwork ? await client.ReadCover(id, coverArt, cancellationToken, refresh, priority)
+            : client.CachedCover(id, coverArt);
         var tags = values.Items("tags").Select(entry => entry.Get("attributes")).ToArray();
         var genres = tags.Where(entry => entry.Text("group", 20) == "genre")
             .Select(entry => Localized(entry.Get("name"), 100)).Names();

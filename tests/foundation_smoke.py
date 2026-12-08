@@ -5912,6 +5912,9 @@ def verify_metadata_providers(executable, fixture):
             elif target.path == "/manga" and query.get("title") == ["Fixture Match"]:
                 calls.append("mangadex")
                 self.respond({"data": [dex]})
+            elif target.path == "/manga" and query.get("title") == ["No inline artwork"]:
+                self.respond({"data": [{**dex, "relationships": [*dex["relationships"][:-1],
+                    {"type": "cover_art", "id": dex_cover_id}]}]})
             elif target.path == f"/manga/{dex_id}":
                 if not query:
                     summary_reads.append("mangadex")
@@ -6091,7 +6094,16 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(f"{endpoint}/mangaupdates/invalid", 400)
                 assert json.loads(owner.request(f"{endpoint}/mangaupdates/{mu_id}", 200))["id"] == str(mu_id)
                 assert json.loads(owner.request(f"{endpoint}/mangabaka/23", 200))["id"] == "23"
+                before_optional = len(dex_cover_lookups)
+                lean = json.loads(owner.request(search + "?" + urlencode({"title": "No inline artwork", "provider": "mangadex"}), 200))
+                assert lean["matches"][0]["id"] == dex_id
+                assert len(dex_cover_lookups) == before_optional
                 assert json.loads(owner.request(f"{endpoint}/mangadex/{dex_id}", 200))["id"] == dex_id
+                assert len(dex_cover_lookups) == before_optional + 1
+                exact_snapshots = [json.loads(line) for line in owner.request(search + "?" + urlencode(
+                    {"title": "mangadex:" + dex_id, "stream": "true"}), 200).splitlines()]
+                assert [item["pending"] for item in exact_snapshots] == [["mangadex"], []]
+                assert exact_snapshots[-1]["result"]["matches"][0]["id"] == dex_id
                 assert grants == ["password", "refresh_token"], grants
                 assert grant_times[1] - grant_times[0] >= 2.8, grant_times
                 rejected_at = next(at for auth, at in dex_request_times if auth == "Bearer fixture-a")
