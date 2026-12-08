@@ -167,9 +167,20 @@ Main post-merge CI for `3c8e537`: [foundation](https://github.com/desapoint/yomi
 ## Phase 0.5 — intake persistence and endpoints
 
 - Date: 2026-12-08.
-- Status: qualified baseline; structural implementation in progress.
+- Status: five source relocations implemented and draft PR opened directly against main; post-move RF01–RF09 qualification pending.
 - Base: main `effecfae132a33b5bf132e0d91b82d9010b4df72` (exact qualified Phase 0.4 tree).
 - Branch: `refactor/publication-structure-intake-endpoints`; separate PR against main.
 - Scope: two existing LibraryStore partials to `Storage/Intake/` and three existing chapter/reader/Yomi endpoint files to `Endpoints/` per plan section 2.3.2. See [impact and exact manifest](docs/PUBLICATION-STRUCTURE-IMPACT.md).
 - Retain all namespace, partial class, route, DTO, authorization, revision, SQL, schema, API and reading contracts. No extra intake/endpoint relocations or functional changes. Reuse existing hosted RF01–RF09 and ordinary CI.
 - Local clone/.NET/Docker and real-library qualification unavailable. Candidate must pass all gates before merge. Next task after the qualified and merged Phase 0.5: T01B catalog/count correction (not Phase 1 parser work).
+
+### Phase 0.5 implementation evidence
+
+- Documentation, prior merge/retry ledger and Docker allowlist commit: `8bd3bb2ee9c361f1594a3999230540f96ab8e76d`.
+- Exact five-file move commit: `35705b2c0e2f04ef1d89ec5cc443c8dce7229b4b`.
+- PR: [#153](https://github.com/desapoint/yomifold-server/pull/153), directly against main, draft/unmerged.
+- RF01: tree comparison verified five deleted old paths and five byte-identical destinations; each moved filename exists exactly once. GitHub compare shows five zero-line renames and five documentation/Docker paths.
+- RF02–RF07: prior qualified baseline tree equals merged main; candidate hosted CI pending.
+- RF08: SDK compile globs, test links, Docker allowlist and workflow filters inspected; hosted old-path/whitespace audit pending.
+- RF09: reuse unchanged cross-revision indexed-library, rename, progress, page bytes and checkpoint parity test; candidate execution pending.
+- Remaining Phase 0 gate: all candidate workflows green and owner-authorized merge, then record final qualification. Next functional task T01B, followed by T02A. No later phase implemented.
