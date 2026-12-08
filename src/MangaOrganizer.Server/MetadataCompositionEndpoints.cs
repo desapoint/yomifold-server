@@ -121,7 +121,7 @@ internal static class MetadataCompositionEndpoints
     internal static MetadataSuggestionPreview Preview(MetadataReviewDocument document, string mode, bool combineLists, bool automaticOnly)
     {
         var coverSource = document.Origins.GetValueOrDefault("cover") is { } artwork &&
-            MetadataAgent.ReviewedArtworkUrl(artwork.Source, document.Metadata.ProviderDetails?.CoverUrl) is not null ? artwork.Source : null;
+            ProviderArtworkUrls.Validate(artwork.Source, document.Metadata.ProviderDetails?.CoverUrl) is not null ? artwork.Source : null;
         return new(document.Metadata,
             document.Links.Select(link => new ProviderIdentity(link.Key, link.Value.Id)).ToArray(),
             (document.Covers ?? []).Select(cover => cover.Option).ToArray(), coverSource, mode, combineLists, automaticOnly);

@@ -6,18 +6,16 @@ internal sealed class AniListProvider : IMetadataProviderModule
         "https://anilist.co/", "https://docs.anilist.co/guide/terms-of-use");
 
     public ProviderDescriptor Descriptor => Definition;
-    public MetadataProviderPolicy MetadataPolicy { get; } = new(DefaultEnabled: true, ExternalLinks: ["myanimelist"]);
+    public MetadataProviderPolicy MetadataPolicy { get; } = new(DefaultEnabled: true, ExternalLinks: ["myanimelist"],
+        CoverUrlValidator: AniListArtworkUrls.Validate, NormalizeIdentity: id => ProviderIdentityRules.PositiveNumber(id, int.MaxValue));
 
     public void Register(ProviderBuilder builder)
     {
         builder.AddShared(services => new AniListClient(
             services.GetRequiredService<IConfiguration>()["MANGA_ORGANIZER_METADATA_SERVICE_URL"]));
-        // MetadataAgent is still used by the existing series and cover workflows.
-        // It owns their mapping/cache, not the underlying GraphQL transport.
-        builder.AddShared(services => new MetadataAgent(services.GetRequiredService<AniListClient>(),
-            services.GetRequiredService<ILogger<MetadataAgent>>()));
+        builder.AddShared(services => new AniListMetadataAgent(services.GetRequiredService<AniListClient>()));
         builder.AddCapability<IRemoteMetadataProvider>(MetadataProviderCapabilities.Remote,
-            services => new AniListCatalogProvider(services.GetRequiredService<MetadataAgent>()),
+            services => new AniListCatalogProvider(services.GetRequiredService<AniListMetadataAgent>()),
             MetadataProviderCapabilities.SeriesCoverUrls,
             MetadataProviderCapabilities.PublicationSummaryRefresh);
     }

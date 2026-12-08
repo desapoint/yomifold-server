@@ -6,7 +6,8 @@ internal sealed class MangaBakaProvider : IMetadataProviderModule
         "https://mangabaka.org/", "https://mangabaka.org/about/data-license");
 
     public ProviderDescriptor Descriptor => Definition;
-    public MetadataProviderPolicy MetadataPolicy { get; } = new(ExternalLinks: ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "shikimori"]);
+    public MetadataProviderPolicy MetadataPolicy { get; } = new(ExternalLinks: ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "shikimori"],
+        CoverUrlValidator: MangaBakaPolicies.ValidateCover, NormalizeIdentity: id => ProviderIdentityRules.PositiveNumber(id));
 
     public void Register(ProviderBuilder builder)
     {

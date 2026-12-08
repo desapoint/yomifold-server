@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace MangaOrganizer.Server;
 
-internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetadataProvider
+internal sealed class AniListCatalogProvider(AniListMetadataAgent agent) : IRemoteMetadataProvider
 {
     public string Id => AniListProvider.Definition.Id;
     public bool IsValidId(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0;
@@ -38,9 +38,9 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
             AniListCatalogProvider.Origin(requested, DateTimeOffset.UtcNow));
     }
 
-    internal static MetadataFieldOrigin Origin(int id, DateTimeOffset? date) => new("anilist", date, MetadataAgent.ListingUrl(id));
+    internal static MetadataFieldOrigin Origin(int id, DateTimeOffset? date) => new("anilist", date, AniListMetadataAgent.ListingUrl(id));
 
-    internal static CatalogMetadataMatch ToCandidate(MetadataMatch match) => new("anilist",
+    internal static CatalogMetadataMatch ToCandidate(AniListMetadataMatch match) => new("anilist",
         match.ProviderId.ToString(CultureInfo.InvariantCulture), match.ProviderUrl, match.ToMetadata(),
         AniListCatalogProvider.Origin(match.ProviderId, DateTimeOffset.UtcNow), match.Upstream);
 }

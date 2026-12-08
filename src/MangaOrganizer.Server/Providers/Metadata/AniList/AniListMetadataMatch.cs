@@ -2,14 +2,14 @@ using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record MetadataMatch(int ProviderId, string Title, string? AlternateTitle, string Kind,
+internal sealed record AniListMetadataMatch(int ProviderId, string Title, string? AlternateTitle, string Kind,
     string? Summary, string? Status, int? TotalChapters, int? TotalVolumes, MetadataDetails ProviderDetails)
 {
     public MetadataTitleVariant[]? TitleVariants { get; init; }
     public string[] AlternateTitles { get; init; } = AlternateTitle is null ? [] : [AlternateTitle];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SummaryMarkup { get; init; }
-    public string ProviderUrl => MetadataAgent.ListingUrl(ProviderId);
+    public string ProviderUrl => AniListMetadataAgent.ListingUrl(ProviderId);
     public Dictionary<string, MetadataSourceIdentity>? Upstream { get; init; }
     [JsonIgnore]
     public IEnumerable<string> LookupTitles => AlternateTitles.Prepend(Title);

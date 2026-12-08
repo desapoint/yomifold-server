@@ -5,6 +5,14 @@ internal static class MetadataProviderRegistration
     internal static void AddMetadataProviderSources(this IServiceCollection services)
     {
         services.AddSingleton<RankedMetadataCatalog>();
+        services.AddSingleton(provider =>
+        {
+            var configuration = provider.GetRequiredService<IConfiguration>();
+            // Retain the legacy loopback fixture override; normal artwork
+            // downloads use each provider's validated public URL directly.
+            return new ProviderArtworkService(configuration["MANGA_ORGANIZER_ARTWORK_SERVICE_URL"] ??
+                configuration["MANGA_ORGANIZER_METADATA_SERVICE_URL"], provider.GetRequiredService<ILogger<ProviderArtworkService>>());
+        });
 
         // Derive linked sources from actual registered metadata lookup
         // contracts, not a second hardcoded list of remote providers.

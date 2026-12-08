@@ -44,16 +44,6 @@ internal sealed class AniListClient : IDisposable
         requestGate.Dispose();
     }
 
-    // Preserve the existing artwork transport and loopback fixture behavior
-    // until artwork is extracted into an independent capability.
-    internal Task<HttpResponseMessage> GetArtwork(Uri asset, CancellationToken cancellationToken)
-    {
-        var url = endpoint.IsLoopback
-            ? new UriBuilder(endpoint) { Path = asset.AbsolutePath, Query = asset.Query }.Uri
-            : asset;
-        return client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-    }
-
     internal async Task<MetadataData?> Request(string query, object variables, CancellationToken cancellationToken, bool queued = false)
     {
         if (!queued) Interlocked.Increment(ref interactiveRequests);

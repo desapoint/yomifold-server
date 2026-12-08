@@ -50,9 +50,15 @@ internal static class MetadataProviderEndpoints
                 id = query;
             }
             if (provider is null && (id is not null || query.All(char.IsAsciiDigit)))
-                return Results.BadRequest(new { message = "Choose a provider or enter a provider-qualified ID such as anilist:73449." });
-            if (provider is null && Guid.TryParseExact(query, "D", out _) && preferences.Any(item => item.Id == "mangadex" && item.AllowsManual))
-                provider = "mangadex";
+                return Results.BadRequest(new { message = "Choose a provider or enter a provider-qualified ID (provider:id)." });
+            if (provider is null)
+            {
+                var recognized = ProviderModules.All.OfType<IMetadataProviderModule>()
+                    .Where(module => preferences.Any(item => item.Id == module.Descriptor.Id && item.AllowsManual) &&
+                        module.MetadataPolicy.RecognizesUnqualifiedIdentity?.Invoke(query) == true)
+                    .Select(module => module.Descriptor.Id).ToArray();
+                if (recognized.Length == 1) provider = recognized[0];
+            }
             if (provider is not null)
             {
                 preferences = preferences.Where(item => item.Id == provider && item.AllowsManual).ToArray();
@@ -84,10 +90,10 @@ internal static class MetadataProviderEndpoints
             return Results.Ok(await catalog.Search(query, preferences, archives, cancellationToken));
         });
 
-        group.MapGet("/cover-preview", async (string? url, LibraryStore store, MetadataAgent artwork,
+        group.MapGet("/cover-preview", async (string? url, LibraryStore store, ProviderArtworkService artwork,
             HttpContext context, CancellationToken cancellationToken) =>
         {
-            if (url is null or { Length: > 2048 } || MetadataAgent.ResolveSavedArtwork(url) is not { } source)
+            if (url is null or { Length: > 2048 } || ProviderArtworkUrls.Resolve(url) is not { } source)
                 return Results.BadRequest();
             if (!MetadataProviderSettings.IsEnabled(store, source.Provider)) return Results.NotFound();
             var image = await artwork.DownloadCover(null, source.Url, cancellationToken, null, source.Provider);

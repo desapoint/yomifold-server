@@ -5,17 +5,45 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ProviderCoverDownload(byte[] Encoded, byte[] SourceSha256, string Url);
 
-internal sealed partial class MetadataAgent
+internal sealed class ProviderArtworkService : IDisposable
 {
     private const int MaxProviderCoverBytes = 8 * 1024 * 1024;
     private readonly MemoryCache providerArtwork = new(new MemoryCacheOptions { SizeLimit = 32 * 1024 * 1024 });
     private readonly SemaphoreSlim artworkRequests = new(1);
+    private readonly HttpClient client;
+    private readonly Uri? localEndpoint;
+    private readonly ILogger<ProviderArtworkService> logger;
+
+    public ProviderArtworkService(string? localOverride, ILogger<ProviderArtworkService> logger)
+    {
+        this.logger = logger;
+        if (!string.IsNullOrEmpty(localOverride))
+        {
+            if (!Uri.TryCreate(localOverride, UriKind.Absolute, out var local) || !local.IsLoopback ||
+                local.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(local.UserInfo))
+                throw new InvalidOperationException("The artwork service override must be a loopback HTTP(S) endpoint.");
+            localEndpoint = local;
+        }
+        client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(12),
+            MaxResponseContentBufferSize = 1024 * 1024,
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("MangaOrganizer/0.1");
+    }
+
+    public void Dispose()
+    {
+        client.Dispose();
+        providerArtwork.Dispose();
+        artworkRequests.Dispose();
+    }
 
     public async Task<ProviderCoverDownload?> DownloadCover(string? large, string thumbnail, CancellationToken cancellationToken,
         string? intermediate, string provider, bool refresh = false, bool retryUnavailable = false)
     {
         var variants = new[] { (Name: "largest", Url: large), (Name: "intermediate", Url: intermediate), (Name: "thumbnail", Url: thumbnail) }
-            .Select(item => (item.Name, Url: ReviewedArtworkUrl(provider, item.Url))).Where(item => item.Url is not null)
+            .Select(item => (item.Name, Url: ProviderArtworkUrls.Validate(provider, item.Url))).Where(item => item.Url is not null)
             .DistinctBy(item => item.Url, StringComparer.Ordinal).ToArray();
         if (variants.Length == 0) return null;
         if (!refresh)
@@ -62,7 +90,9 @@ internal sealed partial class MetadataAgent
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
-            using var response = await client.GetArtwork(asset, deadline.Token);
+            var url = localEndpoint is { } local
+                ? new UriBuilder(local) { Path = asset.AbsolutePath, Query = asset.Query }.Uri : asset;
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (!response.IsSuccessStatusCode)
             {
                 logger.LogDebug("{Provider} cover {Variant} {Path} returned HTTP {StatusCode}.", provider, variant, asset.AbsolutePath, (int)response.StatusCode);
@@ -104,29 +134,5 @@ internal sealed partial class MetadataAgent
                 error is OperationCanceledException ? "timeout" : error.GetType().Name);
         }
         return null;
-    }
-
-    internal static (string Provider, string Url)? ResolveSavedArtwork(string? address)
-    {
-        foreach (var provider in MetadataProviderSettings.Providers)
-            if (ReviewedArtworkUrl(provider.Id, address) is { } url) return (provider.Id, url);
-        return null;
-    }
-
-    internal static string? ReviewedArtworkUrl(string provider, string? value)
-    {
-        if (provider == "anilist") return CoverUrl(value);
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || url.Scheme != "https" || !url.IsDefaultPort ||
-            url.UserInfo.Length != 0 || url.Fragment.Length != 0) return null;
-        var allowed = provider switch
-        {
-            "mangadex" => url.Host == "uploads.mangadex.org" && url.Query.Length == 0 &&
-                url.AbsolutePath.Split('/') is ["", "covers", var mangaId, var file] &&
-                Guid.TryParseExact(mangaId, "D", out _) && MangaDexClient.IsCoverFilename(file),
-            "mangaupdates" => url.Host == "cdn.mangaupdates.com",
-            "mangabaka" => url.Host is "cdn.mangabaka.dev" or "images.mangabaka.dev",
-            _ => false,
-        };
-        return allowed ? url.AbsoluteUri : null;
     }
 }

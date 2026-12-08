@@ -11,7 +11,7 @@ internal static class MetadataCandidateFactory
         var origin = new MetadataFieldOrigin(provider, observedAt, id);
         var details = new MetadataDetails(thumbnail, format, null, startYear, null, genres, tags, credits, large);
         var metadata = new SeriesMetadata(title, format?.Equals("doujinshi", StringComparison.OrdinalIgnoreCase) == true ? "doujin" : "manga",
-            aliases.FirstOrDefault(), MetadataAgent.PlainDescription(summary), status, chapters, volumes, details)
+            aliases.FirstOrDefault(), MetadataDescriptions.ToPlainText(summary), status, chapters, volumes, details)
         {
             AlternateTitles = aliases,
             SavedStaff = credits.Select(credit => new SeriesStaffCredit(credit.Name, credit.Role, origin)).Distinct().ToArray(),

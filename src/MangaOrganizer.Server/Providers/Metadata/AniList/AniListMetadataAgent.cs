@@ -1,10 +1,8 @@
-using System.Net;
-using System.Text.RegularExpressions;
 using static MangaOrganizer.Server.AniListClient;
 
 namespace MangaOrganizer.Server;
 
-internal sealed partial class MetadataAgent : IDisposable
+internal sealed class AniListMetadataAgent(AniListClient client)
 {
     private const string MediaFields = """
         id idMal title { english romaji native } synonyms description(asHtml:true) status chapters volumes
@@ -13,25 +11,16 @@ internal sealed partial class MetadataAgent : IDisposable
         staff(page:1,perPage:12) { edges { role node { name { full } } } }
         """;
     private const string SearchQuery = "query($title:String!){Page(page:1,perPage:8){media(search:$title,type:MANGA){" + MediaFields + "}}}";
-    private readonly AniListClient client;
-    private readonly ILogger<MetadataAgent> logger;
-
-    public MetadataAgent(AniListClient client, ILogger<MetadataAgent> logger)
-    {
-        this.client = client;
-        this.logger = logger;
-    }
-
-    public async Task<IReadOnlyList<MetadataMatch>> Search(string title, CancellationToken cancellationToken) =>
+    public async Task<IReadOnlyList<AniListMetadataMatch>> Search(string title, CancellationToken cancellationToken) =>
         ReadMatches(await client.Request(SearchQuery, new { title }, cancellationToken));
 
-    public async Task<IReadOnlyList<MetadataMatch>?> SearchQueued(string title, CancellationToken cancellationToken) =>
+    public async Task<IReadOnlyList<AniListMetadataMatch>?> SearchQueued(string title, CancellationToken cancellationToken) =>
         await client.Request(SearchQuery, new { title }, cancellationToken, queued: true) is { } data ? ReadMatches(data) : null;
 
-    private static MetadataMatch[] ReadMatches(MetadataData? data) =>
-        (data?.Page?.Media ?? []).OfType<ProviderMedia>().Select(ToMatch).OfType<MetadataMatch>().ToArray();
+    private static AniListMetadataMatch[] ReadMatches(MetadataData? data) =>
+        (data?.Page?.Media ?? []).OfType<ProviderMedia>().Select(ToMatch).OfType<AniListMetadataMatch>().ToArray();
 
-    public async Task<MetadataMatch?> Read(int id, CancellationToken cancellationToken)
+    public async Task<AniListMetadataMatch?> Read(int id, CancellationToken cancellationToken)
     {
         var query = "query($id:Int!){Media(id:$id,type:MANGA){" + MediaFields + "}}";
         var data = await client.Request(query, new { id }, cancellationToken);
@@ -47,15 +36,9 @@ internal sealed partial class MetadataAgent : IDisposable
             ? new(id, Truncate(media.Status, 40), ValidTotal(media.Chapters), ValidTotal(media.Volumes)) : null;
     }
 
-    public void Dispose()
-    {
-        providerArtwork.Dispose();
-        artworkRequests.Dispose();
-    }
-
     public static string ListingUrl(int id) => $"https://anilist.co/manga/{id}";
 
-    private static MetadataMatch? ToMatch(ProviderMedia media)
+    private static AniListMetadataMatch? ToMatch(ProviderMedia media)
     {
         var titles = new[] { media.Title?.English, media.Title?.Romaji, media.Title?.Native }
             .Select(title => Truncate(title, 300)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -73,17 +56,17 @@ internal sealed partial class MetadataAgent : IDisposable
         var genres = (media.Genres ?? []).Select(name => Truncate(name, 100)).OfType<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToArray();
         var country = media.CountryOfOrigin is { Length: 2 } code && code.All(char.IsAsciiLetter) ? code.ToUpperInvariant() : null;
-        var intermediate = CoverUrl(media.CoverImage?.Large);
-        var largerCover = CoverUrl(media.CoverImage?.ExtraLarge) ?? intermediate;
-        var thumbnail = CoverUrl(media.CoverImage?.Medium) ?? intermediate ?? largerCover;
+        var intermediate = AniListArtworkUrls.Validate(media.CoverImage?.Large);
+        var largerCover = AniListArtworkUrls.Validate(media.CoverImage?.ExtraLarge) ?? intermediate;
+        var thumbnail = AniListArtworkUrls.Validate(media.CoverImage?.Medium) ?? intermediate ?? largerCover;
         var details = new MetadataDetails(thumbnail, Truncate(media.Format, 40), country,
             ValidYear(media.StartDate), ValidYear(media.EndDate), genres, tags, credits,
             largerCover != thumbnail ? largerCover : null,
             intermediate != largerCover && intermediate != thumbnail ? intermediate : null);
         var alternates = titles.Skip(1).Concat((media.Synonyms ?? []).Take(24).Select(value => Truncate(value, 300)).OfType<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase).Where(value => !string.Equals(value, titles[0], StringComparison.OrdinalIgnoreCase)).ToArray();
-        return new MetadataMatch(media.Id, titles[0], alternates.FirstOrDefault(), doujin ? "doujin" : "manga",
-            Truncate(PlainDescription(media.Description), 6000), Truncate(media.Status, 40), ValidTotal(media.Chapters), ValidTotal(media.Volumes), details)
+        return new AniListMetadataMatch(media.Id, titles[0], alternates.FirstOrDefault(), doujin ? "doujin" : "manga",
+            Truncate(MetadataDescriptions.ToPlainText(media.Description), 6000), Truncate(media.Status, 40), ValidTotal(media.Chapters), ValidTotal(media.Volumes), details)
         {
             AlternateTitles = alternates,
             TitleVariants = new[]
@@ -101,33 +84,10 @@ internal sealed partial class MetadataAgent : IDisposable
         };
     }
 
-    internal static string? PlainDescription(string? value)
-    {
-        if (value is null) return null;
-        var text = WebUtility.HtmlDecode(value);
-        text = DescriptionBreaks().Replace(text, "\n");
-        return DescriptionFormatting().Replace(text, "").Trim();
-    }
-
-    [GeneratedRegex(@"<br\s*/?>|</(?:p|li|div)\s*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex DescriptionBreaks();
-
-    [GeneratedRegex(@"</?(?:p|i|b|em|strong|u|s|del|sup|sub|ol|ul|li|div|blockquote|a)\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex DescriptionFormatting();
-
     private static string? Language(string? country) => country switch
     {
         "JP" => "ja", "KR" => "ko", "CN" or "TW" or "HK" => "zh", _ => null,
     };
-
-    internal static string? CoverUrl(string? value)
-    {
-        return value is { Length: <= 2048 } && Uri.TryCreate(value, UriKind.Absolute, out var url) &&
-            url.Scheme == Uri.UriSchemeHttps && url.IsDefaultPort && url.UserInfo.Length == 0 &&
-            url.Host is "s4.anilist.co" or "s3.anilist.co" &&
-            url.AbsolutePath.StartsWith("/file/anilistcdn/media/manga/cover/", StringComparison.Ordinal)
-            ? url.AbsoluteUri : null;
-    }
 
     private static string? Truncate(string? value, int maximum)
     {

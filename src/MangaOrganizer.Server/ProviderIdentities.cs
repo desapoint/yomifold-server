@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
@@ -18,32 +17,18 @@ internal static class ProviderIdentities
 
     internal static ProviderIdentity? Normalize(string provider, string id)
     {
-        provider = provider.ToLowerInvariant().Replace("-", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal);
+        provider = ProviderIdentityRules.CanonicalKey(provider);
         if (provider is not { Length: > 0 and <= 64 } || !provider.All(char.IsAsciiLetterOrDigit) ||
             id is not { Length: > 0 and <= 2048 } || id.Any(char.IsControl)) return null;
 
-        if (provider == "mangaupdates" && !id.All(char.IsAsciiDigit))
+        var normalize = ProviderModules.All.OfType<IMetadataProviderModule>()
+            .FirstOrDefault(module => ProviderIdentityRules.CanonicalKey(module.Descriptor.Id) == provider)
+            ?.MetadataPolicy.NormalizeIdentity;
+        normalize ??= ExternalMetadataIdentityPolicies.Normalizers.GetValueOrDefault(provider);
+        if (normalize is not null)
         {
-            if (id.Length > 13 || !id.All(char.IsAsciiLetterOrDigit)) return null;
-            long numeric = 0;
-            foreach (var value in id.ToLowerInvariant())
-            {
-                var digit = value is >= '0' and <= '9' ? value - '0' : value - 'a' + 10;
-                if (numeric > (long.MaxValue - digit) / 36) return null;
-                numeric = numeric * 36 + digit;
-            }
-            id = numeric.ToString(CultureInfo.InvariantCulture);
-        }
-        if (provider is "anilist" or "mangaupdates" or "mangabaka" or "myanimelist")
-        {
-            if (!long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var numeric) || numeric <= 0 ||
-                provider == "anilist" && numeric > int.MaxValue) return null;
-            id = numeric.ToString(CultureInfo.InvariantCulture);
-        }
-        if (provider == "mangadex")
-        {
-            if (!Guid.TryParseExact(id, "D", out var uuid) || uuid == Guid.Empty) return null;
-            id = uuid.ToString("D");
+            if (normalize(id) is not { } normalized) return null;
+            id = normalized;
         }
         return new(provider, id);
     }

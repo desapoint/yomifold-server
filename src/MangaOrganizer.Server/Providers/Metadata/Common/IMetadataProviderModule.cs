@@ -8,4 +8,5 @@ internal interface IMetadataProviderModule : IProviderModule
 }
 
 internal sealed record MetadataProviderPolicy(bool DefaultEnabled = false, bool LinkOnly = false,
-    string[]? ExternalLinks = null);
+    string[]? ExternalLinks = null, Func<string?, string?>? CoverUrlValidator = null,
+    Func<string, string?>? NormalizeIdentity = null, Func<string, bool>? RecognizesUnqualifiedIdentity = null);

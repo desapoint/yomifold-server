@@ -28,7 +28,7 @@ internal sealed partial class LibraryStore
                         else if (item.TryGetProperty("Match", out var old) && old.ValueKind == JsonValueKind.Object &&
                             old.TryGetProperty("ProviderDetails", out var details) && details.ValueKind == JsonValueKind.Object &&
                             (details.TryGetProperty("CoverIntermediateUrl", out _) || !details.TryGetProperty("CoverUrl", out var cover) ||
-                                cover.ValueKind != JsonValueKind.String) && old.Deserialize<MetadataMatch>() is { ProviderId: > 0 } match)
+                                cover.ValueKind != JsonValueKind.String) && old.Deserialize<AniListMetadataMatch>() is { ProviderId: > 0 } match)
                         {
                             var candidate = AniListCatalogProvider.ToCandidate(match);
                             if (item.TryGetProperty("FetchedAt", out var fetched) && fetched.ValueKind == JsonValueKind.String &&

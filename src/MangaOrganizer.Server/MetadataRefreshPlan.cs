@@ -50,8 +50,8 @@ internal static class MetadataRefreshPlan
         new("genres", "Genres", m => Nonempty(m.ProviderDetails?.Genres), (m, p) => Details(m, d => d with { Genres = p.ProviderDetails?.Genres ?? [] })),
         new("tags", "Tags", m => Nonempty(m.Tags), (m, p) => Details(m, d => d with { Tags = p.Tags }) with { ManualTags = null }),
         new("credits", "Other credits", m => Credits(m, StaffGroup.Other), (m, _) => m),
-        new("cover", "Cover image", m => MetadataAgent.CoverUrl(m.ProviderDetails?.CoverUrl) is { } thumbnail
-            ? new MetadataArtwork(thumbnail, MetadataAgent.CoverUrl(m.ProviderDetails?.CoverLargeUrl)) : null,
+        new("cover", "Cover image", m => ProviderArtworkUrls.Resolve(m.ProviderDetails?.CoverUrl)?.Url is { } thumbnail
+            ? new MetadataArtwork(thumbnail, ProviderArtworkUrls.Resolve(m.ProviderDetails?.CoverLargeUrl)?.Url) : null,
             (m, p) => Details(m, d => d with { CoverUrl = p.ProviderDetails?.CoverUrl, CoverLargeUrl = p.ProviderDetails?.CoverLargeUrl,
                 CoverIntermediateUrl = p.ProviderDetails?.CoverIntermediateUrl })),
     ];

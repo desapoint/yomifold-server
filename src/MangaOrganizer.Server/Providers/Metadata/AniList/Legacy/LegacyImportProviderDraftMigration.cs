@@ -9,7 +9,7 @@ namespace MangaOrganizer.Server;
 internal sealed partial class LibraryStore
 {
     private static readonly JsonSerializerOptions DraftJson = new(JsonSerializerDefaults.Web);
-    private sealed record LegacyDraftSnapshot(MetadataMatch Match, DateTimeOffset ObservedAt);
+    private sealed record LegacyDraftSnapshot(AniListMetadataMatch Match, DateTimeOffset ObservedAt);
 
     internal static void MigrateImportProviderDrafts(SqliteConnection database, SqliteCommand command)
     {

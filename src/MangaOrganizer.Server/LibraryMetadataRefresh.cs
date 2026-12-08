@@ -9,7 +9,7 @@ internal sealed record MetadataRefreshProgress(string Stage, int Processed, int 
 internal sealed record MetadataRefreshStatus(Guid Id, string Mode, string State, int Total, LibraryMetadataSourceInfo[] Sources,
     MetadataRefreshRow[] Rows, LibraryMetadataSourceInfo[] MatchSources, string? Error = null, MetadataRefreshProgress? Progress = null);
 
-internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent agent, RankedMetadataCatalog catalog, IEnumerable<ILibraryMetadataSource> sources,
+internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtworkService agent, RankedMetadataCatalog catalog, IEnumerable<ILibraryMetadataSource> sources,
     ILogger<LibraryMetadataRefresh> logger) : BackgroundService
 {
     private sealed record Proposal(LinkedMetadata Original, Dictionary<string, MetadataSourceReading> Sources, Dictionary<string, ProviderLinkEdit> Links,
@@ -391,7 +391,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, MetadataAgent a
                 if (artwork is null) errors.Add($"Could not compare the {cover.Label} cover.");
             }
             if (artwork is null || current.Matches(artwork.SourceSha256, artwork.Fingerprint)) continue;
-            if (current.Image is null && MetadataAgent.ReviewedArtworkUrl(cover.Provider, current.ProviderUrl) is { } savedUrl)
+            if (current.Image is null && ProviderArtworkUrls.Validate(cover.Provider, current.ProviderUrl) is { } savedUrl)
             {
                 var details = original.Metadata.ProviderDetails;
                 if (savedUrl == cover.Thumbnail && details?.CoverLargeUrl == cover.Large &&

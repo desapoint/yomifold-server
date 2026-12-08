@@ -15,13 +15,13 @@ internal sealed record ReviewedProviderCover(string Provider, string Id, string 
     internal static ReviewedProviderCover? From(CatalogMetadataMatch item)
     {
         if (item.Id is not { } id || item.Metadata.ProviderDetails is not { } details) return null;
-        var large = MetadataAgent.ReviewedArtworkUrl(item.Provider, details.CoverLargeUrl);
-        var intermediate = MetadataAgent.ReviewedArtworkUrl(item.Provider, details.CoverIntermediateUrl);
-        var thumbnail = MetadataAgent.ReviewedArtworkUrl(item.Provider, details.CoverUrl) ?? intermediate ?? large;
+        var large = ProviderArtworkUrls.Validate(item.Provider, details.CoverLargeUrl);
+        var intermediate = ProviderArtworkUrls.Validate(item.Provider, details.CoverIntermediateUrl);
+        var thumbnail = ProviderArtworkUrls.Validate(item.Provider, details.CoverUrl) ?? intermediate ?? large;
         return thumbnail is null ? null : new(item.Provider, id, thumbnail, large, intermediate, item.Origin);
     }
 
-    internal async Task<(PreparedSeriesCover? Cover, IResult? Error)> Prepare(MetadataAgent agent, CancellationToken cancellationToken)
+    internal async Task<(PreparedSeriesCover? Cover, IResult? Error)> Prepare(ProviderArtworkService agent, CancellationToken cancellationToken)
     {
         var image = await agent.DownloadCover(Large, Thumbnail, cancellationToken, Intermediate, Provider, retryUnavailable: true);
         return image is null ? (null, Results.Json(new { message = "Could not save the reviewed provider cover. Try again." }, statusCode: 502)) :
@@ -59,7 +59,7 @@ internal static class ProviderCoverEndpoints
         });
 
         series.MapPut("/provider-covers", async (Guid root, string seriesKey, SeriesProviderLinkRequest request, LibraryStore store,
-            RankedMetadataCatalog catalog, MetadataAgent agent, IAntiforgery antiforgery, HttpContext context, CancellationToken cancellationToken) =>
+            RankedMetadataCatalog catalog, ProviderArtworkService agent, IAntiforgery antiforgery, HttpContext context, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
                 request.Provider is not { Length: > 0 and <= 32 } provider || request.Id is not { Length: > 0 and <= 64 } id)
@@ -82,7 +82,7 @@ internal static class ProviderCoverEndpoints
     }
 
     private static async Task<IResult> CheckAllArtwork(Guid root, string seriesKey, LibraryStore store,
-        RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
+        RankedMetadataCatalog catalog, ProviderArtworkService agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
     {
         if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
         var key = seriesKey.ToLowerInvariant();
@@ -109,7 +109,7 @@ internal static class ProviderCoverEndpoints
     }
 
     private static async Task<IResult> CheckArtwork(Guid root, string seriesKey, string provider, string id, LibraryStore store,
-        RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
+        RankedMetadataCatalog catalog, ProviderArtworkService agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
     {
         if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
         var (review, error) = await ReadLatest(root, seriesKey.ToLowerInvariant(), provider, id, store, catalog, agent, cancellationToken);
@@ -124,7 +124,7 @@ internal static class ProviderCoverEndpoints
     }
 
     private static async Task<IResult> ConfirmArtwork(Guid root, string seriesKey, string provider, string id, ReviewedArtwork reviewed,
-        LibraryStore store, RankedMetadataCatalog catalog, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
+        LibraryStore store, RankedMetadataCatalog catalog, ProviderArtworkService agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken)
     {
         if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
             reviewed.Revision is null || !LibraryEndpoints.IsSeriesKey(reviewed.Revision) ||
@@ -141,7 +141,7 @@ internal static class ProviderCoverEndpoints
     private static IResult Changed() => Results.Conflict(new { message = "The cover, provider link or series changed. Check for updated artwork again." });
 
     private static async Task<(CoverReview? Review, IResult? Error)> ReadLatest(Guid root, string key, string provider, string id,
-        LibraryStore store, RankedMetadataCatalog catalog, MetadataAgent agent, CancellationToken cancellationToken, string? expectedRevision = null)
+        LibraryStore store, RankedMetadataCatalog catalog, ProviderArtworkService agent, CancellationToken cancellationToken, string? expectedRevision = null)
     {
         if (provider.Length > 32 || id.Length > 64 || ProviderIdentities.Normalize(provider, id) is not { } identity ||
             !MetadataProviderSettings.IsEnabled(store, identity.Provider) ||
@@ -152,7 +152,7 @@ internal static class ProviderCoverEndpoints
     }
 
     private static async Task<(CoverReview? Review, IResult? Error)> ReadLatest(Guid root, string key, LinkedMetadata work,
-        ProviderIdentity identity, RankedMetadataCatalog catalog, MetadataAgent agent, CancellationToken cancellationToken,
+        ProviderIdentity identity, RankedMetadataCatalog catalog, ProviderArtworkService agent, CancellationToken cancellationToken,
         string? expectedRevision = null)
     {
         var revision = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
