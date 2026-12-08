@@ -164,7 +164,7 @@ internal sealed partial class LibraryStore
                     metrics.unavailable_chapters, metrics.unresolved_chapters, metrics.volume_slots,
                     metrics.all_chapters_mapped, metrics.page_sum
                 FROM folder_series candidate JOIN chapter_metrics metrics
-                    ON lower(metrics.root_id) = lower(candidate.root_id) AND metrics.series_key = candidate.series_key
+                    ON metrics.root_id = candidate.root_id AND metrics.series_key = candidate.series_key
             ), filter_metrics AS (
                 SELECT candidate.*, CASE
                     WHEN known_missing > 0 THEN 'missing'

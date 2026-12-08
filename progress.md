@@ -72,6 +72,12 @@
 - Both series and file filters read maintained summary rows. On a miss, compute only that group's six shared canonical aggregates plus existing volume/page fallback facts using the same evidence queries. The response uses the consistent read snapshot, and the derived row is installed only if the snapshot is still current; busy/concurrent writers leave a miss for the next access. This is lazy targeted refresh, not eager full-library backfill. Metadata, coverage, mapping, declaration, association and role changes reuse the existing invalidation event; page-count and alignment changes add explicit invalidation. Owner-only progress/marks do not evict the availability summary. The existing reading cache remains separate; commit the listing snapshot once before persisting either cache. Full reset and synthetic migration downgrades remove the new cache.
 - Qualification pending: update benchmark to measure cold, warm and changed-work requests and assert exact cache invalidation, freshness, unchanged rows/owner isolation, restart persistence and result equivalence. Rerun all required workflows before claiming speed gains or acceptance. No T02A; do not merge.
 
+### Maintained-summary qualification fixtures
+
+- Architecture commit `3e56ab6e9858ca9ae21e52b39f907407584639dc`: additive 0083, persisted owner-independent metrics and targeted refresh. Follow-up qualification slice uses exact SQLite root key for joins, explicit dependency cleanup independent of FK settings (0083 is still unshipped), and extended same-database/catalog assertions that compare live details and persisted availability after declarations, mapping, metadata and root availability changes.
+- Benchmark now compares the exact base, previous qualified T01B binary (`23e6d92`, 60 works) and maintained-summary candidate on the same hosted runner; baseline and candidate also run on 240 works. Measure first/cold, five warm requests, selective and availability and file queries, one dirty work, mutation and restart. Assert unchanged rows not rewritten, no owner fields, owner-only mark isolation, one-work invalidation and declaration idempotence, page-count dependency, pagination and restart persistence. Broad warm regression ceiling chosen for this synthetic gate: <= max(2x same-run baseline, baseline + 40 ms), and faster than previous T01B on 60 works. Not a real-library SLA.
+- Tests and migration downgrade fixtures are committed; results still pending. Keep #155 draft, no merge/T02A.
+
 ## Phase 0.1 — initial parsing and archive discovery relocation
 
 - Date: 2026-12-08.

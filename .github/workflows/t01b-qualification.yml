@@ -25,6 +25,11 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: baseline
           persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 23e6d92e0e8009754ee45c51932430d093dbf665
+          path: previous
+          persist-credentials: false
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
@@ -37,6 +42,12 @@ jobs:
       - run: python -m pip install Pillow==12.2.0
       - name: Publish baseline
         working-directory: baseline
+        run: |
+          (cd client && npm ci && npm run build)
+          dotnet restore src/MangaOrganizer.Server --locked-mode
+          dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish
+      - name: Publish previous qualified T01B
+        working-directory: previous
         run: |
           (cd client && npm ci && npm run build)
           dotnet restore src/MangaOrganizer.Server --locked-mode
@@ -57,7 +68,7 @@ jobs:
         run: python tests/t01b_qualification.py --mode catalog --baseline baseline/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server --output t01b-catalog.json
       - name: Benchmark coverage filters
         if: ${{ !cancelled() && (steps.upgrade.outcome == 'success' || steps.upgrade.outcome == 'failure') }}
-        run: python tests/t01b_qualification.py --mode benchmark --baseline baseline/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server --output t01b-performance.json
+        run: python tests/t01b_qualification.py --mode benchmark --baseline baseline/publish/MangaOrganizer.Server --previous previous/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server --output t01b-performance.json
       - name: Render actual chapter summary and reader UI fixtures
         if: ${{ !cancelled() && (steps.upgrade.outcome == 'success' || steps.upgrade.outcome == 'failure') }}
         run: |

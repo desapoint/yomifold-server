@@ -28,6 +28,13 @@ CREATE TABLE chapter_availability_dependency (
 ) WITHOUT ROWID;
 CREATE INDEX chapter_availability_dependency_summary ON chapter_availability_dependency(summary_id);
 
+-- The server's legacy connection configuration does not explicitly enable
+-- foreign_keys; clean up even on connections without FK enforcement.
+CREATE TRIGGER chapter_availability_summary_delete AFTER DELETE ON chapter_availability_summary
+BEGIN
+    DELETE FROM chapter_availability_dependency WHERE summary_id = OLD.id;
+END;
+
 -- Use the existing shared work invalidation event. Reading marks and progress
 -- have an owner_id and must not evict the owner-independent availability model.
 CREATE TRIGGER chapter_availability_invalidate_work INSTEAD OF INSERT ON cover_reading_invalidate

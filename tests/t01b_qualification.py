@@ -39,10 +39,12 @@ def put(owner, url, body, status=204):
     return owner.request(url, status, method="PUT", token=owner.csrf(), body=body)
 
 
-def write_book(path, color):
+def write_book(path, color, marker=None):
     with ZipFile(path, "w") as archive:
         for page in range(3):
             archive.writestr(f"{page:03}.png", synthetic_png(color, 40 + page, 71))
+        if marker is not None:
+            archive.comment = str(marker).encode()
 
 
 def durable_state(data):
@@ -56,6 +58,52 @@ def durable_state(data):
 def version(data):
     with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
         return db.execute("SELECT MAX(version) FROM schema_migration").fetchone()[0]
+
+
+AVAILABILITY_FIELDS = {
+    "identifiedChapterCount": "identified_count", "ownedChapterCount": "owned_count",
+    "readableChapterCount": "readable_count", "knownMissingChapterCount": "missing_count",
+    "unavailableChapterCount": "unavailable_count", "unresolvedChapterCount": "unresolved_count",
+}
+
+
+def availability_rows(data):
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+        db.row_factory = sqlite3.Row
+        rows = {(row["root_id"].lower(), row["series_key"]): dict(row)
+                for row in db.execute("SELECT * FROM chapter_availability_summary")}
+        assert not db.execute("""
+            SELECT 1 FROM chapter_availability_dependency d
+            LEFT JOIN chapter_availability_summary s ON s.id = d.summary_id
+            WHERE s.id IS NULL LIMIT 1
+            """).fetchone(), "orphan availability dependency"
+        assert not db.execute("""
+            SELECT 1 FROM chapter_availability_summary s WHERE NOT EXISTS (
+                SELECT 1 FROM chapter_availability_dependency d WHERE d.summary_id = s.id)
+            LIMIT 1
+            """).fetchone(), "summary without invalidation dependencies"
+        return rows
+
+
+def cache_key(root, series):
+    return (root.lower(), series)
+
+
+def assert_cached_summary(owner, root, url, data, summary):
+    key = url.rsplit("/", 1)[-1]
+    query = "?" + urlencode({"view": "library", "seriesKey": key, "minAvailableChapters": 0, "limit": 1})
+    # A concurrent writer may legitimately prevent an obsolete snapshot from
+    # being persisted. Retry a few times after the preceding write has committed.
+    for _ in range(4):
+        filtered = owner.series(root, query)
+        assert filtered["total"] == 1, filtered
+        cache = availability_rows(data)
+        if cache_key(root, key) in cache:
+            row = cache[cache_key(root, key)]
+            assert all(row[column] == summary[field] for field, column in AVAILABILITY_FIELDS.items()), (row, summary)
+            assert "owner_id" not in row and "read_count" not in row
+            return row
+    raise AssertionError("The consistent availability snapshot was not persisted")
 
 
 def verify_upgrade(baseline, candidate, fixture, evidence):
@@ -176,6 +224,7 @@ def verify_upgrade(baseline, candidate, fixture, evidence):
         assert before_activation["readChapterCount"] == 1 and before_activation["historicalReadCount"] >= 1
         assert before_activation["reportedChapterCount"] == 8
         after_card = card(owner, root)
+        assert_cached_summary(owner, root, url, data, before_activation)
         evidence["upgrade"] = {"beforeVersion": before_version, "afterVersion": version(data),
                                "beforeCatalog": before_catalog, "afterCatalog": active,
                                "beforeCard": before_card, "afterCard": after_card,
@@ -189,8 +238,14 @@ def verify_upgrade(baseline, candidate, fixture, evidence):
         assert activated["total"] == 1 and activated["items"][0]["chapterId"] == old["8"]["id"], activated
         assert activated["items"][0]["completed"]
         assert summary(owner, url)["identifiedChapterCount"] == 3
+        assert cache_key(root, key) not in availability_rows(data)
+        assert_cached_summary(owner, root, url, data, summary(owner, url))
+        assert owner.series(root, "?view=library&availability=missing")["total"] == 1
         declare_chapter(owner, url, "8", active=False)
+        assert cache_key(root, key) not in availability_rows(data)
         assert summary(owner, url)["identifiedChapterCount"] == 2
+        assert_cached_summary(owner, root, url, data, summary(owner, url))
+        assert owner.series(root, "?view=library&availability=missing")["total"] == 0
         assert models(owner, url)[old["8"]["id"]]["completed"]
         assert models(owner, url)[old["8"]["id"]]["publicationEvidence"] == "history-only"
         assert content_snapshot(owner, english_id) == before_reader
@@ -198,6 +253,8 @@ def verify_upgrade(baseline, candidate, fixture, evidence):
                                                       "totalVolumes": 2, "status": "FINISHED"}, 200)
         assert summary(owner, url)["identifiedChapterCount"] == 2
         assert summary(owner, url)["reportedChapterCount"] == 1
+        assert cache_key(root, key) not in availability_rows(data)
+        assert_cached_summary(owner, root, url, data, summary(owner, url))
         assert card(owner, root)["status"] == "reading"
         owner.scan(root)
         assert {row["chapter"]: row["chapterId"] for row in list_chapters(owner, url)["items"]} == {
@@ -212,12 +269,18 @@ def verify_upgrade(baseline, candidate, fixture, evidence):
             assert unavailable["identifiedChapterCount"] == unavailable["ownedChapterCount"] == 2, unavailable
             assert unavailable["readableChapterCount"] == 0 and unavailable["knownMissingChapterCount"] == 0, unavailable
             assert unavailable["unavailableChapterCount"] == 2, unavailable
+            assert cache_key(root, key) not in availability_rows(data)
+            assert_cached_summary(owner, root, url, data, unavailable)
+            assert owner.series(root, "?view=library&availability=unknown")["total"] == 1
+            assert owner.series(root, "?view=library&availability=missing")["total"] == 0
             evidence["offline"] = unavailable
         finally:
             offline.rename(primary)
         owner.scan(root)
         restored = summary(owner, url)
         assert restored["readableChapterCount"] == 2 and restored["unavailableChapterCount"] == 0, restored
+        assert cache_key(root, key) not in availability_rows(data)
+        assert_cached_summary(owner, root, url, data, restored)
         assert content_snapshot(owner, english_id) == before_reader
         assert mobile_snapshot(owner, root, key) == before_mobile
         with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
@@ -263,7 +326,9 @@ def verify_catalog(executable, fixture, evidence):
             return read_json(owner, url + "/chapters?published=true&limit=100" + query)
 
         def summary(url):
-            return read_json(owner, url + "/details?published=true")["chapterSummary"]
+            result = read_json(owner, url + "/details?published=true")["chapterSummary"]
+            assert_cached_summary(owner, root, url, data, result)
+            return result
 
         def ending(row):
             return read_json(owner, f"/api/reader/{row['contentId']}/ending?file={row['id']}")
@@ -364,50 +429,149 @@ def verify_catalog(executable, fixture, evidence):
         print("E09: no count-generated missing or terminal labels", flush=True)
 
 
-def benchmark(executable, fixture, count):
+def benchmark(executable, fixture, count, *, maintained=False):
     media, data = fixture / "media", fixture / "data"
     primary = media / "primary"
     primary.mkdir(parents=True)
     (media / "archive").mkdir()
     for index in range(count):
-        # Separate folders preserve series grouping, and unique bytes prevent false
-        # duplicate identities. These are deliberately simple, tiny archives.
         folder = primary / f"Bench Work {index:03}"
         folder.mkdir()
-        write_book(folder / "Ch.01.cbz", index % 200 + 10)
+        # A unique comment prevents duplicate bytes even at the larger scale.
+        write_book(folder / "Ch.01.cbz", index % 200 + 10, marker=index)
     password = uuid4().hex
+    results = {}
+
+    def timed(owner, root, query, expected, files=False):
+        start = time.perf_counter()
+        page = owner.files(root, query) if files else owner.series(root, query)
+        elapsed = time.perf_counter() - start
+        assert page["total"] == expected, (query, page)
+        return elapsed
+
+    def measure(owner, root, query, expected, files=False):
+        first = timed(owner, root, query, expected, files)
+        durations = [timed(owner, root, query, expected, files) for _ in range(5)]
+        return {"total": expected, "firstSeconds": first, "seconds": durations,
+                "medianSeconds": median(durations)}
+
     with start_app(executable, data, media, password) as address:
         wait_for_server(address)
         owner = Browser(address)
         owner.sign_in(password)
         root = owner.roots()[0]["id"]
         owner.scan(root)
-        series = owner.series(root, "?limit=100")
-        assert series["total"] == count, series["total"]
-        for row in series["items"]:
+        series = []
+        for offset in range(0, count, 100):
+            page = owner.series(root, f"?limit=100&offset={offset}")
+            assert page["total"] == count, page["total"]
+            series.extend(page["items"])
+        assert len(series) == len({row["key"] for row in series}) == count
+        for row in series:
             put(owner, f"{LIBRARY_ROOTS}/{root}/series/{row['key']}/metadata",
                 {"title": row["title"], "kind": "manga", "totalChapters": 1}, 200)
-        cases = {"broad": "?view=library&minAvailableChapters=1&limit=10",
-                 "selective": "?view=library&minAvailableChapters=1&search=" + series["items"][0]["title"].replace(" ", "+") + "&limit=10"}
-        results = {}
-        for name, query in cases.items():
-            durations = []
-            expected = count if name == "broad" else 1
-            for attempt in range(4):
-                start = time.perf_counter()
-                rows = owner.series(root, query)
-                elapsed = time.perf_counter() - start
-                assert rows["total"] == expected, (name, rows)
-                if attempt:
-                    durations.append(elapsed)
-            results[name] = {"total": expected, "seconds": durations, "medianSeconds": median(durations)}
-        return results
+        selected = series[0]
+        key = cache_key(root, selected["key"])
+        url = f"{LIBRARY_ROOTS}/{root}/series/{selected['key']}"
+        broad = "?view=library&minAvailableChapters=1&limit=10"
+        selective = broad + "&search=" + selected["title"].replace(" ", "+")
+        complete = "?view=library&availability=complete&limit=10"
+        missing = "?view=library&availability=missing&limit=10"
+        unknown = "?view=library&availability=unknown&limit=10"
+
+        if maintained:
+            assert availability_rows(data) == {}
+        results["broad"] = measure(owner, root, broad, count)
+        if maintained:
+            # After the cold fill, every warm query must use the same stored rows.
+            before = availability_rows(data)
+            assert len(before) == count, (len(before), count)
+            for row in before.values():
+                assert (row["identified_count"], row["owned_count"], row["readable_count"],
+                        row["missing_count"], row["unavailable_count"], row["unresolved_count"]) == (1, 1, 1, 0, 0, 0), row
+        results["selective"] = measure(owner, root, selective, 1)
+        results["complete"] = measure(owner, root, complete, count)
+        results["files"] = measure(owner, root, broad, count, files=True)
+        if maintained:
+            assert availability_rows(data) == before, "warm filters rebuilt unchanged summaries"
+            # Explicitly exercise pagination and all maintained aggregates against
+            # the shared live detail projection, before any changed-work timing.
+            first = owner.series(root, broad + "&sort=title")["items"]
+            next_page = owner.series(root, broad + "&sort=title&offset=10")["items"]
+            assert len(first) == len(next_page) == 10
+            assert not ({row["key"] for row in first} & {row["key"] for row in next_page})
+            live = read_json(owner, url + "/details?published=true")["chapterSummary"]
+            assert_cached_summary(owner, root, url, data, live)
+            assert availability_rows(data) == before
+            # A manual reading mark is owner state, not publication availability.
+            put(owner, url + "/chapter-progress?published=true", {"chapter": "1", "completed": True})
+            assert availability_rows(data) == before, "reading mark invalidated owner-independent metrics"
+            assert read_json(owner, url + "/details?published=true")["chapterSummary"]["readChapterCount"] == 1
+            timed(owner, root, broad + "&reading=started", 1)
+            assert availability_rows(data) == before
+            # Only one work's report changes. The next filter refreshes that row
+            # without recalculating or rewriting the other count - 1 summaries.
+            start = time.perf_counter()
+            put(owner, url + "/metadata?published=true", {"title": selected["title"], "kind": "manga", "totalChapters": 2}, 200)
+            results["metadataUpdateSeconds"] = time.perf_counter() - start
+            unchanged = {k: v for k, v in before.items() if k != key}
+            assert availability_rows(data) == unchanged, "metadata update invalidated unrelated summaries"
+            results["oneDirtySeconds"] = timed(owner, root, broad, count)
+            refreshed = availability_rows(data)
+            assert len(refreshed) == count and {k: v for k, v in refreshed.items() if k != key} == unchanged
+            assert refreshed[key]["identified_count"] == 1 and refreshed[key]["missing_count"] == 0
+            timed(owner, root, complete, count - 1)
+            timed(owner, root, unknown, 1)
+            timed(owner, root, missing, 0)
+            # A declaration establishes a real missing label. Withdrawal
+            # invalidates the same group but must not erase the earlier read.
+            declare_chapter(owner, url, "2")
+            assert availability_rows(data) == unchanged
+            timed(owner, root, missing, 1)
+            live = read_json(owner, url + "/details?published=true")["chapterSummary"]
+            current = assert_cached_summary(owner, root, url, data, live)
+            assert current["identified_count"] == 2 and current["missing_count"] == 1
+            assert {k: v for k, v in availability_rows(data).items() if k != key} == unchanged
+            declare_chapter(owner, url, "2")
+            assert availability_rows(data)[key] == current, "idempotent declaration rewrote summary"
+            declare_chapter(owner, url, "2", active=False)
+            assert availability_rows(data) == unchanged
+            timed(owner, root, missing, 0)
+            assert read_json(owner, url + "/details?published=true")["chapterSummary"]["readChapterCount"] == 1
+            # Page-count discovery is a separate invalidation dependency. Use
+            # the real DB write trigger and verify the original page-ratio rule.
+            file = owner.files(root, "?view=library&" + urlencode({"seriesKey": selected["key"]}))["items"][0]
+            with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
+                db.execute("UPDATE library_content SET archive_page_count=12 WHERE id=?", (file["contentId"],))
+            assert availability_rows(data) == unchanged, "page update did not invalidate exactly one work"
+            timed(owner, root, broad + "&minPagesPerChapter=6&maxPagesPerChapter=6", 1)
+            assert availability_rows(data)[key]["page_sum"] == 12
+            # Rewarm every candidate if the last selective call left a miss,
+            # then compare persisted state across an actual server restart.
+            timed(owner, root, broad, count)
+            persisted = availability_rows(data)
+            assert len(persisted) == count
+            results["cacheRows"] = count
+            results["unchangedRowsAfterMutation"] = count - 1
+            print(f"Maintained summary: {count} rows, targeted metadata/declaration/page invalidation, owner mark isolation and exact counts passed", flush=True)
+
+    if maintained:
+        with start_app(executable, data, media, None) as address:
+            wait_for_server(address)
+            owner = Browser(address)
+            owner.sign_in(password)
+            assert availability_rows(data) == persisted, "persisted summaries lost at restart"
+            results["afterRestartSeconds"] = timed(owner, root, broad, count)
+            assert availability_rows(data) == persisted, "restart filter rebuilt unchanged summaries"
+            print(f"Maintained summary: {count} rows reused after restart", flush=True)
+    return results
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--previous", type=Path, help="Last qualified T01B binary without the maintained projection")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--mode", choices=("upgrade", "catalog", "benchmark", "all"), default="all")
     args = parser.parse_args()
@@ -421,11 +585,26 @@ def main():
             if args.mode in ("catalog", "all"):
                 verify_catalog(candidate, fixture / "catalog", evidence)
             if args.mode in ("benchmark", "all"):
-                evidence["performance"] = {
-                    "series": 60, "baseline": benchmark(baseline, fixture / "baseline-bench", 60),
-                    "candidate": benchmark(candidate, fixture / "candidate-bench", 60),
-                }
-                print("Filter benchmark (synthetic, seconds):", json.dumps(evidence["performance"]), flush=True)
+                previous = str(args.previous.resolve()) if args.previous else None
+                evidence["performance"] = {}
+                for count in (60, 240):
+                    measured = {"series": count,
+                                "baseline": benchmark(baseline, fixture / f"baseline-bench-{count}", count)}
+                    if previous and count == 60:
+                        measured["previous"] = benchmark(previous, fixture / "previous-bench-60", count)
+                    measured["candidate"] = benchmark(candidate, fixture / f"candidate-bench-{count}", count, maintained=True)
+                    evidence["performance"][str(count)] = measured
+                    print("Filter benchmark (synthetic, seconds):", json.dumps(measured), flush=True)
+                    # Regression ceiling, not a production SLA: same-run warm
+                    # broad queries should be near baseline, with a small fixed
+                    # allowance for the extra indexed cohort selection.
+                    baseline_warm = measured["baseline"]["broad"]["medianSeconds"]
+                    candidate_warm = measured["candidate"]["broad"]["medianSeconds"]
+                    assert candidate_warm <= max(2 * baseline_warm, baseline_warm + 0.04), measured
+                    if previous:
+                        old = measured.get("previous")
+                        if old:
+                            assert candidate_warm < old["broad"]["medianSeconds"], measured
         finally:
             args.output.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 

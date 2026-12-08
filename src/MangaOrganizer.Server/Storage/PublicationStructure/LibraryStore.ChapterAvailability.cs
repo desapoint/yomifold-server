@@ -27,7 +27,7 @@ internal sealed partial class LibraryStore
             AND cached.reported_volumes = scope.reported_volumes
         """;
 
-    private sealed record AvailabilityScope(Guid Root, string Series, int ReportedVolumes, string MemberKeys, string MemberWorks);
+    private sealed record AvailabilityScope(string Root, string Series, int ReportedVolumes, string MemberKeys, string MemberWorks);
     private sealed record AvailabilityMetrics(int Identified, int Owned, int Readable, int Missing, int Unavailable, int Unresolved,
         bool AllMapped, int VolumeSlots, long? PageSum);
 
@@ -85,7 +85,7 @@ internal sealed partial class LibraryStore
                 """ + " " + AvailabilityCacheMatch + " WHERE cached.id IS NULL;";
             var missing = new List<AvailabilityScope>();
             using (var rows = listing.ExecuteReader())
-                while (rows.Read()) missing.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetInt32(2), rows.GetString(3), rows.GetString(4)));
+                while (rows.Read()) missing.Add(new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2), rows.GetString(3), rows.GetString(4)));
 
             // The six availability aggregates are shared with the live detail
             // summary. No completion/preference/history data is written here.
@@ -99,7 +99,7 @@ internal sealed partial class LibraryStore
                 command.Parameters.AddWithValue("$root", scope.Root);
                 command.Parameters.AddWithValue("$series", scope.Series);
                 command.Parameters.AddWithValue("$seriesKeys", scope.MemberKeys);
-                AddWorkKey(command, scope.Root);
+                AddWorkKey(command, Guid.Parse(scope.Root));
                 command.Parameters.AddWithValue("$owner", Guid.Empty);
                 command.Parameters.AddWithValue("$reportedVolumes", scope.ReportedVolumes);
                 if (projection.Parameters.Count == 0)
@@ -130,7 +130,7 @@ internal sealed partial class LibraryStore
             // indexed persistent rows directly; no chapter projection is executed.
             listing.Parameters.AddWithValue("$freshChapterMetrics", JsonSerializer.Serialize(refreshed.Select(value => new
             {
-                root = value.Scope.Root.ToString("D"), series = value.Scope.Series,
+                root = value.Scope.Root, series = value.Scope.Series,
                 owned = value.Metrics.Owned, identified = value.Metrics.Identified, missing = value.Metrics.Missing,
                 unavailable = value.Metrics.Unavailable, unresolved = value.Metrics.Unresolved,
                 volumeSlots = value.Metrics.VolumeSlots, allMapped = value.Metrics.AllMapped, pageSum = value.Metrics.PageSum,
