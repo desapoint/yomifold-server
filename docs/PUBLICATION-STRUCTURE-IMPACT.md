@@ -90,8 +90,10 @@ Paths relative to `src/MangaOrganizer.Server/`. Original blobs verified at the s
 
 The repository instructions and previously reviewed required reference/architecture documents were rechecked against their pinned blobs: README, REFERENCES, upstream audit, feature matrix, selection, extensions, file organization, implementation decisions, remote reading, reading continuity and release identity remain unchanged. The impact table is a focused set of directly inspected consumers, not an exhaustive local search. The inherited hosted Git path audit checks active path references; local clone and SDK/Docker execution remain unavailable.
 
-### Qualified baseline and pending candidate validation
+### Qualified baseline and candidate validation
 
 - [Foundation](https://github.com/desapoint/yomifold-server/actions/runs/48126288761), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48126289217), [release](https://github.com/desapoint/yomifold-server/actions/runs/48126288717), [parity](https://github.com/desapoint/yomifold-server/actions/runs/48126288850): all passed on the selected Phase 0.1 head after retargeting. Thirteen applicable jobs passed and release publication was skipped.
-- Reuse `tests/publication_structure_parity.py` and its existing workflow without changing fixtures or expectations; the new branch name matches the workflow's structural-refactor guard. Candidate RF01–RF09 hosted validation remains pending until the new PR runs.
+- Reuse `tests/publication_structure_parity.py` and its existing workflow without changing fixtures or expectations; the new branch name matches the workflow's structural-refactor guard. Candidate RF01–RF09 hosted validation passed at `f33dfa521558d8dfa7f00f4fe27f7de0f9509068`.
 - No changes to the earlier publication parsing/discovery source paths, namespace, API, schema, media, provider modules or client.
+
+Phase 0.2 qualification: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48130099234), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48130099227), [release](https://github.com/desapoint/yomifold-server/actions/runs/48130099220), [cross-revision parity](https://github.com/desapoint/yomifold-server/actions/runs/48130099229) all succeeded. The [parity log](https://github.com/desapoint/yomifold-server/actions/runs/48130099229/job/147703646329) verifies RF01/RF08 and RF09, including baseline checkpoint resume. See the progress ledger for the final handoff.
