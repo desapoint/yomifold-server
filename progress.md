@@ -1,5 +1,14 @@
 # Publication structure implementation progress
 
+## T01B — early catalog/count correction (in progress)
+
+- Date: 2026-12-08. Status: **preflight only; no production implementation or E01–E18 qualification yet.**
+- Main `6ad5f7d36fa8f0f83a36244d9f3c0c65efa9f4e2` matches the exact qualified Phase 0.5 head. All four PR #153 workflows passed. PR #154 is an open documentation-only Phase 0 handoff; do not merge it or this work without authorization.
+- Branch: `fix/t01b-catalog-count-correctness`, direct from merged main; independent draft. See [T01B impact and acceptance ledger](docs/T01B-CATALOG-IMPACT.md).
+- Latest migration 0081. No schema, state, media, parser, title extraction or reader-boundary changes in the preflight. T02A not started.
+- Local GitHub clone/DNS, .NET and Docker unavailable. Connector code search returned empty for known symbols. Added hosted read-only exact-base consumer audit; inspect its results and baseline CI before any functional changes.
+- Next: complete checked-in impact map, then integrated explicit catalog/summary, manual declaration, reader gap/UI and regression implementation in this draft; all E01–E18 and required workflows must be green before review.
+
 ## Phase 0.1 — initial parsing and archive discovery relocation
 
 - Date: 2026-12-08.

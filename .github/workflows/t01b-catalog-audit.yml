@@ -1,0 +1,35 @@
+name: T01B catalog consumer audit
+
+on:
+  pull_request:
+    paths: ['src/**', 'client/**', 'tests/**', 'extensions/**', 'docs/T01B-CATALOG-IMPACT.md', '.github/workflows/t01b-catalog-audit.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  baseline-consumers:
+    if: startsWith(github.head_ref, 'fix/t01b-catalog-count-correctness')
+    name: Exact baseline catalog consumer inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Inventory catalog, progress, gap and filter consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          rg --version
+          pattern='AllChapterNumbers|CompletedChapterNumbers|ChapterCatalog|\$released|TotalChapters|total_chapters|availableChapters|readCatalogChapters|missingChapters|GapEnd|MissingRanges|chapter-progress|chapter-volume|readingProgress|chapterSortKey|[Mm]inTotalChapters|[Mm]axAvailableChapters|[Tt]otalVolumes|[Aa]vailableVolumes|[Cc]overReading|[Vv]olumeStatusCatalog|[Rr]eleasedChapters|[Cc]hapterStateQueries|[Cc]hapterAssets'
+          rg -n --no-heading --color never -e "$pattern" src/MangaOrganizer.Server client/src tests extensions/mihon > "$RUNNER_TEMP/t01b-consumers.txt"
+          rg -l --color never -e "$pattern" src/MangaOrganizer.Server client/src tests extensions/mihon
+          wc -l "$RUNNER_TEMP/t01b-consumers.txt"
+          cat "$RUNNER_TEMP/t01b-consumers.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t01b-baseline-consumers
+          path: ${{ runner.temp }}/t01b-consumers.txt
