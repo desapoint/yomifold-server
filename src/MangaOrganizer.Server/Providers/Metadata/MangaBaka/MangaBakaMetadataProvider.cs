@@ -36,6 +36,28 @@ internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemot
         return result?.Id == id ? result : throw new MetadataLookupException("MangaBaka did not return the requested series.");
     }
 
+    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
+    {
+        if (!IsValidId(id)) return null;
+        id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+        if (await client.ReadSummary(id, cancellationToken) is not { } response) return null;
+        var series = response.Json.Get("data");
+        if (series.Identifier("id") != id)
+            throw new MetadataLookupException("MangaBaka did not return the requested series.");
+        if (series.Text("state", 20) is "merged" or "deleted") return null;
+        return new(PublicationStatus(series), series.Number("total_chapters"), series.Number("final_volume"),
+            new(Id, response.ObservedAt, ListingUrl(series, id)));
+    }
+
+    private static string? PublicationStatus(JsonElement series) => series.Text("status", 30) switch
+    {
+        "completed" => "FINISHED", "releasing" => "RELEASING", "upcoming" => "NOT_YET_RELEASED",
+        "cancelled" => "CANCELLED", "hiatus" => "HIATUS", _ => null,
+    };
+
+    private static string ListingUrl(JsonElement series, string id) =>
+        series.Link("canonical_url") ?? $"https://mangabaka.org/{id}";
+
     private CatalogMetadataMatch? Map(JsonElement series, DateTimeOffset observedAt)
     {
         var titles = series.Items("titles").ToArray();
@@ -54,18 +76,14 @@ internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemot
             .Where(tag => tag.Name is not null).Distinct().Select(tag => new SeriesTag(tag.Name!, tag.Spoiler)).ToArray();
         var credits = series.Items("authors").Select(name => name.TextValue(200)).Names().Select(name => new MetadataCredit(name, "Story"))
             .Concat(series.Items("artists").Select(name => name.TextValue(200)).Names().Select(name => new MetadataCredit(name, "Art"))).ToArray();
-        var status = series.Text("status", 30) switch
-        {
-            "completed" => "FINISHED", "releasing" => "RELEASING", "upcoming" => "NOT_YET_RELEASED",
-            "cancelled" => "CANCELLED", "hiatus" => "HIATUS", _ => null,
-        };
+        var status = PublicationStatus(series);
         var date = series.Get("published").Text("start_date", 30);
         int? year = date is { Length: >= 4 } && int.TryParse(date.AsSpan(0, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
             && parsed is >= 1000 and <= 4000 ? parsed : null;
         var raw = cover.Get("raw").Link("url") ?? cover.Link("raw");
         var large = cover.Get("x350").Link("x2") ?? cover.Get("x350").Link("x1") ?? cover.Link("x350");
         var thumbnail = cover.Get("x250").Link("x1") ?? cover.Link("x250") ?? large ?? raw;
-        var candidate = MetadataCandidateFactory.Create(Id, id, series.Link("canonical_url") ?? $"https://mangabaka.org/{id}", observedAt, title, aliases,
+        var candidate = MetadataCandidateFactory.Create(Id, id, ListingUrl(series, id), observedAt, title, aliases,
             series.Text("type", 50), series.Text("description", 6000), status, series.Number("total_chapters"),
             series.Number("final_volume"), year, thumbnail, raw ?? large, genres, categories, credits, Upstream(series.Get("source")));
         var original = series.Text("original_language", 30);

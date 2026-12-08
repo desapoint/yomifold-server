@@ -29,13 +29,13 @@ internal sealed class AniListCatalogProvider(AniListMetadataAgent agent) : IRemo
             : match;
     }
 
-    public async Task<MetadataSourceReading?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
+    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
     {
         if (!IsValidId(id)) return null;
         var requested = int.Parse(id, CultureInfo.InvariantCulture);
         if (await agent.ReadPublicationSummary(requested, cancellationToken) is not { } progress || progress.ProviderId != requested) return null;
-        return new(new SeriesMetadata("", "manga", null, null, progress.Status, progress.TotalChapters, progress.TotalVolumes, null),
-            AniListCatalogProvider.Origin(requested, DateTimeOffset.UtcNow));
+        return new(progress.Status, progress.TotalChapters, progress.TotalVolumes,
+            Origin(requested, DateTimeOffset.UtcNow));
     }
 
     internal static MetadataFieldOrigin Origin(int id, DateTimeOffset? date) => new("anilist", date, AniListMetadataAgent.ListingUrl(id));

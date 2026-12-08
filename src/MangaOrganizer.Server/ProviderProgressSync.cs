@@ -45,7 +45,7 @@ internal sealed class ProviderProgressSync(LibraryStore store, RankedMetadataCat
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
             try
             {
-                return (await adapter.ReadPublicationSummary(identity.Id, deadline.Token), false);
+                return ((await adapter.ReadPublicationSummary(identity.Id, deadline.Token))?.ToReading(), false);
             }
             catch (MetadataLookupException) { return (null, true); }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return (null, true); }

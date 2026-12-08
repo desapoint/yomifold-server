@@ -28,6 +28,15 @@ internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClie
         return response is null ? null : (response.Json, response.ObservedAt);
     }
 
+    internal async Task<(JsonElement Json, DateTimeOffset ObservedAt)?> ReadSummary(string id,
+        CancellationToken cancellationToken)
+    {
+        // No expanded author, artist or cover relationships, and no cover
+        // fallback request. A cached full listing can satisfy the same fields.
+        var response = CachedGet($"manga/{id}?{Includes}") ?? await Request($"manga/{id}", cancellationToken);
+        return response is null ? null : (response.Json, response.ObservedAt);
+    }
+
     internal async Task<string?> ReadCover(string mangaId, JsonElement relationship, CancellationToken cancellationToken, bool refresh,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {

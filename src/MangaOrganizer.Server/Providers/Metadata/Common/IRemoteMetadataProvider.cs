@@ -10,12 +10,7 @@ internal interface IRemoteMetadataProvider : IProviderCapability
     Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive) => Read(id, cancellationToken, priority);
 
-    // Providers may override this with a narrow upstream query. The default
-    // reuses normal metadata lookup; callers apply only publication summary fields.
-    async Task<MetadataSourceReading?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
-    {
-        if (await Read(id, cancellationToken) is not { Id: { } returned } match ||
-            ProviderIdentities.Normalize(match.Provider, returned) != ProviderIdentities.Normalize(Id, id)) return null;
-        return new(match.Metadata, match.ListingOrigin);
-    }
+    // Each adapter must project only the publication summary fields. Use
+    // narrow upstream requests when supported; never fetch chapter/volume maps.
+    Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken);
 }

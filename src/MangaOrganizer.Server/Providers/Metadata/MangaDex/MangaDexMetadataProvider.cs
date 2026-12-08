@@ -34,6 +34,24 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
         return result?.Id == key ? result : throw new MetadataLookupException("MangaDex did not return the requested series.");
     }
 
+    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
+    {
+        if (!IsValidId(id)) return null;
+        var key = Guid.Parse(id).ToString("D");
+        if (await client.ReadSummary(key, cancellationToken) is not { } response) return null;
+        var series = response.Json.Get("data");
+        if (MangaDexClient.ResourceId(series) != key || series.Text("type", 20) != "manga")
+            throw new MetadataLookupException("MangaDex did not return the requested series.");
+        // The lastChapter/lastVolume labels are not totals; do not use them.
+        return new(PublicationStatus(series.Get("attributes")), null, null,
+            new(Id, response.ObservedAt, $"{Site}/title/{key}"));
+    }
+
+    private static string? PublicationStatus(JsonElement values) => values.Text("status", 30) switch
+    {
+        "completed" => "FINISHED", "ongoing" => "RELEASING", "cancelled" => "CANCELLED", "hiatus" => "HIATUS", _ => null,
+    };
+
     private async Task<CatalogMetadataMatch?> Map(JsonElement series, DateTimeOffset observedAt, CancellationToken cancellationToken, bool refresh = false,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
@@ -58,10 +76,7 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
             .Select(entry => Localized(entry.Get("name"), 100)).Names();
         var keywords = tags.Where(entry => entry.Text("group", 20) != "genre")
             .Select(entry => Localized(entry.Get("name"), 100)).Names().Select(name => new SeriesTag(name, false)).ToArray();
-        var status = values.Text("status", 30) switch
-        {
-            "completed" => "FINISHED", "ongoing" => "RELEASING", "cancelled" => "CANCELLED", "hiatus" => "HIATUS", _ => null,
-        };
+        var status = PublicationStatus(values);
         var candidate = MetadataCandidateFactory.Create(Id, id, $"{Site}/title/{id}", observedAt, title, aliases, "MANGA", Localized(values.Get("description"), 6000),
             status, null, null, values.Number("year", 4000), cover is null ? null : cover + ".256.jpg", cover,
             genres, keywords, credits, Upstream(values.Get("links")));
