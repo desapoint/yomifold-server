@@ -1,11 +1,17 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
 
 internal sealed record ReaderContinuation(string ContentId, string FileId, Guid RootId, string SeriesKey,
     string? Volume, string? Chapter, bool VolumeArchive);
 internal sealed record MissingReleaseRange(int First, int Last);
-internal sealed record MissingChapterLabel(string? Volume, string Chapter, string ChapterId);
+internal sealed record ReaderManifestPosition(string ManifestId, int Ordinal);
+internal sealed record MissingChapterLabel(string? Volume, string Chapter, string ChapterId)
+{
+    [JsonIgnore]
+    public ReaderManifestPosition[] Positions { get; init; } = [];
+}
 internal sealed record ReaderEnding(ReaderContinuation? Next, bool Gap, MissingReleaseRange[] MissingChapters,
     MissingReleaseRange[] MissingVolumes, bool CoverageUnknown)
 {
@@ -19,7 +25,8 @@ internal sealed record ReaderHandoff(string ContentId, string SeriesKey, string 
 internal sealed partial class LibraryStore
 {
     private sealed record ReaderRange(ReaderContinuation Release, decimal? FirstVolume, decimal? LastVolume,
-        decimal? FirstChapter, decimal? LastChapter, decimal[] Chapters, decimal[] Volumes, bool Preferred);
+        decimal? FirstChapter, decimal? LastChapter, decimal[] Chapters, decimal[] Volumes, bool Preferred,
+        ReaderManifestPosition[] Positions);
 
     public IReadOnlyList<ReaderContinuation> ReadContinuations(ReaderSource source, string contentId, Guid owner, bool published)
     {
@@ -73,7 +80,9 @@ internal sealed partial class LibraryStore
             ? MissingRanges(current.LastVolume, volumeEnd, ranges.SelectMany(candidate => candidate.Volumes)) : [];
         // Named labels without a qualified position must not be invented as the next chapter.
         MissingChapterLabel[] unplaced = next is null
-            ? knownMissing.Where(label => CoverOrder.Parse(label.Chapter) is null && InSequenceScope(current, next, label)).ToArray() : [];
+            ? knownMissing.Where(label => CoverOrder.Parse(label.Chapter) is null
+                && !missing.Contains(label) && (InSequenceScope(current, next, label)
+                    || current.Positions.Any(position => label.Positions.Any(member => member.ManifestId == position.ManifestId)))).ToArray() : [];
         var coverageUnknown = next is null
             && (!current.Release.VolumeArchive || totalVolumes is null || current.LastVolume is null);
         return new(next?.Release, next is not null && (!consecutive || missing.Length > 0), missingChapters, missingVolumes, coverageUnknown)
@@ -137,11 +146,25 @@ internal sealed partial class LibraryStore
         return next is null || next.FirstVolume == volume;
     }
 
-    private static bool IsMissingBetween(ReaderRange current, ReaderRange? next, MissingChapterLabel label) =>
-        InSequenceScope(current, next, label)
-        && CoverOrder.Parse(label.Chapter) is { } number
-        && current.LastChapter is { } last && number > last
-        && (next is null || next.FirstChapter is { } first && number < first);
+    private static bool IsMissingBetween(ReaderRange current, ReaderRange? next, MissingChapterLabel label)
+    {
+        if (CoverOrder.Parse(label.Chapter) is { } number)
+            return InSequenceScope(current, next, label) && current.LastChapter is { } last && number > last
+                && (next is null || next.FirstChapter is { } first && number < first);
+
+        // Only a shared reviewed manifest can place a named unit. If common
+        // manifest positions disagree, keep the missing label unplaced.
+        var decisions = new List<bool>();
+        foreach (var member in label.Positions)
+        {
+            var before = current.Positions.Where(position => position.ManifestId == member.ManifestId).ToArray();
+            var after = next?.Positions.Where(position => position.ManifestId == member.ManifestId).ToArray() ?? [];
+            if (before.Length == 0 || next is not null && after.Length == 0) continue;
+            decisions.Add(member.Ordinal > before.Max(position => position.Ordinal)
+                && (next is null || member.Ordinal < after.Min(position => position.Ordinal)));
+        }
+        return decisions.Count > 0 && decisions.All(value => value);
+    }
 
     private static MissingReleaseRange[] ConfirmedIntegerRanges(IEnumerable<decimal> labels)
     {
@@ -207,7 +230,11 @@ internal sealed partial class LibraryStore
                 EXISTS(SELECT 1 FROM archives a WHERE a.content_id = f.content_id),
                 EXISTS(SELECT 1 FROM chapter_state state JOIN chapter_assets asset USING(canonical_id)
                     WHERE state.preference = f.content_id AND asset.content_id = f.content_id),
-                (SELECT json_group_array(chapter ORDER BY chapter_sort(chapter)) FROM logical_numbers n WHERE n.content_id = f.content_id)
+                (SELECT json_group_array(chapter ORDER BY chapter_sort(chapter)) FROM logical_numbers n WHERE n.content_id = f.content_id),
+                (SELECT json_group_array(json_object('ManifestId', position.manifest_id, 'Ordinal', position.ordinal))
+                    FROM (SELECT DISTINCT member.manifest_id, member.ordinal FROM chapter_assets asset
+                        JOIN chapter_edition_member member ON member.canonical_id = asset.canonical_id
+                        WHERE asset.content_id = f.content_id) position)
             FROM library_file f JOIN library_root r ON r.id = f.root_id
             WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND r.state <> 'unavailable'
                 AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images'){{SeriesVisibility(published)}}
@@ -230,7 +257,8 @@ internal sealed partial class LibraryStore
                 var volumeNumbers = volumes.Select(CoverOrder.Parse).OfType<decimal>().Order().ToArray();
                 ranges.Add(new(release, volumeNumbers.Select(number => (decimal?)number).FirstOrDefault(),
                     volumeNumbers.Select(number => (decimal?)number).LastOrDefault(), numbers.FirstOrDefault(),
-                    numbers.LastOrDefault(), numbers.OfType<decimal>().ToArray(), volumeNumbers, rows.GetBoolean(6)));
+                    numbers.LastOrDefault(), numbers.OfType<decimal>().ToArray(), volumeNumbers, rows.GetBoolean(6),
+                    JsonSerializer.Deserialize<ReaderManifestPosition[]>(rows.GetString(8))!));
             }
         }
 
@@ -239,7 +267,10 @@ internal sealed partial class LibraryStore
         // while the catalog's public cutover is staged in this draft.
         command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
         command.CommandText = ChapterCatalog(published, progressOnly: true) + """
-            SELECT DISTINCT NULLIF(anchor.volume, ''), anchor.label, anchor.id
+            SELECT DISTINCT NULLIF(anchor.volume, ''), anchor.label, anchor.id,
+                (SELECT json_group_array(json_object('ManifestId', position.manifest_id, 'Ordinal', position.ordinal))
+                    FROM (SELECT DISTINCT member.manifest_id, member.ordinal FROM chapter_edition_member member
+                        WHERE member.canonical_id = anchor.id) position)
             FROM catalog JOIN identified USING(volume, chapter)
             JOIN canonical_chapter anchor ON anchor.id = catalog.canonical_id
             WHERE catalog.missing AND (anchor.source = '' OR EXISTS (
@@ -251,7 +282,10 @@ internal sealed partial class LibraryStore
             """;
         var knownMissing = new List<MissingChapterLabel>();
         using (var rows = command.ExecuteReader())
-            while (rows.Read()) knownMissing.Add(new(ReadText(rows, 0), rows.GetString(1), rows.GetString(2)));
+            while (rows.Read()) knownMissing.Add(new(ReadText(rows, 0), rows.GetString(1), rows.GetString(2))
+            {
+                Positions = JsonSerializer.Deserialize<ReaderManifestPosition[]>(rows.GetString(3))!,
+            });
 
         return (ranges, metadata?.TotalChapters, metadata?.TotalVolumes, knownMissing.ToArray());
     }

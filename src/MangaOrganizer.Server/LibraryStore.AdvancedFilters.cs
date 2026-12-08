@@ -201,10 +201,7 @@ internal sealed partial class LibraryStore
                         AND CAST(CAST(volume.volume AS INTEGER) AS TEXT) = volume.volume
                         AND CAST(volume.volume AS INTEGER) BETWEEN 1 AND candidate.total_volumes) AS volume_slots,
                     NOT EXISTS (SELECT 1 FROM filter_content content WHERE content.root_id = candidate.root_id
-                        AND content.library_key = candidate.series_key AND NOT content.mapped) AND NOT EXISTS (
-                            SELECT 1 FROM filter_labels label WHERE label.root_id = candidate.root_id AND label.library_key = candidate.series_key
-                            GROUP BY label.chapter HAVING COUNT(DISTINCT NULLIF(label.volume, '')) > 1
-                        ) AS all_chapters_mapped
+                        AND content.library_key = candidate.series_key AND NOT content.mapped) AS all_chapters_mapped
                 FROM folder_series candidate
                 LEFT JOIN json_each($chapterMetrics) metrics
                     ON json_extract(metrics.value, '$.key') = lower(candidate.root_id) || '/' || candidate.series_key

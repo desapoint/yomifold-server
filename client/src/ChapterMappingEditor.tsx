@@ -11,6 +11,7 @@ type Chapter = {
   canonicalLabel: string; canonicalVolume: string | null; canonicalEdition: string | null;
   releases: number; completed: boolean | null; preferredContentId: string | null; resolution: string;
   completionConflict: boolean; preferenceConflict: boolean;
+  publicationEvidence?: 'user-declared' | 'identified' | 'history-only' | 'unresolved' | 'retained-reference';
 };
 type Mapping = { referenceId: string; expectedId: string; canonicalId: string | null };
 type Impact = { revision: string; releases: number; completionRecords: number; preferenceRecords: number };
@@ -101,7 +102,7 @@ export function ChapterIdentityReview({ rootId, seriesKey, published, version, o
         </section>
       </div> : <ChapterList path={path} published={published} version={currentVersion} onSignedOut={onSignedOut}
         render={chapter => <div className="action-row justify-end">
-          {(chapter.releases > 0 || chapter.completionConflict || chapter.preferenceConflict) &&
+          {(chapter.releases > 0 || chapter.completionConflict || chapter.preferenceConflict || chapter.publicationEvidence === 'history-only') &&
             <Button variant="ghost" size="compact" onClick={() => setReleases(chapter)}>
               {chapter.releases > 0 ? 'View releases' : 'Review saved status'}
             </Button>}
@@ -145,6 +146,10 @@ function ChapterDetails({ chapter }: { chapter: Chapter }) {
         : chapter.releases ? `${chapter.releases} linked ${chapter.releases === 1 ? 'release' : 'releases'}` : 'No linked chapter release'}
       {chapter.completed === true && ' · Read'}
       {chapter.resolution === 'unresolved' && ' · Numbering needs review'}
+      {chapter.publicationEvidence === 'user-declared' && ' · User-declared publication'}
+      {chapter.publicationEvidence === 'history-only' && ' · Reading history only — not an identified publication'}
+      {chapter.publicationEvidence === 'unresolved' && ' · Unresolved publication scope'}
+      {chapter.publicationEvidence === 'retained-reference' && ' · Retained reference, no current publication evidence'}
     </p>
     {chapter.completionConflict && <p className="m-0 text-sm">Conflicting reading marks</p>}
     {chapter.preferenceConflict && <p className="m-0 text-sm">Conflicting release preferences</p>}

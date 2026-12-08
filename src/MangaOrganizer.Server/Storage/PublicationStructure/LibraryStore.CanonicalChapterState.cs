@@ -96,6 +96,15 @@ internal sealed partial class LibraryStore
                         ON known.work_key = c.work_key AND known.source = '' AND known.volume = c.volume AND known.label = c.chapter
                     WHERE c.chapter = member.label)
                 UNION
+                -- A reviewed scoped member is an explicit identity even when no asset is linked.
+                -- Non-numeric members are not merged into the absolute numeric scheme.
+                SELECT member.volume, ref.label, ref.canonical_id FROM chapter_edition_member member
+                JOIN chapter_refs ref ON ref.id = member.reference_id
+                WHERE (member.absolute_numbering AND ref.kind <> 'chapter' OR ref.resolution IN ('reviewed', 'separate'))
+                    AND NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE claim.volume = member.volume AND claim.label = ref.label)
+                    AND NOT EXISTS (SELECT 1 FROM chapter_refs local WHERE local.source = '' AND local.label = ref.label
+                        AND local.volume IN ('', member.volume) AND local.canonical_id <> ref.canonical_id)
+                UNION
                 SELECT link.volume, ref.label, ref.canonical_id FROM chapter_refs ref
                 JOIN ({{VolumeLinks}}) link ON link.chapter = ref.label
                 WHERE ref.volume = '' AND ref.source = ''

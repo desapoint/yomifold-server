@@ -120,13 +120,14 @@ internal sealed partial class LibraryStore
     private static string ListedChapterCatalog(bool published) => ChapterCatalog(published) + $$"""
         , volume_links AS ({{VolumeLinks}}),
         ranked AS (
-            SELECT catalog.*, volume_links.chapter IS NOT NULL AS volume_linked,
+            SELECT catalog.*, volume_links.chapter IS NOT NULL AS volume_linked, logical.completed AS logical_completed,
                 ROW_NUMBER() OVER (
                     PARTITION BY COALESCE(catalog.canonical_id, json_array(catalog.volume, catalog.chapter))
                     ORDER BY catalog.chapter = anchor.label DESC, catalog.volume <> '' DESC,
                         chapter_sort(catalog.chapter), chapter_sort(catalog.volume), catalog.chapter, catalog.volume
                 ) AS representative
             FROM catalog LEFT JOIN volume_links USING(volume, chapter)
+            JOIN catalog_logical logical ON logical.identity = COALESCE(catalog.canonical_id, json_array(catalog.volume, catalog.chapter))
             LEFT JOIN canonical_chapter anchor ON anchor.id = catalog.canonical_id
             WHERE ($filterVolume IS NULL OR catalog.volume = $filterVolume)
                 AND ($search = '' OR instr(catalog.chapter, $search) > 0 OR instr(catalog.volume, $search) > 0
@@ -158,12 +159,12 @@ internal sealed partial class LibraryStore
         const string filter = """
              WHERE ($availability IS NULL OR $availability = 'owned' AND NOT missing
                     OR $availability = 'missing' AND missing AND canonical_id IS NOT NULL OR $availability = 'multiple' AND readable_count > 1)
-                AND ($reading IS NULL OR completed = ($reading = 'read'))
+                AND ($reading IS NULL OR logical_completed = ($reading = 'read'))
             """;
         var catalog = ListedChapterCatalog(published);
         command.CommandText = catalog + " SELECT COUNT(*) FROM listed" + filter;
         var total = (long)command.ExecuteScalar()!;
-        command.CommandText = catalog + " SELECT volume, chapter, readable_count, content_id, missing, completed, preferred, title, mapped, page_count, from_volume_archive, page_index, volume_linked, canonical_id FROM listed"
+        command.CommandText = catalog + " SELECT volume, chapter, readable_count, content_id, missing, logical_completed, preferred, title, mapped, page_count, from_volume_archive, page_index, volume_linked, canonical_id FROM listed"
             + filter + " ORDER BY chapter_sort(chapter), chapter_sort(volume), chapter, volume LIMIT $limit OFFSET $offset;";
         var items = new List<LibraryChapter>(limit);
         using var rows = command.ExecuteReader();

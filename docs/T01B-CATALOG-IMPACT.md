@@ -97,3 +97,7 @@ Pending: cover reading count/availability consumers, additive summary and proven
 ### Staged summary and filter correction
 
 The cover card, details summary and advanced availability filter consume `ReadChapterCountSummary` over `catalog_logical`. The chapter progress denominator is identified canonical chapters, including extras, never the reported count. Availability complete means local identified coverage only; reported scope/completeness unknown. Existing volume/file fallback remains. Per-group advanced coverage evaluation is within the listing snapshot; benchmark before release. Legacy inferred coverage remains indexed evidence, not verified physical boundaries. New declaration fixture failures and correction recorded in progress.md. E01–E18 remain open until all required validation is green.
+
+### Additional acceptance fixtures
+
+Added synthetic E01/E02/E04/E05 examples and manual E08/E12/E13/E18 transitions. A reviewed manifest ordinal is used to place named missing units only when the current/next assets share the manifest and evidence agrees. Identity review now distinguishes active indexed/declared references from retained or history-only references; completion/preference still come from the existing owner-scoped canonical state. No claim of full E01–E18 coverage or green runtime gate yet.

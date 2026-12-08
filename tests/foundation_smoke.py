@@ -2839,6 +2839,10 @@ def verify_reader_continuation(owner, root_id, path):
     assert fractional_gap["missingChapters"] == [] and fractional_gap["possibleChapterGaps"] == []
     assert [item["chapter"] for item in fractional_gap["missingChapterLabels"]] == ["6.5"]
     next_release("Reading Decimal Gap", "Ch.06")
+    named_tail = ending("Reading Decimal Gap", "Ch.07")
+    assert [item["chapter"] for item in named_tail["missingChapterLabels"]] == ["Extra: Afterword"], named_tail
+    assert named_tail["missingChapters"] == []
+    assert named_tail["unplacedMissingChapterLabels"] == []
     # E10: highest known label 7, reported count 8. No fabricated terminal chapter.
     owner.request(endpoints["Reading Decimal Tail"] + "/metadata", 200, method="PUT", token=owner.csrf(),
                   body={"title": "Reading Decimal Tail", "kind": "manga", "totalChapters": 8})
@@ -3178,6 +3182,11 @@ def verify_series_inventory_defaults(owner, root, path):
         "Oak Shelf": ("Vol.01 Ch.01", "Vol.02 Ch.01"),
         "Poplar Shelf": ("Vol.01",),
         "Willow Shelf": ("Vol.01", "Vol.02", "Vol.03", "Ch.07", "Ch.07 (Digital)"),
+        "Count Evidence Fraction": tuple(f"Ch.{number:02}" for number in range(1, 8)) + ("Ch.6.5",),
+        "Count Evidence Shortfall": tuple(f"Ch.{number:02}" for number in range(1, 8)),
+        "Count Evidence Zero": tuple(f"Ch.{number:02}" for number in range(11)),
+        "Count Evidence Extras": tuple(f"Ch.{number:02}" for number in range(1, 11)) + ("Ch.5.5", "Ch.8.5"),
+        "Count Evidence Alias": ("Ch.6.05", "Ch.6.1", "Ch.6.5", "Ch.006.50", "Ch.6.10"),
     }
     for index, (title, entries) in enumerate(samples.items()):
         for number, entry in enumerate(entries):
@@ -3301,6 +3310,67 @@ def verify_series_inventory_defaults(owner, root, path):
     new_chapter.unlink()
     owner.scan(root)
     check_progress("waiting", 1, 1, unit=None, title="Maple Shelf")
+
+    # E01/E02/E04/E05: actual catalog counts and ordering, independent of a reported total.
+    for title, reported, expected, highest in (
+        ("Count Evidence Fraction", 8, ["1", "2", "3", "4", "5", "6", "6.5", "7"], "7"),
+        ("Count Evidence Shortfall", 8, [str(number) for number in range(1, 8)], "7"),
+        ("Count Evidence Zero", 11, [str(number) for number in range(11)], "10"),
+        ("Count Evidence Extras", 12, ["1", "2", "3", "4", "5", "5.5", "6", "7", "8", "8.5", "9", "10"], "10"),
+        ("Count Evidence Alias", 5, ["6.05", "6.1", "6.5"], "6.5"),
+    ):
+        data = details(title, reported, status="FINISHED")
+        summary = data["chapterSummary"]
+        assert summary["identifiedChapterCount"] == summary["ownedChapterCount"] == summary["readableChapterCount"] == len(expected), (title, summary)
+        assert summary["reportedChapterCount"] == reported and summary["reportedCountScope"] == "unknown"
+        assert summary["highestObservedChapterLabel"] == highest and summary["verifiedFinalChapterLabel"] is None
+        assert summary["knownMissingChapterCount"] == 0
+        (entry,) = owner.series(root, "?" + urlencode({"view": "library", "search": title}))["items"]
+        address = f"{LIBRARY_ROOTS}/{root}/series/{entry['key']}"
+        catalog_url = address + "/chapters?published=true"
+        catalog = json.loads(owner.request(catalog_url, 200))
+        assert catalog["total"] == len(expected) and [row["chapter"] for row in catalog["items"]] == expected, (title, catalog)
+        assert json.loads(owner.request(catalog_url + "&availability=missing", 200))["total"] == 0
+        if title == "Count Evidence Alias":
+            assert owner.files(root, "?" + urlencode({"view": "library", "search": title}))["total"] == 5
+            assert json.loads(owner.request(catalog_url + "&availability=multiple", 200))["total"] == 2
+        owner.request(address + "/chapter-progress/batch", 204, method="PUT", token=owner.csrf(),
+                      body={"chapters": [{"chapter": label} for label in expected], "completed": True})
+        after = json.loads(owner.request(address + "/details?published=true", 200))["chapterSummary"]
+        assert after["readChapterCount"] == len(expected), (title, after)
+
+    # E08/E12/E13/E18: explicit remote labels, stale confirmation, withdrawal
+    # without losing owner state or identity, and metadata refresh independently.
+    target = {"chapter": "125.8", "volume": None, "active": True}
+    Browser(owner.url).request(poplar_url + "/chapter-declaration/preview", 401, method="POST", body=target)
+    owner.request(poplar_url + "/chapter-declaration/preview", 400, method="POST", body=target)
+    owner.request(endpoint, 404, method="PUT", token=owner.csrf(), body={"chapter": "125.8", "completed": True})
+    stale = json.loads(owner.request(poplar_url + "/chapter-declaration/preview", 200, method="POST",
+                                     token=owner.csrf(), body=target))
+    declare_chapter(owner, poplar_url, "125.8")
+    owner.request(poplar_url + "/chapter-declaration", 409, method="PUT", token=owner.csrf(),
+                  body={**target, "revision": stale["revision"]})
+    for label in ("0", "6.5", "Extra: Afterword"):
+        declare_chapter(owner, poplar_url, label)
+    labels = ["0", "6.5", "125.8", "Extra: Afterword"]
+    owner.request(poplar_url + "/chapter-progress/batch", 204, method="PUT", token=owner.csrf(),
+                  body={"chapters": [{"chapter": label} for label in labels], "completed": True})
+    before = json.loads(owner.request(poplar_url + "/chapters?published=true", 200))
+    ids = {row["chapter"]: row["chapterId"] for row in before["items"]}
+    assert all(label in ids for label in labels)
+    for reported in (3, 2, None):
+        summary = details("Poplar Shelf", reported, 1, "RELEASING")["chapterSummary"]
+        assert summary["identifiedChapterCount"] == summary["readChapterCount"] == 8
+        assert summary["reportedChapterCount"] == reported
+    declare_chapter(owner, poplar_url, "125.8", active=False)
+    withdrawn = json.loads(owner.request(poplar_url + "/details?published=true", 200))["chapterSummary"]
+    assert withdrawn["identifiedChapterCount"] == 7 and withdrawn["readChapterCount"] == 7 and withdrawn["historicalReadCount"] >= 1
+    history = json.loads(owner.request(poplar_url + "/chapter-model?published=true&search=125.8", 200))["items"]
+    historical = next(row for row in history if row["id"] == ids["125.8"])
+    assert historical["completed"] and historical["publicationEvidence"] == "history-only", historical
+    declare_chapter(owner, poplar_url, "125.8")
+    active = json.loads(owner.request(poplar_url + "/chapters?published=true&search=125.8", 200))["items"]
+    assert len(active) == 1 and active[0]["chapterId"] == ids["125.8"] and active[0]["completed"]
 
     for file in folder.iterdir():
         file.unlink()

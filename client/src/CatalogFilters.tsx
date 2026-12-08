@@ -107,8 +107,8 @@ function FiltersDialog({ rootId, version, onSignedOut, library, filters, onChang
         <Select label="Publication status" value={draft.publicationStatus} options={publicationOptions}
           onChange={publicationStatus => setDraft(current => ({ ...current, publicationStatus }))} />
         <Select label="File availability" value={draft.availability}
-          options={[{ value: 'all', label: 'All series' }, { value: 'complete', label: 'Complete' },
-            { value: 'missing', label: 'Missing files' }, { value: 'unknown', label: 'Unknown' }]}
+          options={[{ value: 'all', label: 'All series' }, { value: 'complete', label: 'Known local coverage complete' },
+            { value: 'missing', label: 'Known missing' }, { value: 'unknown', label: 'Unknown coverage' }]}
           onChange={availability => setDraft(current => ({ ...current, availability }))} />
         {ranges.map(range => <FormGroup key={range.min} label={range.label} contentClassName="grid-cols-2">
           {[range.min, range.max].map((key, index) => <label key={key} className="grid min-w-0 gap-1 text-sm text-muted">
