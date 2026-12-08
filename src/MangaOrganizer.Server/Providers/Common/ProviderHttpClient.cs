@@ -48,11 +48,14 @@ internal abstract class ProviderHttpClient : IDisposable
         var key = (path, body);
         if (!refresh && cache.TryGetValue<ProviderResponse>(key, out var cached)) return cached;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        // Bulk requests wait cooperatively outside the network deadline.
+        // Interactive requests retain the existing bounded overall wait.
+        if (priority != ProviderRequestPriority.Batch) deadline.CancelAfter(TimeSpan.FromSeconds(12));
         try
         {
             using (await requests.EnterAsync(priority, deadline.Token))
             {
+                if (priority == ProviderRequestPriority.Batch) deadline.CancelAfter(TimeSpan.FromSeconds(12));
                 if (!refresh && cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
                 await requests.WaitForSlotAsync(priority, deadline.Token);
                 var origin = client.BaseAddress!;

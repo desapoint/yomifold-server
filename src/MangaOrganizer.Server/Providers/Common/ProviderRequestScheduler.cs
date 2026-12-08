@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 // Provider-specific policy, shared scheduling. Background import work never
 // waits in the semaphore queue: it yields and the durable suggestion worker
 // reschedules it without consuming a failed attempt.
-internal enum ProviderRequestPriority { Interactive, Background }
+internal enum ProviderRequestPriority { Interactive, Background, Batch }
 
 internal sealed record ProviderRequestPolicy(TimeSpan MinimumSpacing, TimeSpan DefaultCooldown,
     TimeSpan MinimumCooldown);
@@ -19,12 +19,15 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
 {
     private readonly SemaphoreSlim gate = new(1);
     private int interactiveWaiters;
+    private int disposed;
     // These timestamps are only accessed while holding the gate.
     private DateTimeOffset nextRequestAt;
     private DateTimeOffset cooldownUntil;
 
     internal async Task<IDisposable> EnterAsync(ProviderRequestPriority priority, CancellationToken cancellationToken)
     {
+        if (priority == ProviderRequestPriority.Batch)
+            return await EnterBatchAsync(cancellationToken);
         var interactive = priority == ProviderRequestPriority.Interactive;
         if (interactive) Interlocked.Increment(ref interactiveWaiters);
         var acquired = false;
@@ -46,6 +49,38 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
         finally
         {
             if (interactive) Interlocked.Decrement(ref interactiveWaiters);
+        }
+    }
+
+    // Bulk operations can wait, but must do so outside the request gate.
+    // Recheck interactive demand and spacing on every attempt. A durable
+    // background scan instead uses Background and persists its deferred retry.
+    private async Task<IDisposable> EnterBatchAsync(CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            IDisposable? lease = null;
+            try
+            {
+                lease = await EnterAsync(ProviderRequestPriority.Background, cancellationToken);
+                var now = DateTimeOffset.UtcNow;
+                if (cooldownUntil > now) throw new MetadataLookupException($"{provider} is rate limited.", cooldownUntil);
+                if (Volatile.Read(ref interactiveWaiters) != 0) throw Deferred();
+                if (nextRequestAt > now) throw new ProviderRequestDeferredException(nextRequestAt);
+                return lease;
+            }
+            catch (ProviderRequestDeferredException deferred)
+            {
+                lease?.Dispose();
+                var delay = deferred.RetryAt - DateTimeOffset.UtcNow;
+                // Poll modestly while busy so a free provider is not left idle.
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp(delay.TotalMilliseconds, 25, 250)), cancellationToken);
+            }
+            catch
+            {
+                lease?.Dispose();
+                throw;
+            }
         }
     }
 
@@ -78,7 +113,10 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
     private static ProviderRequestDeferredException Deferred() =>
         new(DateTimeOffset.UtcNow.AddSeconds(3));
 
-    public void Dispose() => gate.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) == 0) gate.Dispose();
+    }
 
     private sealed class Lease(SemaphoreSlim gate) : IDisposable
     {

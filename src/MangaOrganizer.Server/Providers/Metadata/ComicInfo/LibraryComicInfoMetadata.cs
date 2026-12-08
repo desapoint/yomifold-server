@@ -1,18 +1,28 @@
 namespace MangaOrganizer.Server;
 
-internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider
+internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDisposable
 {
     private const string Source = "comicinfo";
     public string Id => ComicInfoProvider.Definition.Id;
 
-    MetadataSourceReading? IEmbeddedMetadataProvider.ReadArchives(ReaderDetectionSource[] archives,
-        CancellationToken cancellationToken) => ReadArchives(archives, cancellationToken);
+    // Local archive evidence needs priority too, but has no upstream rate cap.
+    private readonly ProviderRequestScheduler requests = new(ComicInfoProvider.Definition.Id,
+        new(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero));
+
+    public async Task<MetadataSourceReading?> ReadArchivesAsync(ReaderDetectionSource[] archives,
+        CancellationToken cancellationToken, ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
+    {
+        using var lease = await requests.EnterAsync(priority, cancellationToken);
+        await requests.WaitForSlotAsync(priority, cancellationToken);
+        return await Task.Run(() => ReadArchives(archives, cancellationToken), cancellationToken);
+    }
+
+    public void Dispose() => requests.Dispose();
     public LibraryMetadataSourceInfo Info { get; } = new(Source, "ComicInfo", "Read embedded series title, creators, and genres from indexed archives.");
 
-    public ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false)
-    {
-        return ValueTask.FromResult(ReadArchives(current.Archives, cancellationToken));
-    }
+    public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
+        await ReadArchivesAsync(current.Archives, cancellationToken, priority);
 
     internal static MetadataSourceReading? ReadArchives(ReaderDetectionSource[] archives, CancellationToken cancellationToken)
     {

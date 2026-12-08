@@ -8,11 +8,13 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
     public string Id => MangaDexProvider.Definition.Id;
     public bool IsValidId(string id) => Guid.TryParseExact(id, "D", out var value) && value != Guid.Empty;
 
-    public Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken) =>
-        ReadListing(id, cancellationToken, false);
+    public Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
+        ReadListing(id, cancellationToken, false, priority);
 
-    public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh) =>
-        ReadListing(id, cancellationToken, refresh);
+    public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
+        ReadListing(id, cancellationToken, refresh, priority);
 
     public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
@@ -24,11 +26,11 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
         return matches;
     }
 
-    private async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
+    private async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh, ProviderRequestPriority priority)
     {
         var key = Guid.Parse(id).ToString("D");
-        if (await client.ReadSeries(key, cancellationToken, refresh) is not { } response) return null;
-        var result = await Map(response.Json.Get("data"), response.ObservedAt, cancellationToken, refresh);
+        if (await client.ReadSeries(key, cancellationToken, refresh, priority) is not { } response) return null;
+        var result = await Map(response.Json.Get("data"), response.ObservedAt, cancellationToken, refresh, priority);
         return result?.Id == key ? result : throw new MetadataLookupException("MangaDex did not return the requested series.");
     }
 

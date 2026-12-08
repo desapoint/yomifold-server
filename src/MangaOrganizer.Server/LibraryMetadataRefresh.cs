@@ -221,7 +221,8 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                     if (source.Info.Id == "combined" && CompareCombined(batch)) continue;
                     try
                     {
-                        if (await ReadSource(source, original, cancellationToken, lead: batch.Lead) is { } reading) readings[source.Info.Id] = reading;
+                        if (await ReadSource(source, original, cancellationToken, lead: batch.Lead,
+                            priority: batch.Unattended || batch.Keys.Length > 1 ? ProviderRequestPriority.Batch : ProviderRequestPriority.Interactive) is { } reading) readings[source.Info.Id] = reading;
                     }
                     catch (MetadataLookupException error) { errors.Add(error.Message); }
                 }
@@ -252,11 +253,12 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
     }
 
     private async ValueTask<MetadataSourceReading?> ReadSource(ILibraryMetadataSource source, LinkedMetadata original,
-        CancellationToken cancellationToken, bool refresh = false, string? lead = null)
+        CancellationToken cancellationToken, bool refresh = false, string? lead = null,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         ValueTask<MetadataSourceReading?> Read() => !IsAvailable(source.Info.Id) ? ValueTask.FromResult<MetadataSourceReading?>(null) :
-            source is CombinedLibraryMetadata combined ? combined.ReadWithLead(original, lead, cancellationToken, refresh) :
-                source.Read(original, cancellationToken, refresh);
+            source is CombinedLibraryMetadata combined ? combined.ReadWithLead(original, lead, cancellationToken, refresh, priority) :
+                source.Read(original, cancellationToken, refresh, priority);
         try { return await Read(); }
         catch (MetadataLookupException error) when (error.RetryAt is { } resume)
         {
@@ -327,7 +329,8 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         CancellationToken cancellationToken, bool refresh = false)
     {
         proposal = proposal with { Sources = new(proposal.Sources) };
-        await ReadProposalSource(batch, proposal, source, cancellationToken, refresh);
+        await ReadProposalSource(batch, proposal, source, cancellationToken, refresh,
+            batch.Keys.Length > 1 ? ProviderRequestPriority.Batch : ProviderRequestPriority.Interactive);
         if (refresh && proposal.Sources.GetValueOrDefault(source.Info.Id)?.Cover is { } cover)
         {
             await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true);
@@ -337,13 +340,14 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
     }
 
     private async Task<bool> ReadProposalSource(Batch batch, Proposal proposal, ILibraryMetadataSource source,
-        CancellationToken cancellationToken, bool refresh = false)
+        CancellationToken cancellationToken, bool refresh = false,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         var work = proposal.Original;
         if (proposal.Links.Count > 0)
             work = work with { ProviderLinks = (work.ProviderLinks ?? []).Where(item => !proposal.Links.ContainsKey(item.Provider))
                 .Concat(proposal.Links.Values.Select(link => new ProviderIdentity(link.Provider, link.Id!))).ToArray() };
-        var reading = await ReadSource(source, work, cancellationToken, refresh, batch.Lead);
+        var reading = await ReadSource(source, work, cancellationToken, refresh, batch.Lead, priority);
         if (reading is null) proposal.Sources.Remove(source.Info.Id);
         else proposal.Sources[source.Info.Id] = reading;
         return reading is not null;

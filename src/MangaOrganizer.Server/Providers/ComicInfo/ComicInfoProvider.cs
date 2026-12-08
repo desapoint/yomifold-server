@@ -12,7 +12,7 @@ internal sealed class ComicInfoProvider : IMetadataProviderModule
     {
         builder.AddCapability<IEmbeddedMetadataProvider>(MetadataProviderCapabilities.Embedded,
             _ => new LibraryComicInfoMetadata());
-        // The embedded adapter has no disposable resources; expose the same
+        // The embedded adapter owns an idempotently disposed request gate; expose the same
         // instance to the existing library metadata review workflow.
         builder.AddShared<ILibraryMetadataSource>(services =>
             services.GetServices<IEmbeddedMetadataProvider>().Single(adapter => adapter.Id == Definition.Id));

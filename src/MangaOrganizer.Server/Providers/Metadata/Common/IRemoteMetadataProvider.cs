@@ -5,8 +5,10 @@ internal interface IRemoteMetadataProvider : IProviderCapability
     bool IsValidId(string id);
     Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive);
-    Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken);
-    Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh) => Read(id, cancellationToken);
+    Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive);
+    Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive) => Read(id, cancellationToken, priority);
 
     // Providers may override this with a narrow upstream query. The default
     // reuses normal metadata lookup; callers apply only publication summary fields.

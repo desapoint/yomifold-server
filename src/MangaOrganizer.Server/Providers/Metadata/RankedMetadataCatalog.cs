@@ -29,22 +29,22 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
 
         async Task<RankedMetadataResult> SearchProvider(string id)
         {
-            if (FindEmbedded(id) is { } source)
-            {
-                var reading = source.ReadArchives(archives, cancellationToken);
-                if (reading is null) return new([], []);
-                var metadata = reading.Metadata with
-                {
-                    SavedStaff = reading.Metadata.Staff.Select(credit => credit with { Origin = reading.Origin }).ToArray(),
-                };
-                return new([new(id, null, null, metadata, reading.Origin)], []);
-            }
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromSeconds(13));
             try
             {
-                var matches = await remote[id].Search(title, deadline.Token,
-                    queued ? ProviderRequestPriority.Background : ProviderRequestPriority.Interactive);
+                var priority = queued ? ProviderRequestPriority.Background : ProviderRequestPriority.Interactive;
+                if (FindEmbedded(id) is { } source)
+                {
+                    var reading = await source.ReadArchivesAsync(archives, deadline.Token, priority);
+                    if (reading is null) return new([], []);
+                    var metadata = reading.Metadata with
+                    {
+                        SavedStaff = reading.Metadata.Staff.Select(credit => credit with { Origin = reading.Origin }).ToArray(),
+                    };
+                    return new([new(id, null, null, metadata, reading.Origin)], []);
+                }
+                var matches = await remote[id].Search(title, deadline.Token, priority);
                 return new(matches.DistinctBy(match => match.Id).Select(match => MetadataTitlePreferences.Apply(match, titleOrder)).OrderByDescending(match => MatchRank(match.Metadata, titleKey)).ToArray(), []);
             }
             catch (ProviderRequestDeferredException deferred)

@@ -17,9 +17,10 @@ internal sealed class MangaBakaClient(string? localEndpoint)
     }
 
     internal async Task<(JsonElement Json, DateTimeOffset ObservedAt)?> ReadSeries(string id,
-        CancellationToken cancellationToken, bool refresh)
+        CancellationToken cancellationToken, bool refresh,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        var response = await Request($"v2/series/{id}?schema=full", cancellationToken, refresh: refresh);
+        var response = await Request($"v2/series/{id}?schema=full", cancellationToken, refresh: refresh, priority: priority);
         return response is null ? null : (response.Json, response.ObservedAt);
     }
 }

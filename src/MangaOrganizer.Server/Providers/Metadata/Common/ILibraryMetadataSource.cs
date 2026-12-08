@@ -4,5 +4,6 @@ internal sealed record LibraryMetadataSourceInfo(string Id, string Label, string
 internal interface ILibraryMetadataSource
 {
     LibraryMetadataSourceInfo Info { get; }
-    ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false);
+    ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive);
 }

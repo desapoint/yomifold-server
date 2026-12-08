@@ -11,16 +11,18 @@ internal sealed class AniListCatalogProvider(AniListMetadataAgent agent) : IRemo
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
         (await agent.Search(title, cancellationToken, priority)).Select(ToCandidate).ToArray();
 
-    public async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
+    public async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         var requested = int.Parse(id, CultureInfo.InvariantCulture);
-        var match = await agent.Read(requested, cancellationToken);
+        var match = await agent.Read(requested, cancellationToken, priority);
         return match?.ProviderId == requested ? ToCandidate(match) : null;
     }
 
-    public async Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh)
+    public async Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        var match = await Read(id, cancellationToken);
+        var match = await Read(id, cancellationToken, priority);
         if (match is null) throw new MetadataLookupException("AniList did not return the selected series.");
         return match.Metadata.ProviderDetails?.Tags.Length == 0
             ? match with { Metadata = match.Metadata with { Kind = "" } }

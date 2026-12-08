@@ -49,7 +49,7 @@ internal static class MetadataCompositionEndpoints
                 {
                     if (catalog.FindEmbedded(reference.Provider) is { } source)
                     {
-                        var local = source.ReadArchives(archives, cancellationToken);
+                        var local = await source.ReadArchivesAsync(archives, cancellationToken);
                         return local is null ? null : new CatalogMetadataMatch(source.Id, null, null, local.Metadata, local.Origin);
                     }
                     try { return await catalog.Find(reference.Provider)!.Read(reference.Id!, cancellationToken); }
@@ -64,7 +64,7 @@ internal static class MetadataCompositionEndpoints
                     usable = group.Members.ToList();
                 }
                 foreach (var source in localSources.Where(source => !requested.Any(reference => reference.Provider == source.Id)))
-                    if (source.ReadArchives(archives, cancellationToken) is { } local)
+                    if (await source.ReadArchivesAsync(archives, cancellationToken) is { } local)
                         usable.Add(new(source.Id, null, null, local.Metadata, local.Origin));
                 var online = usable.Where(match => match.Id is not null).ToArray();
                 if (!MetadataCandidateGroups.Compatible(online.SelectMany(MetadataCandidateGroups.Identities)) ||

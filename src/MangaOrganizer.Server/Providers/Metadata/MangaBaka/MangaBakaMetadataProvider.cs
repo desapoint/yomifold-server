@@ -10,11 +10,13 @@ internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemot
     public bool IsValidId(string id) =>
         long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
 
-    public Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken) =>
-        ReadListing(id, cancellationToken, false);
+    public Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
+        ReadListing(id, cancellationToken, false, priority);
 
-    public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh) =>
-        ReadListing(id, cancellationToken, refresh);
+    public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
+        ReadListing(id, cancellationToken, refresh, priority);
 
     public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
@@ -24,10 +26,10 @@ internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemot
             .Select(series => Map(series, response.ObservedAt)).OfType<CatalogMetadataMatch>().ToArray();
     }
 
-    private async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh)
+    private async Task<CatalogMetadataMatch?> ReadListing(string id, CancellationToken cancellationToken, bool refresh, ProviderRequestPriority priority)
     {
         id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
-        if (await client.ReadSeries(id, cancellationToken, refresh) is not { } response) return null;
+        if (await client.ReadSeries(id, cancellationToken, refresh, priority) is not { } response) return null;
         var series = response.Json.Get("data");
         if (series.Identifier("id") == id && series.Text("state", 20) is "merged" or "deleted") return null;
         var result = Map(series, response.ObservedAt);

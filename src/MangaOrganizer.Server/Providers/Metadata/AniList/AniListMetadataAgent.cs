@@ -18,10 +18,11 @@ internal sealed class AniListMetadataAgent(AniListClient client)
     private static AniListMetadataMatch[] ReadMatches(MetadataData? data) =>
         (data?.Page?.Media ?? []).OfType<ProviderMedia>().Select(ToMatch).OfType<AniListMetadataMatch>().ToArray();
 
-    public async Task<AniListMetadataMatch?> Read(int id, CancellationToken cancellationToken)
+    public async Task<AniListMetadataMatch?> Read(int id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         var query = "query($id:Int!){Media(id:$id,type:MANGA){" + MediaFields + "}}";
-        var data = await client.Request(query, new { id }, cancellationToken);
+        var data = await client.Request(query, new { id }, cancellationToken, priority);
         return data?.Media is { } media ? ToMatch(media) : null;
     }
 
