@@ -12,6 +12,8 @@
 !src/MangaOrganizer.Server/*.cs
 # Provider source files are now nested by service and capability.
 !src/MangaOrganizer.Server/Providers/**/*.cs
+!src/MangaOrganizer.Server/Library/Metadata/**/*.cs
+!src/MangaOrganizer.Server/Media/Formats/**/*.cs
 !src/MangaOrganizer.Server/*.csproj
 !src/MangaOrganizer.Server/packages.lock.json
 !src/MangaOrganizer.Server/Migrations/*.sql

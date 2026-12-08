@@ -78,16 +78,16 @@ internal static class MetadataEndpoints
             var result = store.SplitIntakeFile(root, seriesKey.ToLowerInvariant(), change.FileId!.ToLowerInvariant(), change.ContentId!.ToLowerInvariant());
             return LibraryEndpoints.IntakeReviewResponse(result);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
-        static IResult ProgressResponse(ProviderProgressResult result) => result switch
+        static IResult ProgressResponse(PublicationSummaryRefreshResult result) => result switch
         {
-            ProviderProgressResult.Refreshed => Results.NoContent(),
-            ProviderProgressResult.Unlinked => Results.NotFound(new { message = "This series has no enabled linked metadata provider." }),
-            ProviderProgressResult.NoValues => Results.NotFound(new { message = "The linked providers did not supply publication progress." }),
-            ProviderProgressResult.Unavailable => Results.Json(new { message = "Could not read publication progress from linked providers." }, statusCode: 502),
+            PublicationSummaryRefreshResult.Refreshed => Results.NoContent(),
+            PublicationSummaryRefreshResult.Unlinked => Results.NotFound(new { message = "This series has no enabled linked metadata provider." }),
+            PublicationSummaryRefreshResult.NoValues => Results.NotFound(new { message = "The linked providers did not supply publication progress." }),
+            PublicationSummaryRefreshResult.Unavailable => Results.Json(new { message = "Could not read publication progress from linked providers." }, statusCode: 502),
             _ => Results.Conflict(new { message = "The series or its provider links changed. Reload and try again." }),
         };
         series.MapPost("/metadata/refresh-progress", async (Guid root, string seriesKey, bool? published,
-            ProviderProgressSync sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+            PublicationSummaryRefresh sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
@@ -95,8 +95,8 @@ internal static class MetadataEndpoints
             var (result, review) = await sync.Refresh(owner, root, seriesKey.ToLowerInvariant(), published == true, cancellationToken);
             return result switch
             {
-                ProviderProgressResult.ReviewRequired => Results.Accepted(value: new { reviewId = review!.Id }),
-                ProviderProgressResult.ReviewBusy => Results.Conflict(new { message = "Finish or replace the active metadata review before comparing release totals." }),
+                PublicationSummaryRefreshResult.ReviewRequired => Results.Accepted(value: new { reviewId = review!.Id }),
+                PublicationSummaryRefreshResult.ReviewBusy => Results.Conflict(new { message = "Finish or replace the active metadata review before comparing release totals." }),
                 _ => ProgressResponse(result),
             };
         });

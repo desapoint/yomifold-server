@@ -99,7 +99,7 @@ builder.Services.AddSingleton(services => new ManagedFileOperations(services.Get
 builder.Services.AddProviderModules();
 builder.Services.AddMetadataProviderSources();
 builder.Services.AddSingleton<LibraryMetadataRefresh>();
-builder.Services.AddSingleton<ProviderProgressSync>();
+builder.Services.AddSingleton<PublicationSummaryRefresh>();
 builder.Services.AddSingleton<GitHubReleaseFeed>();
 builder.Services.AddSingleton(services => new ServerUpdater(services.GetRequiredService<GitHubReleaseFeed>(), installation, dataDirectory, args));
 builder.Services.AddHostedService(services => services.GetRequiredService<LibraryScanQueue>());
@@ -168,7 +168,7 @@ api.MapPost("/session", async (SignIn request, HttpContext context, IAntiforgery
     return Results.NoContent();
 }).RequireRateLimiting("sign-in").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
 
-api.MapGet("/server", () => Results.Ok(new { id = identity.InstanceId })).RequireAuthorization();
+api.MapGet("/server", () => Results.Ok(new { id = identity.InstanceId, metadataProviders = MetadataProviderPresentation.All })).RequireAuthorization();
 api.MapLibrary(dataDirectory);
 api.MapReader();
 api.MapYomiReading(identity.InstanceId);

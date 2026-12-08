@@ -3,15 +3,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent } from 'react';
 import { getCsrfToken, metadataProviderRoutes } from './api';
 import { GalleryMetadataDialog } from './ProviderReferenceDialogs';
+import { providerLabel } from './providerPresentation';
 import { Button, SectionHeader } from './ui';
 import { Select } from './Select';
 import type { TitleOption } from './MetadataTitles';
 
 type ProviderUsage = 'automatic' | 'manual' | 'disabled';
-type Provider = { id: string; label: string; usage: ProviderUsage; website: string; terms: string | null; linkOnly: boolean; links: string[] };
+type Provider = { id: string; label: string; usage: ProviderUsage; website: string; terms: string | null; linkOnly: boolean; links: string[]; features?: string[] };
 type Mode = "single" | "combined";
 type Settings = { providers: Provider[]; mode: Mode; combineLists: boolean; titleOrder: string[]; titleOptions: TitleOption[] };
-const labelFor: Record<string, string> = { anilist: "AniList", mangaupdates: "MangaUpdates", mangabaka: "MangaBaka", mangadex: "MangaDex", myanimelist: "MyAnimeList", kitsu: "Kitsu", animeplanet: "Anime-Planet", shikimori: "Shikimori", bookwalker: "BookWalker" };
 const usageOptions = [
   { value: 'automatic', label: 'Automatic' },
   { value: 'manual', label: 'Manual' },
@@ -29,7 +29,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryProvider, setGalleryProvider] = useState<Provider>();
   const priorities = useRef<HTMLOListElement>(null);
   const [drag, setDrag] = useState<{ index: number; pointer: number; slot: number | null }>();
 
@@ -209,7 +209,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
                   {main?.id === provider.id && <small className="text-muted">Main provider</small>}
                   {provider.linkOnly && <small className="text-muted">Gallery URL lookup</small>}
                   {provider.links.length > 0 && <small className="text-muted">Can link to {provider.links.map(id =>
-                    labelFor[id] + (providers.some(option => option.id === id && option.usage !== 'disabled') ? '' : ' (ID only)')).join(', ')}</small>}
+                    providerLabel(id) + (providers.some(option => option.id === id && option.usage !== 'disabled') ? '' : ' (ID only)')).join(', ')}</small>}
                   <div className="flex flex-wrap gap-x-3 text-xs">
                     <a className="underline" href={provider.website} target="_blank" rel="noreferrer">{provider.label} website</a>
                     {provider.terms && <a className="underline" href={provider.terms} target="_blank" rel="noreferrer"
@@ -222,8 +222,8 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
                       onChange={usage => update(providers.map(value => value.id === provider.id
                         ? { ...value, usage: usage as ProviderUsage } : value))} />
                   </div>
-                  {provider.id === 'e-hentai' && <Button variant="secondary" type="button"
-                    disabled={busy || dirty || provider.usage === 'disabled'} onClick={() => setGalleryOpen(true)}>Look up gallery</Button>}
+                  {provider.features?.includes('gallery-url-lookup') && <Button variant="secondary" type="button"
+                    disabled={busy || dirty || provider.usage === 'disabled'} onClick={() => setGalleryProvider(provider)}>Look up gallery</Button>}
                   <Button variant="secondary" size="icon" className="size-11" type="button" icon={ArrowUp}
                     aria-label={`Move ${provider.label} up`} disabled={busy || index === 0} onClick={() => reorder(index, index - 1)} />
                   <Button variant="secondary" size="icon" className="size-11" type="button" icon={ArrowDown}
@@ -238,7 +238,7 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
           {saved && <span role="status" className="text-sm text-muted">Provider settings saved.</span>}
         </div>
       </form>}
-      {galleryOpen && <GalleryMetadataDialog onClose={() => setGalleryOpen(false)} onSignedOut={onSignedOut} />}
+      {galleryProvider && <GalleryMetadataDialog provider={galleryProvider} onClose={() => setGalleryProvider(undefined)} onSignedOut={onSignedOut} />}
     </section>
   );
 }

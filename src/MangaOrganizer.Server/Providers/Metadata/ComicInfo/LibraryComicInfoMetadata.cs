@@ -45,11 +45,6 @@ internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDis
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
         await ReadArchivesAsync(current.Archives, cancellationToken, priority);
 
-    internal static MetadataSourceReading? ReadArchives(ReaderDetectionSource[] archives, CancellationToken cancellationToken)
-    {
-        return CombineSamples(archives.Select(source => ReadArchive(source, cancellationToken)).OfType<Embedded>().ToArray());
-    }
-
     private static MetadataSourceReading? CombineSamples(Embedded[] samples)
     {
         string? Agreed(Func<Embedded, string?> field)

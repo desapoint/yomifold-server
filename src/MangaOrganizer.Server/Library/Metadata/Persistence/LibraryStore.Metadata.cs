@@ -268,7 +268,7 @@ internal sealed partial class LibraryStore
         var providerLinks = metadata is null ? null : ReadDetailsProviderLinks(command);
         var progressProviders = ReadMetadataProviderConfiguration(database, transaction).Providers.Where(item => item.AllowsManual).ToArray();
         var canRefreshProgress = providerLinks?.Any(link => progressProviders.Any(item => item.Id == link.Provider) &&
-            MetadataProviderSettings.Providers.Any(item => item.Id == link.Provider && !item.LinkOnly && item.Id != "comicinfo")) == true;
+            MetadataProviderCapabilities.CanRefreshPublication(link.Provider)) == true;
         return new(metadata, chapters.Count, readChapters, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
             ReadSeriesReading(command, root, owner, published, catalogRead > 0 || volumeStatus.Values.Any(completed => completed)),

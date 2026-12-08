@@ -8,32 +8,8 @@ import type { ProviderLinkEdit } from './MetadataSearch';
 import { Button, Modal } from './ui';
 
 type Identity = { provider: string; id: string };
-const names: Record<string, string> = {
-  anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex',
-  myanimelist: 'MyAnimeList', kitsu: 'Kitsu', shikimori: 'Shikimori', animeplanet: 'Anime-Planet', bookwalker: 'BookWalker', novelupdates: 'Novel Updates', officialraw: 'Official original',
-  officialenglish: 'Official English', amazon: 'Amazon', ebookjapan: 'eBookJapan', cdjapan: 'CDJapan',
-};
-const displayName = (id: string) => names[id] ?? id;
-
-export function listingUrl({ provider, id }: Identity) {
-  if (URL.canParse(id)) {
-    const destination = new URL(id);
-    return destination.protocol === 'https:' && !destination.username && !destination.password ? destination.href : undefined;
-  }
-  const key = encodeURIComponent(id);
-  switch (provider) {
-    case 'anilist': return `https://anilist.co/manga/${key}`;
-    case 'mangabaka': return `https://mangabaka.org/manga/${key}`;
-    case 'mangadex': return `https://mangadex.org/title/${key}`;
-    case 'mangaupdates': return `https://www.mangaupdates.com/series.html?id=${key}`;
-    case 'myanimelist': return `https://myanimelist.net/manga/${key}`;
-    case 'kitsu': return `https://kitsu.app/manga/${key}`;
-    case 'animeplanet': return `https://www.anime-planet.com/manga/${key}`;
-    case 'bookwalker': return id.startsWith('de') ? `https://bookwalker.jp/${key}/` : `https://bookwalker.jp/series/${key}/`;
-    case 'novelupdates': return `https://www.novelupdates.com/series/${key}/`;
-    case 'shikimori': return `https://shikimori.one/mangas/${key}`;
-  }
-}
+import { providerLabel as displayName, listingUrl } from './providerPresentation';
+export { listingUrl } from './providerPresentation';
 
 export function SeriesProviderLinks({ rootId, seriesKey, title, onSignedOut, onClose, onChange, readOnly = false }: {
   rootId: string; seriesKey: string; title: string; onSignedOut: () => void; onClose: () => void; onChange?: () => void; readOnly?: boolean;

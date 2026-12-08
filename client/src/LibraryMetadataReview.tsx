@@ -9,6 +9,7 @@ import type { MetadataCandidate, ProviderReference } from './MetadataSearch';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, ProgressBar } from './ui';
 import { creditSourceName } from './SeriesStaffFields';
+import { providerHasFeature } from './providerPresentation';
 import { Select } from './Select';
 import type { CreditOrigin, StaffCredit } from './SeriesStaffFields';
 
@@ -443,7 +444,7 @@ function ValueOrigin({ origin, sources }: { origin: CreditOrigin; sources: Sourc
     </span> : origin.reference?.startsWith('https://') ? <a className="text-accent-readable" href={origin.reference} target="_blank" rel="noreferrer">{name}</a>
       : <span title={origin.reference || undefined} className={origin.source === 'manual' ? 'text-warning' : ''}>{name}</span>}
     {date && <time className="block" dateTime={origin.observedAt} title={date.toLocaleString()}>{date.toLocaleDateString()}</time>}
-    {origin.source === 'comicinfo' && origin.reference && <span className="block truncate" title={origin.reference}>{origin.reference}</span>}
+    {providerHasFeature(origin.source, 'embedded-metadata') && origin.reference && <span className="block truncate" title={origin.reference}>{origin.reference}</span>}
   </div>;
 }
 

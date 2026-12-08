@@ -19,11 +19,8 @@ export type MetadataGroupPreview = {
 export type MetadataSearchResults = {
   matches: MetadataCandidate[]; groups: { members: MetadataCandidate[] }[]; failures: { provider: string; retryAt?: string | null; kind?: string; deferred?: boolean }[];
 };
-export const providerNames: Record<string, string> = {
-  anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex',
-  comicinfo: 'ComicInfo', myanimelist: 'MyAnimeList', kitsu: 'Kitsu', animeplanet: 'Anime-Planet',
-  bookwalker: 'BookWalker', shikimori: 'Shikimori', manual: 'Manual', combined: 'Combined metadata',
-};
+import { providerNames } from './providerPresentation';
+export { providerNames } from './providerPresentation';
 
 export function ProviderSearchForm({ query, setQuery, busy, searching = false, onCancel, onSubmit, onSignedOut, excluded = '', fixedProvider, searchLabel }: {
   query: string; setQuery: (query: string) => void; busy: boolean; onSubmit: (provider: string, exact: boolean) => void;

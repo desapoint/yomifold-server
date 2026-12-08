@@ -11,7 +11,12 @@ internal sealed record MetadataFieldValue(string? Text, MetadataFieldOrigin Orig
     SeriesStaffCredit[]? Staff = null);
 internal sealed record MetadataRefreshField(string Key, string Label, MetadataFieldValue Current,
     Dictionary<string, MetadataFieldValue> Candidates, string Recommended, bool NeedsReview);
-internal sealed record MetadataSourceReading(SeriesMetadata Metadata, MetadataFieldOrigin Origin, ReviewedProviderCover? Cover = null);
+internal sealed record MetadataSourceReading(SeriesMetadata Metadata, MetadataFieldOrigin Origin, ReviewedProviderCover? Cover = null)
+{
+    // Only review-time evidence; do not persist nested snapshots in the provider cache.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal MetadataSourceReading[] EmbeddedReadings { get; init; } = [];
+}
 internal sealed record MetadataArtworkProposal(ReviewedProviderCover Cover, EncodedCoverFingerprint Fingerprint);
 internal sealed record MetadataCoverSnapshot(string? PreferenceRevision, string? Label, string? ProviderUrl,
     string? LocalKey, string? LocalRevision, EncodedCoverFingerprint? Image, string? SourceSha256, string? LocalFile = null)

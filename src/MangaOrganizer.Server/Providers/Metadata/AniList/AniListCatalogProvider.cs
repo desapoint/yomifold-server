@@ -22,7 +22,9 @@ internal sealed class AniListCatalogProvider(AniListMetadataAgent agent) : IRemo
     public async Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        var match = await Read(id, cancellationToken, priority);
+        var requested = int.Parse(id, CultureInfo.InvariantCulture);
+        var raw = await agent.Read(requested, cancellationToken, priority, refresh);
+        var match = raw?.ProviderId == requested ? ToCandidate(raw) : null;
         if (match is null) throw new MetadataLookupException("AniList did not return the selected series.");
         return match.Metadata.ProviderDetails?.Tags.Length == 0
             ? match with { Metadata = match.Metadata with { Kind = "" } }

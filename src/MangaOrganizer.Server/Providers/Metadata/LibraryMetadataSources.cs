@@ -70,5 +70,8 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
 
     internal static MetadataSourceReading Compose(MetadataSourceReading[] sources, bool combineLists, string[] titleOrder) =>
         new(MetadataRefreshPlan.Compose(sources, combineLists, titleOrder), new("combined"),
-            sources.Select(source => source.Cover).OfType<ReviewedProviderCover>().FirstOrDefault());
+            sources.Select(source => source.Cover).OfType<ReviewedProviderCover>().FirstOrDefault())
+        {
+            EmbeddedReadings = sources.Where(source => MetadataProviderCapabilities.IsEmbedded(source.Origin.Source)).ToArray(),
+        };
 }

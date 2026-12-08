@@ -9,7 +9,7 @@ internal sealed record MetadataRefreshProgress(string Stage, int Processed, int 
 internal sealed record MetadataRefreshStatus(Guid Id, string Mode, string State, int Total, LibraryMetadataSourceInfo[] Sources,
     MetadataRefreshRow[] Rows, LibraryMetadataSourceInfo[] MatchSources, string? Error = null, MetadataRefreshProgress? Progress = null);
 
-internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtworkService agent, RankedMetadataCatalog catalog, IEnumerable<ILibraryMetadataSource> sources,
+internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtworkService artworkService, RankedMetadataCatalog catalog, IEnumerable<ILibraryMetadataSource> sources,
     ILogger<LibraryMetadataRefresh> logger) : BackgroundService
 {
     private sealed record Proposal(LinkedMetadata Original, Dictionary<string, MetadataSourceReading> Sources, Dictionary<string, ProviderLinkEdit> Links,
@@ -204,7 +204,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
     private async Task Check(Batch batch, CancellationToken cancellationToken)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var useArchives = batch.Sources.Any(source => source.Info.Id is "comicinfo" or "combined");
+        var useArchives = batch.Sources.Any(source => source is IEmbeddedMetadataProvider or CombinedLibraryMetadata);
         foreach (var key in batch.Keys)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -342,8 +342,8 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
             Priority(batch));
         if (refresh && proposal.Sources.GetValueOrDefault(source.Info.Id)?.Cover is { } cover)
         {
-            await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true, priority: Priority(batch));
-            await agent.DownloadCover(null, cover.Thumbnail, cancellationToken, null, cover.Provider, priority: Priority(batch));
+            await artworkService.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true, priority: Priority(batch));
+            await artworkService.DownloadCover(null, cover.Thumbnail, cancellationToken, null, cover.Provider, priority: Priority(batch));
         }
         await PublishProposal(batch, key, proposal, cancellationToken, refresh);
     }
@@ -419,7 +419,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                 var details = original.Metadata.ProviderDetails;
                 if (savedUrl == cover.Thumbnail && details?.CoverLargeUrl == cover.Large &&
                     details?.CoverIntermediateUrl == cover.Intermediate) continue;
-                var saved = await agent.DownloadCoverDetailed(details?.CoverLargeUrl, savedUrl, cancellationToken,
+                var saved = await artworkService.DownloadCoverDetailed(details?.CoverLargeUrl, savedUrl, cancellationToken,
                     details?.CoverIntermediateUrl, cover.Provider, priority: priority);
                 if (saved.Failure is { } failure) errors.Add($"{cover.Label} artwork: {failure.Message}");
                 if (CoverCache.Fingerprint(saved.Image?.Encoded)?.Sha256 == artwork.Fingerprint.Sha256) continue;
@@ -434,7 +434,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         var identity = new ProviderIdentity(cover.Provider, cover.Id);
         var observed = cover.Origin.ObservedAt;
         if (!refreshed && observed is { } fetchedAt && store.ReadCachedProviderArtwork(work, identity, fetchedAt) is { } cached) return cached;
-        var download = await agent.DownloadCoverDetailed(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, priority: priority);
+        var download = await artworkService.DownloadCoverDetailed(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, priority: priority);
         if (download.Failure is { } failure) throw failure;
         var image = download.Image;
         if (image is null || CoverCache.Fingerprint(image.Encoded) is not { } fingerprint) return null;
@@ -491,7 +491,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                 {
                     var approved = proposal.Artwork[artworkSource];
                     var cover = approved.Cover;
-                    var download = await agent.DownloadCoverDetailed(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true, priority: Priority(batch));
+                    var download = await artworkService.DownloadCoverDetailed(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true, priority: Priority(batch));
                     if (download.Failure is { } failure) throw failure;
                     var image = download.Image;
                     if (image is null) throw new MetadataLookupException("Could not save the selected cover. Try again.");
@@ -499,19 +499,30 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                         throw new MetadataLookupException("The provider cover changed after the scan. Run the update again to review it.");
                     artwork = new(image.Encoded, null, cover.Label + " cover", image.SourceSha256);
                 }
-                var fromFiles = choices.Any(choice => choice.Value.Origin.Source == "comicinfo" ||
-                    choice.Value.Metadata.FieldOrigins?.GetValueOrDefault(choice.Key)?.Source == "comicinfo")
-                    ? proposal.Sources.GetValueOrDefault("comicinfo") : null;
-                if (fromFiles is not null)
+                var embeddedEvidence = choices.SelectMany(choice =>
                 {
-                    var current = await registry["comicinfo"].Read(proposal.Original, cancellationToken, priority: Priority(batch));
-                    if (current is null || !MetadataRefreshPlan.SameReading(fromFiles.Metadata, current.Metadata))
-                        throw new MetadataLookupException("The ComicInfo values changed. Prepare a new preview.");
+                    var origin = choice.Value.Metadata.FieldOrigins?.GetValueOrDefault(choice.Key) ?? choice.Value.Origin;
+                    var ids = (origin.Sources ?? []).Select(link => link.Source)
+                        .Concat((origin.Items ?? []).SelectMany(item => item.Sources.Select(link => link.Source)))
+                        .Append(origin.Source).Append(choice.Value.Origin.Source)
+                        .Where(MetadataProviderCapabilities.IsEmbedded).Distinct();
+                    return ids.Select(id => (Id: id, Reviewed: choice.Value.Origin.Source == id
+                        ? choice.Value : choice.Value.EmbeddedReadings.FirstOrDefault(reading => reading.Origin.Source == id)
+                            ?? proposal.Sources.GetValueOrDefault(id)));
+                }).ToArray();
+                foreach (var group in embeddedEvidence.GroupBy(item => item.Id))
+                {
+                    if (registry.GetValueOrDefault(group.Key) is not IEmbeddedMetadataProvider source ||
+                        !IsAvailable(group.Key) || group.Any(item => item.Reviewed is null))
+                        throw new MetadataLookupException("Embedded metadata needs a new preview.");
+                    var current = await source.Read(proposal.Original, cancellationToken, priority: Priority(batch));
+                    if (current is null || group.Any(item => !MetadataRefreshPlan.SameReading(item.Reviewed!.Metadata, current.Metadata)))
+                        throw new MetadataLookupException($"The {source.Info.Label} values changed. Prepare a new preview.");
                 }
                 applied = batch.PublicationOnly
                     ? store.SaveProviderReleaseProgress(batch.Root, selection.Key, batch.Published, proposal.Original, choices)
                     : store.ApplyMetadataRefresh(batch.Root, selection.Key, proposal.Original, updated,
-                        choices.ContainsKey("tags"), artwork, fromFiles is not null, links);
+                        choices.ContainsKey("tags"), artwork, embeddedEvidence.Length > 0, links);
                 if (!applied) message = "The saved metadata, cover, files, or series association changed. Prepare a new preview.";
             }
             catch (MetadataLookupException error) { message = error.Message; }

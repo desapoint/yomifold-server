@@ -7,7 +7,7 @@ internal sealed class MangaUpdatesProvider : IMetadataProviderModule
 
     public ProviderDescriptor Descriptor => Definition;
     public MetadataProviderPolicy MetadataPolicy { get; } = new(
-        CoverUrlValidator: MangaUpdatesPolicies.ValidateCover, NormalizeIdentity: MangaUpdatesPolicies.NormalizeIdentity);
+        CoverUrlValidator: MangaUpdatesPolicies.ValidateCover, NormalizeIdentity: MangaUpdatesPolicies.NormalizeIdentity, ListingUrlTemplate: "https://www.mangaupdates.com/series.html?id={id}");
 
     public void Register(ProviderBuilder builder)
     {

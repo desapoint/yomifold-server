@@ -8,7 +8,7 @@ internal sealed class MangaDexProvider : IMetadataProviderModule
     public ProviderDescriptor Descriptor => Definition;
     public MetadataProviderPolicy MetadataPolicy { get; } = new(ExternalLinks: ["anilist", "mangaupdates", "myanimelist", "kitsu", "animeplanet", "bookwalker"],
         CoverUrlValidator: MangaDexPolicies.ValidateCover, NormalizeIdentity: MangaDexPolicies.NormalizeIdentity,
-        RecognizesUnqualifiedIdentity: MangaDexPolicies.RecognizesIdentity);
+        RecognizesUnqualifiedIdentity: MangaDexPolicies.RecognizesIdentity, ListingUrlTemplate: "https://mangadex.org/title/{id}");
 
     public void Register(ProviderBuilder builder)
     {

@@ -4,10 +4,10 @@ import type { FormEvent } from 'react';
 import { getCsrfToken, metadataProviderRoutes } from './api';
 import { Button, Modal, SearchField } from './ui';
 
-type DialogProps = { onSignedOut: () => void; onClose: () => void };
+type DialogProps = { provider: { id: string; label: string }; onSignedOut: () => void; onClose: () => void };
 type Gallery = { title: string; alternateTitle: string | null; category: string | null; tags: string[] };
 
-export function GalleryMetadataDialog({ onSignedOut, onClose }: DialogProps) {
+export function GalleryMetadataDialog({ provider, onSignedOut, onClose }: DialogProps) {
   const [url, setUrl] = useState('');
   const [gallery, setGallery] = useState<Gallery>();
   const [error, setError] = useState('');
@@ -20,13 +20,13 @@ export function GalleryMetadataDialog({ onSignedOut, onClose }: DialogProps) {
     setError('');
     setGallery(undefined);
     try {
-      const response = await fetch(metadataProviderRoutes.gallery('e-hentai'), {
+      const response = await fetch(metadataProviderRoutes.gallery(provider.id), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
         body: JSON.stringify({ url: url.trim() }),
       });
       if (response.status === 401) return onSignedOut();
-      if (response.status === 404) throw new Error('The gallery is unavailable or E-Hentai is disabled.');
+      if (response.status === 404) throw new Error(`The gallery is unavailable or ${provider.label} is disabled.`);
       if (!response.ok) {
         const responseError = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(responseError?.message ?? 'Could not look up the gallery.');
@@ -39,7 +39,7 @@ export function GalleryMetadataDialog({ onSignedOut, onClose }: DialogProps) {
     }
   }
 
-  return <Modal title="E-Hentai gallery lookup" onClose={onClose}>
+  return <Modal title={provider.label + ' gallery lookup'} onClose={onClose}>
     <form className="grid gap-3" onSubmit={event => void lookup(event)}>
       <label className="grid gap-1">
         <span>Public gallery URL</span>
