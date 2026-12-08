@@ -6210,6 +6210,17 @@ def verify_metadata_providers(executable, fixture):
                     "seriesKey": series["key"]}), 200))
                 assert partial["matches"][0]["provider"] == "comicinfo"
                 assert any(failure["provider"] == "mangabaka" and failure["retryAt"] for failure in partial["failures"])
+                retry_query = {"title": "Unavailable", "root": root_id, "seriesKey": series["key"], "stream": "true"}
+                original_frames = [json.loads(line) for line in owner.request(search + "?" + urlencode(retry_query), 200).splitlines()]
+                continuation = original_frames[-1]["continuation"]
+                retry_frames = [json.loads(line) for line in owner.request(search + "?" + urlencode(
+                    {**retry_query, "provider": "mangabaka", "resume": continuation}), 200).splitlines()]
+                assert [frame["pending"] for frame in retry_frames] == [["mangabaka"], []]
+                assert retry_frames[0]["result"]["matches"] == original_frames[-1]["result"]["matches"]
+                assert retry_frames[-1]["result"]["matches"] == original_frames[-1]["result"]["matches"]
+                assert any(item["provider"] == "mangabaka" for item in retry_frames[-1]["result"]["failures"])
+                owner.request(search + "?" + urlencode({**retry_query, "title": "Different query",
+                    "provider": "mangabaka", "resume": continuation}), 409)
                 owner.request(f"{endpoint}/mangabaka/99", 502)
                 owner.request(search + "?title=Fixture&root=" + root_id, 400)
 

@@ -27,11 +27,14 @@ internal static class MetadataProviderEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         group.MapGet("/search", async (string? title, Guid? root, string? seriesKey, bool? published, string? exclude, string? provider, string? id,
-            LibraryStore store, RankedMetadataCatalog catalog, HttpContext context, bool? stream, CancellationToken cancellationToken) =>
+            LibraryStore store, RankedMetadataCatalog catalog, HttpContext context, bool? stream, string? resume, CancellationToken cancellationToken) =>
         {
             if (string.IsNullOrWhiteSpace(title ?? id) || title is { Length: > 300 } || id is { Length: > 64 } || provider is { Length: > 32 } || exclude is { Length: > 512 } || (root.HasValue != (seriesKey is not null)) ||
                 (seriesKey is not null && !LibraryEndpoints.IsSeriesKey(seriesKey))) return Results.BadRequest();
 
+            if (resume is not null && (stream != true || resume.Length != 32 || string.IsNullOrWhiteSpace(provider)))
+                return Results.BadRequest();
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             var configuration = store.ReadMetadataProviderConfiguration();
             var preferences = configuration.Providers;
             if (exclude is not null)
@@ -73,7 +76,8 @@ internal static class MetadataProviderEndpoints
                     if (stream == true)
                     {
                         var lookupProvider = provider!;
-                        return StreamSearch(context, cancellationToken, async publish =>
+                        return StreamSearch(context, catalog, new(owner, root, seriesKey?.ToLowerInvariant(), published == true, normalized!.Id, true),
+                            resume, lookupProvider, cancellationToken, async publish =>
                         {
                             await publish(new RankedMetadataResult([], []), [lookupProvider]);
                             var result = await catalog.SearchExact(adapter!, normalized!.Id, configuration.PreferredTitles, cancellationToken);
@@ -99,7 +103,8 @@ internal static class MetadataProviderEndpoints
                 archives = evidence;
             }
             if (stream != true) return Results.Ok(await catalog.Search(query, preferences, archives, cancellationToken));
-            return StreamSearch(context, cancellationToken, async publish =>
+            return StreamSearch(context, catalog, new(owner, root, seriesKey?.ToLowerInvariant(), published == true, query, false),
+                resume, provider, cancellationToken, async publish =>
             {
                 await catalog.Search(query, preferences, archives, cancellationToken, onProgress: publish);
             });
@@ -153,9 +158,14 @@ internal static class MetadataProviderEndpoints
         });
     }
 
-    private static IResult StreamSearch(HttpContext context, CancellationToken cancellationToken,
-        Func<Func<RankedMetadataResult, string[], Task>, Task> search)
+    private static IResult StreamSearch(HttpContext context, RankedMetadataCatalog catalog, MetadataSearchScope scope,
+        string? resume, string? provider, CancellationToken cancellationToken, Func<Func<RankedMetadataResult, string[], Task>, Task> search)
     {
+        var previous = resume is not null && provider is not null ? catalog.ResumeSearch(resume, scope, provider) : null;
+        if (resume is not null && previous is null)
+            return Results.Conflict(new { message = "This search has expired or changed. Start a new search to refresh all providers." });
+        var continuation = Guid.NewGuid().ToString("N");
+        string[]? providers = previous?.Providers;
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers["X-Accel-Buffering"] = "no";
         return Results.Stream(async output =>
@@ -163,7 +173,10 @@ internal static class MetadataProviderEndpoints
             var options = context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
             await search(async (snapshot, pending) =>
             {
-                await JsonSerializer.SerializeAsync(output, new { result = snapshot, pending }, options, cancellationToken);
+                providers ??= pending.ToArray();
+                var result = previous is null ? snapshot : RankedMetadataCatalog.MergeRetry(previous, provider!, snapshot);
+                catalog.RememberSearch(continuation, new(scope, providers, result));
+                await JsonSerializer.SerializeAsync(output, new { result, pending, continuation }, options, cancellationToken);
                 await output.WriteAsync(new byte[] { 10 }, cancellationToken);
                 await output.FlushAsync(cancellationToken);
             });

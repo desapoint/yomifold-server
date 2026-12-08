@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
@@ -9,9 +10,37 @@ internal sealed record RankedMetadataResult(CatalogMetadataMatch[] Matches, Meta
     public MetadataCandidateGroup[] Groups => MetadataCandidateGroups.Group(Matches);
 }
 
+// Continuations retain server-produced matches only, scoped to the authenticated
+// owner and original query. They are short-lived, bounded, and never persisted.
+internal sealed record MetadataSearchScope(Guid Owner, Guid? Root, string? SeriesKey, bool Published, string Query, bool Exact);
+internal sealed record MetadataSearchContinuation(MetadataSearchScope Scope, string[] Providers, RankedMetadataResult Result);
+
 internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters,
-    IEnumerable<IEmbeddedMetadataProvider> embeddedAdapters, LibraryStore store, ILogger<RankedMetadataCatalog> logger)
+    IEnumerable<IEmbeddedMetadataProvider> embeddedAdapters, LibraryStore store, ILogger<RankedMetadataCatalog> logger) : IDisposable
 {
+    private readonly MemoryCache continuations = new(new MemoryCacheOptions { SizeLimit = 32 });
+
+    internal MetadataSearchContinuation? ResumeSearch(string token, MetadataSearchScope scope, string provider) =>
+        Guid.TryParseExact(token, "N", out _) &&
+        continuations.TryGetValue<MetadataSearchContinuation>(token, out var saved) && saved is not null &&
+        saved.Scope == scope && saved.Providers.Contains(provider, StringComparer.Ordinal) ? saved : null;
+
+    internal void RememberSearch(string token, MetadataSearchContinuation continuation) =>
+        continuations.Set(token, continuation, new MemoryCacheEntryOptions
+        {
+            Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10),
+        });
+
+    internal static RankedMetadataResult MergeRetry(MetadataSearchContinuation previous, string provider, RankedMetadataResult update)
+    {
+        int Order(string id) => Array.IndexOf(previous.Providers, id);
+        return new(previous.Result.Matches.Where(item => item.Provider != provider).Concat(update.Matches)
+                .OrderBy(item => Order(item.Provider)).ToArray(),
+            previous.Result.Failures.Where(item => item.Provider != provider).Concat(update.Failures)
+                .OrderBy(item => Order(item.Provider)).ToArray());
+    }
+
+    public void Dispose() => continuations.Dispose();
     private readonly Dictionary<string, IRemoteMetadataProvider> remote = adapters.ToDictionary(adapter => adapter.Id);
     private readonly Dictionary<string, IEmbeddedMetadataProvider> embedded = embeddedAdapters.ToDictionary(adapter => adapter.Id);
 

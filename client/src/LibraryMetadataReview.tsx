@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronDown, RefreshCw, RotateCcw, Search } from 'lucide-react';
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { getCsrfToken, metadataProviderRoutes } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
@@ -454,19 +454,21 @@ function ReviewProviderMatch({ row, source, locked, onSignedOut, onPick, onClose
   const [query, setQuery] = useState(row.title ?? '');
   const [matches, setMatches] = useState<MetadataCandidate[]>();
   const searchSession = useProviderSearchSession();
+  const lastSearch = useRef<{ query: string; exact: boolean } | null>(null);
   const [error, setError] = useState('');
   const match = row.links?.find(item => item.provider === source.id);
 
-  async function load(exact: boolean) {
-    const controller = searchSession.begin();
+  async function load(exact: boolean, searchQuery = query, retry = false) {
+    const { controller, resume } = searchSession.begin(retry ? source.id : undefined);
+    lastSearch.current = { query: searchQuery, exact };
     setError('');
-    setMatches(undefined);
+    if (!retry) setMatches(undefined);
     let interrupted = false;
     try {
-      const result = await searchProviders(query, source.id, {}, onSignedOut, exact, (snapshot, pending) => {
-        if (searchSession.accept(controller, snapshot, pending, source.id))
+      const result = await searchProviders(searchQuery, source.id, {}, onSignedOut, exact, (snapshot, pending, token) => {
+        if (searchSession.accept(controller, snapshot, pending, source.id, token))
           setMatches(snapshot.matches.filter(candidate => candidate.id && candidate.provider === source.id));
-      }, controller.signal);
+      }, controller.signal, resume);
       if (result && searchSession.accept(controller, result, [], source.id))
         setMatches(result.matches.filter(candidate => candidate.id && candidate.provider === source.id));
     } catch (reason) {
@@ -483,7 +485,8 @@ function ReviewProviderMatch({ row, source, locked, onSignedOut, onPick, onClose
         onSubmit={(_, exact) => void load(exact)} onSignedOut={onSignedOut} fixedProvider={source.id} />
     </div>
     {error && <p role="alert">{error}</p>}
-    <ProviderSearchProgress statuses={searchSession.statuses} searching={searchSession.searching} />
+    <ProviderSearchProgress statuses={searchSession.statuses} searching={searchSession.searching}
+      onRetry={searchSession.canRetry ? () => { if (lastSearch.current) void load(lastSearch.current.exact, lastSearch.current.query, true); } : undefined} />
     {matches && (matches.length ? <ul className="m-0 grid list-none gap-2 p-0">
       {matches.map(candidate => <MetadataResultCard key={candidate.provider + '/' + candidate.id} candidate={candidate}
         actions={<Button disabled={locked || match?.id === candidate.id}

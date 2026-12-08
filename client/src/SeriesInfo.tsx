@@ -926,13 +926,15 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
     return () => request.abort();
   }, [props.onSignedOut]);
 
-  async function search(provider: string, exact: boolean, providersOnly = false, searchQuery = query) {
+  async function search(provider: string, exact: boolean, providersOnly = false, searchQuery = query, retry = false) {
     if (busy) return;
-    const controller = searchSession.begin();
+    const { controller, resume } = searchSession.begin(retry ? provider : undefined);
     setError('');
-    setGroups(undefined);
-    setCachedRevision(undefined);
-    setLibraryTarget(undefined);
+    if (!retry) {
+      setGroups(undefined);
+      setCachedRevision(undefined);
+      setLibraryTarget(undefined);
+    }
     if (!providersOnly) { setLibraryPage(undefined); setLibraryQuery(undefined); }
     const request = { query: searchQuery, provider, exact };
     lastSearch.current = request;
@@ -946,9 +948,9 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
       }
       const result = await searchProviders(searchQuery, provider,
         { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact,
-        (snapshot, pending) => {
-          if (searchSession.accept(controller, snapshot, pending, provider)) setGroups(snapshot.groups);
-        }, controller.signal);
+        (snapshot, pending, token) => {
+          if (searchSession.accept(controller, snapshot, pending, provider, token)) setGroups(snapshot.groups);
+        }, controller.signal, resume);
       if (result && searchSession.accept(controller, result, [], provider)) setGroups(result.groups);
     } catch (reason) {
       interrupted = true;
@@ -958,7 +960,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
 
   async function libraryPageAt(offset: number) {
     if (!libraryQuery || busy || searchSession.searching) return;
-    const controller = searchSession.begin();
+    const { controller } = searchSession.begin();
     setError(''); setLibraryTarget(undefined);
     try {
       const page = await searchSavedSeries(libraryQuery.query, libraryQuery.provider, libraryQuery.exact, offset, pageSize, props.onSignedOut, controller.signal);
@@ -1065,7 +1067,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
           onClick={() => void search(libraryQuery.provider, libraryQuery.exact, true)}>Search external providers anyway</Button>}
       </section>}
       <ProviderSearchProgress statuses={searchSession.statuses} searching={searchSession.searching} locked={busy}
-        onRetry={provider => { if (lastSearch.current) void search(provider, lastSearch.current.exact, true, lastSearch.current.query); }} />
+        onRetry={searchSession.canRetry ? provider => { if (lastSearch.current) void search(provider, lastSearch.current.exact, true, lastSearch.current.query, true); } : undefined} />
       {!searchSession.searching && groups?.length === 0 && searchSession.statuses.every(item => item.state === 'complete') && <p>No matching metadata found.</p>}
       {props.intake && (libraryAllowed || groups?.length === 0) && <Button variant="secondary" disabled={busy} onClick={() => { searchSession.cancel(); setLocal(true); }}>Assign manual metadata</Button>}
       {!!groups?.length && <ul className="m-0 grid list-none gap-2 p-0" aria-label="Metadata results">

@@ -68,12 +68,13 @@ export function ProviderSearchForm({ query, setQuery, busy, searching = false, o
   </form>;
 }
 
-export async function searchProviders(query: string, provider: string, scope: Record<string, string>, onSignedOut: () => void, exact = false, onProgress?: (result: MetadataSearchResults, pending: string[]) => void, signal?: AbortSignal) {
+export async function searchProviders(query: string, provider: string, scope: Record<string, string>, onSignedOut: () => void, exact = false, onProgress?: (result: MetadataSearchResults, pending: string[], continuation?: string) => void, signal?: AbortSignal, resume?: string) {
   const value = query.trim();
   const params = new URLSearchParams({ ...scope, title: value });
   if (provider) params.set('provider', provider);
   if (exact && !value.includes(':')) params.set('id', value);
   if (onProgress) params.set('stream', 'true');
+  if (resume) params.set('resume', resume);
   const response = await fetch(metadataProviderRoutes.search + '?' + params, { signal });
   if (response.status === 401) { onSignedOut(); return null; }
   if (!response.ok) {
@@ -99,10 +100,10 @@ export async function searchProviders(query: string, provider: string, scope: Re
       buffer = lines.pop() ?? '';
       for (const line of lines) {
         if (!line.trim()) continue;
-        const snapshot = JSON.parse(line) as { result: MetadataSearchResults; pending: string[] };
+        const snapshot = JSON.parse(line) as { result: MetadataSearchResults; pending: string[]; continuation?: string };
         latest = snapshot.result;
         complete = snapshot.pending.length === 0;
-        onProgress?.(latest, snapshot.pending);
+        onProgress?.(latest, snapshot.pending, snapshot.continuation);
       }
       if (done) break;
     }
@@ -121,6 +122,8 @@ export type ProviderSearchState = {
 // JSON fallbacks and finally handlers cannot overwrite a replacement search.
 export function useProviderSearchSession() {
   const request = useRef<AbortController | null>(null);
+  const continuation = useRef<string | undefined>(undefined);
+  const attempted = useRef(new Set<string>());
   const [searching, setSearching] = useState(false);
   const [statuses, setStatuses] = useState<ProviderSearchState[]>([]);
   useEffect(() => () => { request.current?.abort(); request.current = null; }, []);
@@ -128,24 +131,38 @@ export function useProviderSearchSession() {
   function current(controller: AbortController) {
     return request.current === controller && !controller.signal.aborted;
   }
-  function begin() {
+  function begin(retryProvider?: string) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setStatuses([]);
+    const resume = retryProvider ? continuation.current : undefined;
+    attempted.current = new Set(retryProvider ? [retryProvider] : []);
+    if (!retryProvider) {
+      continuation.current = undefined;
+      setStatuses([]);
+    } else {
+      setStatuses(previous => previous.map(item => item.provider === retryProvider
+        ? { ...item, state: 'searching', failure: undefined } : item));
+    }
     setSearching(true);
-    return controller;
+    return { controller, resume };
   }
-  function accept(controller: AbortController, result: MetadataSearchResults, pending: string[], selected?: string) {
+  function accept(controller: AbortController, result: MetadataSearchResults, pending: string[], selected?: string, token?: string) {
     if (!current(controller)) return false;
+    if (token) continuation.current = token;
+    for (const id of pending) attempted.current.add(id);
+    if (selected) attempted.current.add(selected);
+    const active = new Set(attempted.current);
     setStatuses(previous => {
-      const ids = [...new Set([...previous.map(item => item.provider), ...pending,
-        ...result.matches.map(item => item.provider), ...result.failures.map(item => item.provider),
-        ...(selected ? [selected] : [])])];
-      return ids.map(provider => {
+      const ids = [...new Set([...previous.map(item => item.provider), ...active,
+        ...result.matches.map(item => item.provider), ...result.failures.map(item => item.provider)])];
+      return ids.map((provider): ProviderSearchState => {
         const failure = result.failures.find(item => item.provider === provider);
-        return { provider, count: result.matches.filter(item => item.provider === provider).length,
-          state: pending.includes(provider) ? 'searching' : failure ? 'failed' : 'complete', failure };
+        const count = result.matches.filter(item => item.provider === provider).length;
+        if (pending.includes(provider)) return { provider, count, state: 'searching' };
+        if (failure) return { provider, count, state: 'failed', failure };
+        if (active.has(provider) || count) return { provider, count, state: 'complete' };
+        return previous.find(item => item.provider === provider) ?? { provider, count, state: 'complete' };
       });
     });
     return true;
@@ -163,7 +180,7 @@ export function useProviderSearchSession() {
     setSearching(false);
     setStatuses(previous => previous.map(item => item.state === 'searching' ? { ...item, state: 'cancelled' } : item));
   }
-  return { searching, statuses, current, begin, accept, finish, cancel };
+  return { searching, statuses, current, begin, accept, finish, cancel, canRetry: !!continuation.current };
 }
 
 function providerStateLabel(item: ProviderSearchState) {
@@ -193,12 +210,12 @@ export function ProviderSearchProgress({ statuses, searching, onRetry, locked = 
         </span>
         {onRetry && ['failed', 'cancelled', 'interrupted'].includes(item.state) &&
           <Button type="button" variant="secondary" disabled={locked || searching} onClick={() => onRetry(item.provider)}
-            title="Start a new search using only this provider">Retry only this provider</Button>}
+            title="Retry this provider and keep the other results">Retry provider</Button>}
       </li>)}
     </ul>
     {searching && <p className="m-0 text-xs text-muted">Available results can be reviewed while other providers finish.</p>}
     {!searching && onRetry && statuses.some(item => ['failed', 'cancelled', 'interrupted'].includes(item.state)) &&
-      <p className="m-0 text-xs text-muted">Retrying one provider starts a new search limited to that provider.</p>}
+      <p className="m-0 text-xs text-muted">Retrying a provider keeps other results and updates their grouping.</p>}
   </section>;
 }
 

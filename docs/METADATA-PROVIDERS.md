@@ -233,9 +233,29 @@ without network spacing and runs archive reads asynchronously.
   `ProviderArtwork:Hosts:<host>:MinimumSpacingMs` (default 0, range 0–60000)
   and `ProviderArtwork:Hosts:<host>:DefaultCooldownSeconds` (default 30,
   range 1–3600). Defaults are local policies, not published CDN limits.
+- Identical in-flight REST and GraphQL requests share a response; exact
+  artwork operation keys also coalesce. Explicit refreshes remain separate
+  from ordinary reads. A higher-priority subscriber promotes queued work,
+  including authentication and image processing; executing work is not
+  interrupted. Each subscriber has its own cancellation and deadline, and
+  the shared work is cancelled when the last subscriber leaves.
 - The scheduler cannot interrupt an HTTP request, image encoding or archive
   read already running. General disk scanning and rendering remain separate;
   continuous explicit actions may defer lower-priority work.
+
+Interactive title and exact-ID searches return normalized matches without
+optional follow-up artwork lookups (MangaDex uses inline or cached cover
+information; explicit review can resolve missing artwork). The opt-in
+`stream=true` search response is NDJSON with cumulative `result`, `pending`
+provider IDs and an opaque `continuation`. A targeted retry passes the
+continuation and the failed provider with the same query and scope.
+The server retains at most 32 short-lived search continuations (10-minute
+expiration), scoped to the authenticated owner; retries preserve other
+providers' results and use the same server grouping. Expired or mismatched
+continuations return a conflict without changing the displayed results.
+The normal JSON endpoint remains available. The WebUI can stop or replace a
+search, use partial matches, and report each provider's completion, failure
+or cancellation independently.
 
 ## Shared response contracts
 
