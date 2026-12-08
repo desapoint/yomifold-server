@@ -173,12 +173,12 @@ export function cachedGroupMetadata(group: { members: MetadataCandidate[]; previ
 }
 
 export async function prepareProviderReview(url: string, published: boolean, candidates: ProviderReference[],
-  mode: 'single' | 'combined', combineLists: boolean, onSignedOut: () => void, ordered = false, cached?: CachedSuggestion) {
+  mode: 'single' | 'combined', combineLists: boolean, onSignedOut: () => void, ordered = false, cached?: CachedSuggestion, display = false, signal?: AbortSignal) {
   const references = candidates.map(({ provider, id }) => ({ provider, id }));
   const lead = references[0];
   if (!lead) throw new Error('Choose a metadata source.');
-  const response = await fetch(url + '/metadata/compose?published=' + published, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+  const response = await fetch(url + '/metadata/compose?published=' + published + (display ? '&display=true' : ''), {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     body: JSON.stringify({ lead, candidates: references, mode, combineLists, ordered,
       suggestionRevision: cached?.revision, automaticOnly: cached?.automaticOnly }),
   });
@@ -203,13 +203,14 @@ export function useProviderArtwork(url: string, published: boolean, links: Provi
     const targets = JSON.parse(unresolved) as ProviderIdentity[];
     if (!targets.length) return;
     let disposed = false;
-    void Promise.allSettled(targets.map(link => prepareProviderReview(url, published, [link], 'single', false, onSignedOut)))
+    const controller = new AbortController();
+    void Promise.allSettled(targets.map(link => prepareProviderReview(url, published, [link], 'single', false, onSignedOut, false, undefined, true, controller.signal)))
       .then(results => {
         if (disposed) return;
         const covers = results.flatMap(result => result.status === 'fulfilled' ? result.value?.covers ?? [] : []);
         setLoaded({ key: unresolved, covers, failed: results.some(result => result.status === 'rejected') });
       });
-    return () => { disposed = true; };
+    return () => { disposed = true; controller.abort(); };
   }, [url, published, unresolved, onSignedOut]);
 
   const result = loaded?.key === unresolved ? loaded : undefined;

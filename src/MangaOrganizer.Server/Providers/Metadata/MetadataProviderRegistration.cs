@@ -11,7 +11,7 @@ internal static class MetadataProviderRegistration
             // Retain the legacy loopback fixture override; normal artwork
             // downloads use each provider's validated public URL directly.
             return new ProviderArtworkService(configuration["MANGA_ORGANIZER_ARTWORK_SERVICE_URL"] ??
-                configuration["MANGA_ORGANIZER_METADATA_SERVICE_URL"], provider.GetRequiredService<ILogger<ProviderArtworkService>>());
+                configuration["MANGA_ORGANIZER_METADATA_SERVICE_URL"], provider.GetRequiredService<ILogger<ProviderArtworkService>>(), configuration);
         });
 
         // Derive linked sources from actual registered metadata lookup

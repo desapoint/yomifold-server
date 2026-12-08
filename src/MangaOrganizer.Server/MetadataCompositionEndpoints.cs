@@ -12,13 +12,14 @@ internal static class MetadataCompositionEndpoints
 
     internal static void MapMetadataComposition(this RouteGroupBuilder series)
     {
-        series.MapPost("/metadata/compose", async (Guid root, string seriesKey, bool? published, MetadataCompositionRequest request,
+        series.MapPost("/metadata/compose", async (Guid root, string seriesKey, bool? published, bool? display, MetadataCompositionRequest request,
             LibraryStore store, RankedMetadataCatalog catalog, IDataProtectionProvider protection, HttpContext context,
             IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
                 request.Lead is not { } lead || request.Candidates is not { Length: <= 6 } candidates ||
                 request.Mode is not (null or "single" or "combined")) return Results.BadRequest();
+            var priority = display == true ? ProviderRequestPriority.Display : ProviderRequestPriority.Interactive;
             var configuration = store.ReadMetadataProviderConfiguration();
             var mode = request.Mode ?? configuration.Mode;
             var preferences = configuration.Providers.Where(preference => preference.AllowsManual).ToArray();
@@ -49,10 +50,10 @@ internal static class MetadataCompositionEndpoints
                 {
                     if (catalog.FindEmbedded(reference.Provider) is { } source)
                     {
-                        var local = await source.ReadArchivesAsync(archives, cancellationToken);
+                        var local = await source.ReadArchivesAsync(archives, cancellationToken, priority);
                         return local is null ? null : new CatalogMetadataMatch(source.Id, null, null, local.Metadata, local.Origin);
                     }
-                    try { return await catalog.Find(reference.Provider)!.Read(reference.Id!, cancellationToken); }
+                    try { return await catalog.Find(reference.Provider)!.Read(reference.Id!, cancellationToken, priority); }
                     catch (MetadataLookupException) when (mode == "single" && reference != lead) { return null; }
                 }));
                 if (matches[0] is not { } primary || mode == "combined" && matches.Any(match => match is null))
@@ -64,7 +65,7 @@ internal static class MetadataCompositionEndpoints
                     usable = group.Members.ToList();
                 }
                 foreach (var source in localSources.Where(source => !requested.Any(reference => reference.Provider == source.Id)))
-                    if (await source.ReadArchivesAsync(archives, cancellationToken) is { } local)
+                    if (await source.ReadArchivesAsync(archives, cancellationToken, priority) is { } local)
                         usable.Add(new(source.Id, null, null, local.Metadata, local.Origin));
                 var online = usable.Where(match => match.Id is not null).ToArray();
                 if (!MetadataCandidateGroups.Compatible(online.SelectMany(MetadataCandidateGroups.Identities)) ||
@@ -79,7 +80,7 @@ internal static class MetadataCompositionEndpoints
                             !provider.IsValidId(identity.Id) || !attempted.Add(identity.Provider)) continue;
                         try
                         {
-                            var linked = await provider.Read(identity.Id, cancellationToken);
+                            var linked = await provider.Read(identity.Id, cancellationToken, priority);
                             if (linked?.Id is not { } id || ProviderIdentities.Normalize(linked.Provider, id) != identity ||
                                 !MetadataCandidateGroups.Compatible(usable.SelectMany(MetadataCandidateGroups.Identities)
                                     .Concat(MetadataCandidateGroups.Identities(linked)))) continue;

@@ -12,5 +12,5 @@ export const metadataProviderRoutes = {
   settings: metadataProviderBase + '/settings',
   search: metadataProviderBase + '/search',
   gallery: (providerId: string) => metadataProviderBase + '/' + encodeURIComponent(providerId) + '/gallery',
-  coverPreview: (url: string) => metadataProviderBase + '/cover-preview?url=' + encodeURIComponent(url),
+  coverPreview: (url: string, action = false) => metadataProviderBase + '/cover-preview?url=' + encodeURIComponent(url) + (action ? '&action=true' : ''),
 };

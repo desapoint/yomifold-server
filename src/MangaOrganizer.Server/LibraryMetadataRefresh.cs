@@ -400,9 +400,17 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
             if (reading.Cover is not { } cover) continue;
             if (!reviewed.TryGetValue(cover, out var artwork))
             {
-                artwork = await ReadArtwork(original.Id, cover, cancellationToken, refreshed, priority);
+                try
+                {
+                    artwork = await ReadArtwork(original.Id, cover, cancellationToken, refreshed, priority);
+                    if (artwork is null) errors.Add($"Could not compare the {cover.Label} cover.");
+                }
+                catch (MetadataLookupException error)
+                {
+                    artwork = null;
+                    errors.Add($"{cover.Label} artwork: {error.Message}");
+                }
                 reviewed.Add(cover, artwork);
-                if (artwork is null) errors.Add($"Could not compare the {cover.Label} cover.");
             }
             if (artwork is null || current.Matches(artwork.SourceSha256, artwork.Fingerprint)) continue;
             if (current.Image is null && ProviderArtworkUrls.Validate(cover.Provider, current.ProviderUrl) is { } savedUrl)
@@ -410,9 +418,10 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                 var details = original.Metadata.ProviderDetails;
                 if (savedUrl == cover.Thumbnail && details?.CoverLargeUrl == cover.Large &&
                     details?.CoverIntermediateUrl == cover.Intermediate) continue;
-                var saved = await agent.DownloadCover(details?.CoverLargeUrl, savedUrl, cancellationToken,
+                var saved = await agent.DownloadCoverDetailed(details?.CoverLargeUrl, savedUrl, cancellationToken,
                     details?.CoverIntermediateUrl, cover.Provider, priority: priority);
-                if (CoverCache.Fingerprint(saved?.Encoded)?.Sha256 == artwork.Fingerprint.Sha256) continue;
+                if (saved.Failure is { } failure) errors.Add($"{cover.Label} artwork: {failure.Message}");
+                if (CoverCache.Fingerprint(saved.Image?.Encoded)?.Sha256 == artwork.Fingerprint.Sha256) continue;
             }
             candidates.Add(source, new(cover, artwork.Fingerprint));
         }
@@ -424,7 +433,9 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         var identity = new ProviderIdentity(cover.Provider, cover.Id);
         var observed = cover.Origin.ObservedAt;
         if (!refreshed && observed is { } fetchedAt && store.ReadCachedProviderArtwork(work, identity, fetchedAt) is { } cached) return cached;
-        var image = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, priority: priority);
+        var download = await agent.DownloadCoverDetailed(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, priority: priority);
+        if (download.Failure is { } failure) throw failure;
+        var image = download.Image;
         if (image is null || CoverCache.Fingerprint(image.Encoded) is not { } fingerprint) return null;
         var result = new CachedProviderArtwork(Convert.ToHexStringLower(image.SourceSha256), fingerprint);
         if (observed is { } time) store.CacheProviderArtwork(work, identity, time, result);
@@ -479,7 +490,9 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                 {
                     var approved = proposal.Artwork[artworkSource];
                     var cover = approved.Cover;
-                    var image = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true, priority: Priority(batch));
+                    var download = await agent.DownloadCoverDetailed(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true, priority: Priority(batch));
+                    if (download.Failure is { } failure) throw failure;
+                    var image = download.Image;
                     if (image is null) throw new MetadataLookupException("Could not save the selected cover. Try again.");
                     if (CoverCache.Fingerprint(image.Encoded)?.Sha256 != approved.Fingerprint.Sha256)
                         throw new MetadataLookupException("The provider cover changed after the scan. Run the update again to review it.");

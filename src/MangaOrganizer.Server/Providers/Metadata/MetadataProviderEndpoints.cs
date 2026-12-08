@@ -103,14 +103,15 @@ internal static class MetadataProviderEndpoints
             }, "application/x-ndjson");
         });
 
-        group.MapGet("/cover-preview", async (string? url, LibraryStore store, ProviderArtworkService artwork,
+        group.MapGet("/cover-preview", async (string? url, bool? action, LibraryStore store, ProviderArtworkService artwork,
             HttpContext context, CancellationToken cancellationToken) =>
         {
             if (url is null or { Length: > 2048 } || ProviderArtworkUrls.Resolve(url) is not { } source)
                 return Results.BadRequest();
             if (!MetadataProviderSettings.IsEnabled(store, source.Provider)) return Results.NotFound();
-            var image = await artwork.DownloadCover(null, source.Url, cancellationToken, null, source.Provider);
-            return LibraryEndpoints.CoverResult(context, image?.Encoded);
+            var result = await artwork.DownloadCoverDetailed(null, source.Url, cancellationToken, null, source.Provider,
+                priority: action == true ? ProviderRequestPriority.Interactive : ProviderRequestPriority.Display);
+            return ArtworkResponse(context, result);
         });
 
         group.MapPost("/{providerId}/gallery", async (string providerId, GalleryLookupRequest request, HttpContext context,
@@ -148,6 +149,18 @@ internal static class MetadataProviderEndpoints
                 return LookupFailure(error);
             }
         });
+    }
+
+    internal static IResult ArtworkResponse(HttpContext context, ProviderArtworkResult result)
+    {
+        if (result.Failure is { } failure)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (failure.RetryAt is { } retry)
+                context.Response.Headers["Retry-After"] = Math.Max(0, (long)Math.Ceiling((retry - DateTimeOffset.UtcNow).TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return LookupFailure(failure);
+        }
+        return LibraryEndpoints.CoverResult(context, result.Image?.Encoded);
     }
 
     internal static IResult LookupFailure(MetadataLookupException error) =>
