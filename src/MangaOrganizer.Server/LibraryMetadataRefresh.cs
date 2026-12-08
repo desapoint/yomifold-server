@@ -499,24 +499,30 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                         throw new MetadataLookupException("The provider cover changed after the scan. Run the update again to review it.");
                     artwork = new(image.Encoded, null, cover.Label + " cover", image.SourceSha256);
                 }
-                var embeddedIds = choices.SelectMany(choice => new[]
-                    {
-                        choice.Value.Origin.Source,
-                        choice.Value.Metadata.FieldOrigins?.GetValueOrDefault(choice.Key)?.Source,
-                    }).OfType<string>().Where(MetadataProviderCapabilities.IsEmbedded).Distinct().ToArray();
-                foreach (var id in embeddedIds)
+                var embeddedEvidence = choices.SelectMany(choice =>
                 {
-                    if (registry.GetValueOrDefault(id) is not IEmbeddedMetadataProvider source ||
-                        proposal.Sources.GetValueOrDefault(id) is not { } reviewed)
+                    var origin = choice.Value.Metadata.FieldOrigins?.GetValueOrDefault(choice.Key) ?? choice.Value.Origin;
+                    var ids = (origin.Sources ?? []).Select(link => link.Source)
+                        .Concat((origin.Items ?? []).SelectMany(item => item.Sources.Select(link => link.Source)))
+                        .Append(origin.Source).Append(choice.Value.Origin.Source)
+                        .Where(MetadataProviderCapabilities.IsEmbedded).Distinct();
+                    return ids.Select(id => (Id: id, Reviewed: choice.Value.Origin.Source == id
+                        ? choice.Value : choice.Value.EmbeddedReadings.FirstOrDefault(reading => reading.Origin.Source == id)
+                            ?? proposal.Sources.GetValueOrDefault(id)));
+                }).ToArray();
+                foreach (var group in embeddedEvidence.GroupBy(item => item.Id))
+                {
+                    if (registry.GetValueOrDefault(group.Key) is not IEmbeddedMetadataProvider source ||
+                        !IsAvailable(group.Key) || group.Any(item => item.Reviewed is null))
                         throw new MetadataLookupException("Embedded metadata needs a new preview.");
                     var current = await source.Read(proposal.Original, cancellationToken, priority: Priority(batch));
-                    if (current is null || !MetadataRefreshPlan.SameReading(reviewed.Metadata, current.Metadata))
+                    if (current is null || group.Any(item => !MetadataRefreshPlan.SameReading(item.Reviewed!.Metadata, current.Metadata)))
                         throw new MetadataLookupException($"The {source.Info.Label} values changed. Prepare a new preview.");
                 }
                 applied = batch.PublicationOnly
                     ? store.SaveProviderReleaseProgress(batch.Root, selection.Key, batch.Published, proposal.Original, choices)
                     : store.ApplyMetadataRefresh(batch.Root, selection.Key, proposal.Original, updated,
-                        choices.ContainsKey("tags"), artwork, embeddedIds.Length > 0, links);
+                        choices.ContainsKey("tags"), artwork, embeddedEvidence.Length > 0, links);
                 if (!applied) message = "The saved metadata, cover, files, or series association changed. Prepare a new preview.";
             }
             catch (MetadataLookupException error) { message = error.Message; }

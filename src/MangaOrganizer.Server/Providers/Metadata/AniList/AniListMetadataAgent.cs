@@ -1,4 +1,4 @@
-using static MangaOrganizer.Server.AniListClient;
+using static MangaOrganizer.Server.AniListMetadataModels;
 
 namespace MangaOrganizer.Server;
 
@@ -13,16 +13,16 @@ internal sealed class AniListMetadataAgent(AniListClient client)
     private const string SearchQuery = "query($title:String!){Page(page:1,perPage:8){media(search:$title,type:MANGA){" + MediaFields + "}}}";
     public async Task<IReadOnlyList<AniListMetadataMatch>> Search(string title, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
-        ReadMatches(await client.Request(SearchQuery, new { title }, cancellationToken, priority));
+        ReadMatches(await client.Request<MetadataData>(SearchQuery, new { title }, cancellationToken, priority));
 
     private static AniListMetadataMatch[] ReadMatches(MetadataData? data) =>
         (data?.Page?.Media ?? []).OfType<ProviderMedia>().Select(ToMatch).OfType<AniListMetadataMatch>().ToArray();
 
     public async Task<AniListMetadataMatch?> Read(int id, CancellationToken cancellationToken,
-        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive, bool refresh = false)
     {
         var query = "query($id:Int!){Media(id:$id,type:MANGA){" + MediaFields + "}}";
-        var data = await client.Request(query, new { id }, cancellationToken, priority);
+        var data = await client.Request<MetadataData>(query, new { id }, cancellationToken, priority, refresh);
         return data?.Media is { } media ? ToMatch(media) : null;
     }
 
@@ -31,7 +31,7 @@ internal sealed class AniListMetadataAgent(AniListClient client)
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         const string query = "query($id:Int!){Media(id:$id,type:MANGA){id status chapters volumes}}";
-        var data = await client.Request(query, new { id }, cancellationToken, priority);
+        var data = await client.Request<MetadataData>(query, new { id }, cancellationToken, priority);
         return data?.Media is { } media && media.Id == id
             ? new(id, Truncate(media.Status, 40), ValidTotal(media.Chapters), ValidTotal(media.Volumes)) : null;
     }

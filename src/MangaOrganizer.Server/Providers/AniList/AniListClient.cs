@@ -11,7 +11,8 @@ internal sealed class AniListClient : IDisposable
 {
     private readonly HttpClient client;
     private readonly Uri endpoint;
-    private readonly ProviderRequestFlights<string, MetadataData?> flights = new();
+    private readonly ProviderRequestFlights<(string Payload, bool Refresh), JsonElement> flights = new();
+    private static readonly JsonSerializerOptions ResponseJson = new(JsonSerializerDefaults.Web);
     private readonly ProviderRequestScheduler requests = new(AniListProvider.Definition.Id,
         new(TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(3)));
 
@@ -42,19 +43,21 @@ internal sealed class AniListClient : IDisposable
         requests.Dispose();
     }
 
-    internal async Task<MetadataData?> Request(string query, object variables, CancellationToken cancellationToken,
-        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
+    internal async Task<TData?> Request<TData>(string query, object variables, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive, bool refresh = false) where TData : class
     {
         var payload = JsonSerializer.Serialize(new { query, variables });
-        return await requests.RunOperationAsync(priority, cancellationToken, subscriber =>
-            flights.RunAsync(payload, priority, subscriber, async (demand, overall) =>
+        var data = await requests.RunOperationAsync(priority, cancellationToken, subscriber =>
+            flights.RunAsync((payload, refresh), priority, subscriber, async (demand, overall) =>
             {
                 using var lease = await requests.EnterRequestAsync(demand, overall);
                 return await requests.ExecuteAsync(overall, network => SendRequest(payload, network));
             }));
+        try { return data.Deserialize<TData>(ResponseJson); }
+        catch (JsonException) { throw new MetadataLookupException("The provider returned an invalid response."); }
     }
 
-    private async Task<MetadataData?> SendRequest(string payload, CancellationToken cancellationToken)
+    private async Task<JsonElement> SendRequest(string payload, CancellationToken cancellationToken)
     {
         try
         {
@@ -68,8 +71,8 @@ internal sealed class AniListClient : IDisposable
                 throw new MetadataLookupException("The metadata provider is unavailable. You can enter details manually.");
             }
 
-            var body = await response.Content.ReadFromJsonAsync<MetadataResponse>(cancellationToken);
-            if (body?.Data is null)
+            var body = await response.Content.ReadFromJsonAsync<GraphQlResponse>(cancellationToken);
+            if (body is null || body.Data.ValueKind != JsonValueKind.Object)
             {
                 throw new MetadataLookupException("The metadata provider did not return a usable result.");
             }
@@ -82,18 +85,5 @@ internal sealed class AniListClient : IDisposable
         }
     }
 
-    internal sealed record MetadataResponse(MetadataData? Data);
-    internal sealed record MetadataData(ProviderPage? Page, ProviderMedia? Media);
-    internal sealed record ProviderPage(ProviderMedia?[]? Media);
-    internal sealed record ProviderMedia(int Id, ProviderTitle? Title, string? Description, string? Status, int? Chapters,
-        int? Volumes, ProviderTag?[]? Tags, string?[]? Genres, string? Format, string? CountryOfOrigin, ProviderDate? StartDate,
-        ProviderDate? EndDate, ProviderCover? CoverImage, ProviderStaff? Staff, string?[]? Synonyms, int? IdMal);
-    internal sealed record ProviderTitle(string? English, string? Romaji, string? Native);
-    internal sealed record ProviderTag(string? Name, bool? IsMediaSpoiler, bool? IsGeneralSpoiler);
-    internal sealed record ProviderDate(int? Year);
-    internal sealed record ProviderCover(string? Medium, string? Large, string? ExtraLarge);
-    internal sealed record ProviderStaff(ProviderCredit?[]? Edges);
-    internal sealed record ProviderCredit(string? Role, ProviderPerson? Node);
-    internal sealed record ProviderPerson(ProviderName? Name);
-    internal sealed record ProviderName(string? Full);
+    private sealed record GraphQlResponse(JsonElement Data);
 }
