@@ -182,16 +182,18 @@ using (var active = await sharedGate.EnterRequestAsync(ProviderRequestPriority.I
 {
     using var passive = new CancellationTokenSource();
     var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    Task<IDisposable>? unrelated = null;
     var first = flights.RunAsync("same", ProviderRequestPriority.Display, passive.Token, async (demand, lifetime) =>
     {
         started.TrySetResult();
         using var slot = await sharedGate.EnterRequestAsync(demand, lifetime);
         Interlocked.Increment(ref executions);
         Check(demand.Priority == ProviderRequestPriority.Interactive, "flight promoted");
+        Check(unrelated is not null && !unrelated.IsCompleted, "promoted demand precedes unrelated display");
         return 42;
     });
     await started.Task.WaitAsync(token);
-    var unrelated = sharedGate.EnterRequestAsync(ProviderRequestPriority.Display, token);
+    unrelated = sharedGate.EnterRequestAsync(ProviderRequestPriority.Display, token);
     var second = flights.RunAsync("same", ProviderRequestPriority.Interactive, token, (_, _) =>
         throw new Exception("duplicate worker"));
     passive.Cancel();
@@ -216,6 +218,19 @@ using (var subscriber = new CancellationTokenSource())
 }
 Check(await flights.RunAsync("abandoned", ProviderRequestPriority.Interactive, token, (_, _) => Task.FromResult(9)) == 9,
     "cancelled flight removed");
+var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var finishRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var low = flights.RunAsync("running", ProviderRequestPriority.Display, token, async (demand, lifetime) =>
+{
+    running.TrySetResult();
+    await finishRunning.Task.WaitAsync(lifetime);
+    Check(demand.Priority == ProviderRequestPriority.Interactive, "running flight receives promoted demand");
+    return 17;
+});
+await running.Task.WaitAsync(token);
+var high = flights.RunAsync("running", ProviderRequestPriority.Interactive, token, (_, _) => throw new Exception("running request duplicated"));
+finishRunning.TrySetResult();
+Check(await low == 17 && await high == 17, "promotion does not interrupt running work");
 Console.WriteLine("Provider request scheduling smoke passed.");
 
 static async Task Failure(string kind, Func<Task> work)

@@ -130,15 +130,46 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
     internal async Task<IDisposable> EnterRequestAsync(ProviderRequestDemand demand, CancellationToken cancellationToken,
         Func<bool>? cacheReady = null)
     {
-        while (true)
+        // Reserve promoted demand before waking the old acquisition. Otherwise
+        // an unrelated passive poll could steal the newly released slot in
+        // the gap between cancelling and re-entering the interactive queue.
+        var reservedInteractive = 0;
+        var reservedDisplay = 0;
+        var reservedBatch = 0;
+        try
         {
-            var (priority, changed) = demand.Snapshot();
-            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, changed);
-            try { return await EnterRequestAsync(priority, waiting.Token, cacheReady: cacheReady); }
-            catch (OperationCanceledException) when (changed.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
-            catch (ProviderRequestDeferredException) when (demand.Priority != priority && !cancellationToken.IsCancellationRequested) { }
-            catch (MetadataLookupException error) when (error.Kind == "queue-timeout" &&
-                changed.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
+            while (true)
+            {
+                var (priority, changed) = demand.Snapshot();
+                using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                using var promotion = changed.Register(() =>
+                {
+                    switch (demand.Priority)
+                    {
+                        case ProviderRequestPriority.Interactive:
+                            if (Interlocked.Exchange(ref reservedInteractive, 1) == 0) Interlocked.Increment(ref interactiveWaiters);
+                            break;
+                        case ProviderRequestPriority.Display:
+                            if (Interlocked.Exchange(ref reservedDisplay, 1) == 0) Interlocked.Increment(ref displayWaiters);
+                            break;
+                        case ProviderRequestPriority.Batch:
+                            if (Interlocked.Exchange(ref reservedBatch, 1) == 0) Interlocked.Increment(ref batchWaiters);
+                            break;
+                    }
+                    waiting.Cancel();
+                });
+                try { return await EnterRequestAsync(priority, waiting.Token, cacheReady: cacheReady); }
+                catch (OperationCanceledException) when (changed.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
+                catch (ProviderRequestDeferredException) when (demand.Priority != priority && !cancellationToken.IsCancellationRequested) { }
+                catch (MetadataLookupException error) when (error.Kind == "queue-timeout" &&
+                    changed.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
+            }
+        }
+        finally
+        {
+            if (reservedInteractive != 0) Interlocked.Decrement(ref interactiveWaiters);
+            if (reservedDisplay != 0) Interlocked.Decrement(ref displayWaiters);
+            if (reservedBatch != 0) Interlocked.Decrement(ref batchWaiters);
         }
     }
 

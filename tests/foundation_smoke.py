@@ -5821,6 +5821,7 @@ def verify_metadata_providers(executable, fixture):
     credentials = {"username": "fixture-user", "password": "fixture-password",
                    "client_id": "fixture-client", "client_secret": "fixture-secret"}
     grants = []
+    lean_search_reads = []
     grant_times = []
     dex_request_times = []
     cover_reads = []
@@ -5913,6 +5914,8 @@ def verify_metadata_providers(executable, fixture):
                 calls.append("mangadex")
                 self.respond({"data": [dex]})
             elif target.path == "/manga" and query.get("title") == ["No inline artwork"]:
+                lean_search_reads.append(time.monotonic())
+                time.sleep(0.2)
                 self.respond({"data": [{**dex, "relationships": [*dex["relationships"][:-1],
                     {"type": "cover_art", "id": dex_cover_id}]}]})
             elif target.path == f"/manga/{dex_id}":
@@ -6095,8 +6098,12 @@ def verify_metadata_providers(executable, fixture):
                 assert json.loads(owner.request(f"{endpoint}/mangaupdates/{mu_id}", 200))["id"] == str(mu_id)
                 assert json.loads(owner.request(f"{endpoint}/mangabaka/23", 200))["id"] == "23"
                 before_optional = len(dex_cover_lookups)
-                lean = json.loads(owner.request(search + "?" + urlencode({"title": "No inline artwork", "provider": "mangadex"}), 200))
-                assert lean["matches"][0]["id"] == dex_id
+                lean_path = search + "?" + urlencode({"title": "No inline artwork", "provider": "mangadex"})
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    lean_results = list(pool.map(lambda _: json.loads(Browser(url, owner.cookies).request(lean_path, 200)), range(2)))
+                assert len(lean_search_reads) == 1, lean_search_reads
+                assert lean_results[0] == lean_results[1]
+                assert lean_results[0]["matches"][0]["id"] == dex_id
                 assert len(dex_cover_lookups) == before_optional
                 assert json.loads(owner.request(f"{endpoint}/mangadex/{dex_id}", 200))["id"] == dex_id
                 assert len(dex_cover_lookups) == before_optional + 1

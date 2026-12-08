@@ -47,6 +47,7 @@ internal sealed class ProviderRequestFlights<TKey, TValue> where TKey : notnull
         internal readonly TaskCompletionSource<TValue> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int Subscribers;
         internal bool Finished;
+        internal Task? Cancellation;
     }
 
     internal async Task<TValue> RunAsync(TKey key, ProviderRequestPriority priority, CancellationToken cancellationToken,
@@ -70,17 +71,16 @@ internal sealed class ProviderRequestFlights<TKey, TValue> where TKey : notnull
         }
         finally
         {
-            bool cancel;
             lock (sync)
             {
-                cancel = --entry.Subscribers == 0 && !entry.Finished;
-                if (cancel && entries.TryGetValue(key, out var active) && ReferenceEquals(active, entry))
-                    entries.Remove(key);
-            }
-            if (cancel)
-            {
-                try { entry.Lifetime.Cancel(); }
-                catch (ObjectDisposedException) { /* The worker has already finished. */ }
+                if (--entry.Subscribers == 0 && !entry.Finished)
+                {
+                    if (entries.TryGetValue(key, out var active) && ReferenceEquals(active, entry))
+                        entries.Remove(key);
+                    // Mark cancellation while ownership is protected, but run
+                    // callbacks asynchronously, outside the registry lock.
+                    entry.Cancellation = entry.Lifetime.CancelAsync();
+                }
             }
         }
     }
@@ -104,7 +104,14 @@ internal sealed class ProviderRequestFlights<TKey, TValue> where TKey : notnull
             entry.Completion.TrySetException(error);
             _ = entry.Completion.Task.Exception; // Observe failure even if every subscriber left.
         }
-        finally { entry.Lifetime.Dispose(); }
+        finally
+        {
+            // Finish prevents a new cancellation from starting. Drain any
+            // already-started callbacks before disposing their token source.
+            try { if (entry.Cancellation is { } cancellation) await cancellation; }
+            catch (AggregateException) { /* Callback failures cannot replace the published result. */ }
+            finally { entry.Lifetime.Dispose(); }
+        }
     }
 
     private void Finish(TKey key, Entry entry)
