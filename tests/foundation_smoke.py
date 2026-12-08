@@ -3156,6 +3156,15 @@ def verify_bulk_file_coverage(owner, root, series_key, first, later):
     assert rows() == original
 
 
+def declare_chapter(owner, url, chapter, volume=None, active=True):
+    target = {"chapter": chapter, "volume": volume, "active": active}
+    preview = json.loads(owner.request(url + "/chapter-declaration/preview", 200, method="POST",
+                                       token=owner.csrf(), body=target))
+    owner.request(url + "/chapter-declaration", 204, method="PUT", token=owner.csrf(),
+                  body={**target, "revision": preview["revision"]})
+    return preview
+
+
 def verify_series_inventory_defaults(owner, root, path):
     folder = path / "Default tab fixtures"
     folder.mkdir()
@@ -3218,6 +3227,11 @@ def verify_series_inventory_defaults(owner, root, path):
         owner.request(f"/api/reader/{file['contentId']}/progress", 200, method="PUT", token=owner.csrf(),
                       body={"updateId": str(uuid4()), "baseRevision": revision, "pageIndex": page, "completed": completed})
 
+    poplar_url = endpoint.split("/chapter-progress")[0]
+    assert json.loads(owner.request(poplar_url + "/chapters?published=true", 200))["total"] == 0
+    owner.request(endpoint, 404, method="PUT", token=owner.csrf(), body={"chapter": "1", "completed": True})
+    for chapter in range(1, 4):
+        declare_chapter(owner, poplar_url, str(chapter))
     for chapter in range(1, 4):
         owner.request(endpoint, 204, method="PUT", token=owner.csrf(), body={"chapter": str(chapter), "completed": True})
         if chapter == 1:
@@ -3229,6 +3243,9 @@ def verify_series_inventory_defaults(owner, root, path):
     update_reading(volume)
     details("Poplar Shelf", 4, 1, "RELEASING")
     check_progress("reading", 1, 1, unit="volumes")
+    assert json.loads(owner.request(poplar_url + "/chapters?published=true&search=4", 200))["total"] == 0
+    owner.request(endpoint, 404, method="PUT", token=owner.csrf(), body={"chapter": "4", "completed": True})
+    declare_chapter(owner, poplar_url, "4")
     owner.request(endpoint, 204, method="PUT", token=owner.csrf(), body={"chapter": "4", "completed": True})
     check_progress("waiting", 4, 4)
 
@@ -3441,6 +3458,8 @@ def verify_library_releases(owner, root, path, *, filesystem_mutations=True):
     assert multiple["total"] == 1 and multiple["items"][0]["chapter"] == "1"
     assert multiple["items"][0]["readableFiles"] == 2
     assert chapters("&availability=owned&limit=1")["total"] == 2
+    assert chapters("&availability=missing")["total"] == 0
+    declare_chapter(owner, url, "3")
     assert [item["chapter"] for item in chapters("&availability=missing&reading=unread")["items"]] == ["3"]
     owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=token,
                   body={"volume": None, "chapter": "1", "completed": True})
@@ -3888,6 +3907,9 @@ def verify_catalog_visibility(owner, root, path):
         "edition": None, "group": "Batch Fixture", "revision": 2, "sourceType": "unknown",
     }
     catalog_url = url + "/chapters?published=true"
+    assert json.loads(owner.request(catalog_url + "&search=10", 200))["total"] == 0
+    for number in range(3, 11):
+        declare_chapter(owner, url, str(number))
     chapter_page = json.loads(owner.request(catalog_url + "&offset=2&limit=2", 200))
     assert chapter_page["total"] == 10 and [item["chapter"] for item in chapter_page["items"]] == ["3", "4"]
     assert all(item["missing"] and item["readableFiles"] == 0 and item["contentId"] is None for item in chapter_page["items"])

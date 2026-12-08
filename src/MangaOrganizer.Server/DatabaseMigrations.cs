@@ -93,6 +93,7 @@ internal static class DatabaseMigrations
         new("0079-yomi-chapter-slices"),
         new("0080-full-library-reset"),
         new("0081-retire-provider-chapter-volume-map", (database, command, _) => LibraryStore.RecordChapterIdentities(database, command)),
+        new("0082-chapter-publication-declarations"),
     ];
 
     public static int Apply(string dataDirectory)

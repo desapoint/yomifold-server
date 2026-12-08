@@ -16,7 +16,9 @@
 
 - [Corrected hosted audit](https://github.com/desapoint/yomifold-server/actions/runs/48179828863) passed on merge commit `6098a2fdf8b3e5a7ee0cc1f08f038ef95f05de95`, pinned to main after #154. 325 matches in 45 files. Checked-in impact matrix records line inventory and consumers. No local .NET/Docker tests executed.
 - Implemented first reader correction: exact identified missing numeric labels via existing scoped catalog and canonical identity, separate possible numeric gaps, no count-derived terminal chapter, additive API and WebUI, preserve volume continuation/selection and physical data. Added regression assertions in existing synthetic continuation smoke (count-only vs reviewed, decimal and terminal cases); CI pending, E01–E18 not marked passed. Named label ordinal placement and ambiguous scopes need more work.
-- No new migration, parser, scan, release ID or mobile changes. This is a staged incomplete draft, not a qualified release.
+- Reader slice introduced no schema, parser, scan, release ID or mobile changes.
+- Next staged slice adds migration 0082 (explicit declaration attached to existing reference), preview/confirm/withdraw API and WebUI, removes count-generated rows, accepts existing owner history without promoting it and collapses canonical aliases in chapter listing. Existing smoke fixtures requiring remote-only labels now explicitly declare them. Cover/advanced filters, full summary/history and complete regressions still pending; no tests claimed passed for the candidate.
+- This is a staged incomplete draft, not a qualified release.
 
 ## Phase 0.1 — initial parsing and archive discovery relocation
 

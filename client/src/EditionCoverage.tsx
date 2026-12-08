@@ -384,11 +384,77 @@ export function AssignVolumeEditor({ chapters, batch, volumes, url, onSignedOut,
   </section>;
 }
 
+type DeclarationPreview = { revision: string; workId: string | null; volume: string | null; chapter: string;
+  referenceId: string | null; canonicalId: string | null; alreadyDeclared: boolean; active: boolean; otherScopes: string[] };
+
+function ChapterDeclarationEditor({ url, onSignedOut, onChange, onClose, initialVolume }: {
+  url: string; onSignedOut: () => void; onChange: () => void; onClose: () => void; initialVolume: string | null;
+}) {
+  const [chapter, setChapter] = useState('');
+  const [volume, setVolume] = useState(initialVolume ?? '');
+  const [active, setActive] = useState(true);
+  const [preview, setPreview] = useState<DeclarationPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const target = { chapter: chapter.trim(), volume: volume.trim() || null, active };
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError('');
+    try {
+      if (preview) {
+        await saveSeries(url + '/chapter-declaration', { ...target, revision: preview.revision }, onSignedOut);
+        onChange(); onClose();
+      } else {
+        const response = await fetch(url + '/chapter-declaration/preview', { method: 'POST', headers: {
+          'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+        }, body: JSON.stringify(target) });
+        if (response.status === 401) { onSignedOut(); return; }
+        if (!response.ok) {
+          const failure = await response.json().catch(() => null) as { message?: string } | null;
+          throw new Error(failure?.message ?? 'Could not preview this chapter declaration.');
+        }
+        setPreview(await response.json() as DeclarationPreview);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save the declaration.');
+      setPreview(null);
+    } finally { setBusy(false); }
+  }
+  return <Modal title="Declare a chapter" onClose={() => { if (!busy) onClose(); }}>
+    <form onSubmit={event => void submit(event)} className="grid gap-3">
+      <p className="m-0 text-sm text-muted">Record an exact publication label based on your knowledge, even without a local file.
+        This does not create file coverage or mark a chapter read. Historical reading records are retained when a declaration is withdrawn.</p>
+      <label className="grid gap-1">Chapter label
+        <input required maxLength={80} value={chapter} disabled={busy} placeholder="0, 6.5, or Extra: Afterword"
+          onChange={event => { setChapter(event.target.value); setPreview(null); }} />
+      </label>
+      <label className="grid gap-1">Volume (optional)
+        <input maxLength={25} value={volume} disabled={busy} placeholder="Leave blank for work scope"
+          onChange={event => { setVolume(event.target.value); setPreview(null); }} />
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={!active} disabled={busy} onChange={event => { setActive(!event.target.checked); setPreview(null); }} />
+        Withdraw my existing publication assertion (keep reading history)
+      </label>
+      {preview && <div className="grid gap-1 rounded-lg border border-line p-3 text-sm">
+        <strong>Review: {preview.chapter}{preview.volume ? ` · Volume ${preview.volume}` : ' · Work scope'}</strong>
+        <span>{preview.active ? preview.alreadyDeclared ? 'Already declared; no change' : preview.referenceId ? 'Reuse existing reference' : 'Create an explicit reference' : 'Withdraw the declaration'}</span>
+        {preview.otherScopes.length > 0 && <span className="text-warning">Other observed scopes: {preview.otherScopes.join(', ')}. They will not be moved.</span>}
+        <span className="text-muted">No files or saved reading positions will be changed.</span>
+      </div>}
+      {error && <p role="alert" className="m-0 text-danger">{error}</p>}
+      <div className="action-row justify-end"><Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
+        <Button type="submit" disabled={busy || !chapter.trim()}>{preview ? 'Confirm declaration' : 'Preview declaration'}</Button></div>
+    </form>
+  </Modal>;
+}
+
 export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onSignedOut, onChange, published, canEditDetails, allowDeletion, onAssignChapters, managementOnly = false }: SeriesTools & {
   volume: string | null; rootId: string; seriesKey: string; canEditDetails: boolean;
   onAssignChapters: (assignment: ChapterVolumeSelection) => void; managementOnly?: boolean;
 }) {
   const [chosen, setChosen] = useState<Chapter | null>(null);
+  const [declaring, setDeclaring] = useState(false);
   const [editing, setEditing] = useState<ReleaseLabel | null>(null);
   const [filter, setFilter] = useState('');
   const [filters, setFilters] = useState(defaultCoverageFilters);
@@ -437,7 +503,10 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
           placeholder="Title, chapter or volume number" />
       </label>
       {published && <CoverageFilterControls filters={filters} onChange={next => { setFilters(next); query.setOffset(0); }} />}
+      {published && <Button variant="secondary" icon={Plus} onClick={() => setDeclaring(true)}>Declare chapter</Button>}
     </div>
+    {declaring && <ChapterDeclarationEditor url={url} initialVolume={volume} onSignedOut={onSignedOut}
+      onChange={onChange} onClose={() => setDeclaring(false)} />}
     {published && managementOnly && pageIds.length > 0 && <StickyActionBar label="Chapter assignment actions"
       trailing={<InventorySelectionControls selection={selection} pageIds={pageIds} disabled={busy} />}>
       <Button variant="secondary" icon={Link2} disabled={!selectedChapters.length || busy} onClick={assignSelected}>Assign to volume</Button>

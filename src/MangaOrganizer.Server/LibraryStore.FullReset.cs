@@ -38,6 +38,7 @@ internal sealed partial class LibraryStore
         ClearTable("reading_progress_event", "Reading progress events", "owner_id, content_id, update_id"),
         ClearTable("reading_progress", "Reading positions and file completion", "owner_id, content_id"),
         ClearTable("canonical_chapter_state", "Chapter completion and preferred releases", "owner_id, chapter_id"),
+        ClearTable("chapter_publication_declaration", "Reviewed publication declarations", "reference_id"),
         ClearTable("volume_completion", "Volume completion", "owner_id, work_key, volume"),
         ClearTable("chapter_mapping_history", "Chapter mapping history", "id"),
         ClearTable("chapter_mapping_exclusion", "Chapter mapping exclusions", "reference_id"),

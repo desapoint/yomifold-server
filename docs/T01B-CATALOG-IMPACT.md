@@ -87,3 +87,9 @@ Reader slice: use the existing catalog's explicit `identified` evidence and cano
 | `tests/migrations_smoke.py` | 327, 481 |
 | `tests/publication_structure_parity.py` | 166 |
 | `tests/series_chapter_map.test.mjs` | 5, 11 |
+
+### Staged declaration and active-label cutover
+
+Additive migration 0082 attaches explicit publication assertions to existing canonical chapter references, independent of reading state; withdrawal keeps the ID and marks. Reuse current owner authentication, antiforgery, published group scope, canonical crosswalk and exact label validator. Preview includes a revision bound to work, tuple, candidate references/mappings and current evidence; conflicting tuple scopes are rejected. Full reset clears declarations; triggers invalidate affected cached summaries and migration invalidates old count-based cache once. New declaration UI uses the existing chapter list and explicit preview/confirm. Raw marks no longer create unknown labels from reported count; existing owner historical state/reviewed references remain markable. Active catalog no longer expands provider totals; unfiltered listing collapses proven canonical aliases and searches matching tuples before selecting representatives. Existing tuple/volume consumers remain in place. 
+
+Pending: cover reading count/availability consumers, additive summary and provenance, unresolved edition membership and named ordinal handling, complete historical review presentation, E01–E18 qualification, full same-database upgrade regression and test migration. Do not merge or release until integrated; no T02A.

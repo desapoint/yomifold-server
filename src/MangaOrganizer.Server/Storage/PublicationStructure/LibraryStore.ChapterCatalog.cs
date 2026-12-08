@@ -11,19 +11,8 @@ internal sealed partial class LibraryStore
         WHERE manifest.work_key IN (
         """ + " " + GroupWorkKeys + ")";
 
-    private static string VerifiedChapterLabels = ManifestChapterLabels + " UNION SELECT volume, chapter FROM (" + VolumeLinks + ")";
-
-    private const string CompletedChapterNumbers = """
-        SELECT DISTINCT CAST(tuple.label AS INTEGER) FROM chapter_tuples tuple JOIN chapter_state state USING(canonical_id)
-        WHERE (state.completed IS NOT NULL OR state.completion_conflict)
-            AND CAST(CAST(tuple.label AS INTEGER) AS TEXT) = tuple.label
-            AND CAST(tuple.label AS INTEGER) BETWEEN 1 AND $released
-        """;
-
-    private const string AllChapterNumbers = """
-        SELECT 1 WHERE $released >= 1
-        UNION ALL SELECT value + 1 FROM numbers WHERE value < $released
-        """;
+    private static string VerifiedChapterLabels => ManifestChapterLabels + " UNION SELECT volume, chapter FROM (" + VolumeLinks
+        + ") UNION SELECT volume, chapter FROM (" + DeclaredChapterLabels + ")";
 
     private const string ChapterCompletionOverride = """
         CASE WHEN state.completion_conflict THEN 0 ELSE COALESCE(state.completed, volume_mark.completed) END
@@ -46,13 +35,8 @@ internal sealed partial class LibraryStore
             SELECT volume, chapter FROM coverage
             UNION
             SELECT volume, chapter FROM verified
-        ), numbers(value) AS (
-            {{(progressOnly ? CompletedChapterNumbers : AllChapterNumbers)}}
         ), labels AS MATERIALIZED (
             SELECT volume, chapter FROM identified
-            UNION ALL
-            SELECT '', CAST(n.value AS TEXT) FROM numbers n
-            WHERE NOT EXISTS (SELECT 1 FROM identified i WHERE i.chapter = CAST(n.value AS TEXT))
         ), volume_marks AS ({{VolumeMarks}}),
         matching_assets AS MATERIALIZED (
             SELECT label.volume, label.chapter, asset.content_id FROM labels label
@@ -84,17 +68,30 @@ internal sealed partial class LibraryStore
             LEFT JOIN series_release_metadata metadata ON metadata.series_id = $work
                 AND metadata.volume = label.volume AND metadata.chapter = label.chapter
             GROUP BY label.volume, label.chapter
+        ), catalog_logical AS MATERIALIZED (
+            SELECT COALESCE(canonical_id, json_array(volume, chapter)) AS identity,
+                canonical_id IS NOT NULL AS resolved, MIN(missing) AS missing,
+                MAX(readable_count) AS readable_count, MIN(completed) AS completed
+            FROM catalog GROUP BY COALESCE(canonical_id, json_array(volume, chapter))
         )
         """;
 
     private static string ListedChapterCatalog(bool published) => ChapterCatalog(published) + $$"""
         , volume_links AS ({{VolumeLinks}}),
-        listed AS (
-            SELECT catalog.*, volume_links.chapter IS NOT NULL AS volume_linked
+        ranked AS (
+            SELECT catalog.*, volume_links.chapter IS NOT NULL AS volume_linked,
+                ROW_NUMBER() OVER (
+                    PARTITION BY COALESCE(catalog.canonical_id, json_array(catalog.volume, catalog.chapter))
+                    ORDER BY catalog.chapter = anchor.label DESC, catalog.volume <> '' DESC,
+                        chapter_sort(catalog.chapter), chapter_sort(catalog.volume), catalog.chapter, catalog.volume
+                ) AS representative
             FROM catalog LEFT JOIN volume_links USING(volume, chapter)
-            WHERE $filterVolume IS NOT NULL OR NOT EXISTS (
-                SELECT 1 FROM catalog alias WHERE alias.canonical_id = catalog.canonical_id AND alias.chapter = catalog.chapter
-                    AND alias.volume <> '' AND catalog.volume = '')
+            LEFT JOIN canonical_chapter anchor ON anchor.id = catalog.canonical_id
+            WHERE ($filterVolume IS NULL OR catalog.volume = $filterVolume)
+                AND ($search = '' OR instr(catalog.chapter, $search) > 0 OR instr(catalog.volume, $search) > 0
+                    OR title_contains(COALESCE(catalog.title, ''), $search))
+        ), listed AS (
+            SELECT * FROM ranked WHERE representative = 1
         )
         """;
 
@@ -118,9 +115,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$offset", offset);
         command.Parameters.AddWithValue("$limit", limit);
         const string filter = """
-             WHERE ($filterVolume IS NULL OR volume = $filterVolume)
-                AND ($search = '' OR instr(chapter, $search) > 0 OR instr(volume, $search) > 0 OR title_contains(COALESCE(title, ''), $search))
-                AND ($availability IS NULL OR $availability = 'owned' AND NOT missing
+             WHERE ($availability IS NULL OR $availability = 'owned' AND NOT missing
                     OR $availability = 'missing' AND missing OR $availability = 'multiple' AND readable_count > 1)
                 AND ($reading IS NULL OR completed = ($reading = 'read'))
             """;
