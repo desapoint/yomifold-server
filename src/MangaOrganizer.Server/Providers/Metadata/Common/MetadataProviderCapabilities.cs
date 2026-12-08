@@ -2,6 +2,12 @@ namespace MangaOrganizer.Server;
 
 internal static class MetadataProviderCapabilities
 {
+    internal static bool IsEmbedded(string provider) => ProviderModules.HasFeature(provider, "metadata", "embedded-metadata");
+    internal static bool CanSearch(string provider) => IsEmbedded(provider) ||
+        ProviderModules.HasFeature(provider, "metadata", "title-search");
+    internal static bool CanRefreshPublication(string provider) =>
+        ProviderModules.HasFeature(provider, "metadata", PublicationSummaryRefresh);
+
     internal const string SeriesCoverUrls = "series-cover-urls";
     // Series-level status and reported totals; no chapter/volume structure or
     // reader tracking. A provider may supply only a subset of these fields.

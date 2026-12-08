@@ -101,7 +101,7 @@ internal sealed partial class LibraryStore
         lookup.CommandText = "SELECT work_id FROM catalog_work_alias WHERE work_key = $local;";
         var canonical = lookup.ExecuteScalar() as string;
         HashSet<string> canonicalIds = canonical is not null && index.Canonical.TryGetValue(canonical, out var canonicalWorks) ? canonicalWorks : [];
-        var exactGroups = MetadataCandidateGroups.Group(evidence.Where(item => item.Provider != "comicinfo" &&
+        var exactGroups = MetadataCandidateGroups.Group(evidence.Where(item => !MetadataProviderCapabilities.IsEmbedded(item.Provider) &&
             MetadataProposal.MatchTitle(item.Metadata, title) is not null).ToArray());
         var identityIds = new HashSet<string>(StringComparer.Ordinal);
         var conflictingEvidence = false;
@@ -130,9 +130,13 @@ internal sealed partial class LibraryStore
             else if (exactGroups.Any(group => !MetadataCandidateGroups.Compatible(index.Works[preferred].ProviderLinks
                 .Concat(group.Members.SelectMany(MetadataCandidateGroups.Identities)))))
                 preferred = null;
-            else if (localEvidencePending || evidence.Where(item => item.Provider == "comicinfo").Any(item =>
-                !index.MatchTitle(item.Metadata.Title).Contains(preferred) &&
-                !item.Metadata.AlternateTitles.Any(alias => index.MatchTitle(alias).Contains(preferred))))
+            else if (localEvidencePending || evidence.Where(item => MetadataProviderCapabilities.IsEmbedded(item.Provider)).Any(item =>
+            {
+                // Author/genre-only embedded metadata is not contradictory title evidence.
+                var titles = item.Metadata.AlternateTitles.Prepend(item.Metadata.Title)
+                    .Where(value => !string.IsNullOrWhiteSpace(value) && SeriesSuggestions.Normalize(value).Length != 0).ToArray();
+                return titles.Length > 0 && !titles.Any(value => index.MatchTitle(value).Contains(preferred));
+            }))
                 preferred = null;
         }
         return candidates.OrderBy(id => id == preferred ? 0 : canonicalIds.Contains(id) ? 1 : identityIds.Contains(id) ? 2 : 3)
@@ -144,8 +148,9 @@ internal sealed partial class LibraryStore
     private static bool LocalEvidencePending(MetadataProviderPreference[] preferences, Guid root, string archiveEvidence,
         Dictionary<string, MetadataLookupState> state)
     {
-        if (!preferences.Any(provider => provider.Id == "comicinfo") || archiveEvidence == "[]") return false;
-        return !state.TryGetValue(MetadataLookupTarget.KeyFor("comicinfo", root), out var local) ||
-            local.Evidence != archiveEvidence || !local.Complete || local.Failed;
+        if (archiveEvidence == "[]") return false;
+        return preferences.Where(provider => MetadataProviderCapabilities.IsEmbedded(provider.Id)).Any(provider =>
+            !state.TryGetValue(MetadataLookupTarget.KeyFor(provider.Id, root), out var local) ||
+            local.Evidence != archiveEvidence || !local.Complete || local.Failed);
     }
 }

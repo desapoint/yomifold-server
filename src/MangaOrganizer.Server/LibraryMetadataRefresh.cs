@@ -204,7 +204,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
     private async Task Check(Batch batch, CancellationToken cancellationToken)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var useArchives = batch.Sources.Any(source => source.Info.Id is "comicinfo" or "combined");
+        var useArchives = batch.Sources.Any(source => source is IEmbeddedMetadataProvider or CombinedLibraryMetadata);
         foreach (var key in batch.Keys)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -499,19 +499,24 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                         throw new MetadataLookupException("The provider cover changed after the scan. Run the update again to review it.");
                     artwork = new(image.Encoded, null, cover.Label + " cover", image.SourceSha256);
                 }
-                var fromFiles = choices.Any(choice => choice.Value.Origin.Source == "comicinfo" ||
-                    choice.Value.Metadata.FieldOrigins?.GetValueOrDefault(choice.Key)?.Source == "comicinfo")
-                    ? proposal.Sources.GetValueOrDefault("comicinfo") : null;
-                if (fromFiles is not null)
+                var embeddedIds = choices.SelectMany(choice => new[]
+                    {
+                        choice.Value.Origin.Source,
+                        choice.Value.Metadata.FieldOrigins?.GetValueOrDefault(choice.Key)?.Source,
+                    }).OfType<string>().Where(MetadataProviderCapabilities.IsEmbedded).Distinct().ToArray();
+                foreach (var id in embeddedIds)
                 {
-                    var current = await registry["comicinfo"].Read(proposal.Original, cancellationToken, priority: Priority(batch));
-                    if (current is null || !MetadataRefreshPlan.SameReading(fromFiles.Metadata, current.Metadata))
-                        throw new MetadataLookupException("The ComicInfo values changed. Prepare a new preview.");
+                    if (registry.GetValueOrDefault(id) is not IEmbeddedMetadataProvider source ||
+                        proposal.Sources.GetValueOrDefault(id) is not { } reviewed)
+                        throw new MetadataLookupException("Embedded metadata needs a new preview.");
+                    var current = await source.Read(proposal.Original, cancellationToken, priority: Priority(batch));
+                    if (current is null || !MetadataRefreshPlan.SameReading(reviewed.Metadata, current.Metadata))
+                        throw new MetadataLookupException($"The {source.Info.Label} values changed. Prepare a new preview.");
                 }
                 applied = batch.PublicationOnly
                     ? store.SaveProviderReleaseProgress(batch.Root, selection.Key, batch.Published, proposal.Original, choices)
                     : store.ApplyMetadataRefresh(batch.Root, selection.Key, proposal.Original, updated,
-                        choices.ContainsKey("tags"), artwork, fromFiles is not null, links);
+                        choices.ContainsKey("tags"), artwork, embeddedIds.Length > 0, links);
                 if (!applied) message = "The saved metadata, cover, files, or series association changed. Prepare a new preview.";
             }
             catch (MetadataLookupException error) { message = error.Message; }

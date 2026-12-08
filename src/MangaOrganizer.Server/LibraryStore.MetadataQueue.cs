@@ -95,7 +95,7 @@ internal sealed partial class LibraryStore
 
     private static MetadataProviderPreference[] SuggestionProviders(MetadataProviderPreference[] preferences, bool requestedByOwner) =>
         preferences.Where(preference => (requestedByOwner ? preference.AllowsManual : preference.AllowsAutomatic) &&
-            MetadataProviderSettings.Providers.Any(provider => provider.Id == preference.Id && !provider.LinkOnly)).ToArray();
+            MetadataProviderCapabilities.CanSearch(preference.Id)).ToArray();
 
     internal MetadataLookupTarget[] ReadMetadataLookupTargets(MetadataWork work)
     {
@@ -117,7 +117,7 @@ internal sealed partial class LibraryStore
             skipRemote = scopes.All(scope => ResolveLibraryMatches(database, transaction, index, scope.RootId, work.SeriesKey, scope.Title,
                     RankedCandidates(work.Candidates, preferences, scope.RootId, automaticOnly: true)).Any(match => match.Preferred));
         }
-        return preferences.SelectMany(preference => preference.Id == "comicinfo"
+        return preferences.SelectMany(preference => MetadataProviderCapabilities.IsEmbedded(preference.Id)
             ? scopes.Where(scope => scope.Evidence != "[]" || work.State.ContainsKey(MetadataLookupTarget.KeyFor(preference.Id, scope.RootId)) ||
                     work.Candidates.Any(candidate => candidate.RootId == scope.RootId))
                 .Select(scope => new MetadataLookupTarget(preference, scope.RootId, scope.Evidence))
@@ -162,9 +162,9 @@ internal sealed partial class LibraryStore
                     !LocalEvidencePending(preferences, root, evidence, state) &&
                     ResolveLibraryMatches(database, transaction, library, root, key, title,
                         RankedCandidates(changedTitle ? null : ReadMetadataProposals(ReadText(rows, 7)), preferences, root, automaticOnly: true)).Any(match => match.Preferred);
-                var targets = preferences.Where(preference => preference.Id == "comicinfo" ? evidence != "[]" ||
+                var targets = preferences.Where(preference => MetadataProviderCapabilities.IsEmbedded(preference.Id) ? evidence != "[]" ||
                     state.ContainsKey(MetadataLookupTarget.KeyFor(preference.Id, root)) : !skipRemote)
-                    .Select(preference => preference.Id == "comicinfo" ? new MetadataLookupTarget(preference, root, evidence) : new MetadataLookupTarget(preference)).ToArray();
+                    .Select(preference => MetadataProviderCapabilities.IsEmbedded(preference.Id) ? new MetadataLookupTarget(preference, root, evidence) : new MetadataLookupTarget(preference)).ToArray();
                 var invalidated = false;
                 var needed = false;
                 foreach (var target in targets)
@@ -289,11 +289,11 @@ internal sealed partial class LibraryStore
     private static CatalogMetadataMatch[] OrderCachedSources(CatalogMetadataMatch[] selected, CatalogMetadataMatch[] available,
         MetadataProviderPreference[] preferences, string mode, bool ordered)
     {
-        // ComicInfo is supplementary evidence in combined mode, as in interactive composition.
+        // Embedded sources supplement the selected remote work in combined mode.
         var sources = selected.ToList();
-        if (mode == "combined" && sources.All(item => item.Provider != "comicinfo") &&
-            available.FirstOrDefault(item => item.Provider == "comicinfo") is { } local)
-            sources.Add(local);
+        if (mode == "combined")
+            foreach (var local in available.Where(item => MetadataProviderCapabilities.IsEmbedded(item.Provider)).DistinctBy(item => item.Provider))
+                if (sources.All(item => item.Provider != local.Provider)) sources.Add(local);
         return ordered ? sources.ToArray() : sources.OrderBy(item =>
             Array.FindIndex(preferences, preference => preference.Id == item.Provider)).ToArray();
     }

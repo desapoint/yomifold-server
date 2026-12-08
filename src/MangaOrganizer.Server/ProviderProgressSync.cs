@@ -10,7 +10,7 @@ internal sealed class ProviderProgressSync(LibraryStore store, RankedMetadataCat
         if (store.ReadReleaseProgressWork(root, key, published) is not { } original) return (ProviderProgressResult.Unlinked, null);
         var preferences = store.ReadMetadataProviderPreferences().Where(item => item.AllowsManual).ToArray();
         var identities = preferences.Select(preference => original.ProviderLinks?.FirstOrDefault(link => link.Provider == preference.Id))
-            .OfType<ProviderIdentity>().Where(identity => catalog.Find(identity.Provider) is not null).ToArray();
+            .OfType<ProviderIdentity>().Where(identity => MetadataProviderCapabilities.CanRefreshPublication(identity.Provider) && catalog.Find(identity.Provider) is not null).ToArray();
         if (identities.Length == 0) return (ProviderProgressResult.Unlinked, null);
         var results = await Task.WhenAll(identities.Select(Read));
         var sources = results.Select(result => result.Source).OfType<MetadataSourceReading>().ToArray();
