@@ -18,7 +18,7 @@ internal sealed partial class LibraryStore
         if (!rows.Read()) return null;
 
         var data = rows.IsDBNull(0) ? null : rows.GetFieldValue<byte[]>(0);
-        var artwork = MetadataAgent.ResolveSavedArtwork(ReadText(rows, 1));
+        var artwork = ProviderArtworkUrls.Resolve(ReadText(rows, 1));
         return data is null && artwork is null ? null : new(data, artwork?.Url, rows.GetString(2), Provider: artwork?.Provider);
     }
 

@@ -56,7 +56,7 @@ internal sealed partial class LibraryStore
         {
             if (preferred.Data is not null) return preferred with { ProviderUrl = null };
             return highResolution && preferred.Provider is { } coverSource &&
-                MetadataAgent.ReviewedArtworkUrl(coverSource, ReadMetadata(command)?.ProviderDetails?.CoverLargeUrl) is { } larger
+                ProviderArtworkUrls.Validate(coverSource, ReadMetadata(command)?.ProviderDetails?.CoverLargeUrl) is { } larger
                 ? preferred with { ProviderUrl = larger } : preferred;
         }
 

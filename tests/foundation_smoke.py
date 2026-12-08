@@ -1509,7 +1509,7 @@ def verify_external_metadata(executable, fixture):
                 (series,) = browser.series(root_id, "?search=Issue+01")["items"]
                 url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
                 local_cover = browser.request(url + "/cover", 200)
-                search_url = "/api/metadata/providers/search?title=Issue+01&provider=anilist"
+                search_url = "/api/providers/metadata/search?title=Issue+01&provider=anilist"
                 primary_result, fallback_result = json.loads(browser.request(search_url, 200))["matches"]
                 result, fallback = primary_result["metadata"], fallback_result["metadata"]
                 assert primary_result["id"] == "123" and result["kind"] == "doujin" and result["totalChapters"] == 12
@@ -1569,7 +1569,7 @@ def verify_external_metadata(executable, fixture):
                                 body={**edit, "alternateTitles": [" "]})
                 browser.request(f"{url}/metadata/anilist/123", 404)
                 browser.request(f"{url}/metadata/search?title=Issue+01", 404)
-                assert json.loads(browser.request("/api/metadata/providers/anilist/123", 200))["id"] == "123"
+                assert json.loads(browser.request("/api/providers/metadata/anilist/123", 200))["id"] == "123"
                 corrected = json.loads(browser.request(f"{url}/metadata", 200, method="PUT", token=browser.csrf(),
                     body={**edit, "summary": result["summary"]}))
                 assert corrected["title"] == edit["title"] and provider_links(browser, url)["anilist"] == "123"
@@ -5196,7 +5196,7 @@ def verify_metadata_queue(executable, fixture):
                 assert close["total"] == 1 and close["items"][0]["title"] == "Alpha Shelf"
                 assert close["items"][0]["automaticSuggestion"]["close"]
                 assert close["items"][0]["automaticSuggestion"]["members"][0]["id"] == "21"
-                endpoint = "/api/metadata/providers"
+                endpoint = "/api/providers/metadata/settings"
                 original = json.loads(browser.request(endpoint, 200))["providers"]
                 preferences = [{"id": provider["id"], "usage": provider["usage"]} for provider in original]
                 disabled = [{**provider, "usage": "disabled"} if provider["id"] == "anilist" else provider
@@ -5347,7 +5347,7 @@ def verify_metadata_queue(executable, fixture):
                 def manual_search(query):
                     browser = Browser(address)
                     browser.sign_in(password)
-                    url = "/api/metadata/providers/search?"
+                    url = "/api/providers/metadata/search?"
                     assert json.loads(browser.request(url + urlencode({"title": query, "provider": "anilist"}), 200))["matches"] == []
 
                 with ThreadPoolExecutor(max_workers=2) as requests:
@@ -5779,7 +5779,8 @@ def verify_maintenance_resets(executable, fixture):
 
 def verify_metadata_providers(executable, fixture):
     """Exercise the new API without fetching provider data or relying on Internet access."""
-    endpoint = "/api/metadata/providers"
+    endpoint = "/api/providers/metadata"
+    settings_endpoint = endpoint + "/settings"
     search = endpoint + "/search"
     primary = fixture / "provider-media" / "primary"
     primary.mkdir(parents=True)
@@ -5790,6 +5791,9 @@ def verify_metadata_providers(executable, fixture):
     data = fixture / "provider-data"
     password = uuid4().hex
     mu_id = 17360452316
+    # Keep search hits independent from the third listing linked by MangaDex.
+    linked_mu_slug = "53olqck"
+    linked_mu_id = int(linked_mu_slug, 36)
     mu = {"series_id": mu_id, "title": "Fixture Match", "associated": [{"title": "Alternate"}],
           "description": "Fixture summary", "completed": True, "type": "Manga",
           "authors": [{"name": "Fixture Artist", "type": "Artist"}],
@@ -5807,16 +5811,22 @@ def verify_metadata_providers(executable, fixture):
     dex_filename = "centaur-cover_01.jpg"
     dex = {"id": dex_id, "type": "manga", "attributes": {"title": {"en": "Fixture Match"},
            "altTitles": [{"ja-ro": "Alternate Dex"}], "description": {"en": "Fixture series"},
-           "status": "ongoing", "links": {"al": "42", "mu": "53olqck", "bw": "fixture-edition", "future": "future-entry"},
+           "status": "ongoing", "lastChapter": "5.5", "lastVolume": "3",
+           "links": {"al": "42", "mu": linked_mu_slug, "bw": "fixture-edition", "future": "future-entry"},
            "tags": [{"attributes": {"name": {"en": "Adventure"}, "group": "genre"}},
                     {"attributes": {"name": {"en": "fantasy"}, "group": "genre"}}]},
            "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}},
                              {"type": "cover_art", "id": dex_cover_id, "attributes": {"fileName": dex_filename}}]}
     calls = []
     dex_reads = []
+    summary_reads = []
+    dex_cover_lookups = []
     credentials = {"username": "fixture-user", "password": "fixture-password",
                    "client_id": "fixture-client", "client_secret": "fixture-secret"}
     grants = []
+    lean_search_reads = []
+    grant_times = []
+    dex_request_times = []
     cover_reads = []
     artwork_state = {"dex": synthetic_png(123, 180, 70, 1120, 2200),
                      "dex_thumb": synthetic_png(123, 180, 70), "baka": synthetic_png(40, 120, 180)}
@@ -5848,12 +5858,14 @@ def verify_metadata_providers(executable, fixture):
                 else:
                     assert grant == "refresh_token" and form["refresh_token"] == ["fixture-refresh"]
                 grants.append(grant)
+                grant_times.append(time.monotonic())
                 self.respond({"access_token": "fixture-a" if grant == "password" else "fixture-b",
                               "refresh_token": "fixture-refresh", "expires_in": 900})
                 return
             body = json.loads(raw)
             if self.path == "/v1/series/search" and body.get("search") == "Unavailable":
-                self.respond({}, 503)
+                # Exercise the cooldown without blocking unrelated later fixture lookups.
+                self.respond({}, 503, {"Retry-After": "3"})
             elif self.path == "/v1/series/search" and body.get("search") == "Fixture Match":
                 calls.append("mangaupdates")
                 assert body == {"search": "Fixture Match", "perpage": 8}, body
@@ -5883,13 +5895,18 @@ def verify_metadata_providers(executable, fixture):
             if target.path.startswith(("/manga", "/cover/")):
                 auth = self.headers.get("Authorization")
                 assert auth in ("Bearer fixture-a", "Bearer fixture-b"), auth
+                if target.path == f"/manga/{dex_id}":
+                    dex_request_times.append((auth, time.monotonic()))
                 if target.path == f"/manga/{dex_id}" and auth == "Bearer fixture-a":
                     self.respond({}, 401)
                     return
-            if target.path.startswith("/covers/") or target.path == "/baka.jpg":
+            if target.path.startswith("/covers/") or target.path in ("/baka.jpg", "/baka-other.jpg"):
                 assert self.headers.get("Authorization") is None
                 cover_reads.append(target.path)
-                key = ("baka" if target.path == "/baka.jpg"
+                if target.path == f"/covers/{dex_id}/busy.jpg":
+                    self.respond({}, 429, {"Retry-After": "60"})
+                    return
+                key = ("baka" if target.path in ("/baka.jpg", "/baka-other.jpg")
                        else "dex_thumb" if target.path.endswith(".256.jpg") else "dex")
                 artwork = artwork_state[key]
                 self.send_response(200)
@@ -5900,21 +5917,41 @@ def verify_metadata_providers(executable, fixture):
             elif target.path == "/manga" and query.get("title") == ["Fixture Match"]:
                 calls.append("mangadex")
                 self.respond({"data": [dex]})
+            elif target.path == "/manga" and query.get("title") == ["No inline artwork"]:
+                lean_search_reads.append(time.monotonic())
+                time.sleep(0.2)
+                self.respond({"data": [{**dex, "relationships": [*dex["relationships"][:-1],
+                    {"type": "cover_art", "id": dex_cover_id}]}]})
             elif target.path == f"/manga/{dex_id}":
-                dex_reads.append(dex_id)
-                self.respond({"data": {**dex, "relationships": [*dex["relationships"][:-1],
-                    {"type": "cover_art", "id": dex_cover_id}]}})
+                if not query:
+                    summary_reads.append("mangadex")
+                    # No title or expanded cover needed to read publication status.
+                    self.respond({"data": {"id": dex_id, "type": "manga",
+                        "attributes": {key: dex["attributes"][key] for key in ("status", "lastChapter", "lastVolume")}}})
+                else:
+                    dex_reads.append(dex_id)
+                    self.respond({"data": {**dex, "relationships": [*dex["relationships"][:-1],
+                        {"type": "cover_art", "id": dex_cover_id}]}})
             elif target.path == f"/cover/{dex_cover_id}":
+                dex_cover_lookups.append(dex_cover_id)
                 self.respond({"data": {"type": "cover_art", "id": dex_cover_id, "attributes": {"fileName": dex_filename}}})
             elif self.path == "/v2/series/search?limit=8&q=Fixture%20Match":
                 calls.append("mangabaka")
                 self.respond({"data": [baka]})
+            elif self.path == f"/v1/series/{linked_mu_id}":
+                summary_reads.append("mangaupdates")
+                # The cross-linked record has a publication status but no artwork or totals.
+                self.respond({"series_id": linked_mu_id, "title": "Fixture Match", "completed": True})
             elif self.path == f"/v1/series/{mu_id}":
                 self.respond(mu)
             elif self.path == "/v1/series/5":
                 self.respond({**mu, "series_id": 5, "title": "Related Title"})
             elif self.path == "/v2/series/23?schema=full":
                 self.respond({"data": baka})
+            elif self.path == "/v2/series/23":
+                summary_reads.append("mangabaka")
+                # The lightweight record does not contain full metadata.
+                self.respond({"data": {key: baka[key] for key in ("id", "status", "total_chapters", "final_volume", "canonical_url")}})
             elif self.path == "/v2/series/search?limit=8&q=Unavailable":
                 self.respond({}, 429, {"Retry-After": "60"})
             else:
@@ -5929,10 +5966,51 @@ def verify_metadata_providers(executable, fixture):
                            provider_service=provider_url, mangadex_credentials=credentials) as url:
                 wait_for_server(url)
                 owner = Browser(url)
-                owner.request(endpoint, 401)
+                owner.request(settings_endpoint, 401)
                 owner.request(search + "?title=Fixture", 401)
+                owner.request("/api/providers", 401)
+                owner.request("/api/providers/mangaupdates", 401)
                 owner.sign_in(password)
-                settings = json.loads(owner.request(endpoint, 200))
+
+                # Every module registers its actual metadata capabilities and
+                # shared dependencies. Discovery must not contact any upstream service.
+                registry = json.loads(owner.request("/api/providers", 200))["providers"]
+                module = next(item for item in registry if item["descriptor"]["id"] == "mangaupdates")
+                assert module["descriptor"] == {
+                    "id": "mangaupdates", "label": "MangaUpdates",
+                    "website": "https://www.mangaupdates.com/",
+                    "terms": "https://mangaupdates.apidocumentation.com/"}
+                assert module["capabilities"] == [{
+                    "id": "metadata", "features": ["title-search", "id-lookup", "refresh", "series-cover-urls", "publication-summary-refresh"]}]
+                assert json.loads(owner.request("/api/providers/mangaupdates", 200)) == module
+                baka_module = next(item for item in registry if item["descriptor"]["id"] == "mangabaka")
+                assert baka_module["capabilities"] == module["capabilities"]
+                assert json.loads(owner.request("/api/providers/mangabaka", 200)) == baka_module
+                dex_module = next(item for item in registry if item["descriptor"]["id"] == "mangadex")
+                assert dex_module["capabilities"] == module["capabilities"]
+                assert json.loads(owner.request("/api/providers/mangadex", 200)) == dex_module
+                anilist_module = next(item for item in registry if item["descriptor"]["id"] == "anilist")
+                assert anilist_module["capabilities"] == module["capabilities"]
+                assert json.loads(owner.request("/api/providers/anilist", 200)) == anilist_module
+                comicinfo_module = next(item for item in registry if item["descriptor"]["id"] == "comicinfo")
+                assert comicinfo_module["capabilities"] == [{"id": "metadata", "features": ["embedded-metadata"]}]
+                assert json.loads(owner.request("/api/providers/comicinfo", 200)) == comicinfo_module
+                gallery_module = next(item for item in registry if item["descriptor"]["id"] == "e-hentai")
+                assert gallery_module["capabilities"] == [{"id": "metadata", "features": ["gallery-url-lookup"]}]
+                assert json.loads(owner.request("/api/providers/e-hentai", 200)) == gallery_module
+                assert {item["descriptor"]["id"] for item in registry} == {
+                    "anilist", "mangaupdates", "mangabaka", "comicinfo", "mangadex", "e-hentai"}
+                owner.request("/api/providers/unknown-provider", 404)
+                # The retired provider endpoints must not remain live aliases.
+                owner.request("/api/metadata/providers", 404)
+                owner.request("/api/metadata/providers/search?title=Fixture", 404)
+                owner.request(f"/api/metadata/providers/mangaupdates/{mu_id}", 404)
+                owner.request(f"{endpoint}/mangaupdates/gallery", 404, method="POST",
+                              token=owner.csrf(), body={"url": gallery_url})
+                assert not calls
+                settings = json.loads(owner.request(settings_endpoint, 200))
+                assert {entry["id"] for entry in settings["providers"]} == {
+                    item["descriptor"]["id"] for item in registry}
                 assert settings["mainProvider"] == "anilist"
                 assert {item["id"]: item["usage"] for item in settings["providers"]} == {
                     "anilist": "automatic", "comicinfo": "automatic", "mangaupdates": "disabled",
@@ -5950,12 +6028,12 @@ def verify_metadata_providers(executable, fixture):
 
                 ids = ["e-hentai", "comicinfo", "mangabaka", "mangadex", "mangaupdates", "anilist"]
                 entries = [{"id": provider_id, "enabled": provider_id != "anilist"} for provider_id in ids]
-                owner.request(endpoint, 400, method="PUT", body={"providers": entries})
-                owner.request(endpoint, 400, method="PUT", token=owner.csrf(), body={"providers": entries[:-1] + [entries[0]]})
+                owner.request(settings_endpoint, 400, method="PUT", body={"providers": entries})
+                owner.request(settings_endpoint, 400, method="PUT", token=owner.csrf(), body={"providers": entries[:-1] + [entries[0]]})
                 usage = [{**entry, "usage": "manual"} if entry["id"] == "mangaupdates" else entry for entry in entries]
-                owner.request(endpoint, 400, method="PUT", token=owner.csrf(),
+                owner.request(settings_endpoint, 400, method="PUT", token=owner.csrf(),
                               body={"providers": [{**entry, "usage": "invalid"} for entry in entries]})
-                saved = json.loads(owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage, "mode": "single", "combineLists": True}))
+                saved = json.loads(owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage, "mode": "single", "combineLists": True}))
                 assert next(entry for entry in saved["providers"] if entry["id"] == "mangaupdates")["usage"] == "manual"
                 assert saved["mode"] == "single" and saved["combineLists"] is True
                 assert saved["mainProvider"] == "comicinfo"
@@ -5987,17 +6065,23 @@ def verify_metadata_providers(executable, fixture):
                 query = urlencode({"title": "Fixture Match", "root": root_id, "seriesKey": series["key"]})
                 result = json.loads(owner.request(search + "?" + query, 200))
                 assert result["failures"] == [], result
+                for candidate in result["matches"]:
+                    assert {"provider", "id", "metadata", "origin"} <= candidate.keys(), candidate
+                    assert {"title", "kind", "status", "totalChapters", "totalVolumes", "providerDetails"} <= candidate["metadata"].keys(), candidate
+                    assert candidate["origin"]["source"] == candidate["provider"], candidate
                 local, manga_baka, manga_dex, *updates = result["matches"]
                 manga_updates = next(match for match in updates if match["id"] == str(mu_id))
                 related = next(match for match in updates if match["id"] == "5")
                 assert [(match["provider"], match["id"]) for match in result["matches"][:3]] == [
                     ("comicinfo", None), ("mangabaka", "23"), ("mangadex", dex_id)]
                 assert {match["id"] for match in updates} == {str(mu_id), "5"}
-                assert manga_dex["upstream"]["anilist"]["id"] == "42" and manga_dex["upstream"]["manga_updates"]["id"] == "53olqck"
+                assert manga_dex["upstream"]["anilist"]["id"] == "42" and manga_dex["upstream"]["manga_updates"]["id"] == linked_mu_slug
                 assert manga_dex["metadata"]["artist"] == "Dex Artist" and manga_dex["metadata"]["totalChapters"] is None
+                assert manga_dex["metadata"]["totalVolumes"] is None
                 assert local["metadata"]["author"] == "Local Writer" and local["origin"]["source"] == "comicinfo"
                 assert manga_baka["upstream"]["anilist"]["id"] == "42" and manga_baka["metadata"]["totalChapters"] == 12
                 assert manga_updates["metadata"]["artist"] == "Fixture Artist" and manga_updates["metadata"]["status"] == "FINISHED"
+                assert manga_updates["metadata"]["totalChapters"] is None and manga_updates["metadata"]["totalVolumes"] is None
                 assert related["metadata"]["title"] == "Related Title" and "Fixture Match" in related["metadata"]["alternateTitles"]
                 assert manga_baka["url"] == baka["canonical_url"]
                 assert manga_baka["metadata"]["providerDetails"]["coverLargeUrl"] == "https://example.test/baka-full.jpg"
@@ -6005,11 +6089,41 @@ def verify_metadata_providers(executable, fixture):
                 assert sorted(calls) == ["mangabaka", "mangadex", "mangaupdates"], calls
                 owner.request(search + "?" + query, 200)
                 assert len(calls) == 3, calls
+                snapshots = [json.loads(line) for line in owner.request(search + "?" + query + "&stream=true", 200).splitlines()]
+                assert snapshots[0]["result"]["matches"] == [] and len(snapshots[0]["pending"]) == 4, snapshots
+                assert [len(item["pending"]) for item in snapshots] == [4, 3, 2, 1, 0], snapshots
+                # Embedded readings are freshly observed each time. Compare the
+                # payload and grouping without the intentionally different timestamps.
+                def without_observation(value):
+                    if isinstance(value, dict):
+                        return {k: without_observation(v) for k, v in value.items() if k != "observedAt"}
+                    if isinstance(value, list):
+                        return [without_observation(item) for item in value]
+                    return value
+                assert without_observation(snapshots[-1]["result"]) == without_observation(result), snapshots
+                assert len(calls) == 3, calls
                 owner.request(f"{endpoint}/mangaupdates/invalid", 400)
                 assert json.loads(owner.request(f"{endpoint}/mangaupdates/{mu_id}", 200))["id"] == str(mu_id)
                 assert json.loads(owner.request(f"{endpoint}/mangabaka/23", 200))["id"] == "23"
+                before_optional = len(dex_cover_lookups)
+                lean_path = search + "?" + urlencode({"title": "No inline artwork", "provider": "mangadex"})
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    lean_results = list(pool.map(lambda _: json.loads(Browser(url, owner.cookies).request(lean_path, 200)), range(2)))
+                assert len(lean_search_reads) == 1, lean_search_reads
+                assert lean_results[0] == lean_results[1]
+                assert lean_results[0]["matches"][0]["id"] == dex_id
+                assert len(dex_cover_lookups) == before_optional
                 assert json.loads(owner.request(f"{endpoint}/mangadex/{dex_id}", 200))["id"] == dex_id
+                assert len(dex_cover_lookups) == before_optional + 1
+                exact_snapshots = [json.loads(line) for line in owner.request(search + "?" + urlencode(
+                    {"title": "mangadex:" + dex_id, "stream": "true"}), 200).splitlines()]
+                assert [item["pending"] for item in exact_snapshots] == [["mangadex"], []]
+                assert exact_snapshots[-1]["result"]["matches"][0]["id"] == dex_id
                 assert grants == ["password", "refresh_token"], grants
+                assert grant_times[1] - grant_times[0] >= 2.8, grant_times
+                rejected_at = next(at for auth, at in dex_request_times if auth == "Bearer fixture-a")
+                retried_at = next(at for auth, at in dex_request_times if auth == "Bearer fixture-b")
+                assert retried_at - rejected_at >= 2.8, dex_request_times
                 owner.request(search + "?title=23", 400)
                 for params, expected in (
                     ({"title": "23", "provider": "mangabaka"}, ("mangabaka", "23")),
@@ -6040,7 +6154,7 @@ def verify_metadata_providers(executable, fixture):
                 assert owner.series(root_id, "?view=close")["total"] == 0, "Independent exact groups must not count as one close match"
                 # Keep embedded data available manually, but exclude it from automatic close-match selection.
                 remote_auto = [{**entry, "usage": "manual"} if entry["id"] == "comicinfo" else entry for entry in usage]
-                owner.request(endpoint, 200, method="PUT", token=owner.csrf(),
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(),
                               body={"providers": remote_auto, "mode": "combined", "combineLists": False})
                 close, = owner.series(root_id, "?view=close")["items"]
                 assert owner.files(root_id, "?view=close")["total"] == 1
@@ -6058,7 +6172,7 @@ def verify_metadata_providers(executable, fixture):
                 reviewed_group = json.loads(owner.request(cached_compose, 200, method="POST", token=owner.csrf(), body=cached_request))
                 assert reviewed_group["metadata"] == group["preview"]["metadata"]
                 assert [cover["provider"] for cover in reviewed_group["covers"]] == ["mangabaka", "mangadex"]
-                owner.request(endpoint, 200, method="PUT", token=owner.csrf(),
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(),
                               body={"providers": usage, "mode": "single", "combineLists": True})
                 assert not any(member["provider"] == "mangaupdates"
                                for group in cached["metadataSuggestions"] for member in group["members"]), cached
@@ -6111,6 +6225,17 @@ def verify_metadata_providers(executable, fixture):
                     "seriesKey": series["key"]}), 200))
                 assert partial["matches"][0]["provider"] == "comicinfo"
                 assert any(failure["provider"] == "mangabaka" and failure["retryAt"] for failure in partial["failures"])
+                retry_query = {"title": "Unavailable", "root": root_id, "seriesKey": series["key"], "stream": "true"}
+                original_frames = [json.loads(line) for line in owner.request(search + "?" + urlencode(retry_query), 200).splitlines()]
+                continuation = original_frames[-1]["continuation"]
+                retry_frames = [json.loads(line) for line in owner.request(search + "?" + urlencode(
+                    {**retry_query, "provider": "mangabaka", "resume": continuation}), 200).splitlines()]
+                assert [frame["pending"] for frame in retry_frames] == [["mangabaka"], []]
+                assert retry_frames[0]["result"]["matches"] == original_frames[-1]["result"]["matches"]
+                assert retry_frames[-1]["result"]["matches"] == original_frames[-1]["result"]["matches"]
+                assert any(item["provider"] == "mangabaka" for item in retry_frames[-1]["result"]["failures"])
+                owner.request(search + "?" + urlencode({**retry_query, "title": "Different query",
+                    "provider": "mangabaka", "resume": continuation}), 409)
                 owner.request(f"{endpoint}/mangabaka/99", 502)
                 owner.request(search + "?title=Fixture&root=" + root_id, 400)
 
@@ -6120,13 +6245,13 @@ def verify_metadata_providers(executable, fixture):
                 local_title = series_url + "/metadata/local-title"
                 assert json.loads(owner.request(local_title, 200))["title"] == "Fixture Match"
                 owner.request(local_title + "?published=true", 404)
-                owner.request("/api/metadata/providers/anilist/42", 404)
+                owner.request("/api/providers/metadata/anilist/42", 404)
                 owner.request(series_url + "/metadata/search?title=Fixture", 404)
                 owner.request(series_url + "/metadata/anilist/42", 404)
                 refresh = f"{LIBRARY_ROOTS}/{root_id}/metadata-refresh"
                 owner.request(refresh, 400, method="POST", token=owner.csrf(),
                               body={"mode": "all", "seriesKeys": [series["key"]], "sources": ["anilist"]})
-                owner.request(endpoint, 200, method="PUT", token=owner.csrf(),
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(),
                               body={"providers": [{**entry, "usage": "manual"} if entry["id"] == "anilist" else entry for entry in usage]})
                 owner.request(f"{LIBRARY_ROOTS}/{root_id}", 200, method="PUT", token=owner.csrf(),
                               body={"path": root["path"], "kind": "both"})
@@ -6146,7 +6271,7 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(series_url + "/metadata", 200, method="PUT", token=owner.csrf(),
                     body={**values, "importRevision": folder["importRevision"], "draftRevision": staged["revision"],
                           "reviewFiles": series["reviewFiles"]})
-                owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage})
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage})
                 def link_map(result):
                     return {link["provider"]: link["id"] for link in result}
                 assert link_map(json.loads(owner.request(links, 200))) == {"anilist": "42", "myanimelist": "17"}
@@ -6157,11 +6282,11 @@ def verify_metadata_providers(executable, fixture):
                     body={"provider": "mangadex", "id": dex_id}))
                 assert dex_links["conflicts"] == []
                 expected_ids = {"anilist": "42", "myanimelist": "17", "mangadex": dex_id,
-                    "mangaupdates": str(int("53olqck", 36)), "bookwalker": "fixture-edition", "mangadexfuture": "future-entry"}
+                    "mangaupdates": str(linked_mu_id), "bookwalker": "fixture-edition", "mangadexfuture": "future-entry"}
                 assert link_map(dex_links["links"]) == expected_ids
                 owner.request(links, 200, method="PATCH", token=owner.csrf(),
                               body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None}]})
-                owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(), body={
                     "providers": [{**entry, "usage": "disabled"} if entry["id"] == "anilist" else entry for entry in usage]})
                 batch_request = {"seriesKeys": [series["key"]], "mode": "all", "sources": ["mangadex", "mangabaka", "combined"],
                                  "includeArtwork": True, "unattended": False}
@@ -6211,7 +6336,7 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(links, 200, method="PATCH", token=owner.csrf(),
                               body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None},
                                               {"provider": "mangabaka", "expected": "23", "id": None}]})
-                owner.request(endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage})
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage})
 
                 artwork_review = json.loads(owner.request(compose + "?published=true", 200, method="POST",
                     token=owner.csrf(), body={"lead": dex_ref, "candidates": []}))
@@ -6280,7 +6405,10 @@ def verify_metadata_providers(executable, fixture):
                 row, = batch["rows"]
                 fields = {field["key"]: field for field in row["fields"]}
                 assert fields.keys() <= {"status", "chapters", "volumes"}, fields
-                assert {"mangabaka", "mangadex"} <= fields["status"]["candidates"].keys(), fields
+                assert {"mangabaka", "mangadex", "mangaupdates"} <= fields["status"]["candidates"].keys(), fields
+                for key in ("chapters", "volumes"):
+                    if key in fields:
+                        assert set(fields[key]["candidates"]) == {"mangabaka"}, fields
                 assert fields["status"]["recommended"] == "current"
                 selection = {"seriesKey": series["key"],
                              "fields": {key: "mangabaka" for key, field in fields.items() if "mangabaka" in field["candidates"]}}
@@ -6371,13 +6499,42 @@ def verify_metadata_providers(executable, fixture):
                 assert cleared["providerDetails"]["startYear"] is None and cleared["providerDetails"]["countryOfOrigin"] is None
                 assert link_map(json.loads(owner.request(other_links, 200))) == {"mangaupdates": "5"}
 
+                # A status-only source participates in publication-summary refresh
+                # without replacing any other metadata or inventing counts.
+                owner.request(other_url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(),
+                              body={"title": original, "status": "RELEASING", "totalChapters": 19, "totalVolumes": 4})
+                before_summary = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
+                owner.request(other_url + "/metadata/refresh-progress?published=true", 204,
+                              method="POST", token=owner.csrf())
+                after_summary = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
+                assert after_summary["status"] == "FINISHED"
+                assert after_summary["totalChapters"] == 19 and after_summary["totalVolumes"] == 4
+                assert after_summary["title"] == before_summary["title"]
+                assert after_summary["summary"] == before_summary["summary"]
+
             with start_app(executable, data, primary.parent, password, metadata_service=provider_url + "/graphql",
                            provider_service=provider_url, mangadex_credentials=credentials) as url:
                 wait_for_server(url)
                 owner = Browser(url)
                 owner.sign_in(password)
-                assert json.loads(owner.request(endpoint, 200)) == saved
+                assert json.loads(owner.request(settings_endpoint, 200)) == saved
                 assert link_map(json.loads(owner.request(links, 200))) == expected_ids
+
+                # New process: no in-memory full listing cache. Publication
+                # summaries use the smaller Baka and Dex paths and the linked
+                # MangaUpdates listing; none of them fetch artwork.
+                summary_reads.clear()
+                before_cover_lookups = len(dex_cover_lookups)
+                before_artwork_reads = len(cover_reads)
+                before_summary = json.loads(owner.request(series_url + "/details?published=true", 200))["metadata"]
+                cold_review = json.loads(owner.request(release_refresh, 202, method="POST", token=owner.csrf()))
+                assert sorted(summary_reads) == ["mangabaka", "mangadex", "mangaupdates"], summary_reads
+                assert len(dex_cover_lookups) == before_cover_lookups
+                assert len(cover_reads) == before_artwork_reads
+                cold_batch = wait_for_provider_batch("ready")
+                assert cold_batch["id"] == cold_review["reviewId"]
+                assert all(field["key"] in {"status", "chapters", "volumes"} for row in cold_batch["rows"] for field in row["fields"])
+                assert json.loads(owner.request(series_url + "/details?published=true", 200))["metadata"] == before_summary
 
                 all_covers_url = provider_covers + "/refresh"
                 owner.request(all_covers_url, 400, method="POST")
@@ -6393,6 +6550,24 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(provider_covers + "/mangabaka/23/refresh", 204, method="PUT", token=owner.csrf(), body=approval)
                 assert owner.request(series_url + "/cover?published=true", 200) == owner.request(baka_thumb, 200)
 
+                # A CDN cooldown must not consume cached artwork or block another host.
+                warm = owner.request(dex_thumb, 200)
+                before = len(cover_reads)
+                assert owner.request(dex_thumb + "&action=true", 200) == warm
+                assert len(cover_reads) == before
+                busy_cover = relay(f"https://uploads.mangadex.org/covers/{dex_id}/busy.jpg")
+                blocked_cover = relay(f"https://uploads.mangadex.org/covers/{dex_id}/blocked.jpg")
+                failure = json.loads(owner.request(busy_cover + "&action=true", 502))
+                assert failure["kind"] == "rate-limited" and failure["retryAt"], failure
+                assert owner.headers["Retry-After"] and owner.headers["Cache-Control"] == "no-store"
+                count = len(cover_reads)
+                failure = json.loads(owner.request(blocked_cover, 502))
+                assert failure["kind"] == "rate-limited" and failure["retryAt"], failure
+                assert len(cover_reads) == count, cover_reads
+                assert owner.request(dex_thumb, 200) == warm
+                owner.request(relay("https://cdn.mangabaka.dev/baka-other.jpg"), 200)
+                assert len(cover_reads) == count + 1, cover_reads
+
             legacy = [entry for entry in entries if entry["id"] in {"anilist", "comicinfo", "mangabaka", "mangaupdates"}]
             with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
                 database.execute("UPDATE library_settings SET metadata_providers = ? WHERE singleton = 1;",
@@ -6402,7 +6577,7 @@ def verify_metadata_providers(executable, fixture):
                 wait_for_server(url)
                 owner = Browser(url)
                 owner.sign_in(password)
-                upgraded = json.loads(owner.request(endpoint, 200))["providers"]
+                upgraded = json.loads(owner.request(settings_endpoint, 200))["providers"]
                 assert [(entry["id"], entry["enabled"]) for entry in upgraded] == [
                     *((entry["id"], entry["enabled"]) for entry in legacy), ("mangadex", False), ("e-hentai", False)]
         finally:
@@ -6437,7 +6612,7 @@ def verify_reviewed_series_structure(executable, fixture):
                 INSERT INTO series_metadata_provider(series_id, provider, external_id)
                 SELECT metadata_id, 'mangadex', ? FROM series_metadata_binding WHERE series_key = ?
                 """, (provider_id, key))
-        owner.request(f"/api/metadata/providers/mangadex/{provider_id}/chapters", 404)
+        owner.request(f"/api/providers/metadata/mangadex/{provider_id}/chapters", 404)
         owner.request(base + "/chapter-volume-map?published=true", 404)
         reviewed = base + "/reviewed-chapter-volumes?published=true"
         assert json.loads(owner.request(reviewed, 200)) == []
@@ -6646,7 +6821,7 @@ def verify_existing_intake_match(executable, fixture):
         root = folder["id"]
         owner.request(f"{LIBRARY_ROOTS}/{root}", 200, method="PUT", token=owner.csrf(),
                       body={"path": folder["path"], "kind": "both"})
-        settings = "/api/metadata/providers"
+        settings = "/api/providers/metadata/settings"
         providers = json.loads(owner.request(settings, 200))["providers"]
         owner.request(settings, 200, method="PUT", token=owner.csrf(),
                       body={"providers": [{"id": provider["id"], "usage": "disabled"} for provider in providers]})

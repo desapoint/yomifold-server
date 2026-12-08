@@ -368,8 +368,8 @@ def verify_import_provider_draft_upgrade(app, data, target_version):
         root = next(folder for folder in owner.roots() if Path(folder["path"]).name == "primary")
         base = f"{LIBRARY_ROOTS}/{root['id']}"
         owner.request(base, 200, method="PUT", token=owner.csrf(), body={"path": root["path"], "kind": "both"})
-        settings = json.loads(owner.request("/api/metadata/providers", 200))
-        owner.request("/api/metadata/providers", 200, method="PUT", token=owner.csrf(), body={
+        settings = json.loads(owner.request("/api/providers/metadata/settings", 200))
+        owner.request("/api/providers/metadata/settings", 200, method="PUT", token=owner.csrf(), body={
             "providers": [{"id": item["id"], "usage": "manual" if item["id"] == "anilist" else "disabled"}
                           for item in settings["providers"]]})
         owner.scan(root["id"])

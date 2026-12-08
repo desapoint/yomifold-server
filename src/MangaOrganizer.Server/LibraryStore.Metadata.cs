@@ -648,7 +648,7 @@ internal sealed partial class LibraryStore
         var summary = ReadText(rows, 3);
         var summaryMarkup = ReadText(rows, 11);
         return new(rows.GetString(0), rows.GetString(1), ReadText(rows, 2),
-            hasProviderLinks && summaryMarkup is null ? MetadataAgent.PlainDescription(summary) : summary, ReadText(rows, 4),
+            hasProviderLinks && summaryMarkup is null ? MetadataDescriptions.ToPlainText(summary) : summary, ReadText(rows, 4),
             ReadInt(rows, 5), ReadInt(rows, 6), details, ReadManualTags(rows, 9))
         {
             AlternateTitles = ReadAlternateTitles(rows, 10),

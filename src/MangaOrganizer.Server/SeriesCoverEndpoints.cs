@@ -15,7 +15,7 @@ internal sealed record ReviewedCoverChoice(string? Kind, string? CandidateId = n
         _ => false,
     };
 
-    public async Task<(PreparedSeriesCover? Cover, IResult? Error)> Prepare(MetadataAgent agent,
+    public async Task<(PreparedSeriesCover? Cover, IResult? Error)> Prepare(ProviderArtworkService agent,
         CancellationToken cancellationToken, ReviewedProviderCover[]? reviewedCovers = null)
     {
         if (Kind != "provider") return (new(CandidateId, null), null);

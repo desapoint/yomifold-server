@@ -59,7 +59,7 @@ internal sealed partial class LibraryStore
             """;
         using var rows = command.ExecuteReader();
         rows.Read();
-        return new(ReadText(rows, 0), ReadText(rows, 1), MetadataAgent.CoverUrl(ReadText(rows, 2)), ReadText(rows, 3),
+        return new(ReadText(rows, 0), ReadText(rows, 1), ProviderArtworkUrls.Resolve(ReadText(rows, 2))?.Url, ReadText(rows, 3),
             rows.IsDBNull(3) ? null : rows.GetString(4), CoverCache.Fingerprint(rows.IsDBNull(5) ? null : rows.GetFieldValue<byte[]>(5)), ReadText(rows, 6), ReadText(rows, 7));
     }
 

@@ -1,3 +1,4 @@
+import { metadataProviderRoutes } from './api';
 import { BookOpen } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -77,7 +78,7 @@ export function CoverPreview({ src, largeSrc, title, className, source }: {
   return <>
     <CoverZoomButton label={`Enlarge ${source ? source + ' ' : ''}cover for ${title}`} onClick={() => setOpen(true)}>{image}</CoverZoomButton>
     {open && <Modal title={`${title} · ${source ? source + ' ' : ''}cover`} wide dismissOnBackdrop onClose={() => setOpen(false)}>
-      <CoverImage src={largeSrc ?? src} fallbackSrc={src} className={enlargedCover} />
+      <CoverImage src={largeSrc ?? src} fallbackSrc={src} className={enlargedCover} explicitAction />
     </Modal>}
   </>;
 }
@@ -92,20 +93,20 @@ function Cover({ rootId, path, available, revision, className, title, highResolu
     fallbackSrc={highResolution ? src : undefined} className={className} title={title} gridThumbnail={gridThumbnail} />;
 }
 
-function providerPreviewUrl(src?: string) {
+function providerPreviewUrl(src?: string, explicitAction = false) {
   return src && /^(?:https?:)?\/\//i.test(src)
-    ? '/api/metadata/providers/cover-preview?url=' + encodeURIComponent(src)
+    ? metadataProviderRoutes.coverPreview(src, explicitAction)
     : src;
 }
 
-export function CoverImage({ src, fallbackSrc, className, title, gridThumbnail = false }: {
-  src?: string; fallbackSrc?: string; className?: string; title?: string; gridThumbnail?: boolean;
+export function CoverImage({ src, fallbackSrc, className, title, gridThumbnail = false, explicitAction = false }: {
+  src?: string; fallbackSrc?: string; className?: string; title?: string; gridThumbnail?: boolean; explicitAction?: boolean;
 }) {
   const [failed, setFailed] = useState<string[]>([]);
-  const image = [src, fallbackSrc].map(providerPreviewUrl).find(url => url && !failed.includes(url));
+  const image = [src, fallbackSrc].map(url => providerPreviewUrl(url, explicitAction)).find(url => url && !failed.includes(url));
   return (
     <span title={title} className={`${gridThumbnail ? 'relative ' : ''}grid place-items-center overflow-hidden bg-nav-active text-nav-icon ${className ?? ''}`}>
-      {image ? <img src={image} alt="" loading="lazy" decoding={gridThumbnail ? 'sync' : 'async'} referrerPolicy="no-referrer"
+      {image ? <img src={image} alt="" loading={explicitAction ? 'eager' : 'lazy'} decoding={gridThumbnail ? 'sync' : 'async'} referrerPolicy="no-referrer"
         onError={() => setFailed(urls => [...urls, image])}
         className={gridThumbnail ? 'absolute inset-0 h-full w-full object-cover' :
           'h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.025] motion-reduce:transform-none'} /> :

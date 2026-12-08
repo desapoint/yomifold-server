@@ -30,7 +30,7 @@ internal static class MetadataQueueEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
 
         queue.MapPost("/{root:guid}/{series}", async (Guid root, string series, MetadataSuggestionConfirmation input,
-            LibraryStore store, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+            LibraryStore store, ProviderArtworkService agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(series) ||
                 input.Revision is not { Length: 32 } revision || !revision.All(char.IsAsciiHexDigit) ||

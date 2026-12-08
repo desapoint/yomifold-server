@@ -2,10 +2,10 @@ name: Primary server foundation
 
 on:
   pull_request:
-    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
+    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/provider_scheduling/**', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
   push:
     branches: [main]
-    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
+    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/provider_scheduling/**', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
   workflow_dispatch:
 
 permissions:
@@ -44,6 +44,7 @@ jobs:
         run: |
           npm ci
           npm run build
+      - run: dotnet run --project tests/provider_scheduling --configuration Release
       - run: dotnet restore src/MangaOrganizer.Server --locked-mode
       - run: dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish
       - run: python tests/foundation_smoke.py --app publish/${{ matrix.executable }}

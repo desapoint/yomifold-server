@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, GripVertical, Save, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent } from 'react';
-import { getCsrfToken } from './api';
+import { getCsrfToken, metadataProviderRoutes } from './api';
 import { GalleryMetadataDialog } from './ProviderReferenceDialogs';
 import { Button, SectionHeader } from './ui';
 import { Select } from './Select';
@@ -17,7 +17,7 @@ const usageOptions = [
   { value: 'manual', label: 'Manual' },
   { value: 'disabled', label: 'Disabled' },
 ];
-const endpoint = '/api/metadata/providers';
+const endpoint = metadataProviderRoutes.settings;
 
 export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => void }) {
   const [providers, setProviders] = useState<Provider[]>();

@@ -1,6 +1,6 @@
-import { getCsrfToken } from './api';
+import { getCsrfToken, metadataProviderRoutes } from './api';
 import { Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Select } from './Select';
 import { ProviderCoverPreview } from './SeriesCover';
@@ -17,7 +17,7 @@ export type MetadataGroupPreview = {
   coverSource?: string | null; mode: 'single' | 'combined'; combineLists: boolean; automaticOnly: boolean;
 };
 export type MetadataSearchResults = {
-  matches: MetadataCandidate[]; groups: { members: MetadataCandidate[] }[]; failures: { provider: string }[];
+  matches: MetadataCandidate[]; groups: { members: MetadataCandidate[] }[]; failures: { provider: string; retryAt?: string | null; kind?: string; deferred?: boolean }[];
 };
 export const providerNames: Record<string, string> = {
   anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex',
@@ -25,9 +25,10 @@ export const providerNames: Record<string, string> = {
   bookwalker: 'BookWalker', shikimori: 'Shikimori', manual: 'Manual', combined: 'Combined metadata',
 };
 
-export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOut, excluded = '', fixedProvider, searchLabel }: {
+export function ProviderSearchForm({ query, setQuery, busy, searching = false, onCancel, onSubmit, onSignedOut, excluded = '', fixedProvider, searchLabel }: {
   query: string; setQuery: (query: string) => void; busy: boolean; onSubmit: (provider: string, exact: boolean) => void;
   onSignedOut: () => void; excluded?: string; fixedProvider?: string; searchLabel?: string;
+  searching?: boolean; onCancel?: () => void;
 }) {
   const [options, setOptions] = useState<{ value: string; label: string }[]>([]);
   const [provider, setProvider] = useState('all');
@@ -35,7 +36,7 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
   useEffect(() => {
     if (fixedProvider) return;
     const request = new AbortController();
-    void fetch('/api/metadata/providers', { signal: request.signal }).then(async response => {
+    void fetch(metadataProviderRoutes.settings, { signal: request.signal }).then(async response => {
       if (response.status === 401) return onSignedOut();
       if (!response.ok) return;
       const settings = await response.json() as { providers: { id: string; enabled: boolean; label: string; linkOnly: boolean }[] };
@@ -56,7 +57,10 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
       onChange={event => setQuery(event.target.value)} />
     {!fixedProvider && <Select label="Metadata provider" hideLabel value={selected} onChange={setProvider} disabled={busy}
         options={[{ value: 'all', label: 'All available providers' }, ...options]} />}
-    <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{busy ? 'Searching…' : searchLabel ?? (fixedProvider ? 'Search' : 'Search providers')}</Button>
+    <div className="flex flex-wrap gap-2">
+      <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{searching ? 'Search again' : searchLabel ?? (fixedProvider ? 'Search' : 'Search providers')}</Button>
+      {searching && onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Stop search</Button>}
+    </div>
     <label className="flex items-center gap-2 text-sm text-muted sm:col-span-full">
       <input type="checkbox" checked={exact} disabled={busy} onChange={event => setExact(event.target.checked)} />
       Look up an exact ID
@@ -64,18 +68,155 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
   </form>;
 }
 
-export async function searchProviders(query: string, provider: string, scope: Record<string, string>, onSignedOut: () => void, exact = false) {
+export async function searchProviders(query: string, provider: string, scope: Record<string, string>, onSignedOut: () => void, exact = false, onProgress?: (result: MetadataSearchResults, pending: string[], continuation?: string) => void, signal?: AbortSignal, resume?: string) {
   const value = query.trim();
   const params = new URLSearchParams({ ...scope, title: value });
   if (provider) params.set('provider', provider);
   if (exact && !value.includes(':')) params.set('id', value);
-  const response = await fetch('/api/metadata/providers/search?' + params);
+  if (onProgress) params.set('stream', 'true');
+  if (resume) params.set('resume', resume);
+  const response = await fetch(metadataProviderRoutes.search + '?' + params, { signal });
   if (response.status === 401) { onSignedOut(); return null; }
   if (!response.ok) {
     const issue = await response.json().catch(() => null) as { message?: string } | null;
     throw new Error(issue?.message ?? 'Could not search metadata providers.');
   }
-  return await response.json() as MetadataSearchResults;
+  if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    const result = await response.json() as MetadataSearchResults;
+    onProgress?.(result, []);
+    return result;
+  }
+  if (!response.body) throw new Error('No metadata response stream.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let latest: MetadataSearchResults | undefined;
+  let complete = false;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const snapshot = JSON.parse(line) as { result: MetadataSearchResults; pending: string[]; continuation?: string };
+        latest = snapshot.result;
+        complete = snapshot.pending.length === 0;
+        onProgress?.(latest, snapshot.pending, snapshot.continuation);
+      }
+      if (done) break;
+    }
+    if (!latest || !complete || buffer.trim()) throw new Error('Metadata search ended before all providers finished. Partial results remain available.');
+    return latest;
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+
+type ProviderFailure = MetadataSearchResults['failures'][number];
+export type ProviderSearchState = {
+  provider: string; state: 'searching' | 'complete' | 'failed' | 'cancelled' | 'interrupted';
+  count: number; failure?: ProviderFailure;
+};
+
+// Each search has an independent controller and generation. Late snapshots,
+// JSON fallbacks and finally handlers cannot overwrite a replacement search.
+export function useProviderSearchSession() {
+  const request = useRef<AbortController | null>(null);
+  const continuation = useRef<string | undefined>(undefined);
+  const attempted = useRef(new Set<string>());
+  const [searching, setSearching] = useState(false);
+  const [statuses, setStatuses] = useState<ProviderSearchState[]>([]);
+  useEffect(() => () => { request.current?.abort(); request.current = null; }, []);
+
+  function current(controller: AbortController) {
+    return request.current === controller && !controller.signal.aborted;
+  }
+  function begin(retryProvider?: string) {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const resume = retryProvider ? continuation.current : undefined;
+    attempted.current = new Set(retryProvider ? [retryProvider] : []);
+    if (!retryProvider) {
+      continuation.current = undefined;
+      setStatuses([]);
+    } else {
+      setStatuses(previous => previous.map(item => item.provider === retryProvider
+        ? { ...item, state: 'searching', failure: undefined } : item));
+    }
+    setSearching(true);
+    return { controller, resume };
+  }
+  function accept(controller: AbortController, result: MetadataSearchResults, pending: string[], selected?: string, token?: string) {
+    if (!current(controller)) return false;
+    if (token) continuation.current = token;
+    for (const id of pending) attempted.current.add(id);
+    if (selected) attempted.current.add(selected);
+    const active = new Set(attempted.current);
+    setStatuses(previous => {
+      const ids = [...new Set([...previous.map(item => item.provider), ...active,
+        ...result.matches.map(item => item.provider), ...result.failures.map(item => item.provider)])];
+      return ids.map((provider): ProviderSearchState => {
+        const failure = result.failures.find(item => item.provider === provider);
+        const count = result.matches.filter(item => item.provider === provider).length;
+        if (pending.includes(provider)) return { provider, count, state: 'searching' };
+        if (failure) return { provider, count, state: 'failed', failure };
+        if (active.has(provider) || count) return { provider, count, state: 'complete' };
+        return previous.find(item => item.provider === provider) ?? { provider, count, state: 'complete' };
+      });
+    });
+    return true;
+  }
+  function finish(controller: AbortController, interrupted = false) {
+    if (!current(controller)) return;
+    request.current = null;
+    setSearching(false);
+    if (interrupted) setStatuses(previous => previous.map(item =>
+      item.state === 'searching' ? { ...item, state: 'interrupted' } : item));
+  }
+  function cancel() {
+    request.current?.abort();
+    request.current = null;
+    setSearching(false);
+    setStatuses(previous => previous.map(item => item.state === 'searching' ? { ...item, state: 'cancelled' } : item));
+  }
+  return { searching, statuses, current, begin, accept, finish, cancel, canRetry: !!continuation.current };
+}
+
+function providerStateLabel(item: ProviderSearchState) {
+  if (item.state === 'searching') return 'Searching…';
+  if (item.state === 'complete') return item.count ? item.count + (item.count === 1 ? ' result' : ' results') : 'Complete · no matches';
+  if (item.state === 'cancelled') return 'Cancelled';
+  if (item.state === 'interrupted') return 'Connection interrupted';
+  const failure = item.failure;
+  return failure?.kind === 'rate-limited' ? 'Rate limited' : failure?.kind === 'authentication' ? 'Authentication failed' :
+    failure?.kind === 'queue-timeout' || failure?.deferred ? 'Busy' :
+    failure?.kind === 'execution-timeout' ? 'Request timed out' :
+    failure?.kind === 'overall-timeout' ? 'Operation timed out' : 'Unavailable';
+}
+
+export function ProviderSearchProgress({ statuses, searching, onRetry, locked = false }: {
+  statuses: ProviderSearchState[]; searching: boolean; onRetry?: (provider: string) => void; locked?: boolean;
+}) {
+  if (!statuses.length) return searching ? <p role="status" className="text-sm text-muted">Starting search…</p> : null;
+  return <section aria-label="Provider search progress" className="my-3 grid gap-1 rounded-lg border border-line p-3">
+    <p role="status" className="m-0 text-sm font-medium">{statuses.filter(item => item.state !== 'searching').length} of {statuses.length} providers finished</p>
+    <ul className="m-0 grid list-none gap-1 p-0">
+      {statuses.map(item => <li key={item.provider} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span>{providerNames[item.provider] ?? item.provider}</span>
+        <span className={item.state === 'failed' || item.state === 'interrupted' ? 'text-warning' : 'text-muted'}>
+          {providerStateLabel(item)}
+          {item.failure?.retryAt && ' · Retry after ' + new Date(item.failure.retryAt).toLocaleTimeString()}
+        </span>
+        {onRetry && ['failed', 'cancelled', 'interrupted'].includes(item.state) &&
+          <Button type="button" variant="secondary" disabled={locked || searching} onClick={() => onRetry(item.provider)}
+            title="Retry this provider and keep the other results">Retry provider</Button>}
+      </li>)}
+    </ul>
+    {searching && <p className="m-0 text-xs text-muted">Available results can be reviewed while other providers finish.</p>}
+    {!searching && onRetry && statuses.some(item => ['failed', 'cancelled', 'interrupted'].includes(item.state)) &&
+      <p className="m-0 text-xs text-muted">Retrying a provider keeps other results and updates their grouping.</p>}
+  </section>;
 }
 
 export function MetadataResultCard({ candidate, providers = [candidate.provider], actions }: {
@@ -132,12 +273,12 @@ export function cachedGroupMetadata(group: { members: MetadataCandidate[]; previ
 }
 
 export async function prepareProviderReview(url: string, published: boolean, candidates: ProviderReference[],
-  mode: 'single' | 'combined', combineLists: boolean, onSignedOut: () => void, ordered = false, cached?: CachedSuggestion) {
+  mode: 'single' | 'combined', combineLists: boolean, onSignedOut: () => void, ordered = false, cached?: CachedSuggestion, display = false, signal?: AbortSignal) {
   const references = candidates.map(({ provider, id }) => ({ provider, id }));
   const lead = references[0];
   if (!lead) throw new Error('Choose a metadata source.');
-  const response = await fetch(url + '/metadata/compose?published=' + published, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+  const response = await fetch(url + '/metadata/compose?published=' + published + (display ? '&display=true' : ''), {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     body: JSON.stringify({ lead, candidates: references, mode, combineLists, ordered,
       suggestionRevision: cached?.revision, automaticOnly: cached?.automaticOnly }),
   });
@@ -162,13 +303,14 @@ export function useProviderArtwork(url: string, published: boolean, links: Provi
     const targets = JSON.parse(unresolved) as ProviderIdentity[];
     if (!targets.length) return;
     let disposed = false;
-    void Promise.allSettled(targets.map(link => prepareProviderReview(url, published, [link], 'single', false, onSignedOut)))
+    const controller = new AbortController();
+    void Promise.allSettled(targets.map(link => prepareProviderReview(url, published, [link], 'single', false, onSignedOut, false, undefined, true, controller.signal)))
       .then(results => {
         if (disposed) return;
         const covers = results.flatMap(result => result.status === 'fulfilled' ? result.value?.covers ?? [] : []);
         setLoaded({ key: unresolved, covers, failed: results.some(result => result.status === 'rejected') });
       });
-    return () => { disposed = true; };
+    return () => { disposed = true; controller.abort(); };
   }, [url, published, unresolved, onSignedOut]);
 
   const result = loaded?.key === unresolved ? loaded : undefined;

@@ -1,12 +1,11 @@
 import { Search } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { getCsrfToken, metadataProviderRoutes } from './api';
 import { Button, Modal, SearchField } from './ui';
 
 type DialogProps = { onSignedOut: () => void; onClose: () => void };
 type Gallery = { title: string; alternateTitle: string | null; category: string | null; tags: string[] };
-const providers = '/api/metadata/providers';
 
 export function GalleryMetadataDialog({ onSignedOut, onClose }: DialogProps) {
   const [url, setUrl] = useState('');
@@ -21,7 +20,7 @@ export function GalleryMetadataDialog({ onSignedOut, onClose }: DialogProps) {
     setError('');
     setGallery(undefined);
     try {
-      const response = await fetch(providers + '/e-hentai/gallery', {
+      const response = await fetch(metadataProviderRoutes.gallery('e-hentai'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
         body: JSON.stringify({ url: url.trim() }),
