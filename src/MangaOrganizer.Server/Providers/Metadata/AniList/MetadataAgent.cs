@@ -38,7 +38,8 @@ internal sealed partial class MetadataAgent : IDisposable
         return data?.Media is { } media ? ToMatch(media) : null;
     }
 
-    public async Task<AniListReleaseProgress?> ReadReleaseProgress(int id, CancellationToken cancellationToken)
+    // Fetch series-level summary fields without requesting full metadata.
+    public async Task<AniListPublicationSummary?> ReadPublicationSummary(int id, CancellationToken cancellationToken)
     {
         const string query = "query($id:Int!){Media(id:$id,type:MANGA){id status chapters volumes}}";
         var data = await client.Request(query, new { id }, cancellationToken);

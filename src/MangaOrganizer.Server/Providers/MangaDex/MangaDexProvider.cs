@@ -22,6 +22,6 @@ internal sealed class MangaDexProvider : IMetadataProviderModule
             services.GetRequiredService<MangaDexPersonalClient>()));
         builder.AddCapability<IRemoteMetadataProvider>(MetadataProviderCapabilities.Remote,
             services => new MangaDexMetadataProvider(services.GetRequiredService<MangaDexClient>()),
-            MetadataProviderCapabilities.SeriesCoverUrls);
+            MetadataProviderCapabilities.SeriesCoverUrls, MetadataProviderCapabilities.PublicationSummaryRefresh);
     }
 }

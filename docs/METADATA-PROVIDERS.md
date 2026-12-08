@@ -145,12 +145,30 @@ schema and existing environment configuration keys are unchanged.
 
 | Module | Metadata features |
 | --- | --- |
-| AniList | Title search, ID lookup, refresh, series cover URLs, prioritized queued search, lightweight release-progress query |
-| MangaUpdates | Title search, ID lookup, refresh, series cover URLs |
-| MangaBaka | Title search, ID lookup, refresh, series cover URLs |
-| MangaDex | Title search, ID lookup, refresh, series cover URLs, existing personal-client authentication |
+| AniList | Title search, ID lookup, refresh, series cover URLs, publication-summary refresh |
+| MangaUpdates | Title search, ID lookup, refresh, series cover URLs, publication-summary refresh |
+| MangaBaka | Title search, ID lookup, refresh, series cover URLs, publication-summary refresh |
+| MangaDex | Title search, ID lookup, refresh, series cover URLs, publication-summary refresh, existing personal-client authentication |
 | ComicInfo | Embedded metadata |
 | E-Hentai | Gallery URL lookup |
+
+Publication-summary refresh (`publication-summary-refresh`) is available for all
+four remote providers. The existing series-owned refresh operation updates only
+nonempty status and reported chapter/volume totals; it neither imports chapter
+or volume membership nor changes reader progress. AniList uses a narrow GraphQL
+query; other adapters reuse the normal series listing and its existing cache
+policy. Current mapped fields:
+
+| Provider | Status | Chapter total | Volume total |
+| --- | --- | --- | --- |
+| AniList | Yes | Yes | Yes |
+| MangaBaka | Yes | Reported total_chapters | Existing final_volume mapping (a final number is not necessarily a count) |
+| MangaDex | Yes | Not supplied | Not supplied |
+| MangaUpdates | Completed only (FINISHED) | Not supplied | Not supplied |
+
+MangaDex's lastChapter and lastVolume are intentionally not interpreted as counts.
+Missing values do not clear existing totals. Queued search prioritization is
+internal transport scheduling, not a capability advertised to API consumers.
 
 The four remote providers return cover URLs as metadata; that is not independent
 artwork discovery. MangaDex remains series-only; see

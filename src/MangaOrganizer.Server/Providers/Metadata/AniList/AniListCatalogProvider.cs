@@ -20,7 +20,6 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
         return match?.ProviderId == requested ? ToCandidate(match) : null;
     }
 
-    // The lightweight progress query is an adapter optimization, not a separate workflow.
     public async Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh)
     {
         var match = await Read(id, cancellationToken);
@@ -30,11 +29,11 @@ internal sealed class AniListCatalogProvider(MetadataAgent agent) : IRemoteMetad
             : match;
     }
 
-    public async Task<MetadataSourceReading?> ReadProgress(string id, CancellationToken cancellationToken)
+    public async Task<MetadataSourceReading?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
     {
         if (!IsValidId(id)) return null;
         var requested = int.Parse(id, CultureInfo.InvariantCulture);
-        if (await agent.ReadReleaseProgress(requested, cancellationToken) is not { } progress || progress.ProviderId != requested) return null;
+        if (await agent.ReadPublicationSummary(requested, cancellationToken) is not { } progress || progress.ProviderId != requested) return null;
         return new(new SeriesMetadata("", "manga", null, null, progress.Status, progress.TotalChapters, progress.TotalVolumes, null),
             AniListCatalogProvider.Origin(requested, DateTimeOffset.UtcNow));
     }

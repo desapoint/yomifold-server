@@ -19,4 +19,4 @@ internal sealed record MetadataMatch(int ProviderId, string Title, string? Alter
         { AlternateTitles = AlternateTitles, SummaryMarkup = SummaryMarkup, ProviderIdentities = Upstream }, TitleVariants ?? []);
 }
 
-internal sealed record AniListReleaseProgress(int ProviderId, string? Status, int? TotalChapters, int? TotalVolumes);
+internal sealed record AniListPublicationSummary(int ProviderId, string? Status, int? TotalChapters, int? TotalVolumes);

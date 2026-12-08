@@ -14,6 +14,6 @@ internal sealed class MangaBakaProvider : IMetadataProviderModule
             services.GetRequiredService<IConfiguration>()["MANGA_ORGANIZER_MANGABAKA_SERVICE_URL"]));
         builder.AddCapability<IRemoteMetadataProvider>(MetadataProviderCapabilities.Remote,
             services => new MangaBakaMetadataProvider(services.GetRequiredService<MangaBakaClient>()),
-            MetadataProviderCapabilities.SeriesCoverUrls);
+            MetadataProviderCapabilities.SeriesCoverUrls, MetadataProviderCapabilities.PublicationSummaryRefresh);
     }
 }

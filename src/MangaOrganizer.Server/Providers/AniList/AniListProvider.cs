@@ -19,6 +19,6 @@ internal sealed class AniListProvider : IMetadataProviderModule
         builder.AddCapability<IRemoteMetadataProvider>(MetadataProviderCapabilities.Remote,
             services => new AniListCatalogProvider(services.GetRequiredService<MetadataAgent>()),
             MetadataProviderCapabilities.SeriesCoverUrls,
-            MetadataProviderCapabilities.PrioritizedQueuedSearch, MetadataProviderCapabilities.LightweightReleaseProgress);
+            MetadataProviderCapabilities.PublicationSummaryRefresh);
     }
 }

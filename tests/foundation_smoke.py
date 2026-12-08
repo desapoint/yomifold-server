@@ -5808,7 +5808,8 @@ def verify_metadata_providers(executable, fixture):
     dex_filename = "centaur-cover_01.jpg"
     dex = {"id": dex_id, "type": "manga", "attributes": {"title": {"en": "Fixture Match"},
            "altTitles": [{"ja-ro": "Alternate Dex"}], "description": {"en": "Fixture series"},
-           "status": "ongoing", "links": {"al": "42", "mu": "53olqck", "bw": "fixture-edition", "future": "future-entry"},
+           "status": "ongoing", "lastChapter": "5.5", "lastVolume": "3",
+           "links": {"al": "42", "mu": "53olqck", "bw": "fixture-edition", "future": "future-entry"},
            "tags": [{"attributes": {"name": {"en": "Adventure"}, "group": "genre"}},
                     {"attributes": {"name": {"en": "fantasy"}, "group": "genre"}}]},
            "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}},
@@ -5945,7 +5946,7 @@ def verify_metadata_providers(executable, fixture):
                     "website": "https://www.mangaupdates.com/",
                     "terms": "https://mangaupdates.apidocumentation.com/"}
                 assert module["capabilities"] == [{
-                    "id": "metadata", "features": ["title-search", "id-lookup", "refresh", "series-cover-urls"]}]
+                    "id": "metadata", "features": ["title-search", "id-lookup", "refresh", "series-cover-urls", "publication-summary-refresh"]}]
                 assert json.loads(owner.request("/api/providers/mangaupdates", 200)) == module
                 baka_module = next(item for item in registry if item["descriptor"]["id"] == "mangabaka")
                 assert baka_module["capabilities"] == module["capabilities"]
@@ -5954,8 +5955,7 @@ def verify_metadata_providers(executable, fixture):
                 assert dex_module["capabilities"] == module["capabilities"]
                 assert json.loads(owner.request("/api/providers/mangadex", 200)) == dex_module
                 anilist_module = next(item for item in registry if item["descriptor"]["id"] == "anilist")
-                assert anilist_module["capabilities"] == [{"id": "metadata", "features":
-                    [*module["capabilities"][0]["features"], "prioritized-queued-search", "lightweight-release-progress"]}]
+                assert anilist_module["capabilities"] == module["capabilities"]
                 assert json.loads(owner.request("/api/providers/anilist", 200)) == anilist_module
                 comicinfo_module = next(item for item in registry if item["descriptor"]["id"] == "comicinfo")
                 assert comicinfo_module["capabilities"] == [{"id": "metadata", "features": ["embedded-metadata"]}]
@@ -6038,9 +6038,11 @@ def verify_metadata_providers(executable, fixture):
                 assert {match["id"] for match in updates} == {str(mu_id), "5"}
                 assert manga_dex["upstream"]["anilist"]["id"] == "42" and manga_dex["upstream"]["manga_updates"]["id"] == "53olqck"
                 assert manga_dex["metadata"]["artist"] == "Dex Artist" and manga_dex["metadata"]["totalChapters"] is None
+                assert manga_dex["metadata"]["totalVolumes"] is None
                 assert local["metadata"]["author"] == "Local Writer" and local["origin"]["source"] == "comicinfo"
                 assert manga_baka["upstream"]["anilist"]["id"] == "42" and manga_baka["metadata"]["totalChapters"] == 12
                 assert manga_updates["metadata"]["artist"] == "Fixture Artist" and manga_updates["metadata"]["status"] == "FINISHED"
+                assert manga_updates["metadata"]["totalChapters"] is None and manga_updates["metadata"]["totalVolumes"] is None
                 assert related["metadata"]["title"] == "Related Title" and "Fixture Match" in related["metadata"]["alternateTitles"]
                 assert manga_baka["url"] == baka["canonical_url"]
                 assert manga_baka["metadata"]["providerDetails"]["coverLargeUrl"] == "https://example.test/baka-full.jpg"
@@ -6323,7 +6325,10 @@ def verify_metadata_providers(executable, fixture):
                 row, = batch["rows"]
                 fields = {field["key"]: field for field in row["fields"]}
                 assert fields.keys() <= {"status", "chapters", "volumes"}, fields
-                assert {"mangabaka", "mangadex"} <= fields["status"]["candidates"].keys(), fields
+                assert {"mangabaka", "mangadex", "mangaupdates"} <= fields["status"]["candidates"].keys(), fields
+                for key in ("chapters", "volumes"):
+                    if key in fields:
+                        assert set(fields[key]["candidates"]) == {"mangabaka"}, fields
                 assert fields["status"]["recommended"] == "current"
                 selection = {"seriesKey": series["key"],
                              "fields": {key: "mangabaka" for key, field in fields.items() if "mangabaka" in field["candidates"]}}
@@ -6413,6 +6418,19 @@ def verify_metadata_providers(executable, fixture):
                 assert cleared["title"] == original and cleared["summary"] is None and cleared["staff"] == []
                 assert cleared["providerDetails"]["startYear"] is None and cleared["providerDetails"]["countryOfOrigin"] is None
                 assert link_map(json.loads(owner.request(other_links, 200))) == {"mangaupdates": "5"}
+
+                # A status-only source participates in publication-summary refresh
+                # without replacing any other metadata or inventing counts.
+                owner.request(other_url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(),
+                              body={"title": original, "status": "RELEASING", "totalChapters": 19, "totalVolumes": 4})
+                before_summary = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
+                owner.request(other_url + "/metadata/refresh-progress?published=true", 204,
+                              method="POST", token=owner.csrf())
+                after_summary = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
+                assert after_summary["status"] == "FINISHED"
+                assert after_summary["totalChapters"] == 19 and after_summary["totalVolumes"] == 4
+                assert after_summary["title"] == before_summary["title"]
+                assert after_summary["summary"] == before_summary["summary"]
 
             with start_app(executable, data, primary.parent, password, metadata_service=provider_url + "/graphql",
                            provider_service=provider_url, mangadex_credentials=credentials) as url:
