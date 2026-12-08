@@ -141,3 +141,20 @@ This matrix describes observed intermediate-revision evidence, not a final quali
 | E18 | Exact preservation of authoritative rows and derived-cache invalidation at upgrade verified before preview failure. Remaining activation/withdrawal, offline/re-add, repeated operation and rename/cache evidence unqualified. |
 
 [Run 48184605973](https://github.com/desapoint/yomifold-server/actions/runs/48184605973) rendered actual React components and uploaded HTML, screenshot and JSON evidence. Filter latency is a known blocker: median broad query 6.4739 s versus 0.0330 s baseline for 60 synthetic works. Correction `52e6fa9` reuses the exact summary query's prepared statement; [remeasurement and upgrade rerun](https://github.com/desapoint/yomifold-server/actions/runs/48185130516) pending. No new schema beyond 0082, no T02A, no merge.
+
+## Green CI and performance architecture checkpoint — 2026-12-08
+
+All five applicable workflows passed on exact tested head `23e6d92e0e8009754ee45c51932430d093dbf665`; see [progress.md](../progress.md) for run IDs. The cross-revision gate now completed the post-upgrade declaration/withdrawal and offline recovery assertions as well as the prior exact-state comparison. [JSON/UI evidence](https://github.com/desapoint/yomifold-server/actions/runs/48185368819/artifacts/16228493112) uploaded. Prior intermediate failures are historical, not current CI failures.
+
+| Case group | Verified result at tested head / remaining evidence |
+| --- | --- |
+| E01–E07, E09, E11 | Foundation and focused catalog steps green, including decimal/zero/alias counts, missing fractional labels, translations, resets and reviewed crosswalks, reader gaps and named ordinal fixtures. |
+| E12–E14, E16 | Foundation and exact upgrade steps green, including existing mark-only history, preference/conflict preservation, explicit registration/auth/staleness, overrides and metadata shrink. |
+| E08, E10 | Related count-refresh and decimal-terminal tests green; exact named-bonus 10→9→null stable-ID/read case and already-read 6.5 prerequisite remain explicit fixture gaps. |
+| E15 | Whole-file and volume fallback and offline/re-add passed; explicit unreadable-media classification remains to qualify. |
+| E17 | Existing catalog pagination, filters, publication/association and import regressions green; reconcile explicit draft isolation across summary/filter surfaces. |
+| E18 | Exact row preservation, derived-cache reset, declaration/withdrawal, rescan, offline/re-add and owner isolation passed; targeted affected-work/owner invalidation and idempotent rename/refresh evidence remains open. |
+
+### Maintained data, not per-filter reconstruction
+
+Prepared SQL reuse has removed most of the initial 196× regression but not all of the additional cost. The latest broad/selective medians are 170.63/128.81 ms vs baseline 34.37/35.43 ms for 60 synthetic groups. Filtering currently calls the canonical summary projection separately for every selected work. Canonical publication evidence is already maintained; availability counts are derived, owner-independent read-model data, not a new source of truth. Prefer indexed maintained summary rows for the published root/group scope, derived from the same projection used for details, reusing the existing work-dependency and snapshot-safety approach in `CoverReadingCache`. Include coverage, mapping, declaration, publication-cohort, metadata and root/reader-availability changes in invalidation; retain existing owner-scoped reading state and do not persist fabricated provider labels. Refresh only dirty groups, never return stale cached metrics as current, validate state preservation and demonstrate benchmark improvements for cold/warm and changed-work scenarios at larger representative scale. No new schema or runtime implementation for this recommendation is included in this documentation checkpoint. This and exact remaining acceptance fixtures keep PR #155 draft despite green CI.
