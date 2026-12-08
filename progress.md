@@ -82,3 +82,26 @@ Validated head: `f33dfa521558d8dfa7f00f4fe27f7de0f9509068`; base: `ca61396cc7f47
 - [Development release](https://github.com/desapoint/yomifold-server/actions/runs/48130099220): seven applicable jobs passed, publish skipped as expected.
 
 Thirteen jobs passed, zero failed. Final qualification record changes documentation only; production and test blobs remain identical to the validated revision. No local .NET/Docker execution or live-library qualification claimed. Proceed with Phase 0.3 only in its own PR.
+
+## Phase 0.3 — publication persistence organization
+
+- Date: 2026-12-08.
+- Status: eight source relocations implemented and draft PR opened; post-move RF01–RF09 qualification pending.
+- Base: PR #150, `ab18e36b4f14a19b8c2c1bc52d9527e374eb9faf` (documentation-only qualification record following green `f33dfa5`).
+- Branch: `refactor/publication-structure-persistence`. Separate stacked PR; no merge authorization.
+- Scope: relocate eight existing LibraryStore partials into `Storage/PublicationStructure/` per plan section 2.3.2. Preserve the current metadata location of `LibraryStore.ReleaseMetadata.cs` as an explicitly documented current-HEAD exception; do not duplicate or move provider/metadata infrastructure.
+- Baseline: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48130099234), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48130099227), [release](https://github.com/desapoint/yomifold-server/actions/runs/48130099220), [parity](https://github.com/desapoint/yomifold-server/actions/runs/48130099229); 13 jobs passed, zero failed.
+- Exact manifest and consumer impact: [impact document](docs/PUBLICATION-STRUCTURE-IMPACT.md). Same namespace, SQL, schema, API, state and reading behavior; no new test expectations.
+- Local clone/.NET/Docker and real-library qualification unavailable. Reuse hosted RF01–RF09 before declaring completion.
+- Next task after qualified Phase 0.3: Phase 0.4 reader and continuity relocation; validate actual paths and retain all reader/mobile API contracts. Do not implement it here.
+
+### Phase 0.3 implementation evidence
+
+- Documentation and Docker allowlist commit: `384076a7a9b9b933fb6e6c4a3f06fb3d0f7defae`.
+- Exact eight-file move commit: `2e56fb29591fd82914394178b679ba11ed58e34f`.
+- PR: [#151](https://github.com/desapoint/yomifold-server/pull/151), stacked on PR #150, draft/unmerged.
+- RF01: Git trees show exactly 16 changed paths in the move commit (eight removed and eight added); every destination blob matches its original, with no duplicate filenames. GitHub compare shows eight zero-line renames. The existing release-metadata partial remains byte-identical at its established path.
+- RF02–RF07: baseline passed; candidate CI pending.
+- RF08: SDK compile globs, test links, Docker allowlist and workflow guard checked; hosted path/whitespace audit pending.
+- RF09: reuse unchanged cross-revision indexed-library and checkpoint fixture; candidate execution pending.
+- Phase 0.4 has not started. Qualify candidate before proceeding.

@@ -49,7 +49,14 @@ Phase 0.2 organizes the existing scan orchestration and persistence separately:
 
 The scanner delegates archive evidence discovery to the existing publication structure code; it does not own publication rules, reader sessions or mobile APIs. Shared root/path validation remains callable by other modules. Scan persistence retains its existing SQL, transaction boundaries, checkpoint format and publication semantics. These moves do not split the mixed scan/publish methods in `LibraryStore.cs` or alter service registration. All files retain the existing namespace and assembly. Docker explicitly includes the two nested source trees.
 
-Future independently qualified relocations will organize publication persistence, reading and intake/endpoints. Do not introduce new domain types or move unrelated media or provider code in this slice. See the [impact and move manifest](PUBLICATION-STRUCTURE-IMPACT.md) and [implementation progress](../progress.md).
+Phase 0.3 groups existing SQLite publication persistence under `Storage/PublicationStructure/`:
+
+- `LibraryStore.ChapterIdentities.cs`, `LibraryStore.CanonicalChapterState.cs`, `LibraryStore.WorkIdentity.cs`: existing canonical identities, equivalences, mapping previews/transactions, completion and preferences.
+- `LibraryStore.ChapterCatalog.cs`, `LibraryStore.FileCoverage.cs`, `LibraryStore.Editions.cs`, `LibraryStore.FolderChapters.cs`, `LibraryStore.SeriesChapterMap.cs`: existing catalog projections, coverage edits, edition membership, folder-derived chapter staging and reviewed chapter-volume links.
+
+All remain partials of the same LibraryStore and retain their existing namespace, SQL, transaction boundaries, DTOs, migration callbacks and behavior. The storage folder owns indexed projections and transactional persistence, not a second independent parser or catalog. Existing scanning, review and reader consumers continue using the same methods. `Library/Metadata/Publication/LibraryStore.ReleaseMetadata.cs` stays at its established metadata location (PR #148), together with the publication metadata refresh workflow; do not move or duplicate it merely to match the older tree. This is an explicit current-HEAD exception to the proposed layout. Docker includes the new storage tree.
+
+Future independently qualified relocations will organize reading and intake/endpoints. Do not introduce new domain types or move unrelated media or provider code in this slice. See the [impact and move manifest](PUBLICATION-STRUCTURE-IMPACT.md) and [implementation progress](../progress.md).
 
 ## WebUI design requirements
 

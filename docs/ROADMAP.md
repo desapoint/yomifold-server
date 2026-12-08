@@ -53,7 +53,8 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 
 - [x] Phase 0.1 (T01/T01A first slice): relocate the three existing parsing/discovery source files without changing their bytes; verify compile, Docker and packaging paths and RF01–RF09 parity gates. Hosted CI passed at `77b1cb3`; [PR #149](https://github.com/desapoint/yomifold-server/pull/149) remains unmerged.
 - [x] Phase 0.2 (T01A): relocate scan orchestration, hashing, scan progress and the two scan-persistence partials; RF01–RF09 passed at `f33dfa5`; [PR #150](https://github.com/desapoint/yomifold-server/pull/150) remains unmerged.
-- [ ] Remaining Phase 0 slices: publication persistence, reader/continuity, then intake/endpoints; each requires its own qualified PR.
+- [ ] Phase 0.3 (T01A): relocate eight publication-persistence partials; retain the already-organized release-metadata partial at its existing path; qualify RF01–RF09.
+- [ ] Remaining Phase 0 slices: reader/continuity, then intake/endpoints; each requires its own qualified PR.
 - [ ] After Phase 0 is green, deliver the independent catalog/count correction (T01B), followed by the bounded numeric-title parser correction (T02A). No functional change is included in Phase 0.1.
 
 See [publication structure impact](PUBLICATION-STRUCTURE-IMPACT.md) and [progress](../progress.md) for the current scope and evidence.
