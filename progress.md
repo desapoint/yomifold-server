@@ -82,3 +82,15 @@ Validated head: `f33dfa521558d8dfa7f00f4fe27f7de0f9509068`; base: `ca61396cc7f47
 - [Development release](https://github.com/desapoint/yomifold-server/actions/runs/48130099220): seven applicable jobs passed, publish skipped as expected.
 
 Thirteen jobs passed, zero failed. Final qualification record changes documentation only; production and test blobs remain identical to the validated revision. No local .NET/Docker execution or live-library qualification claimed. Proceed with Phase 0.3 only in its own PR.
+
+## Phase 0.3 — publication persistence organization
+
+- Date: 2026-12-08.
+- Status: qualified baseline; structural implementation in progress.
+- Base: PR #150, `ab18e36b4f14a19b8c2c1bc52d9527e374eb9faf` (documentation-only qualification record following green `f33dfa5`).
+- Branch: `refactor/publication-structure-persistence`. Separate stacked PR; no merge authorization.
+- Scope: relocate eight existing LibraryStore partials into `Storage/PublicationStructure/` per plan section 2.3.2. Preserve the current metadata location of `LibraryStore.ReleaseMetadata.cs` as an explicitly documented current-HEAD exception; do not duplicate or move provider/metadata infrastructure.
+- Baseline: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48130099234), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48130099227), [release](https://github.com/desapoint/yomifold-server/actions/runs/48130099220), [parity](https://github.com/desapoint/yomifold-server/actions/runs/48130099229); 13 jobs passed, zero failed.
+- Exact manifest and consumer impact: [impact document](docs/PUBLICATION-STRUCTURE-IMPACT.md). Same namespace, SQL, schema, API, state and reading behavior; no new test expectations.
+- Local clone/.NET/Docker and real-library qualification unavailable. Reuse hosted RF01–RF09 before declaring completion.
+- Next task after qualified Phase 0.3: Phase 0.4 reader and continuity relocation; validate actual paths and retain all reader/mobile API contracts. Do not implement it here.

@@ -97,3 +97,49 @@ The repository instructions and previously reviewed required reference/architect
 - No changes to the earlier publication parsing/discovery source paths, namespace, API, schema, media, provider modules or client.
 
 Phase 0.2 qualification: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48130099234), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48130099227), [release](https://github.com/desapoint/yomifold-server/actions/runs/48130099220), [cross-revision parity](https://github.com/desapoint/yomifold-server/actions/runs/48130099229) all succeeded. The [parity log](https://github.com/desapoint/yomifold-server/actions/runs/48130099229/job/147703646329) verifies RF01/RF08 and RF09, including baseline checkpoint resume. See the progress ledger for the final handoff.
+
+## Phase 0.3 — publication persistence relocation
+
+Date: 2026-12-08. Plan sections 2.3.1–2.3.4, 11.6 and 12.1. Qualified Phase 0.2 revision: `f33dfa521558d8dfa7f00f4fe27f7de0f9509068` (PR #150). The selected stacked base `ab18e36b4f14a19b8c2c1bc52d9527e374eb9faf` differs only by the three documentation files recording successful qualification. All production and test sources are unchanged from the validated revision.
+
+### Exact eight-file move manifest
+
+Paths relative to `src/MangaOrganizer.Server/`.
+
+| Old path | New path | Original Git blob |
+| --- | --- | --- |
+| LibraryStore.ChapterIdentities.cs | Storage/PublicationStructure/LibraryStore.ChapterIdentities.cs | 9afaef2a861829360bdc0bf8aaa021a5f3bd4a2d |
+| LibraryStore.CanonicalChapterState.cs | Storage/PublicationStructure/LibraryStore.CanonicalChapterState.cs | 8348a0a4c2674b8bc3f3bc37fad96776e21ffac8 |
+| LibraryStore.WorkIdentity.cs | Storage/PublicationStructure/LibraryStore.WorkIdentity.cs | 0594697982ca5e48f4daadafd0bdcc3b06c39b3d |
+| LibraryStore.ChapterCatalog.cs | Storage/PublicationStructure/LibraryStore.ChapterCatalog.cs | def92bbd3480a1249336b9e118ce848a61f0927c |
+| LibraryStore.FileCoverage.cs | Storage/PublicationStructure/LibraryStore.FileCoverage.cs | 25354a22428bf9bc6bff9d7b48caa0ccdfb2b701 |
+| LibraryStore.Editions.cs | Storage/PublicationStructure/LibraryStore.Editions.cs | 1894f08db888de8e88aa4fd36ddcc8568d474c6b |
+| LibraryStore.FolderChapters.cs | Storage/PublicationStructure/LibraryStore.FolderChapters.cs | 91ea31bf1e1da14da7c25f8d3e9189713d5012ef |
+| LibraryStore.SeriesChapterMap.cs | Storage/PublicationStructure/LibraryStore.SeriesChapterMap.cs | 25588029a801c7ce9f22b70c8b8d1ca11f6579c9 |
+
+### Current-HEAD exception
+
+The ninth plan-listed file, originally `LibraryStore.ReleaseMetadata.cs`, was relocated by PR #148 to `Library/Metadata/Publication/LibraryStore.ReleaseMetadata.cs` (blob `9bf096299f5f1113ec6a4357d3e01f4ddb1da539`). It stores title/summary metadata through existing series metadata bindings, and the established metadata architecture test scans the Library/Metadata tree. Retain it there, with `PublicationSummaryRefresh.cs`, rather than undo the qualified metadata organization or duplicate it. This follows plan section 2.3.2's current-HEAD exception rule. No changes to either file or to metadata architecture checks.
+
+### Consumer and build impact
+
+| Existing consumer / boundary | Dependency and preserved behavior |
+| --- | --- |
+| ChapterEditionEndpoints.cs | Reads chapter identities/catalog/releases/editions; previews and saves crosswalks, completion, preferences, reviewed volume assignments and edition manifests. HTTP routes/authorization and normalization remain unchanged. |
+| LibraryStore.cs | FileCoverage, SuggestFileCoverage, InheritFileVolumes, ReadChapterVolumes, StageReviewedFirstChapters, StageFolderChapters, CarryRenamedWorkIdentities and RecordChapterIdentities. Preserve scan publication and renamed-work mapping behavior. |
+| DatabaseMigrations.cs | Existing RecordLegacyChapterIdentities, RecordChapterIdentities and MigrateCanonicalReadingState callbacks in migrations 0036, 0055, 0072, 0074 and 0081. No migration or applied SQL checksum changes. |
+| LibraryStore.Reader.cs | FileCoverage, InheritFileVolumes, ReadChapterVolumes, ReadChapterReleases and ReadVolumeReleases. Preserve reading release selection and resume. |
+| LibraryStore.IntakeGrouping.cs | RecordChapterIdentities after reviewed grouping; existing transaction boundaries unchanged. |
+| ChapterIdentities / CanonicalChapterState / WorkIdentity | Canonical references, preview revisions, completions/preferences, equivalence and rename carryover remain identical. |
+| ChapterCatalog / FileCoverage / Editions / FolderChapters / SeriesChapterMap | Existing indexed catalog SQL, review revisions, edition manifests, folder staging and reviewed volume links remain byte-identical. No count semantics or parser change. |
+| Existing release title/summary metadata | ChapterEditionEndpoints retains ReadReleaseMetadata and SaveReleaseMetadata calls; the previously organized metadata partial is unchanged. |
+| Server SDK and test projects | Recursive SDK compilation, existing partial namespace and assembly; inspected provider test links do not reference moved sources. Migration resources unchanged. |
+| Dockerfile / workflows | Existing recursive COPY and src/** path filters; add only Storage/PublicationStructure/**/*.cs allowlist. |
+| Qualification | Reuse existing native/Docker foundation, migration, frontend, release and cross-revision parity tests unchanged. Existing RF09 covers IDs, reviewed state, virtual pages, cache reuse and checkpoint resume. |
+
+The current AGENTS instructions and plan boundaries were rechecked; the required reference documents were reviewed in the preceding slices. The directly inspected consumer map is focused, not an exhaustive local source search. Hosted RF08 checks old paths and whitespace; local clone, SDK and Docker execution remain unavailable.
+
+### Baseline and candidate validation
+
+- Phase 0.2 CI at `f33dfa5`: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48130099234), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48130099227), [release](https://github.com/desapoint/yomifold-server/actions/runs/48130099220), [parity](https://github.com/desapoint/yomifold-server/actions/runs/48130099229). All 13 applicable jobs passed; publication skipped. Base handoff commit is documentation-only.
+- Candidate RF01–RF09 hosted qualification pending. No later functional or structural slice included.
