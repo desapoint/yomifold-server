@@ -126,10 +126,21 @@ Each retargeted diff was checked and the new main base tree matched the previous
 ## Phase 0.4 — reader and continuity organization
 
 - Date: 2026-12-08.
-- Status: baseline qualified by prior PR; structural implementation in progress.
+- Status: six source relocations implemented and draft PR opened directly against main; post-move RF01–RF09 qualification pending.
 - Base: main `3c8e537e4dd4a27ae703925d3f0df63bea3324d0`, full Git tree identical to qualified Phase 0.3 head. Fresh main push workflows were pending at the start of this slice.
 - Branch: `refactor/publication-structure-reading`. Independent PR against main; no merge authorization for this slice.
 - Scope: two BookReader partials to `Reading/`; four LibraryStore reader partials to `Storage/Reading/` per plan section 2.3.2. Exact blob manifest and consumer impact in [impact document](docs/PUBLICATION-STRUCTURE-IMPACT.md).
 - Preserve page revision, ordered manifests, IDs, alignment, progress, cache keys, token behavior, namespaces, schema, API, and tests. Reader preferences/profiles/detection and endpoints remain at their existing paths.
 - Reuse existing hosted RF01–RF09, native Windows/Linux, non-root Docker, migrations, frontend and packaging workflows. Local clone/.NET/Docker and real-library qualification unavailable.
 - Next task after Phase 0.4 qualification and merge: Phase 0.5 intake persistence and endpoint relocation. Do not implement that slice here.
+
+### Phase 0.4 implementation evidence
+
+- Documentation, prior merge ledger and Docker allowlist commit: `4832723e064c62ce3efc6fa0145aa01d4a8e6854`.
+- Exact six-file move commit: `f869ad703bb7d8e2847bb47a472ecc3541ad2908`.
+- PR: [#152](https://github.com/desapoint/yomifold-server/pull/152), directly against main, draft/unmerged.
+- RF01: tree comparison verified six deleted old paths and six byte-identical new paths; each moved filename exists exactly once. GitHub compare shows six zero-line renames plus five documentation/Docker paths.
+- RF02–RF07: prior qualified baseline tree is identical to merged main; candidate hosted CI pending.
+- RF08: SDK recursive compilation, explicit test links, Docker allowlist and path filters inspected; full hosted path/whitespace audit pending.
+- RF09: existing same-database rescan, rename, page bytes and checkpoint parity fixture unchanged; candidate execution pending.
+- Do not merge this slice or implement Phase 0.5 before qualification.
