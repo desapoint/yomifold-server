@@ -168,7 +168,7 @@ api.MapPost("/session", async (SignIn request, HttpContext context, IAntiforgery
     return Results.NoContent();
 }).RequireRateLimiting("sign-in").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
 
-api.MapGet("/server", () => Results.Ok(new { id = identity.InstanceId })).RequireAuthorization();
+api.MapGet("/server", () => Results.Ok(new { id = identity.InstanceId, metadataProviders = MetadataProviderPresentation.All })).RequireAuthorization();
 api.MapLibrary(dataDirectory);
 api.MapReader();
 api.MapYomiReading(identity.InstanceId);

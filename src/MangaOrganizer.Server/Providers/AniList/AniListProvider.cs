@@ -7,7 +7,7 @@ internal sealed class AniListProvider : IMetadataProviderModule
 
     public ProviderDescriptor Descriptor => Definition;
     public MetadataProviderPolicy MetadataPolicy { get; } = new(DefaultEnabled: true, ExternalLinks: ["myanimelist"],
-        CoverUrlValidator: AniListArtworkUrls.Validate, NormalizeIdentity: id => ProviderIdentityRules.PositiveNumber(id, int.MaxValue));
+        CoverUrlValidator: AniListArtworkUrls.Validate, NormalizeIdentity: id => ProviderIdentityRules.PositiveNumber(id, int.MaxValue), ListingUrlTemplate: "https://anilist.co/manga/{id}");
 
     public void Register(ProviderBuilder builder)
     {

@@ -210,7 +210,8 @@ internal static class MetadataProviderEndpoints
         {
             var provider = MetadataProviderSettings.Providers.Single(provider => provider.Id == preference.Id);
             return new { provider.Id, provider.Label, Enabled = preference.AllowsManual, Usage = preference.EffectiveUsage,
-                provider.Website, provider.Terms, provider.LinkOnly, provider.Links };
+                provider.Website, provider.Terms, provider.LinkOnly, provider.Links,
+                Features = MetadataProviderPresentation.Features(provider.Id) };
         }),
     });
 }

@@ -25,10 +25,13 @@ internal static class ProviderModules
         return services.ToArray();
     }
 
-    internal static bool HasFeature(string provider, string capability, string feature) =>
+    internal static string[] Features(string provider, string capability) =>
         Registrations.Select(service => service.ImplementationInstance).OfType<ProviderRegistration>()
-            .Any(module => module.Descriptor.Id == provider && module.Capabilities.Any(item =>
-                item.Id == capability && item.Features.Contains(feature, StringComparer.Ordinal)));
+            .FirstOrDefault(module => module.Descriptor.Id == provider)?.Capabilities
+            .FirstOrDefault(item => item.Id == capability)?.Features ?? [];
+
+    internal static bool HasFeature(string provider, string capability, string feature) =>
+        Features(provider, capability).Contains(feature, StringComparer.Ordinal);
 
     internal static void AddProviderModules(this IServiceCollection services)
     {
