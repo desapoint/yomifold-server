@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Collections.Concurrent;
+using System.Net;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
@@ -9,7 +11,10 @@ internal sealed class ProviderArtworkService : IDisposable
 {
     private const int MaxProviderCoverBytes = 8 * 1024 * 1024;
     private readonly MemoryCache providerArtwork = new(new MemoryCacheOptions { SizeLimit = 32 * 1024 * 1024 });
-    private readonly SemaphoreSlim artworkRequests = new(1);
+    // CDN traffic has its own per-host policies, independent of metadata APIs.
+    private readonly ConcurrentDictionary<string, ProviderRequestScheduler> artworkRequests = new(StringComparer.OrdinalIgnoreCase);
+    private ProviderRequestScheduler Scheduler(string host) => artworkRequests.GetOrAdd(host,
+        static key => new(key, new(TimeSpan.Zero, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(3))));
     private readonly HttpClient client;
     private readonly Uri? localEndpoint;
     private readonly ILogger<ProviderArtworkService> logger;
@@ -36,11 +41,12 @@ internal sealed class ProviderArtworkService : IDisposable
     {
         client.Dispose();
         providerArtwork.Dispose();
-        artworkRequests.Dispose();
+        foreach (var scheduler in artworkRequests.Values) scheduler.Dispose();
     }
 
     public async Task<ProviderCoverDownload?> DownloadCover(string? large, string thumbnail, CancellationToken cancellationToken,
-        string? intermediate, string provider, bool refresh = false, bool retryUnavailable = false)
+        string? intermediate, string provider, bool refresh = false, bool retryUnavailable = false,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         var variants = new[] { (Name: "largest", Url: large), (Name: "intermediate", Url: intermediate), (Name: "thumbnail", Url: thumbnail) }
             .Select(item => (item.Name, Url: ProviderArtworkUrls.Validate(provider, item.Url))).Where(item => item.Url is not null)
@@ -56,34 +62,47 @@ internal sealed class ProviderArtworkService : IDisposable
                 if (image is not null) return image;
             }
         }
-        await artworkRequests.WaitAsync(cancellationToken);
-        try
+        if (refresh)
+            foreach (var item in variants) providerArtwork.Remove((provider, item.Url!));
+        // One gate lease per rendition; a batch yields between fallback URLs.
+        foreach (var (name, address) in variants)
         {
-            if (refresh)
-                foreach (var item in variants) providerArtwork.Remove((provider, item.Url!));
-
-            foreach (var (name, address) in variants)
+            var key = (provider, address!);
+            if (providerArtwork.TryGetValue<ProviderCoverDownload>(key, out var cached) &&
+                !(retryUnavailable && cached is null) && !refresh)
             {
-                var key = (provider, address!);
-                if (!providerArtwork.TryGetValue<ProviderCoverDownload>(key, out var image) ||
-                    retryUnavailable && image is null)
+                if (cached is not null) return cached;
+                continue;
+            }
+            var scheduler = Scheduler(new Uri(address!).IdnHost);
+            try
+            {
+                using var lease = await scheduler.EnterRequestAsync(priority, cancellationToken);
+                if (!refresh && providerArtwork.TryGetValue<ProviderCoverDownload>(key, out cached) &&
+                    !(retryUnavailable && cached is null))
                 {
-                    image = await DownloadRendition(provider, name, address!, cancellationToken);
-                    providerArtwork.Set(key, image, new MemoryCacheEntryOptions
-                    {
-                        Size = (image?.Encoded.Length ?? 0) + 512,
-                        AbsoluteExpirationRelativeToNow = image is null ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(15),
-                    });
+                    if (cached is not null) return cached;
+                    continue;
                 }
+                var image = await DownloadRendition(provider, name, address!, scheduler, cancellationToken);
+                providerArtwork.Set(key, image, new MemoryCacheEntryOptions
+                {
+                    Size = (image?.Encoded.Length ?? 0) + 512,
+                    AbsoluteExpirationRelativeToNow = image is null ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(15),
+                });
                 if (image is not null) return image;
             }
-            return null;
+            catch (MetadataLookupException error)
+            {
+                // Scheduling and rate-limit errors must not poison the image cache.
+                logger.LogDebug("{Provider} artwork unavailable ({Kind}).", provider, error.Kind);
+            }
         }
-        finally { artworkRequests.Release(); }
+        return null;
     }
 
     private async Task<ProviderCoverDownload?> DownloadRendition(string provider, string variant, string validated,
-        CancellationToken cancellationToken)
+        ProviderRequestScheduler scheduler, CancellationToken cancellationToken)
     {
         var asset = new Uri(validated);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -93,6 +112,8 @@ internal sealed class ProviderArtworkService : IDisposable
             var url = localEndpoint is { } local
                 ? new UriBuilder(local) { Path = asset.AbsolutePath, Query = asset.Query }.Uri : asset;
             using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+                throw scheduler.RateLimited(response.Headers.RetryAfter);
             if (!response.IsSuccessStatusCode)
             {
                 logger.LogDebug("{Provider} cover {Variant} {Path} returned HTTP {StatusCode}.", provider, variant, asset.AbsolutePath, (int)response.StatusCode);

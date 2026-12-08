@@ -47,27 +47,31 @@ internal abstract class ProviderHttpClient : IDisposable
         var body = payload is null ? null : JsonSerializer.Serialize(payload);
         var key = (path, body);
         if (!refresh && cache.TryGetValue<ProviderResponse>(key, out var cached)) return cached;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        // Bulk requests wait cooperatively outside the network deadline.
-        // Interactive requests retain the existing bounded overall wait.
-        if (priority != ProviderRequestPriority.Batch) deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        // Bound the complete interactive logical request independently of
+        // individual queue and upstream execution budgets.
+        using var overall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (priority == ProviderRequestPriority.Interactive) overall.CancelAfter(TimeSpan.FromSeconds(60));
         try
         {
-            using (await requests.EnterAsync(priority, deadline.Token))
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                if (priority == ProviderRequestPriority.Batch) deadline.CancelAfter(TimeSpan.FromSeconds(12));
-                if (!refresh && cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
-                await requests.WaitForSlotAsync(priority, deadline.Token);
+                using var lease = await requests.EnterRequestAsync(priority, overall.Token);
+                if (attempt == 0 && !refresh && cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(overall.Token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(12));
                 var origin = client.BaseAddress!;
                 var destination = new Uri(origin, path);
                 if (destination.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority))
                     throw new MetadataLookupException($"Invalid {Id} request destination.");
                 var token = await Authorize(origin, null, deadline.Token);
-                using var first = await Send(destination, body, token, deadline.Token);
-                using var retry = first.StatusCode == HttpStatusCode.Unauthorized && token is not null
-                    ? await Send(destination, body, await Authorize(origin, token, deadline.Token), deadline.Token)
-                    : null;
-                var response = retry ?? first;
+                using var response = await Send(destination, body, token, deadline.Token);
+                if (attempt == 0 && response.StatusCode == HttpStatusCode.Unauthorized && token is not null)
+                {
+                    // Renew before yielding: a deferred automatic retry must
+                    // not repeatedly send the rejected credential.
+                    await Authorize(origin, token, deadline.Token);
+                    continue; // release the gate and schedule the next actual HTTP request
+                }
                 if (response.StatusCode == HttpStatusCode.NotFound && body is null) return null;
                 if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                     throw requests.RateLimited(response.Headers.RetryAfter);
@@ -82,10 +86,11 @@ internal abstract class ProviderHttpClient : IDisposable
                 });
                 return result;
             }
+            throw new MetadataLookupException($"{Id} rejected the request.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new MetadataLookupException($"{Id} timed out.");
+            throw new MetadataLookupException($"{Id} timed out.", kind: "execution-timeout");
         }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException)
         {

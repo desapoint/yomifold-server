@@ -222,12 +222,12 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                     try
                     {
                         if (await ReadSource(source, original, cancellationToken, lead: batch.Lead,
-                            priority: batch.Unattended || batch.Keys.Length > 1 ? ProviderRequestPriority.Batch : ProviderRequestPriority.Interactive) is { } reading) readings[source.Info.Id] = reading;
+                            priority: Priority(batch)) is { } reading) readings[source.Info.Id] = reading;
                     }
                     catch (MetadataLookupException error) { errors.Add(error.Message); }
                 }
                 ComposeSelectedSources(batch, readings);
-                var artwork = await CompareArtwork(original, readings, cancellationToken);
+                var artwork = await CompareArtwork(original, readings, cancellationToken, priority: Priority(batch));
                 errors.AddRange(artwork.Errors);
                 var proposal = new Proposal(original, readings, [], artwork.Candidates);
                 row = Review(batch, key, proposal, errors.Count > 0 ? string.Join(" ", errors) : null);
@@ -325,16 +325,19 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         }
     }
 
+    private static ProviderRequestPriority Priority(Batch batch) =>
+        batch.Unattended || batch.Keys.Length > 1 ? ProviderRequestPriority.Batch : ProviderRequestPriority.Interactive;
+
     private async Task RefreshProposal(Batch batch, string key, Proposal proposal, ILibraryMetadataSource source,
         CancellationToken cancellationToken, bool refresh = false)
     {
         proposal = proposal with { Sources = new(proposal.Sources) };
         await ReadProposalSource(batch, proposal, source, cancellationToken, refresh,
-            batch.Keys.Length > 1 ? ProviderRequestPriority.Batch : ProviderRequestPriority.Interactive);
+            Priority(batch));
         if (refresh && proposal.Sources.GetValueOrDefault(source.Info.Id)?.Cover is { } cover)
         {
-            await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true);
-            await agent.DownloadCover(null, cover.Thumbnail, cancellationToken, null, cover.Provider);
+            await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true, priority: Priority(batch));
+            await agent.DownloadCover(null, cover.Thumbnail, cancellationToken, null, cover.Provider, priority: Priority(batch));
         }
         await PublishProposal(batch, key, proposal, cancellationToken, refresh);
     }
@@ -357,7 +360,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
     {
         ComposeSelectedSources(batch, proposal.Sources);
         var comparable = proposal.Sources.Where(item => batch.Sources.Any(source => source.Info.Id == item.Key)).ToDictionary();
-        var (artwork, errors) = await CompareArtwork(proposal.Original, comparable, cancellationToken, refreshed);
+        var (artwork, errors) = await CompareArtwork(proposal.Original, comparable, cancellationToken, refreshed, Priority(batch));
         proposal = proposal with { Artwork = artwork };
         lock (gate)
         {
@@ -379,7 +382,8 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
     }
 
     private async Task<(Dictionary<string, MetadataArtworkProposal> Candidates, string[] Errors)> CompareArtwork(
-        LinkedMetadata original, IReadOnlyDictionary<string, MetadataSourceReading> sources, CancellationToken cancellationToken, bool refreshed = false)
+        LinkedMetadata original, IReadOnlyDictionary<string, MetadataSourceReading> sources, CancellationToken cancellationToken, bool refreshed = false,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         var candidates = new Dictionary<string, MetadataArtworkProposal>();
         if (original.Cover is not { } current) return (candidates, []);
@@ -390,7 +394,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
             if (reading.Cover is not { } cover) continue;
             if (!reviewed.TryGetValue(cover, out var artwork))
             {
-                artwork = await ReadArtwork(original.Id, cover, cancellationToken, refreshed);
+                artwork = await ReadArtwork(original.Id, cover, cancellationToken, refreshed, priority);
                 reviewed.Add(cover, artwork);
                 if (artwork is null) errors.Add($"Could not compare the {cover.Label} cover.");
             }
@@ -401,7 +405,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                 if (savedUrl == cover.Thumbnail && details?.CoverLargeUrl == cover.Large &&
                     details?.CoverIntermediateUrl == cover.Intermediate) continue;
                 var saved = await agent.DownloadCover(details?.CoverLargeUrl, savedUrl, cancellationToken,
-                    details?.CoverIntermediateUrl, cover.Provider);
+                    details?.CoverIntermediateUrl, cover.Provider, priority: priority);
                 if (CoverCache.Fingerprint(saved?.Encoded)?.Sha256 == artwork.Fingerprint.Sha256) continue;
             }
             candidates.Add(source, new(cover, artwork.Fingerprint));
@@ -409,12 +413,12 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         return (candidates, errors.ToArray());
     }
 
-    private async Task<CachedProviderArtwork?> ReadArtwork(string work, ReviewedProviderCover cover, CancellationToken cancellationToken, bool refreshed)
+    private async Task<CachedProviderArtwork?> ReadArtwork(string work, ReviewedProviderCover cover, CancellationToken cancellationToken, bool refreshed, ProviderRequestPriority priority)
     {
         var identity = new ProviderIdentity(cover.Provider, cover.Id);
         var observed = cover.Origin.ObservedAt;
         if (!refreshed && observed is { } fetchedAt && store.ReadCachedProviderArtwork(work, identity, fetchedAt) is { } cached) return cached;
-        var image = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider);
+        var image = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, priority: priority);
         if (image is null || CoverCache.Fingerprint(image.Encoded) is not { } fingerprint) return null;
         var result = new CachedProviderArtwork(Convert.ToHexStringLower(image.SourceSha256), fingerprint);
         if (observed is { } time) store.CacheProviderArtwork(work, identity, time, result);
@@ -469,7 +473,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                 {
                     var approved = proposal.Artwork[artworkSource];
                     var cover = approved.Cover;
-                    var image = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true);
+                    var image = await agent.DownloadCover(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true, priority: Priority(batch));
                     if (image is null) throw new MetadataLookupException("Could not save the selected cover. Try again.");
                     if (CoverCache.Fingerprint(image.Encoded)?.Sha256 != approved.Fingerprint.Sha256)
                         throw new MetadataLookupException("The provider cover changed after the scan. Run the update again to review it.");
@@ -480,7 +484,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                     ? proposal.Sources.GetValueOrDefault("comicinfo") : null;
                 if (fromFiles is not null)
                 {
-                    var current = await registry["comicinfo"].Read(proposal.Original, cancellationToken);
+                    var current = await registry["comicinfo"].Read(proposal.Original, cancellationToken, priority: Priority(batch));
                     if (current is null || !MetadataRefreshPlan.SameReading(fromFiles.Metadata, current.Metadata))
                         throw new MetadataLookupException("The ComicInfo values changed. Prepare a new preview.");
                 }

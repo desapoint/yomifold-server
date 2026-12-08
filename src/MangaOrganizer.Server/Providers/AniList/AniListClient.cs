@@ -44,9 +44,14 @@ internal sealed class AniListClient : IDisposable
     internal async Task<MetadataData?> Request(string query, object variables, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        using var lease = await requests.EnterAsync(priority, cancellationToken);
-        await requests.WaitForSlotAsync(priority, cancellationToken);
-        return await SendRequest(query, variables, cancellationToken);
+        using var lease = await requests.EnterRequestAsync(priority, cancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        try { return await SendRequest(query, variables, deadline.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new MetadataLookupException("AniList timed out.", kind: "execution-timeout");
+        }
     }
 
     private async Task<MetadataData?> SendRequest(string query, object variables, CancellationToken cancellationToken)
@@ -56,7 +61,7 @@ internal sealed class AniListClient : IDisposable
             using var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { query, variables }));
             content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             using var response = await client.PostAsync(endpoint, content, cancellationToken);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 throw requests.RateLimited(response.Headers.RetryAfter);
             if (!response.IsSuccessStatusCode)
             {
@@ -71,8 +76,7 @@ internal sealed class AniListClient : IDisposable
 
             return body.Data;
         }
-        catch (Exception error) when (error is HttpRequestException or JsonException ||
-            error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception error) when (error is HttpRequestException or JsonException)
         {
             throw new MetadataLookupException("The metadata provider could not be reached. Try again or enter details manually.");
         }

@@ -36,11 +36,12 @@ internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemot
         return result?.Id == id ? result : throw new MetadataLookupException("MangaBaka did not return the requested series.");
     }
 
-    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
+    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         if (!IsValidId(id)) return null;
         id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
-        if (await client.ReadSummary(id, cancellationToken) is not { } response) return null;
+        if (await client.ReadSummary(id, cancellationToken, priority) is not { } response) return null;
         var series = response.Json.Get("data");
         if (series.Identifier("id") != id)
             throw new MetadataLookupException("MangaBaka did not return the requested series.");

@@ -9,10 +9,11 @@ internal sealed class EHentaiClient(string? localEndpoint)
     public override string Id => EHentaiProvider.Definition.Id;
     protected override bool CacheResponses => false;
 
-    internal async Task<JsonElement> ReadGallery(long id, string token, CancellationToken cancellationToken)
+    internal async Task<JsonElement> ReadGallery(long id, string token, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         var request = new { method = "gdata", gidlist = new object[][] { [id, token] }, @namespace = 1 };
-        var response = await Request("api.php", cancellationToken, request)
+        var response = await Request("api.php", cancellationToken, request, priority: priority)
             ?? throw new MetadataLookupException("E-Hentai gallery metadata is unavailable.");
         return response.Json;
     }

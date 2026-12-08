@@ -12,9 +12,15 @@ internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDis
     public async Task<MetadataSourceReading?> ReadArchivesAsync(ReaderDetectionSource[] archives,
         CancellationToken cancellationToken, ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        using var lease = await requests.EnterAsync(priority, cancellationToken);
-        await requests.WaitForSlotAsync(priority, cancellationToken);
-        return await Task.Run(() => ReadArchives(archives, cancellationToken), cancellationToken);
+        // Yield between archives, not just between whole series.
+        var samples = new List<Embedded>();
+        foreach (var source in archives)
+        {
+            using var lease = await requests.EnterRequestAsync(priority, cancellationToken);
+            if (await Task.Run(() => ReadArchive(source, cancellationToken), cancellationToken) is { } sample)
+                samples.Add(sample);
+        }
+        return CombineSamples(samples.ToArray());
     }
 
     public void Dispose() => requests.Dispose();
@@ -26,7 +32,11 @@ internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDis
 
     internal static MetadataSourceReading? ReadArchives(ReaderDetectionSource[] archives, CancellationToken cancellationToken)
     {
-        var samples = archives.Select(source => ReadArchive(source, cancellationToken)).OfType<Embedded>().ToArray();
+        return CombineSamples(archives.Select(source => ReadArchive(source, cancellationToken)).OfType<Embedded>().ToArray());
+    }
+
+    private static MetadataSourceReading? CombineSamples(Embedded[] samples)
+    {
         string? Agreed(Func<Embedded, string?> field)
         {
             var values = samples.Select(field).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();

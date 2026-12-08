@@ -52,6 +52,34 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
         }
     }
 
+    // Queue/spacing time is separate from the upstream execution budget.
+    // Caller cancellation always wins; only an exhausted queue budget is a
+    // scheduling failure. Background work retains its durable deferral.
+    internal async Task<IDisposable> EnterRequestAsync(ProviderRequestPriority priority, CancellationToken cancellationToken,
+        TimeSpan? interactiveQueueBudget = null)
+    {
+        using var queue = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (priority == ProviderRequestPriority.Interactive)
+            queue.CancelAfter(interactiveQueueBudget ?? TimeSpan.FromSeconds(18));
+        IDisposable? lease = null;
+        try
+        {
+            lease = await EnterAsync(priority, queue.Token);
+            await WaitForSlotAsync(priority, queue.Token);
+            return lease;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            lease?.Dispose();
+            throw new MetadataLookupException($"{provider} is busy. Try the lookup again.", kind: "queue-timeout");
+        }
+        catch
+        {
+            lease?.Dispose();
+            throw;
+        }
+    }
+
     // Bulk operations can wait, but must do so outside the request gate.
     // Recheck interactive demand and spacing on every attempt. A durable
     // background scan instead uses Background and persists its deferred retry.

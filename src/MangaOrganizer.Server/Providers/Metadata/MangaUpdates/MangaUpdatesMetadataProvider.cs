@@ -35,11 +35,12 @@ internal sealed class MangaUpdatesMetadataProvider(MangaUpdatesClient client) : 
         return result?.Id == id ? result : throw new MetadataLookupException("MangaUpdates did not return the requested series.");
     }
 
-    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
+    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         if (!IsValidId(id)) return null;
         id = long.Parse(id, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
-        if (await client.ReadSeries(id, cancellationToken, false) is not { } response) return null;
+        if (await client.ReadSeries(id, cancellationToken, false, priority) is not { } response) return null;
         var series = response.Json;
         if (series.Identifier("series_id") != id)
             throw new MetadataLookupException("MangaUpdates did not return the requested series.");

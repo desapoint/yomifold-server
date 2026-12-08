@@ -34,11 +34,12 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
         return result?.Id == key ? result : throw new MetadataLookupException("MangaDex did not return the requested series.");
     }
 
-    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
+    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         if (!IsValidId(id)) return null;
         var key = Guid.Parse(id).ToString("D");
-        if (await client.ReadSummary(key, cancellationToken) is not { } response) return null;
+        if (await client.ReadSummary(key, cancellationToken, priority) is not { } response) return null;
         var series = response.Json.Get("data");
         if (MangaDexClient.ResourceId(series) != key || series.Text("type", 20) != "manga")
             throw new MetadataLookupException("MangaDex did not return the requested series.");

@@ -42,7 +42,7 @@ internal sealed class ProviderProgressSync(LibraryStore store, RankedMetadataCat
             var adapter = catalog.Find(identity.Provider);
             if (adapter is null || !adapter.IsValidId(identity.Id)) return (null, false);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(TimeSpan.FromSeconds(15));
+            deadline.CancelAfter(TimeSpan.FromSeconds(45));
             try
             {
                 return ((await adapter.ReadPublicationSummary(identity.Id, deadline.Token))?.ToReading(), false);

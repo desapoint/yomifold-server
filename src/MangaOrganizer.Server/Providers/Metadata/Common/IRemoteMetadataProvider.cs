@@ -12,5 +12,6 @@ internal interface IRemoteMetadataProvider : IProviderCapability
 
     // Each adapter must project only the publication summary fields. Use
     // narrow upstream requests when supported; never fetch chapter/volume maps.
-    Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken);
+    Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive);
 }

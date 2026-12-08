@@ -29,11 +29,12 @@ internal sealed class AniListCatalogProvider(AniListMetadataAgent agent) : IRemo
             : match;
     }
 
-    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken)
+    public async Task<PublicationSummary?> ReadPublicationSummary(string id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         if (!IsValidId(id)) return null;
         var requested = int.Parse(id, CultureInfo.InvariantCulture);
-        if (await agent.ReadPublicationSummary(requested, cancellationToken) is not { } progress || progress.ProviderId != requested) return null;
+        if (await agent.ReadPublicationSummary(requested, cancellationToken, priority) is not { } progress || progress.ProviderId != requested) return null;
         return new(progress.Status, progress.TotalChapters, progress.TotalVolumes,
             Origin(requested, DateTimeOffset.UtcNow));
     }

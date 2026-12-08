@@ -7,5 +7,6 @@ internal sealed record GalleryMetadata(string Title, string? AlternateTitle, str
 internal interface IGalleryMetadataProvider : IProviderCapability
 {
     bool TryReadGalleryLink(string? input, out long id, out string token);
-    Task<GalleryMetadata?> ReadGallery(long id, string token, CancellationToken cancellationToken);
+    Task<GalleryMetadata?> ReadGallery(long id, string token, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive);
 }

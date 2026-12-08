@@ -24,9 +24,10 @@ internal sealed partial class GalleryMetadataProvider(EHentaiClient client) : IG
         return true;
     }
 
-    public async Task<GalleryMetadata?> ReadGallery(long id, string token, CancellationToken cancellationToken)
+    public async Task<GalleryMetadata?> ReadGallery(long id, string token, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        var response = await client.ReadGallery(id, token, cancellationToken);
+        var response = await client.ReadGallery(id, token, cancellationToken, priority);
         var results = response.RequiredArray("gmetadata", Id);
         var gallery = results.EnumerateArray().FirstOrDefault();
         if (gallery.Identifier("gid") != id.ToString(CultureInfo.InvariantCulture))

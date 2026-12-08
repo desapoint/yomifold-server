@@ -27,10 +27,11 @@ internal sealed class AniListMetadataAgent(AniListClient client)
     }
 
     // Fetch series-level summary fields without requesting full metadata.
-    public async Task<AniListPublicationSummary?> ReadPublicationSummary(int id, CancellationToken cancellationToken)
+    public async Task<AniListPublicationSummary?> ReadPublicationSummary(int id, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         const string query = "query($id:Int!){Media(id:$id,type:MANGA){id status chapters volumes}}";
-        var data = await client.Request(query, new { id }, cancellationToken);
+        var data = await client.Request(query, new { id }, cancellationToken, priority);
         return data?.Media is { } media && media.Id == id
             ? new(id, Truncate(media.Status, 40), ValidTotal(media.Chapters), ValidTotal(media.Volumes)) : null;
     }
