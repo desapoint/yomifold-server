@@ -121,3 +121,23 @@ The dedicated workflow now runs upgrade, focused catalog cases and timing indepe
 ### Rendered presentation evidence
 
 Added a validation-only Vite SSR harness rendering the actual existing React components (ReaderFinishTile, LibraryCoverFrame, SeriesStructureOverview), using installed locked dependencies only. It asserts distinct possible/known/unplaced labels, exact decimals, named extras, no phantom terminal label, scoped progress/accessible text, and reported-versus-identified/missing/unavailable/history presentation. The qualification workflow writes the rendered HTML with the built stylesheet and takes a screenshot if Chrome is present. This is component fixture evidence, not an end-to-end browser interaction test of declaration/undo or a comprehensive accessibility review. Those remain unqualified until explicitly exercised.
+
+## Acceptance checkpoint — partial evidence, 2026-12-08
+
+This matrix describes observed intermediate-revision evidence, not a final qualification claim. All rows need review against the final source revision and plan §11.7; an earlier passing fixture is not sufficient to mark the final gate complete.
+
+| Case | Evidence and outstanding requirement |
+| --- | --- |
+| E01, E02, E04, E05 | Exact label/count/read fixtures in foundation smoke; [non-root Docker on 7ff82f9](https://github.com/desapoint/yomifold-server/actions/runs/48184341708/job/147895307260) passed. Final-source rerun required. |
+| E03, E06, E07, E09, E11 | Focused catalog steps passed at 7ff82f9 and 6a7ab24; summary/filter/reader evidence, language and duplicate locations, reset scopes and reviewed mapping. E11 complete handoff/unplaced behavior also depends on foundation and UI checks. |
+| E08 | Poplar remote extra/count-shrink/null fixture exists; exact ten-plus-named-bonus count-refresh case and IDs/state across refresh still need explicit evidence. |
+| E10 | Foundation decimal terminal fixture tests no invented chapter 8; explicit already-read 6.5 prerequisite still needs assertion. |
+| E12 | Same-database exact-state, historical count-only exclusion, reader bytes/mobile IDs and synthetic second-owner isolation passed before alias preview assertion failed. Canonical-anchor fix pending rerun; declaration/undo upgrade sequence unqualified. |
+| E13 | Foundation Poplar declaration/remote mark, batch, high label, stale/auth/CSRF and withdrawal fixtures; final rerun required. |
+| E14 | Existing reviewed reassignment and mark/override fixtures retained; cross-revision preserved authoritative table rows, post-declaration rescan sequence still unqualified. |
+| E15 | Existing Maple/volume fallback fixtures; new upgrade offline/re-add stage not reached after failure. Explicit unreadable versus missing evidence remains open. |
+| E16 | Foundation scoped progress/reading-filter assertions include reported-count shrink; final-source and upgraded-state checks pending. |
+| E17 | Existing and added catalog/multiple/missing/count filter assertions; full import/draft isolation, pagination and independent filter evidence must be reconciled on final head. |
+| E18 | Exact preservation of authoritative rows and derived-cache invalidation at upgrade verified before preview failure. Remaining activation/withdrawal, offline/re-add, repeated operation and rename/cache evidence unqualified. |
+
+[Run 48184605973](https://github.com/desapoint/yomifold-server/actions/runs/48184605973) rendered actual React components and uploaded HTML, screenshot and JSON evidence. Filter latency is a known blocker: median broad query 6.4739 s versus 0.0330 s baseline for 60 synthetic works. Correction `52e6fa9` reuses the exact summary query's prepared statement; [remeasurement and upgrade rerun](https://github.com/desapoint/yomifold-server/actions/runs/48185130516) pending. No new schema beyond 0082, no T02A, no merge.
