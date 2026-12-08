@@ -89,9 +89,11 @@ internal static class MetadataProviderEndpoints
                 archives = evidence;
             }
             if (stream != true) return Results.Ok(await catalog.Search(query, preferences, archives, cancellationToken));
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers["X-Accel-Buffering"] = "no";
             return Results.Stream(async output =>
             {
-                var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+                var options = context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
                 await catalog.Search(query, preferences, archives, cancellationToken, onProgress: async (snapshot, pending) =>
                 {
                     await JsonSerializer.SerializeAsync(output, new { result = snapshot, pending }, options, cancellationToken);

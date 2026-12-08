@@ -6067,6 +6067,11 @@ def verify_metadata_providers(executable, fixture):
                 assert sorted(calls) == ["mangabaka", "mangadex", "mangaupdates"], calls
                 owner.request(search + "?" + query, 200)
                 assert len(calls) == 3, calls
+                snapshots = [json.loads(line) for line in owner.request(search + "?" + query + "&stream=true", 200).splitlines()]
+                assert snapshots[0]["result"]["matches"] == [] and len(snapshots[0]["pending"]) == 4, snapshots
+                assert [len(item["pending"]) for item in snapshots] == [4, 3, 2, 1, 0], snapshots
+                assert snapshots[-1]["result"] == result, snapshots
+                assert len(calls) == 3, calls
                 owner.request(f"{endpoint}/mangaupdates/invalid", 400)
                 assert json.loads(owner.request(f"{endpoint}/mangaupdates/{mu_id}", 200))["id"] == str(mu_id)
                 assert json.loads(owner.request(f"{endpoint}/mangabaka/23", 200))["id"] == "23"

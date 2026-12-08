@@ -10,7 +10,7 @@ internal sealed record RankedMetadataResult(CatalogMetadataMatch[] Matches, Meta
 }
 
 internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider> adapters,
-    IEnumerable<IEmbeddedMetadataProvider> embeddedAdapters, LibraryStore store)
+    IEnumerable<IEmbeddedMetadataProvider> embeddedAdapters, LibraryStore store, ILogger<RankedMetadataCatalog> logger)
 {
     private readonly Dictionary<string, IRemoteMetadataProvider> remote = adapters.ToDictionary(adapter => adapter.Id);
     private readonly Dictionary<string, IEmbeddedMetadataProvider> embedded = embeddedAdapters.ToDictionary(adapter => adapter.Id);
@@ -26,9 +26,11 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
         var results = new RankedMetadataResult?[ids.Length];
         RankedMetadataResult Snapshot() => new(results.OfType<RankedMetadataResult>().SelectMany(result => result.Matches).ToArray(),
             results.OfType<RankedMetadataResult>().SelectMany(result => result.Failures).ToArray());
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var pending = ids.Select((id, index) => (Index: index, Work: SearchProvider(id))).ToList();
         try
         {
+            lifetime.Token.ThrowIfCancellationRequested();
             if (onProgress is not null) await onProgress(Snapshot(), ids);
             while (pending.Count > 0)
             {
@@ -36,27 +38,31 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
                 var item = pending.First(entry => entry.Work == finished);
                 results[item.Index] = await finished;
                 pending.Remove(item);
+                lifetime.Token.ThrowIfCancellationRequested();
                 if (onProgress is not null) await onProgress(Snapshot(), pending.Select(entry => ids[entry.Index]).ToArray());
             }
             return Snapshot();
         }
         finally
         {
-            // Observe remaining tasks if a disconnected stream fails to write.
+            // Cancel before draining; a failed write is not necessarily a client disconnect.
+            lifetime.Cancel();
             try { await Task.WhenAll(pending.Select(item => item.Work)); }
-            catch when (cancellationToken.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (Exception error) { logger.LogWarning(error, "Failed to drain metadata search tasks."); }
         }
 
         async Task<RankedMetadataResult> SearchProvider(string id)
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(TimeSpan.FromSeconds(queued ? 15 : 90));
+            var priority = queued ? ProviderRequestPriority.Background : ProviderRequestPriority.Interactive;
             try
             {
-                var priority = queued ? ProviderRequestPriority.Background : ProviderRequestPriority.Interactive;
+                return await ProviderRequestTimeouts.RunAsync<RankedMetadataResult>(id, ProviderRequestTimeouts.SearchBudget(priority),
+                    "overall-timeout", lifetime.Token, async token =>
+                {
                 if (FindEmbedded(id) is { } source)
                 {
-                    var reading = await source.ReadArchivesAsync(archives, deadline.Token, priority);
+                    var reading = await source.ReadArchivesAsync(archives, token, priority);
                     if (reading is null) return new([], []);
                     var metadata = reading.Metadata with
                     {
@@ -64,20 +70,23 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
                     };
                     return new([new(id, null, null, metadata, reading.Origin)], []);
                 }
-                var matches = await remote[id].Search(title, deadline.Token, priority);
+                var matches = await remote[id].Search(title, token, priority);
                 return new(matches.DistinctBy(match => match.Id).Select(match => MetadataTitlePreferences.Apply(match, titleOrder)).OrderByDescending(match => MatchRank(match.Metadata, titleKey)).ToArray(), []);
+                });
             }
             catch (ProviderRequestDeferredException deferred)
             {
-                return new([], [new(id, deferred.RetryAt, Deferred: true)]);
+                return new([], [new(id, deferred.RetryAt, Deferred: true, Kind: "deferred")]);
             }
             catch (MetadataLookupException error)
             {
                 return new([], [new(id, error.RetryAt, Kind: error.Kind)]);
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { throw; }
+            catch (Exception error)
             {
-                return new([], [new(id, null, Kind: "overall-timeout")]);
+                logger.LogWarning(error, "Metadata provider {Provider} failed unexpectedly.", id);
+                return new([], [new(id, null, Kind: "upstream")]);
             }
         }
     }

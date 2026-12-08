@@ -102,7 +102,7 @@ export async function searchProviders(query: string, provider: string, scope: Re
       }
       if (done) break;
     }
-    if (!latest || !complete || buffer.trim()) throw new Error('Metadata search ended before all providers finished.');
+    if (!latest || !complete || buffer.trim()) throw new Error('Metadata search ended before all providers finished. Partial results remain available.');
     return latest;
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
@@ -112,7 +112,8 @@ export function providerSearchStatus(result: MetadataSearchResults, pending: str
   return [
     pending.length ? 'Searching: ' + pending.map(name).join(', ') : '',
     ...result.failures.map(item => name(item.provider) + ': ' +
-      (item.kind === 'rate-limited' ? 'rate limited' : item.kind === 'queue-timeout' ? 'busy' :
+      (item.kind === 'rate-limited' ? 'rate limited' : item.kind === 'authentication' ? 'authentication failed' :
+        item.kind === 'queue-timeout' || item.deferred ? 'busy' :
         item.kind?.includes('timeout') ? 'timed out' : 'unavailable') +
       (item.retryAt ? ' (retry after ' + new Date(item.retryAt).toLocaleTimeString() + ')' : '')),
   ].filter(Boolean).join(' · ');

@@ -221,8 +221,7 @@ without network spacing and runs archive reads asynchronously.
 - Network caches are checked before scheduling. Rate limits are shared across
   priorities within a service and independent across services. No additional
   parallel network requests or faster default rates are introduced.
-- The scheduler prioritizes metadata operations, not general disk scanning,
-  rendering or CDN artwork transfer. It cannot interrupt an HTTP request or
+- The scheduler prioritizes metadata operations and per-host CDN artwork transfers, not general disk scanning or rendering. It cannot interrupt an HTTP request or
   archive read that has already started. Continuous interactive demand can
   defer background work.
 
