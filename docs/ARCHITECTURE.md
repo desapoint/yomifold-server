@@ -30,6 +30,20 @@ Use stable work and chapter IDs with exact numbering, edition-specific mappings 
 
 Provider modules and shared service clients live at the root of `src/MangaOrganizer.Server/Providers/`, while capability-specific adapters live under the corresponding capability directory. `ProviderModules` registers each service once, the registry reports its implemented typed contracts, and endpoints are grouped under `/api/providers/{capability}`. Library-owned metadata workflows and persistence are grouped under `Library/Metadata/`, and shared embedded XML parsing under `Media/Formats/ComicInfo/`. Generic metadata workflows use the registered capabilities; the authenticated WebUI receives module-owned presentation rather than duplicating provider lists. Future capabilities require their own approved implementation. See [Provider source organization](METADATA-PROVIDERS.md).
 
+## Publication structure source organization
+
+`src/MangaOrganizer.Server/PublicationStructure/` owns publication parsing and discovery independently of scanning. Phase 0.1 is a source-only relocation, with no new parsing or detection behavior:
+
+- `Parsing/BookNumbers.cs`: existing number parsing, exact normalization and sorting, and cover ordering helpers.
+- `Parsing/SeriesSuggestions.cs`: existing title grouping and filename chapter suggestions.
+- `Discovery/Archives/VolumeChapterDetection.cs`: existing filename-range and archive-folder chapter discovery.
+
+All three retain the `MangaOrganizer.Server` namespace, type names, accessibility and source contents. The SDK project compiles nested C# sources; the Docker context explicitly includes the publication-structure source tree.
+
+Scanning, intake, coverage and reader consumers continue calling the existing types. Parsing is deterministic and does not perform media I/O; archive discovery uses the existing ordered `ArchivePages` access. Storage and HTTP endpoints retain their current contracts. These folders describe responsibility, not a new assembly or enforced dependency layer.
+
+Future independently qualified relocations will organize scanning and scan persistence, publication persistence, reading and intake/endpoints. Do not introduce new domain types or move unrelated media or provider code in this slice. See the [impact and move manifest](PUBLICATION-STRUCTURE-IMPACT.md) and [implementation progress](../progress.md).
+
 ## WebUI design requirements
 
 - Use Tailwind CSS for new and updated WebUI styles. Define shared colors and breakpoints in the Tailwind theme. Keep layout utilities with the component they style and centralize shared rules.

@@ -49,6 +49,14 @@ Track the responsive series layout, More info dialog, library coverage and chapt
 
 The backlog defines dependencies, PR boundaries, tests and existing implementation per task. Gather hosted and real-platform evidence as each slice lands. [Implementation backlog](EXPANDED-BACKLOG.md) · [Qualification requirements](EXPANDED-ACCEPTANCE.md)
 
+### Publication structure refactor (separate implementation sequence)
+
+- [ ] Phase 0.1 (T01/T01A first slice): relocate the three existing parsing/discovery source files without changing their bytes; verify compile, Docker and packaging paths and RF01–RF09 parity gates.
+- [ ] Remaining Phase 0 slices: scanning/indexing, publication persistence, reader/continuity, then intake/endpoints; each requires its own qualified PR.
+- [ ] After Phase 0 is green, deliver the independent catalog/count correction (T01B), followed by the bounded numeric-title parser correction (T02A). No functional change is included in Phase 0.1.
+
+See [publication structure impact](PUBLICATION-STRUCTURE-IMPACT.md) and [progress](../progress.md) for the current scope and evidence.
+
 ### Planned reader types
 
 - [x] Detect a series’ reader profile when it enters Library. Backfill existing Library series and check pending detection on reader open. Use **Default** when the metadata and page evidence are inconclusive. Manual series choices take precedence.
