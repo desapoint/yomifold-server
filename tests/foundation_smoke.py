@@ -1989,14 +1989,38 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     members = json.loads(browser.request(collection_series, 200))["items"]
     assert {item["key"] for item in members} == set(keys[:2])
 
-    # A combined-only preview must retain and revalidate its embedded inputs,
-    # even though the embedded provider has no standalone comparison column.
-    combined_request = {"seriesKeys": keys[:1], "mode": "all", "sources": ["combined"]}
+    # Isolate this regression from the earlier comparisons. A combined-only
+    # preview must retain and revalidate embedded inputs even without a
+    # standalone embedded comparison column or a linked remote listing.
+    combined_title = "Combined embedded review fixture"
+    combined_file = path / f"{combined_title} Ch.1.cbz"
+    def write_combined_archive(writer):
+        with ZipFile(combined_file, "w") as archive:
+            archive.writestr("01.png", synthetic_png(151, 31, 47))
+            archive.writestr("ComicInfo.xml", f"<ComicInfo><Series>{combined_title}</Series><Writer>{writer}</Writer>"
+                             "<Genre>Drama</Genre></ComicInfo>")
+    write_combined_archive("Combined writer")
+    browser.scan(root)
+    (combined_series,) = browser.series(root, "?search=Combined+embedded+review+fixture")["items"]
+    combined_key = combined_series["key"]
+    combined_url = f"{base}/series/{combined_key}"
+    browser.request(combined_url + "/metadata", 200, method="PUT", token=token,
+                    body={"title": combined_title, "kind": "manga"})
+    combined_request = {"seriesKeys": [combined_key], "mode": "all", "sources": ["combined"]}
     browser.request(refresh, 202, method="POST", token=token, body=combined_request)
     batch = wait_batch("ready")
     assert "combined" in fields(batch["rows"][0])["genres"]["candidates"], batch
-    assert apply(batch, [{"seriesKey": keys[0], "fields": {"genres": "combined"}, "link": False}])["rows"][0]["status"] == "updated"
-    assert details(0)["providerDetails"]["genres"] == ["Drama"]
+    assert apply(batch, [{"seriesKey": combined_key, "fields": {"genres": "combined"}, "link": False}])["rows"][0]["status"] == "updated"
+    saved = json.loads(browser.request(combined_url + "/details?published=true", 200))["metadata"]
+    assert saved["providerDetails"]["genres"] == ["Drama"] and not saved.get("author")
+
+    browser.request(refresh, 202, method="POST", token=token, body=combined_request)
+    batch = wait_batch("ready")
+    assert "combined" in fields(batch["rows"][0])["author"]["candidates"], batch
+    write_combined_archive("A different and longer writer name")
+    result = apply(batch, [{"seriesKey": combined_key, "fields": {"author": "combined"}, "link": False}])
+    assert result["rows"][0]["status"] == "failed", result
+    assert not json.loads(browser.request(combined_url + "/details?published=true", 200))["metadata"].get("author")
 
 
 def verify_same_provider_group(browser, root, path):
