@@ -47,3 +47,16 @@ Validated commit: `77b1cb34257f724a1307e6f0eb0de2fb5be2caf6`; base: `87216f86e8d
 - [Development release](https://github.com/desapoint/yomifold-server/actions/runs/48123787869): all seven applicable jobs passed; publication skipped as expected.
 
 Thirteen jobs succeeded, zero failed; one publication job skipped. RF01–RF09 are satisfied for Phase 0.1 using the baseline/after CI suites and dedicated parity job. The final documentation-only record does not alter the validated code or tests. PR #149 remains draft/unmerged pending owner review; no personal media or live library data was used. Next: independently review and implement Phase 0.2 on the qualified stack after confirming current refs and the plan; do not mix later functional work into it.
+
+## Phase 0.2 — scanning and indexing organization
+
+- Date: 2026-12-08.
+- Status: baseline validated; structural implementation in progress.
+- Main: `93c1b0319c804c853b7b74efd99f9be4a91ff8d2`; PR #148 merged.
+- Base: PR #149, `ca61396cc7f47707dacfe4ceeac6cae3531622b2`, retargeted to main, open/draft and mergeable. All four workflows are green on this head.
+- Branch: `refactor/publication-structure-scanning`. Independent stacked PR; no merge authorization.
+- Scope: exactly four files into `Scanning/` and two partials into `Storage/Scanning/`, per plan sections 2.3.1–2.3.4. See [impact and exact move manifest](docs/PUBLICATION-STRUCTURE-IMPACT.md).
+- Baseline runs: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48126288761), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48126289217), [release](https://github.com/desapoint/yomifold-server/actions/runs/48126288717), [cross-revision parity](https://github.com/desapoint/yomifold-server/actions/runs/48126288850). Thirteen applicable jobs succeeded; release publishing skipped.
+- No new schema or behavior, no split of LibraryStore.cs, no API/client changes. Retain the original scan tests and parity workflow.
+- Local limitations: no local clone, .NET or Docker; hosted checks supply runtime evidence. No real-library/platform qualification claimed.
+- Next recommended task, only after Phase 0.2 RF01–RF09 are green: Phase 0.3 publication persistence. Recheck paths and ownership, particularly release metadata already organized under Library/Metadata/Publication by #148. No subsequent slice included.

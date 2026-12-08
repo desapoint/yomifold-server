@@ -42,7 +42,14 @@ All three retain the `MangaOrganizer.Server` namespace, type names, accessibilit
 
 Scanning, intake, coverage and reader consumers continue calling the existing types. Parsing is deterministic and does not perform media I/O; archive discovery uses the existing ordered `ArchivePages` access. Storage and HTTP endpoints retain their current contracts. These folders describe responsibility, not a new assembly or enforced dependency layer.
 
-Future independently qualified relocations will organize scanning and scan persistence, publication persistence, reading and intake/endpoints. Do not introduce new domain types or move unrelated media or provider code in this slice. See the [impact and move manifest](PUBLICATION-STRUCTURE-IMPACT.md) and [implementation progress](../progress.md).
+Phase 0.2 organizes the existing scan orchestration and persistence separately:
+
+- `Scanning/`: `LibraryScanner.cs` (enumeration and root/path validation), `LibraryScanQueue.cs` (scheduling, pause/stop/resume and cancellation), `LibraryFileHasher.cs` (verified digests and reusable evidence), and `ScanProgress.cs` (scan state and snapshots).
+- `Storage/Scanning/`: `LibraryStore.Hashes.cs` (staged hashes and cache reuse) and `LibraryStore.ScanCheckpoint.cs` (persisted scan plans, digests and snapshots). Both remain partials of the existing LibraryStore.
+
+The scanner delegates archive evidence discovery to the existing publication structure code; it does not own publication rules, reader sessions or mobile APIs. Shared root/path validation remains callable by other modules. Scan persistence retains its existing SQL, transaction boundaries, checkpoint format and publication semantics. These moves do not split the mixed scan/publish methods in `LibraryStore.cs` or alter service registration. All files retain the existing namespace and assembly. Docker explicitly includes the two nested source trees.
+
+Future independently qualified relocations will organize publication persistence, reading and intake/endpoints. Do not introduce new domain types or move unrelated media or provider code in this slice. See the [impact and move manifest](PUBLICATION-STRUCTURE-IMPACT.md) and [implementation progress](../progress.md).
 
 ## WebUI design requirements
 
