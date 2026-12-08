@@ -16,6 +16,8 @@
 !src/MangaOrganizer.Server/Scanning/**/*.cs
 !src/MangaOrganizer.Server/Storage/Scanning/**/*.cs
 !src/MangaOrganizer.Server/Storage/PublicationStructure/**/*.cs
+!src/MangaOrganizer.Server/Reading/**/*.cs
+!src/MangaOrganizer.Server/Storage/Reading/**/*.cs
 !src/MangaOrganizer.Server/Library/Metadata/**/*.cs
 !src/MangaOrganizer.Server/Media/Formats/**/*.cs
 !src/MangaOrganizer.Server/*.csproj

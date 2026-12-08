@@ -56,7 +56,14 @@ Phase 0.3 groups existing SQLite publication persistence under `Storage/Publicat
 
 All remain partials of the same LibraryStore and retain their existing namespace, SQL, transaction boundaries, DTOs, migration callbacks and behavior. The storage folder owns indexed projections and transactional persistence, not a second independent parser or catalog. Existing scanning, review and reader consumers continue using the same methods. `Library/Metadata/Publication/LibraryStore.ReleaseMetadata.cs` stays at its established metadata location (PR #148), together with the publication metadata refresh workflow; do not move or duplicate it merely to match the older tree. This is an explicit current-HEAD exception to the proposed layout. Docker includes the new storage tree.
 
-Future independently qualified relocations will organize reading and intake/endpoints. Do not introduce new domain types or move unrelated media or provider code in this slice. See the [impact and move manifest](PUBLICATION-STRUCTURE-IMPACT.md) and [implementation progress](../progress.md).
+Phase 0.4 separates the existing reader orchestration from reader persistence:
+
+- `Reading/`: `BookReader.cs` (verified source selection, ordered page manifests and page cache) and `BookReader.Continuity.cs` (existing chapter spans, alignment discovery and resume position calculations).
+- `Storage/Reading/`: `LibraryStore.Reader.cs` (reader sources, progress and delivery state), `LibraryStore.ReaderContinuity.cs` (chapter alignment and virtual-slice persistence), `LibraryStore.ReaderContinuation.cs` (existing reading sequence, gaps and handoffs) and `LibraryStore.YomiReading.cs` (published metadata lookup and reader-token persistence).
+
+Reading consumes existing indexed coverage and canonical chapter identities, rather than defining another publication catalog. Both reading and discovery keep the shared ordered media implementation; no decoder, page-order revision, content or virtual-page identity, cache, progress, authentication or route changes are introduced. Preserve the partial relationships, namespace, assembly and existing contracts. `ReaderEndpoints.cs`, `YomiReadingEndpoints.cs`, reader preferences/profiles/detection and shared media code remain in their existing locations; endpoint relocation belongs to Phase 0.5, while preferences/profiles/detection are outside this approved move scope. Docker explicitly includes both reader source trees.
+
+The remaining independently qualified Phase 0 relocation organizes intake/endpoints. Do not introduce new domain types or move unrelated media or provider code in this slice. See the [impact and move manifest](PUBLICATION-STRUCTURE-IMPACT.md) and [implementation progress](../progress.md).
 
 ## WebUI design requirements
 
