@@ -15,9 +15,9 @@ internal sealed class ProviderArtworkService : IDisposable
     // CDN traffic has its own per-host policies, independent of metadata APIs.
     private readonly ConcurrentDictionary<string, Lazy<ProviderRequestScheduler>> artworkRequests = new(StringComparer.OrdinalIgnoreCase);
     private readonly IConfiguration? configuration;
-    // One prioritized image-processing slot globally, even across different CDNs.
-    // Downloads remain independently scheduled per allowed host.
-    private readonly ProviderRequestScheduler processing = new("Artwork processing", new(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero));
+    // Bound in-flight compressed artwork independently of the per-host network
+    // gates, and prioritize processing separately from downloads.
+    private readonly ProviderArtworkPipeline pipeline = new();
     private readonly object cacheMutation = new();
     private long cacheGeneration;
     private readonly ProviderRequestFlights<(string Provider, string Variants, bool Refresh, bool RetryUnavailable), ProviderArtworkResult> artworkFlights = new();
@@ -63,7 +63,7 @@ internal sealed class ProviderArtworkService : IDisposable
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         client.Dispose();
         providerArtwork.Dispose();
-        processing.Dispose();
+        pipeline.Dispose();
         foreach (var scheduler in artworkRequests.Values)
             if (scheduler.IsValueCreated) scheduler.Value.Dispose();
     }
@@ -121,25 +121,20 @@ internal sealed class ProviderArtworkService : IDisposable
             var scheduler = Scheduler(new Uri(address!).IdnHost);
             try
             {
-                var cacheHit = false;
-                using var lease = await scheduler.EnterRequestAsync(demand, overall,
-                    cacheReady: () => cacheHit = TryCached());
-                if (cacheHit)
+                long? generation = null;
+                var image = await pipeline.RunAsync<ProviderCoverDownload>(scheduler, demand, overall,
+                    () => (TryCached(), cached),
+                    network =>
+                    {
+                        lock (cacheMutation) generation = cacheGeneration;
+                        return DownloadBytes(provider, name, address!, scheduler, network);
+                    },
+                    (bytes, token) => Task.Run(() => EncodeRendition(provider, name, address!, bytes, token), token));
+                if (generation is null)
                 {
-                    if (cached is not null) return new(cached);
+                    // A positive or negative cache hit must not extend its TTL.
+                    if (image is not null) return new(image);
                     continue;
-                }
-                long generation;
-                lock (cacheMutation) generation = cacheGeneration;
-                var bytes = await scheduler.ExecuteAsync(overall,
-                    network => DownloadBytes(provider, name, address!, scheduler, network));
-                ProviderCoverDownload? image = null;
-                if (bytes is not null)
-                {
-                    // Waiting for the decoder is not network execution time.
-                    using var decode = await processing.EnterRequestAsync(demand, overall);
-                    image = await processing.ExecuteAsync(overall, token =>
-                        Task.Run(() => EncodeRendition(provider, name, address!, bytes, token), token));
                 }
                 lock (cacheMutation)
                 {

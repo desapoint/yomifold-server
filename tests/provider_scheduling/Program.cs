@@ -231,6 +231,68 @@ await running.Task.WaitAsync(token);
 var high = flights.RunAsync("running", ProviderRequestPriority.Interactive, token, (_, _) => throw new Exception("running request duplicated"));
 finishRunning.TrySetResult();
 Check(await low == 17 && await high == 17, "promotion does not interrupt running work");
+// Artwork download gates must be released before the globally serialized
+// decoder. Fill the passive buffer allowance while holding a decode, then
+// verify a manual request on the SAME host can still download.
+using var artwork = new ProviderArtworkPipeline();
+using var cdn = new ProviderRequestScheduler("artwork-cdn", policy);
+var decoding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var releaseDecode = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+Task<string?> Stage(ProviderRequestPriority priority, TaskCompletionSource downloaded,
+    CancellationToken caller, bool holdDecode = false) =>
+    artwork.RunAsync<string>(cdn, new ProviderRequestDemand(priority), caller,
+        () => (false, null), _ =>
+        {
+            downloaded.TrySetResult();
+            return Task.FromResult<byte[]?>([1, 2, 3]);
+        }, async (_, lifetime) =>
+        {
+            if (holdDecode)
+            {
+                decoding.TrySetResult();
+                await releaseDecode.Task.WaitAsync(lifetime);
+            }
+            return "cover";
+        });
+
+var artworkTasks = new List<Task<string?>>();
+try
+{
+    var initialDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    artworkTasks.Add(Stage(ProviderRequestPriority.Batch, initialDownload, token, holdDecode: true));
+    await decoding.Task.WaitAsync(token);
+    for (var i = 1; i < ProviderArtworkPipeline.MaximumBufferedRenditions - 1; i++)
+    {
+        var downloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        artworkTasks.Add(Stage(ProviderRequestPriority.Batch, downloaded, token));
+        await downloaded.Task.WaitAsync(token); // Would stall if the decoder held the host gate.
+    }
+    var extraDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    artworkTasks.Add(Stage(ProviderRequestPriority.Batch, extraDownload, token));
+    Check(!extraDownload.Task.IsCompleted, "passive artwork must not fill the reserved interactive buffer");
+    var manualDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    artworkTasks.Add(Stage(ProviderRequestPriority.Interactive, manualDownload, token));
+    await manualDownload.Task.WaitAsync(token);
+    Check(!extraDownload.Task.IsCompleted, "artwork buffering remains bounded while the decoder is occupied");
+    await Deferred(async () =>
+    {
+        var unusedDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Stage(ProviderRequestPriority.Background, unusedDownload, token);
+    });
+    using var cancelledBuffer = new CancellationTokenSource();
+    var cancelledDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var cancelledStage = Stage(ProviderRequestPriority.Display, cancelledDownload, cancelledBuffer.Token);
+    cancelledBuffer.Cancel();
+    try { await cancelledStage; throw new Exception("expected artwork buffer cancellation"); }
+    catch (OperationCanceledException) { }
+    Check(!cancelledDownload.Task.IsCompleted, "cancelled artwork must not start a download");
+}
+finally { releaseDecode.TrySetResult(); }
+Check((await Task.WhenAll(artworkTasks)).All(result => result == "cover"), "artwork pipeline resumes after decode");
+var cachedArtwork = await artwork.RunAsync<string>(cdn, new ProviderRequestDemand(ProviderRequestPriority.Interactive), token,
+    () => (true, "cached"), _ => throw new Exception("cached artwork downloaded"), (_, _) => throw new Exception("cached artwork decoded"));
+Check(cachedArtwork == "cached", "cached artwork bypasses both stages");
+
 Console.WriteLine("Provider request scheduling smoke passed.");
 
 static async Task Failure(string kind, Func<Task> work)

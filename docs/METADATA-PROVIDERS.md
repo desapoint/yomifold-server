@@ -228,7 +228,10 @@ without network spacing and runs archive reads asynchronously.
   gate is never held while refreshing credentials. Each actual retry reserves a
   new slot.
 - CDN artwork downloads have independent host gates, an 8 MiB per-rendition
-  download limit, and one global prioritized image-processing slot. Cache
+  download limit, and one global prioritized image-processing slot. The host
+  gate is released before decoding; at most four compressed renditions can
+  occupy the download/processing pipeline, with one slot reserved for explicit
+  actions. Cache
   invalidation rejects stale in-flight cache writes. Optional operator overrides:
   `ProviderArtwork:Hosts:<host>:MinimumSpacingMs` (default 0, range 0–60000)
   and `ProviderArtwork:Hosts:<host>:DefaultCooldownSeconds` (default 30,
