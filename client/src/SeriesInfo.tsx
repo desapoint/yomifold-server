@@ -72,6 +72,11 @@ export type Details = {
   availableChapters: number;
   readChapters: number;
   readCatalogChapters: number;
+  chapterSummary?: { identifiedChapterCount: number; ownedChapterCount: number; readableChapterCount: number;
+    knownMissingChapterCount: number; unavailableChapterCount: number; unresolvedChapterCount: number;
+    readChapterCount: number; ownedReadChapterCount: number; historicalReadCount: number; declaredChapterCount: number;
+    reportedChapterCount: number | null; highestObservedChapterLabel: string | null; countScope: string;
+    reportedCountScope: string; catalogCompleteness: string; verifiedFinalChapterLabel: string | null; coverageEvidence: string };
   volumes: string[];
   indexedVolumes: number;
   volumeTitles: Record<string, string>;

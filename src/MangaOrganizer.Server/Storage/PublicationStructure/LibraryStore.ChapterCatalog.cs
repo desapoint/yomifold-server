@@ -3,6 +3,18 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record ChapterCountSummary(int IdentifiedChapterCount, int OwnedChapterCount, int ReadableChapterCount,
+    int KnownMissingChapterCount, int UnavailableChapterCount, int UnresolvedChapterCount, int ReadChapterCount,
+    int OwnedReadChapterCount, int HistoricalReadCount, int DeclaredChapterCount, int? ReportedChapterCount,
+    string? HighestObservedChapterLabel)
+{
+    public string CountScope => "identified-including-extras";
+    public string ReportedCountScope => "unknown";
+    public string CatalogCompleteness => "unknown";
+    public string? VerifiedFinalChapterLabel => null;
+    public string CoverageEvidence => "existing-indexed-and-reviewed";
+}
+
 internal sealed partial class LibraryStore
 {
     private const string ManifestChapterLabels = """
@@ -76,6 +88,35 @@ internal sealed partial class LibraryStore
         )
         """;
 
+    private static ChapterCountSummary ReadChapterCountSummary(SqliteCommand command, bool published, int? reported)
+    {
+        command.CommandText = ChapterCatalog(published) + """
+            SELECT COUNT(*) FILTER (WHERE resolved),
+                COUNT(*) FILTER (WHERE resolved AND NOT missing),
+                COUNT(*) FILTER (WHERE resolved AND readable_count > 0),
+                COUNT(*) FILTER (WHERE resolved AND missing),
+                COUNT(*) FILTER (WHERE resolved AND NOT missing AND readable_count = 0),
+                COUNT(*) FILTER (WHERE NOT resolved),
+                COUNT(*) FILTER (WHERE resolved AND completed),
+                COUNT(*) FILTER (WHERE resolved AND completed AND NOT missing),
+                (SELECT COUNT(*) FROM chapter_state state WHERE state.completed
+                    AND NOT EXISTS (SELECT 1 FROM catalog_logical current WHERE current.identity = state.canonical_id)),
+                (SELECT COUNT(DISTINCT ref.canonical_id) FROM chapter_refs ref
+                    JOIN chapter_publication_declaration declaration ON declaration.reference_id = ref.id
+                    WHERE declaration.active AND EXISTS (SELECT 1 FROM catalog_logical current
+                        WHERE current.identity = ref.canonical_id)),
+                (SELECT anchor.label FROM catalog_logical current JOIN canonical_chapter anchor ON anchor.id = current.identity
+                    WHERE anchor.kind = 'chapter' AND anchor.source = '' AND anchor.volume = ''
+                    ORDER BY chapter_sort(anchor.label) DESC, anchor.label DESC LIMIT 1)
+            FROM catalog_logical;
+            """;
+        using var rows = command.ExecuteReader();
+        rows.Read();
+        return new(rows.GetInt32(0), rows.GetInt32(1), rows.GetInt32(2), rows.GetInt32(3), rows.GetInt32(4),
+            rows.GetInt32(5), rows.GetInt32(6), rows.GetInt32(7), rows.GetInt32(8), rows.GetInt32(9), reported,
+            ReadText(rows, 10));
+    }
+
     private static string ListedChapterCatalog(bool published) => ChapterCatalog(published) + $$"""
         , volume_links AS ({{VolumeLinks}}),
         ranked AS (
@@ -116,7 +157,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$limit", limit);
         const string filter = """
              WHERE ($availability IS NULL OR $availability = 'owned' AND NOT missing
-                    OR $availability = 'missing' AND missing OR $availability = 'multiple' AND readable_count > 1)
+                    OR $availability = 'missing' AND missing AND canonical_id IS NOT NULL OR $availability = 'multiple' AND readable_count > 1)
                 AND ($reading IS NULL OR completed = ($reading = 'read'))
             """;
         var catalog = ListedChapterCatalog(published);

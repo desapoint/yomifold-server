@@ -87,11 +87,11 @@ export function CoverDensity({ columns, visible, onChange, onSignedOut }: {
 
 export const readingBadges = {
   reading: { label: 'Reading', Icon: Eye },
-  completed: { label: 'Completed', Icon: Check },
-  waiting: { label: 'Waiting for new releases', Icon: Hourglass },
+  completed: { label: 'Known/local progress complete', Icon: Check },
+  waiting: { label: 'Waiting · known/local progress complete', Icon: Hourglass },
 };
 
-export type CoverReading = { status: 'unstarted' | keyof typeof readingBadges; unit: 'volumes' | 'chapters' | null; read: number; total: number };
+export type CoverReading = { status: 'unstarted' | keyof typeof readingBadges; unit: 'volumes' | 'chapters' | null; read: number; total: number; scope?: 'identified-chapters' | 'volume-progress' | 'local-files' };
 
 export function CoverReadingBadge({ status }: { status?: CoverReading['status'] }) {
   if (!status || status === 'unstarted') return null;
@@ -105,9 +105,10 @@ export function CoverReadingBadge({ status }: { status?: CoverReading['status'] 
 
 export function LibraryCoverFrame({ children, reading }: { children: ReactNode; reading?: CoverReading }) {
   const [hoverX, setHoverX] = useState<number | null>(null);
-  const showProgress = !!reading?.unit && reading.total > 0;
-  const unit = reading?.total === 1 ? reading.unit?.slice(0, -1) : reading?.unit;
-  const count = showProgress ? `${reading.read}/${reading.total} ${unit}` : '';
+  const showProgress = !!reading && reading.total > 0;
+  const baseUnit = reading?.unit ?? 'files';
+  const unit = reading?.total === 1 ? baseUnit.slice(0, -1) : baseUnit;
+  const count = showProgress ? `${reading.read}/${reading.total} ${reading.unit === 'chapters' ? 'identified ' : ''}${unit}` : '';
   return <div className="relative [--cover-progress-height:5px]">
     <div className="relative overflow-hidden rounded-lg">
       {children}

@@ -5,12 +5,12 @@
 - Date: 2026-12-08. Status: **staged functional implementation; E01–E18 not qualified; keep PR draft.**
 - Baseline `6ad5f7d36fa8f0f83a36244d9f3c0c65efa9f4e2` matches the exact qualified Phase 0.5 head. PR #154 documentation handoff was owner-authorized and merged at `35f25ee0df305a526ba44cca94b3b24c013b26dd`; branch updated with a two-parent merge, retaining both progress histories. No authorization to merge #155.
 - Branch: `fix/t01b-catalog-count-correctness`, direct from merged main; independent draft. See [T01B impact and acceptance ledger](docs/T01B-CATALOG-IMPACT.md).
-- Latest migration 0081. No schema, state, media, parser, title extraction or reader-boundary changes in the preflight. T02A not started.
+- Baseline migration 0081; candidate additive migration 0082 for explicit chapter declarations and invalidation of derived cover caches. No media, parser, title extraction or reader-boundary changes. T02A not started.
 - Local GitHub clone/DNS, .NET and Docker unavailable. Connector code search returned empty for known symbols. Added hosted read-only exact-base consumer audit; inspect its results and baseline CI before any functional changes.
 - Remaining: integrated explicit catalog/summary, historical-state distinction, manual declaration/review workflow, scoped cover and availability counts, UI and remaining regression cases. All E01–E18 and required workflows must be green before review.
 
 - Preflight commit: `fed425408fc0637249c370335bd7d309ab450aa5`, [draft PR #155](https://github.com/desapoint/yomifold-server/pull/155). [Initial audit](https://github.com/desapoint/yomifold-server/actions/runs/48179145232) failed at `rg --version` (exit 127; ripgrep absent); install ripgrep in the validation-only job and rerun on the updated base. No consumer or runtime result claimed from the failed run.
-- Fresh pre-docs main CI observed: Primary server foundation: success (run 48177471298); Development release: in_progress (run 48177471283); SQLite migrations: success (run 48177471308).
+- Fresh pre-docs main CI observed: Primary server foundation: success (run 48177471298); Development release: success (run 48177471283); SQLite migrations: success (run 48177471308).
 
 ### Consumer audit and reader gap slice
 
@@ -18,6 +18,9 @@
 - Implemented first reader correction: exact identified missing numeric labels via existing scoped catalog and canonical identity, separate possible numeric gaps, no count-derived terminal chapter, additive API and WebUI, preserve volume continuation/selection and physical data. Added regression assertions in existing synthetic continuation smoke (count-only vs reviewed, decimal and terminal cases); CI pending, E01–E18 not marked passed. Named label ordinal placement and ambiguous scopes need more work.
 - Reader slice introduced no schema, parser, scan, release ID or mobile changes.
 - Next staged slice adds migration 0082 (explicit declaration attached to existing reference), preview/confirm/withdraw API and WebUI, removes count-generated rows, accepts existing owner history without promoting it and collapses canonical aliases in chapter listing. Existing smoke fixtures requiring remote-only labels now explicitly declare them. Cover/advanced filters, full summary/history and complete regressions still pending; no tests claimed passed for the candidate.
+- Reader commit `62fc179c4ce104feaa262d6163bba3f19abd45a9`: audit and migration workflow passed; non-root Docker smoke passed. Native and release jobs not yet fully reported at inspection.
+- Declaration commit `2a291bf0dd40301ae8881ca222f716658b46876d`: Linux migration passed; native Linux and Docker foundation smoke failed ([run 48181015386](https://github.com/desapoint/yomifold-server/actions/runs/48181015386)). Linux legacy test fixture did not remove the new table; Docker fixture declared an unscoped label after creating temporary volume-scoped identities. Fixed the fixture teardown and registration ordering; no weakening of conflict validation.
+- Staged shared count summary, cover progress and advanced filters use the same canonical catalog projection; separate reported totals from identified counts, historical reads, known missing/unavailable/unresolved counts and scope. Availability filter computes per-group projection in the listing snapshot; performance and complete coverage semantics still need qualification. Updated old Cedar/Oak/Maple and filter tests; candidate runtime evidence pending.
 - This is a staged incomplete draft, not a qualified release.
 
 ## Phase 0.1 — initial parsing and archive discovery relocation

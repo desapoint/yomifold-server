@@ -155,35 +155,38 @@ internal sealed partial class LibraryStore
     {
         var view = ReadDefaultInventoryView(command, totalChapters, totalVolumes);
         string? unit = view == "files" ? null : view;
-        long? releasedChaptersRead = null;
+        BindCoverChapterCatalog(command, totalChapters);
+        var summary = ReadChapterCountSummary(command, true, totalChapters > 0 ? totalChapters : null);
+        (long Read, long Total) chapters = (summary.ReadChapterCount, summary.IdentifiedChapterCount);
         (long Read, long Total) counts = view switch
         {
-            "chapters" when !started && totalChapters > 0 => (0, totalChapters),
-            "chapters" => ReadChapterProgress(command, totalChapters, out releasedChaptersRead),
+            "chapters" => chapters,
             "volumes" when !started && totalVolumes > 0 => (0, totalVolumes),
             "volumes" => ReadVolumeProgress(command, totalChapters, totalVolumes),
             _ when started => ReadFileProgress(command),
             _ => (0, 0),
         };
-        if (started && view != "chapters" && (totalChapters > 0 || counts.Read == 0))
+        if (started && view != "chapters" && chapters.Total > 0 &&
+            (totalChapters > 0 && chapters.Total == totalChapters && chapters.Read == chapters.Total || counts.Read == 0 && chapters.Read > 0))
         {
-            var chapters = ReadChapterProgress(command, totalChapters, out releasedChaptersRead);
-            if (totalChapters > 0 && chapters.Read == totalChapters || counts.Read == 0 && chapters.Read > 0)
-            {
-                unit = "chapters";
-                counts = chapters;
-            }
+            unit = "chapters";
+            counts = chapters;
         }
 
         var continuing = publicationStatus?.Trim().Replace(' ', '_').ToUpperInvariant()
             is "RELEASING" or "CURRENTLY_RELEASING" or "ONGOING" or "CONTINUING" or "HIATUS";
-        var caughtUp = started && continuing && (releasedChaptersRead is { } read
-            ? read == totalChapters
-            : ReadLocalReleasesComplete(command, totalChapters));
-        var readAll = counts.Total > 0 && counts.Read == counts.Total;
-        var status = !started ? "unstarted" : continuing
-            ? caughtUp ? "waiting" : "reading"
-            : readAll ? "completed" : "reading";
+        // The reported count is not a denominator or proof of publication completeness.
+        // A larger report is a conservative reason not to announce caught-up progress;
+        // a smaller report never clips observed reading records.
+        var knownRead = chapters.Total == 0 || chapters.Read == chapters.Total;
+        var possibleShortfall = chapters.Total > 0 && totalChapters > chapters.Total;
+        var localRead = unit == "chapters" && chapters.Total > 0
+            || ReadLocalReleasesComplete(command, totalChapters);
+        var readAll = counts.Total > 0 && counts.Read == counts.Total && knownRead && !possibleShortfall
+            && summary.UnresolvedChapterCount == 0 && localRead;
+        var status = !started ? "unstarted" : readAll
+            ? continuing ? "waiting" : "completed"
+            : "reading";
         return new(status, unit, counts.Read, counts.Total);
     }
 
@@ -191,34 +194,6 @@ internal sealed partial class LibraryStore
     {
         if (!command.Parameters.Contains("$released"))
             command.Parameters.AddWithValue("$released", released);
-    }
-
-    private static (long Read, long Total) ReadChapterProgress(SqliteCommand command, int released, out long? releasedChaptersRead)
-    {
-        BindCoverChapterCatalog(command, released);
-        command.CommandText = ChapterCatalog(true, progressOnly: true, includeManualCompletion: true) + """
-            , numbered_chapters AS (
-                SELECT DISTINCT CAST(chapter AS INTEGER) AS number,
-                    COALESCE(canonical_id, json_array(volume, chapter)) AS chapter_identity, completed
-                FROM catalog
-                WHERE CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter
-                    AND CAST(chapter AS INTEGER) > 0
-                    AND (NOT missing OR manual_completed IS NOT NULL)
-            )
-            SELECT CASE WHEN $released > 0 THEN (
-                    SELECT COUNT(DISTINCT number) FROM numbered_chapters WHERE number <= $released AND completed)
-                    ELSE COUNT(DISTINCT CASE WHEN completed THEN COALESCE(canonical_id, json_array(volume, chapter)) END) END,
-                COUNT(DISTINCT COALESCE(canonical_id, json_array(volume, chapter))),
-                CASE WHEN $released > 0 THEN (
-                    SELECT COUNT(*) > 0 AND MAX(number) <= $released AND COUNT(*) = COUNT(DISTINCT number) FROM numbered_chapters)
-                    ELSE 0 END
-            FROM catalog;
-            """;
-        using var rows = command.ExecuteReader();
-        rows.Read();
-        var read = rows.GetInt64(0);
-        releasedChaptersRead = rows.GetBoolean(2) ? read : null;
-        return (read, released > 0 ? released : rows.GetInt64(1));
     }
 
     private static bool ReadLocalReleasesComplete(SqliteCommand command, int released)

@@ -886,11 +886,12 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {series && detailsError && <p role="alert" className="m-0 text-danger">{detailsError}</p>}
       {series && details && <section aria-label="Reading and collection progress" className="surface flex flex-wrap items-center justify-end gap-4 p-4">
         <div className="grid min-w-0 flex-[1_1_29rem] gap-4 sm:grid-cols-3">
-          <CollectionTotal label="Read chapters · released" value={details.readCatalogChapters}
-            total={metadata?.totalChapters ?? details.availableChapters} />
-          <CollectionTotal label="Indexed chapters · released" value={details.availableChapters} total={metadata?.totalChapters ?? null} />
+          <CollectionTotal label="Read · identified chapters" value={details.readCatalogChapters}
+            total={details.chapterSummary?.identifiedChapterCount ?? null} />
+          <CollectionTotal label="Owned · identified chapters" value={details.availableChapters} total={details.chapterSummary?.identifiedChapterCount ?? null} />
           <CollectionTotal label="Indexed volumes · released" value={details.indexedVolumes} total={metadata?.totalVolumes ?? null} />
         </div>
+        {details.chapterSummary && <p className="m-0 w-full text-sm text-muted">Reported chapters: {metadata?.totalChapters ?? 'unknown'} (scope unknown). {details.chapterSummary.knownMissingChapterCount} known missing · {details.chapterSummary.unavailableChapterCount} unavailable · {details.chapterSummary.unresolvedChapterCount} unresolved. Publication completeness unknown.</p>}
         {details.canRefreshPublicationProgress && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
           className={`size-11 shrink-0 px-0 py-0 ${refreshingProgress ? '[&>svg]:motion-safe:animate-spin' : ''}`}
           aria-label="Refresh release totals and status from linked providers" title="Refresh release totals and status from linked providers"

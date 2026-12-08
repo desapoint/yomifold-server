@@ -60,7 +60,8 @@ internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChap
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DefaultInventoryView,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? ProviderLinks = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanRefreshPublicationProgress = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanRefreshPublicationProgress = false,
+    ChapterCountSummary? ChapterSummary = null);
 
 internal sealed partial class LibraryStore
 {
@@ -167,7 +168,6 @@ internal sealed partial class LibraryStore
                     AND alias.volume <> '' AND catalog.volume = '');
             """;
         var chapters = new List<LibraryChapter>();
-        var readChapters = 0;
         using (var rows = command.ExecuteReader())
         {
             while (rows.Read())
@@ -175,7 +175,6 @@ internal sealed partial class LibraryStore
                 var volume = rows.GetString(0);
                 var count = rows.GetInt32(3);
                 chapters.Add(new(volume.Length == 0 ? null : volume, rows.GetString(1), count == 1 ? rows.GetString(4) : null, count, rows.GetBoolean(2), ReadText(rows, 5), ChapterId: ReadText(rows, 6)));
-                if (rows.GetBoolean(2)) readChapters++;
             }
         }
 
@@ -255,10 +254,8 @@ internal sealed partial class LibraryStore
                     volumeCoverage.Add(volume, new(rows.GetInt32(3), rows.IsDBNull(4) ? null : rows.GetInt64(4), rows.GetBoolean(5), rows.GetBoolean(6)));
             }
         }
-        command.CommandText = ChapterCatalog(published, progressOnly: true) + """
-            SELECT COUNT(DISTINCT COALESCE(canonical_id, json_array(volume, chapter))) FROM catalog WHERE completed;
-            """;
-        var catalogRead = (int)(long)command.ExecuteScalar()!;
+        var chapterSummary = ReadChapterCountSummary(command, published, metadata?.TotalChapters);
+        var catalogRead = chapterSummary.ReadChapterCount;
         command.CommandText = "SELECT volume, title FROM series_release_metadata WHERE series_id = $work AND chapter = '' AND title IS NOT NULL;";
         var volumeTitles = new Dictionary<string, string>();
         using (var rows = command.ExecuteReader())
@@ -269,12 +266,12 @@ internal sealed partial class LibraryStore
         var progressProviders = ReadMetadataProviderConfiguration(database, transaction).Providers.Where(item => item.AllowsManual).ToArray();
         var canRefreshProgress = providerLinks?.Any(link => progressProviders.Any(item => item.Id == link.Provider) &&
             MetadataProviderCapabilities.CanRefreshPublication(link.Provider)) == true;
-        return new(metadata, chapters.Count, readChapters, listedVolumes,
+        return new(metadata, chapterSummary.OwnedChapterCount, chapterSummary.OwnedReadChapterCount, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
             ReadSeriesReading(command, root, owner, published, catalogRead > 0 || volumeStatus.Values.Any(completed => completed)),
             indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
             published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null, workId,
-            providerLinks, canRefreshProgress);
+            providerLinks, canRefreshProgress, chapterSummary);
     }
 
     private static ProviderIdentity[] ReadDetailsProviderLinks(SqliteCommand command)
@@ -303,8 +300,7 @@ internal sealed partial class LibraryStore
                 (SELECT COUNT(DISTINCT content_id) FROM chapter_releases),
                 (SELECT COUNT(DISTINCT volume) FROM volume_archives
                     WHERE CAST(CAST(volume AS INTEGER) AS TEXT) = volume AND CAST(volume AS INTEGER) BETWEEN 1 AND $totalVolumes),
-                (SELECT COUNT(DISTINCT chapter) FROM chapter_releases
-                    WHERE CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter AND CAST(chapter AS INTEGER) BETWEEN 1 AND $totalChapters);
+                (SELECT COUNT(*) FROM (SELECT DISTINCT volume, chapter FROM chapter_releases));
             """;
         using var rows = command.ExecuteReader();
         rows.Read();

@@ -5,7 +5,10 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record CoverReadingProgress(string Status, string? Unit, long Read, long Total);
+internal sealed record CoverReadingProgress(string Status, string? Unit, long Read, long Total)
+{
+    public string Scope => Unit switch { "chapters" => "identified-chapters", "volumes" => "volume-progress", _ => "local-files" };
+}
 internal sealed record RecentlyAddedSeries(Guid RootId, string SeriesKey, string Title, bool HasCover,
     string? CoverSeriesKey, DateTimeOffset AddedAt);
 internal sealed record LibrarySeriesLocation(Guid RootId, string SeriesKey);
@@ -206,13 +209,15 @@ internal sealed partial class LibraryStore
         var preferences = configuration.Providers;
         if (view == "close") RegisterCloseMetadataSearch(database, preferences);
         filter += BindYomiCatalogFilters(command, readerFilters);
-        var query = SeriesQuery(view, review: includeMatches,
-            sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort) + SeriesCoverageFilter(advanced);
+        var seriesQuery = SeriesQuery(view, review: includeMatches,
+            sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort);
+        var query = seriesQuery + SeriesCoverageFilter(advanced);
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
         command.Parameters.AddWithValue("$seriesKey", (object?)seriesKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$search", filters.Search);
         BindTagFilter(command, filters);
         command.Parameters.AddWithValue("$collection", (object?)manualCollection ?? DBNull.Value);
+        BindChapterCoverageMetrics(command, seriesQuery, advanced, owner);
         if (readingCache is not null)
         {
             if (!command.Parameters.Contains("$readingOwner")) command.Parameters.AddWithValue("$readingOwner", owner!.Value);
