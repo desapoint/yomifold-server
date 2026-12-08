@@ -54,8 +54,8 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 - [x] Phase 0.1 (T01/T01A first slice): relocate the three existing parsing/discovery source files without changing their bytes; verify compile, Docker and packaging paths and RF01–RF09 parity gates. Hosted CI passed; [PR #149](https://github.com/desapoint/yomifold-server/pull/149) merged into main at `0067e52`.
 - [x] Phase 0.2 (T01A): relocate scan orchestration, hashing, scan progress and the two scan-persistence partials; RF01–RF09 passed; [PR #150](https://github.com/desapoint/yomifold-server/pull/150) merged into main at `1292c88`.
 - [x] Phase 0.3 (T01A): relocate eight publication-persistence partials; retain the already-organized release-metadata partial at its existing path; RF01–RF09 passed at `28088b7`; [PR #151](https://github.com/desapoint/yomifold-server/pull/151) merged into main at `3c8e537`.
-- [x] Phase 0.4 (T01A): relocate two reader files and four reader-persistence partials; RF01–RF09 passed at `eaa1c43`; [PR #152](https://github.com/desapoint/yomifold-server/pull/152) awaits merge.
-- [ ] Phase 0.5 (T01A): relocate intake persistence and endpoints; qualify RF01–RF09 in a separate PR after Phase 0.4 is qualified and merged.
+- [x] Phase 0.4 (T01A): relocate two reader files and four reader-persistence partials; RF01–RF09 passed at `0422956` after Windows packaging retry; [PR #152](https://github.com/desapoint/yomifold-server/pull/152) merged into main at `effecfa`.
+- [ ] Phase 0.5 (T01A): relocate two intake-persistence partials and three existing endpoint files; qualify RF01–RF09 in the final independent structural PR directly against main. Merge before functional T01B.
 - [ ] After Phase 0 is green, deliver the independent catalog/count correction (T01B), followed by the bounded numeric-title parser correction (T02A). No functional change is included in Phase 0.1.
 
 See [publication structure impact](PUBLICATION-STRUCTURE-IMPACT.md) and [progress](../progress.md) for the current scope and evidence.
