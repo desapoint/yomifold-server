@@ -3625,7 +3625,12 @@ def verify_library_releases(owner, root, path, *, filesystem_mutations=True):
     owner.request(url + "/metadata?published=true", 200, method="PUT", token=token,
                   body={"title": "Reader Release Fixture", "kind": "manga", "totalChapters": 3, "totalVolumes": 1})
     (cover,) = owner.series(root, "?view=library&includeReading=true&search=Reader+Release+Fixture")["items"]
-    assert cover["readingProgress"] == {"status": "completed", "unit": "volumes", "read": 1, "total": 1, "scope": "volume-progress"}
+    # The volume-1 mark is still complete, but the separately identified
+    # chapter 3 is explicitly unread. A reported volume total of 1 cannot
+    # erase that known unread chapter or make the entire work complete.
+    assert volume_done("1")
+    assert chapters("&volume=3&reading=unread")["total"] == 1
+    assert cover["readingProgress"] == {"status": "reading", "unit": "volumes", "read": 1, "total": 1, "scope": "volume-progress"}, cover
     mark_volume("1", False)
     assert not volume_done("1") and json.loads(owner.request(volume_reader, 200))["progress"] == saved_position
 
