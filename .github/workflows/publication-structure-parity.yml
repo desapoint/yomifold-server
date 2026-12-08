@@ -1,0 +1,49 @@
+name: Publication structure parity
+
+on:
+  pull_request:
+    paths: ['src/**', '.dockerignore', 'tests/foundation_smoke.py', 'tests/publication_structure_parity.py', '.github/workflows/publication-structure-parity.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    if: startsWith(github.head_ref, 'refactor/publication-structure-')
+    name: Cross-revision indexed library and checkpoint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BASE_REF: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==12.2.0
+      - name: Publish baseline
+        working-directory: baseline
+        run: |
+          (cd client && npm ci && npm run build)
+          dotnet restore src/MangaOrganizer.Server --locked-mode
+          dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish
+      - name: Publish candidate
+        run: |
+          (cd client && npm ci && npm run build)
+          dotnet restore src/MangaOrganizer.Server --locked-mode
+          dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish
+      - run: python tests/publication_structure_parity.py --base-ref "$BASE_REF" --baseline baseline/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server

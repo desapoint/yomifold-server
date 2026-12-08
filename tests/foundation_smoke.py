@@ -1224,7 +1224,7 @@ def verify_live_scan(owner, root_id, path):
     owner.scan(root_id)
 
 
-def verify_scan_checkpoints(executable, fixture):
+def verify_scan_checkpoints(executable, fixture, *, resume_executable=None):
     media, data = fixture / "checkpoint-media", fixture / "checkpoint-data"
     primary = media / "primary"
     primary.mkdir(parents=True)
@@ -1275,7 +1275,7 @@ def verify_scan_checkpoints(executable, fixture):
 
     arrived = primary / "B New arrival Ch.1.pdf"
     arrived.write_bytes(b"new file after discovery")
-    with start_app(executable, data, media, None) as address:
+    with start_app(resume_executable or executable, data, media, None) as address:
         wait_for_server(address)
         owner = Browser(address)
         owner.sign_in(password)

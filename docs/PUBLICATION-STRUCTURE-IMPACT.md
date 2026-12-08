@@ -47,3 +47,7 @@ This is the first-slice impact inventory, not an exhaustive consumer map for fut
 - Stacked base: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48086568747), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48086568764), [release](https://github.com/desapoint/yomifold-server/actions/runs/48086569304), all successful. Foundation native Windows/Linux steps include Node frontend tests, architecture checks, provider scheduler, locked restore, publish and foundation smoke. Docker smoke passed; both migration jobs passed. Release packaging passed; publication skipped on PR as expected.
 
 Do not begin the next slice until RF01–RF09 evidence is recorded and the new PR's checks pass.
+
+## Post-move qualification follow-up
+
+The regular foundation, migration and release workflows passed at `adab996293b2cba00bc22a552de498affba46b40`. See [progress](../progress.md) for the run links. The additional `tests/publication_structure_parity.py` / `publication-structure-parity.yml` gate addresses the outstanding tracked-path and same-database cross-revision checks. It reuses the existing scan checkpoint fixture with a candidate executable for restart. Results are pending; the production C# moves remain byte-identical.
