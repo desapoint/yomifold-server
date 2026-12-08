@@ -12,6 +12,7 @@ internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClie
     protected override ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestPriority priority) =>
         personalClient.Authorize(apiOrigin, cancellationToken, priority);
     protected override void RejectAuthorization(string token) => personalClient.Reject(token);
+    protected override bool IsAuthorizationCurrent(string? token) => personalClient.IsCurrent(token);
 
     internal async Task<(JsonElement Json, DateTimeOffset ObservedAt)> SearchSeries(string title,
         CancellationToken cancellationToken, ProviderRequestPriority priority)

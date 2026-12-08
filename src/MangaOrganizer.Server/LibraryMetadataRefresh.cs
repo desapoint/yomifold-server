@@ -291,7 +291,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                 throw new MetadataLookupException("The selected listing did not return metadata.");
             if (batch.Sources.Length == 1 && batch.Sources[0].Info.Id == "combined")
                 await ReadProposalSource(batch, proposal, registry["combined"], cancellationToken);
-            await PublishProposal(batch, match.Key, proposal, cancellationToken);
+            await PublishProposal(batch, match.Key, proposal, cancellationToken, priority: ProviderRequestPriority.Interactive);
         }
         catch (MetadataLookupException error)
         {
@@ -362,11 +362,12 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         return reading is not null;
     }
 
-    private async Task PublishProposal(Batch batch, string key, Proposal proposal, CancellationToken cancellationToken, bool refreshed = false)
+    private async Task PublishProposal(Batch batch, string key, Proposal proposal, CancellationToken cancellationToken, bool refreshed = false,
+        ProviderRequestPriority? priority = null)
     {
         ComposeSelectedSources(batch, proposal.Sources);
         var comparable = proposal.Sources.Where(item => batch.Sources.Any(source => source.Info.Id == item.Key)).ToDictionary();
-        var (artwork, errors) = await CompareArtwork(proposal.Original, comparable, cancellationToken, refreshed, Priority(batch));
+        var (artwork, errors) = await CompareArtwork(proposal.Original, comparable, cancellationToken, refreshed, priority ?? Priority(batch));
         proposal = proposal with { Artwork = artwork };
         lock (gate)
         {

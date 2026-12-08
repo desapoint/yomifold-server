@@ -38,6 +38,7 @@ internal abstract class ProviderHttpClient : IDisposable
     protected virtual ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestPriority priority) =>
         ValueTask.FromResult<string?>(null);
     protected virtual void RejectAuthorization(string token) { }
+    protected virtual bool IsAuthorizationCurrent(string? token) => true;
 
     protected ProviderResponse? CachedGet(string path) =>
         cache.TryGetValue<ProviderResponse>((path, (string?)null), out var result) ? result : null;
@@ -45,6 +46,7 @@ internal abstract class ProviderHttpClient : IDisposable
     protected async Task<ProviderResponse?> Request(string path, CancellationToken cancellationToken, object? payload = null,
         bool refresh = false, ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var body = payload is null ? null : JsonSerializer.Serialize(payload);
         var key = (path, body);
         if (!refresh && cache.TryGetValue<ProviderResponse>(key, out var cached)) return cached;
@@ -56,16 +58,37 @@ internal abstract class ProviderHttpClient : IDisposable
                 var destination = new Uri(origin, path);
                 if (destination.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority))
                     throw new MetadataLookupException($"Invalid {Id} request destination.");
+                var authorizationChanges = 0;
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
                     if (attempt == 0 && !refresh && cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
                     // Authentication owns a separate prioritized scheduler. Never hold
                     // the metadata API gate while waiting for or exchanging a token.
-                    var token = await Authorize(origin, overall, priority);
+                    string? token;
+                    try { token = await Authorize(origin, overall, priority); }
+                    catch (MetadataLookupException) when (!refresh && cache.TryGetValue<ProviderResponse>(key, out cached))
+                    {
+                        return cached;
+                    }
                     var cacheHit = false;
-                    using var lease = await requests.EnterRequestAsync(priority, overall, cacheReady:
-                        attempt == 0 && !refresh ? () => cacheHit = cache.TryGetValue<ProviderResponse>(key, out cached) : null);
+                    var authorizationChanged = false;
+                    using var lease = await requests.EnterRequestAsync(priority, overall, cacheReady: () =>
+                    {
+                        cacheHit = !refresh && cache.TryGetValue<ProviderResponse>(key, out cached);
+                        if (cacheHit) return true;
+                        authorizationChanged = !IsAuthorizationCurrent(token);
+                        return authorizationChanged;
+                    });
                     if (cacheHit) return cached;
+                    // Another request may have rejected this token while we were
+                    // waiting for the API gate. Do not reserve a slot or send it.
+                    if (authorizationChanged)
+                    {
+                        if (++authorizationChanges >= 3)
+                            throw new MetadataLookupException($"{Id} credentials changed during scheduling.", kind: "authentication");
+                        attempt--;
+                        continue;
+                    }
                     var result = await requests.ExecuteAsync<(bool Retry, ProviderResponse? Value)>(overall, async network =>
                     {
                         using var response = await Send(destination, body, token, network);

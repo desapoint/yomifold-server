@@ -5821,6 +5821,8 @@ def verify_metadata_providers(executable, fixture):
     credentials = {"username": "fixture-user", "password": "fixture-password",
                    "client_id": "fixture-client", "client_secret": "fixture-secret"}
     grants = []
+    grant_times = []
+    dex_request_times = []
     cover_reads = []
     artwork_state = {"dex": synthetic_png(123, 180, 70, 1120, 2200),
                      "dex_thumb": synthetic_png(123, 180, 70), "baka": synthetic_png(40, 120, 180)}
@@ -5852,6 +5854,7 @@ def verify_metadata_providers(executable, fixture):
                 else:
                     assert grant == "refresh_token" and form["refresh_token"] == ["fixture-refresh"]
                 grants.append(grant)
+                grant_times.append(time.monotonic())
                 self.respond({"access_token": "fixture-a" if grant == "password" else "fixture-b",
                               "refresh_token": "fixture-refresh", "expires_in": 900})
                 return
@@ -5887,13 +5890,18 @@ def verify_metadata_providers(executable, fixture):
             if target.path.startswith(("/manga", "/cover/")):
                 auth = self.headers.get("Authorization")
                 assert auth in ("Bearer fixture-a", "Bearer fixture-b"), auth
+                if target.path == f"/manga/{dex_id}":
+                    dex_request_times.append((auth, time.monotonic()))
                 if target.path == f"/manga/{dex_id}" and auth == "Bearer fixture-a":
                     self.respond({}, 401)
                     return
-            if target.path.startswith("/covers/") or target.path == "/baka.jpg":
+            if target.path.startswith("/covers/") or target.path in ("/baka.jpg", "/baka-other.jpg"):
                 assert self.headers.get("Authorization") is None
                 cover_reads.append(target.path)
-                key = ("baka" if target.path == "/baka.jpg"
+                if target.path == f"/covers/{dex_id}/busy.jpg":
+                    self.respond({}, 429, {"Retry-After": "60"})
+                    return
+                key = ("baka" if target.path in ("/baka.jpg", "/baka-other.jpg")
                        else "dex_thumb" if target.path.endswith(".256.jpg") else "dex")
                 artwork = artwork_state[key]
                 self.send_response(200)
@@ -6070,13 +6078,25 @@ def verify_metadata_providers(executable, fixture):
                 snapshots = [json.loads(line) for line in owner.request(search + "?" + query + "&stream=true", 200).splitlines()]
                 assert snapshots[0]["result"]["matches"] == [] and len(snapshots[0]["pending"]) == 4, snapshots
                 assert [len(item["pending"]) for item in snapshots] == [4, 3, 2, 1, 0], snapshots
-                assert snapshots[-1]["result"] == result, snapshots
+                # Embedded readings are freshly observed each time. Compare the
+                # payload and grouping without the intentionally different timestamps.
+                def without_observation(value):
+                    if isinstance(value, dict):
+                        return {k: without_observation(v) for k, v in value.items() if k != "observedAt"}
+                    if isinstance(value, list):
+                        return [without_observation(item) for item in value]
+                    return value
+                assert without_observation(snapshots[-1]["result"]) == without_observation(result), snapshots
                 assert len(calls) == 3, calls
                 owner.request(f"{endpoint}/mangaupdates/invalid", 400)
                 assert json.loads(owner.request(f"{endpoint}/mangaupdates/{mu_id}", 200))["id"] == str(mu_id)
                 assert json.loads(owner.request(f"{endpoint}/mangabaka/23", 200))["id"] == "23"
                 assert json.loads(owner.request(f"{endpoint}/mangadex/{dex_id}", 200))["id"] == dex_id
                 assert grants == ["password", "refresh_token"], grants
+                assert grant_times[1] - grant_times[0] >= 2.8, grant_times
+                rejected_at = next(at for auth, at in dex_request_times if auth == "Bearer fixture-a")
+                retried_at = next(at for auth, at in dex_request_times if auth == "Bearer fixture-b")
+                assert retried_at - rejected_at >= 2.8, dex_request_times
                 owner.request(search + "?title=23", 400)
                 for params, expected in (
                     ({"title": "23", "provider": "mangabaka"}, ("mangabaka", "23")),
@@ -6490,6 +6510,24 @@ def verify_metadata_providers(executable, fixture):
                 approval = {key: refreshed_baka[key] for key in ("revision", "digest")}
                 owner.request(provider_covers + "/mangabaka/23/refresh", 204, method="PUT", token=owner.csrf(), body=approval)
                 assert owner.request(series_url + "/cover?published=true", 200) == owner.request(baka_thumb, 200)
+
+                # A CDN cooldown must not consume cached artwork or block another host.
+                warm = owner.request(dex_thumb, 200)
+                before = len(cover_reads)
+                assert owner.request(dex_thumb + "&action=true", 200) == warm
+                assert len(cover_reads) == before
+                busy_cover = relay(f"https://uploads.mangadex.org/covers/{dex_id}/busy.jpg")
+                blocked_cover = relay(f"https://uploads.mangadex.org/covers/{dex_id}/blocked.jpg")
+                failure = json.loads(owner.request(busy_cover + "&action=true", 502))
+                assert failure["kind"] == "rate-limited" and failure["retryAt"], failure
+                assert owner.headers["Retry-After"] and owner.headers["Cache-Control"] == "no-store"
+                count = len(cover_reads)
+                failure = json.loads(owner.request(blocked_cover, 502))
+                assert failure["kind"] == "rate-limited" and failure["retryAt"], failure
+                assert len(cover_reads) == count, cover_reads
+                assert owner.request(dex_thumb, 200) == warm
+                owner.request(relay("https://cdn.mangabaka.dev/baka-other.jpg"), 200)
+                assert len(cover_reads) == count + 1, cover_reads
 
             legacy = [entry for entry in entries if entry["id"] in {"anilist", "comicinfo", "mangabaka", "mangaupdates"}]
             with closing(sqlite3.connect(data / "organizer.sqlite")) as database:

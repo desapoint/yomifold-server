@@ -209,21 +209,33 @@ Retry-After overrides the default. E-Hentai uses the same REST transport even
 though its gallery lookup is interactive-only. ComicInfo uses the same gate
 without network spacing and runs archive reads asynchronously.
 
-- Interactive search, exact lookup, single-series refresh and review use
-  interactive priority. They can wait for an already in-flight request and
-  provider spacing, but do not queue behind automatic metadata scans.
-- Durable automatic suggestions use non-waiting background priority. Busy
-  providers or future request slots defer the lookup without consuming an
-  attempt; the existing suggestion worker persists the retry time.
-- Multi-series/bulk and unattended refresh uses cooperative batch priority:
-  it waits outside the gate and yields to interactive requests. Provider
-  errors, cancellation and cooldown remain handled by the refresh workflow.
-- Network caches are checked before scheduling. Rate limits are shared across
-  priorities within a service and independent across services. No additional
-  parallel network requests or faster default rates are introduced.
-- The scheduler prioritizes metadata operations and per-host CDN artwork transfers, not general disk scanning or rendering. It cannot interrupt an HTTP request or
-  archive read that has already started. Continuous interactive demand can
-  defer background work.
+- Explicit interactive actions (search, exact lookup, manual review, enlarged
+  artwork, single-series refresh and confirmation) take highest priority.
+- Passive display (visible artwork thumbnails and automatic linked metadata
+  loading) waits outside the gate and yields to explicit actions. Both foreground
+  classes have bounded queue and operation budgets.
+- Batch (bulk and unattended refresh) waits cooperatively outside the gate and
+  yields to both foreground classes. It may retry after a provider cooldown.
+- Durable background suggestions do not queue. Busy gates or unavailable request
+  slots defer the lookup without consuming an attempt; the worker persists the
+  retry time. ComicInfo caches validated per-archive samples for 30 minutes
+  (up to 32,768 entries) to avoid re-extraction after deferral; manual validation
+  always reads the archives. The sample cache is not persisted across restarts.
+- Network caches are checked before scheduling and again under the gate before
+  reserving a network slot. Cooldowns are independent across services and apply
+  to all priorities of the affected service.
+- MangaDex token exchanges have their own gate and cooldown; the metadata API
+  gate is never held while refreshing credentials. Each actual retry reserves a
+  new slot.
+- CDN artwork downloads have independent host gates, an 8 MiB per-rendition
+  download limit, and one global prioritized image-processing slot. Cache
+  invalidation rejects stale in-flight cache writes. Optional operator overrides:
+  `ProviderArtwork:Hosts:<host>:MinimumSpacingMs` (default 0, range 0–60000)
+  and `ProviderArtwork:Hosts:<host>:DefaultCooldownSeconds` (default 30,
+  range 1–3600). Defaults are local policies, not published CDN limits.
+- The scheduler cannot interrupt an HTTP request, image encoding or archive
+  read already running. General disk scanning and rendering remain separate;
+  continuous explicit actions may defer lower-priority work.
 
 ## Shared response contracts
 

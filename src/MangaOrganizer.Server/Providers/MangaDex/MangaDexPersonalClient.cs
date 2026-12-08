@@ -29,12 +29,14 @@ internal sealed class MangaDexPersonalClient(string? username, string? password,
         return current is not null && DateTimeOffset.UtcNow < current.Expires ? current.Token : null;
     }
 
+    internal bool IsCurrent(string? token) => token is null || CurrentToken() == token;
+
     internal void Reject(string token)
     {
         // Another request may already have renewed the rejected token.
         // Never invalidate that newer token.
         while (Volatile.Read(ref access) is { } current && current.Token == token)
-            if (Interlocked.CompareExchange(ref access, null, current) == current) return;
+            if (ReferenceEquals(Interlocked.CompareExchange(ref access, null, current), current)) return;
     }
 
     internal async ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestPriority priority)
@@ -58,10 +60,15 @@ internal sealed class MangaDexPersonalClient(string? username, string? password,
                 {
                     string? cached = null;
                     using var lease = await requests.EnterRequestAsync(priority, overall,
-                        cacheReady: () => (cached = CurrentToken()) is not null);
+                        cacheReady: () =>
+                        {
+                            cached = CurrentToken();
+                            if (cached is not null) return true;
+                            if (DateTimeOffset.UtcNow < retryAt)
+                                throw new MetadataLookupException("MangaDex authentication is temporarily unavailable.", retryAt, kind: "authentication");
+                            return false;
+                        });
                     if (cached is not null) return cached;
-                    if (DateTimeOffset.UtcNow < retryAt)
-                        throw new MetadataLookupException("MangaDex authentication is temporarily unavailable.", retryAt, kind: "authentication");
                     var existing = refreshToken;
                     var form = existing is not null ? new Dictionary<string, string>
                     {
@@ -125,7 +132,8 @@ internal sealed class MangaDexPersonalClient(string? username, string? password,
 
         var lifetime = body.RootElement.Number("expires_in", 86_400) ?? 900;
         refreshToken = body.RootElement.Text("refresh_token", 8192) ?? refreshToken;
-        Volatile.Write(ref access, new Access(token, DateTimeOffset.UtcNow.AddSeconds(Math.Max(0, lifetime - 30))));
+        if (lifetime <= 0) throw new MetadataLookupException("MangaDex returned an expired access token.", kind: "authentication");
+        Volatile.Write(ref access, new Access(token, DateTimeOffset.UtcNow.AddSeconds(lifetime - Math.Min(30, lifetime / 2))));
         return true;
     }
 

@@ -281,7 +281,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [linkEdits, setLinkEdits] = useState<ProviderLinkEdit[] | undefined>(snapshot?.linkEdits);
   const [fieldReviews, setFieldReviews] = useState(snapshot?.fieldReviews ?? {});
   const [sourceValues, setSourceValues] = useState<Record<string, ProviderReview | null>>({});
-  const sourceRequests = useRef(new Map<string, Promise<ProviderReview | null>>());
+  const sourceRequests = useRef(new Map<string, { promise: Promise<ProviderReview | null>; controller: AbortController; display: boolean }>());
   const [titleOptions, setTitleOptions] = useState<TitleOption[]>([
     { value: 'en', label: 'English' }, { value: 'romanized', label: 'Romanized' }, { value: 'original', label: 'Original language' },
   ]);
@@ -377,26 +377,39 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     remoteCovers: artwork.covers,
   } : original;
   const { onSignedOut } = context;
+  useEffect(() => {
+    const requests = sourceRequests.current;
+    return () => { for (const request of requests.values()) request.controller.abort(); requests.clear(); };
+  }, [url, published]);
   const loadProviderValue = useCallback(async (link: ProviderIdentity, retry = false) => {
     const key = link.provider + '/' + link.id;
     if (sourceValues[key] || !retry && key in sourceValues) return sourceValues[key];
     const pending = sourceRequests.current.get(key);
-    if (pending) return pending;
-    const request = prepareProviderReview(url, published, [link], 'single', false, onSignedOut)
+    if (pending && (!retry || !pending.display)) return pending.promise;
+    // Explicit field application must not inherit a queued passive request.
+    pending?.controller.abort();
+    const controller = new AbortController();
+    const display = !retry;
+    const request = prepareProviderReview(url, published, [link], 'single', false, onSignedOut, false, undefined, display, controller.signal)
       .then(result => {
-        setSourceValues(values => ({ ...values, [key]: result }));
+        if (!controller.signal.aborted) setSourceValues(values => ({ ...values, [key]: result }));
         return result;
       }, (error: unknown) => {
-        setSourceValues(values => ({ ...values, [key]: null }));
+        if (!controller.signal.aborted) setSourceValues(values => ({ ...values, [key]: null }));
         throw error;
-      }).finally(() => sourceRequests.current.delete(key));
-    sourceRequests.current.set(key, request);
+      }).finally(() => {
+        if (sourceRequests.current.get(key)?.controller === controller) sourceRequests.current.delete(key);
+      });
+    sourceRequests.current.set(key, { promise: request, controller, display });
     return request;
   }, [url, published, onSignedOut, sourceValues]);
 
   const providerKeys = JSON.stringify(choices);
   useEffect(() => {
     const links = JSON.parse(providerKeys) as ProviderIdentity[];
+    const visible = new Set(links.map(link => link.provider + '/' + link.id));
+    for (const [key, pending] of sourceRequests.current)
+      if (pending.display && !visible.has(key)) { pending.controller.abort(); sourceRequests.current.delete(key); }
     void Promise.allSettled(links.map(link => loadProviderValue(link)));
   }, [providerKeys, loadProviderValue]);
 
