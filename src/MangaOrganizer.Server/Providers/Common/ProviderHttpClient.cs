@@ -25,7 +25,7 @@ internal abstract class ProviderHttpClient : IDisposable
         client = new(new HttpClientHandler { AllowAutoRedirect = false })
         {
             BaseAddress = endpoint,
-            Timeout = TimeSpan.FromSeconds(10),
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan,
             MaxResponseContentBufferSize = 2 * 1024 * 1024,
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Yomifold/1.0");
@@ -47,55 +47,53 @@ internal abstract class ProviderHttpClient : IDisposable
         var body = payload is null ? null : JsonSerializer.Serialize(payload);
         var key = (path, body);
         if (!refresh && cache.TryGetValue<ProviderResponse>(key, out var cached)) return cached;
-        // Bound the complete interactive logical request independently of
-        // individual queue and upstream execution budgets.
-        using var overall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (priority == ProviderRequestPriority.Interactive) overall.CancelAfter(TimeSpan.FromSeconds(60));
-        try
+        return await requests.RunOperationAsync<ProviderResponse?>(priority, cancellationToken, async overall =>
         {
-            for (var attempt = 0; attempt < 2; attempt++)
+            try
             {
-                using var lease = await requests.EnterRequestAsync(priority, overall.Token);
-                if (attempt == 0 && !refresh && cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(overall.Token);
-                deadline.CancelAfter(TimeSpan.FromSeconds(12));
-                var origin = client.BaseAddress!;
-                var destination = new Uri(origin, path);
-                if (destination.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority))
-                    throw new MetadataLookupException($"Invalid {Id} request destination.");
-                var token = await Authorize(origin, null, deadline.Token);
-                using var response = await Send(destination, body, token, deadline.Token);
-                if (attempt == 0 && response.StatusCode == HttpStatusCode.Unauthorized && token is not null)
+                for (var attempt = 0; attempt < 2; attempt++)
                 {
-                    // Renew before yielding: a deferred automatic retry must
-                    // not repeatedly send the rejected credential.
-                    await Authorize(origin, token, deadline.Token);
-                    continue; // release the gate and schedule the next actual HTTP request
+                    var cacheHit = false;
+                    using var lease = await requests.EnterRequestAsync(priority, overall, cacheReady:
+                        attempt == 0 && !refresh ? () => cacheHit = cache.TryGetValue<ProviderResponse>(key, out cached) : null);
+                    if (cacheHit) return cached;
+                    var result = await requests.ExecuteAsync<(bool Retry, ProviderResponse? Value)>(overall, async network =>
+                    {
+                        var origin = client.BaseAddress!;
+                        var destination = new Uri(origin, path);
+                        if (destination.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority))
+                            throw new MetadataLookupException($"Invalid {Id} request destination.");
+                        var token = await Authorize(origin, null, network);
+                        using var response = await Send(destination, body, token, network);
+                        if (attempt == 0 && response.StatusCode == HttpStatusCode.Unauthorized && token is not null)
+                        {
+                            // Renew before yielding; the retry itself needs a fresh slot.
+                            await Authorize(origin, token, network);
+                            return (true, null);
+                        }
+                        if (response.StatusCode == HttpStatusCode.NotFound && body is null) return (false, null);
+                        if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+                            throw requests.RateLimited(response.Headers.RetryAfter);
+                        if (!response.IsSuccessStatusCode) throw new MetadataLookupException($"{Id} rejected the request.");
+                        using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(network),
+                            cancellationToken: network);
+                        var value = new ProviderResponse(json.RootElement.Clone(), DateTimeOffset.UtcNow);
+                        if (CacheResponses) cache.Set(key, value, new MemoryCacheEntryOptions
+                        {
+                            Size = 512 + 2L * json.RootElement.GetRawText().Length,
+                            AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15),
+                        });
+                        return (false, value);
+                    });
+                    if (!result.Retry) return result.Value;
                 }
-                if (response.StatusCode == HttpStatusCode.NotFound && body is null) return null;
-                if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
-                    throw requests.RateLimited(response.Headers.RetryAfter);
-                if (!response.IsSuccessStatusCode) throw new MetadataLookupException($"{Id} rejected the request.");
-                using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(deadline.Token),
-                    cancellationToken: deadline.Token);
-                var result = new ProviderResponse(json.RootElement.Clone(), DateTimeOffset.UtcNow);
-                if (CacheResponses) cache.Set(key, result, new MemoryCacheEntryOptions
-                {
-                    Size = 512 + 2L * json.RootElement.GetRawText().Length,
-                    AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15),
-                });
-                return result;
+                throw new MetadataLookupException($"{Id} rejected the request.");
             }
-            throw new MetadataLookupException($"{Id} rejected the request.");
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new MetadataLookupException($"{Id} timed out.", kind: "execution-timeout");
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException or JsonException)
-        {
-            throw new MetadataLookupException($"{Id} returned an unreadable response.");
-        }
+            catch (Exception error) when (error is HttpRequestException or IOException or JsonException)
+            {
+                throw new MetadataLookupException($"{Id} returned an unreadable response.");
+            }
+        });
     }
 
     private async Task<HttpResponseMessage> Send(Uri destination, string? body, string? token, CancellationToken cancellationToken)

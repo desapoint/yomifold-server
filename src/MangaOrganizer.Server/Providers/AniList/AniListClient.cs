@@ -29,7 +29,7 @@ internal sealed class AniListClient : IDisposable
 
         client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
-            Timeout = TimeSpan.FromSeconds(12),
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan,
             MaxResponseContentBufferSize = 1024 * 1024,
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("MangaOrganizer/0.1");
@@ -44,14 +44,11 @@ internal sealed class AniListClient : IDisposable
     internal async Task<MetadataData?> Request(string query, object variables, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        using var lease = await requests.EnterRequestAsync(priority, cancellationToken);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(12));
-        try { return await SendRequest(query, variables, deadline.Token); }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        return await requests.RunOperationAsync(priority, cancellationToken, async overall =>
         {
-            throw new MetadataLookupException("AniList timed out.", kind: "execution-timeout");
-        }
+            using var lease = await requests.EnterRequestAsync(priority, overall);
+            return await requests.ExecuteAsync(overall, network => SendRequest(query, variables, network));
+        });
     }
 
     private async Task<MetadataData?> SendRequest(string query, object variables, CancellationToken cancellationToken)

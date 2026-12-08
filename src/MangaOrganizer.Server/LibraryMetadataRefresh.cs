@@ -256,15 +256,21 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         CancellationToken cancellationToken, bool refresh = false, string? lead = null,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        ValueTask<MetadataSourceReading?> Read() => !IsAvailable(source.Info.Id) ? ValueTask.FromResult<MetadataSourceReading?>(null) :
-            source is CombinedLibraryMetadata combined ? combined.ReadWithLead(original, lead, cancellationToken, refresh, priority) :
-                source.Read(original, cancellationToken, refresh, priority);
-        try { return await Read(); }
-        catch (MetadataLookupException error) when (error.RetryAt is { } resume)
+        ValueTask<MetadataSourceReading?> Read(CancellationToken token) => !IsAvailable(source.Info.Id) ? ValueTask.FromResult<MetadataSourceReading?>(null) :
+            source is CombinedLibraryMetadata combined ? combined.ReadWithLead(original, lead, token, refresh, priority) :
+                source.Read(original, token, refresh, priority);
+        try
         {
+            return await ProviderRequestTimeouts.RunAsync(source.Info.Id, ProviderRequestTimeouts.OperationBudget(priority),
+                "overall-timeout", cancellationToken, token => Read(token).AsTask());
+        }
+        catch (MetadataLookupException error) when (ProviderRequestTimeouts.MayWaitForCooldown(priority) && error.RetryAt is { } resume)
+        {
+            // Only cooperative bulk work waits for Retry-After. A manual
+            // review returns the failure immediately; background work defers.
             var delay = resume - DateTimeOffset.UtcNow;
             if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken);
-            return await Read();
+            return await Read(cancellationToken);
         }
     }
 

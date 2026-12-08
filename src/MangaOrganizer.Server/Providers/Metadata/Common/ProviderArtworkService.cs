@@ -14,7 +14,8 @@ internal sealed class ProviderArtworkService : IDisposable
     // CDN traffic has its own per-host policies, independent of metadata APIs.
     private readonly ConcurrentDictionary<string, ProviderRequestScheduler> artworkRequests = new(StringComparer.OrdinalIgnoreCase);
     private ProviderRequestScheduler Scheduler(string host) => artworkRequests.GetOrAdd(host,
-        static key => new(key, new(TimeSpan.Zero, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(3))));
+        static key => new(key, new(TimeSpan.Zero, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(3),
+            ExecutionBudget: ProviderRequestTimeouts.ArtworkExecution)));
     private readonly HttpClient client;
     private readonly Uri? localEndpoint;
     private readonly ILogger<ProviderArtworkService> logger;
@@ -31,7 +32,7 @@ internal sealed class ProviderArtworkService : IDisposable
         }
         client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
-            Timeout = TimeSpan.FromSeconds(12),
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan,
             MaxResponseContentBufferSize = 1024 * 1024,
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("MangaOrganizer/0.1");
@@ -62,56 +63,72 @@ internal sealed class ProviderArtworkService : IDisposable
                 if (image is not null) return image;
             }
         }
-        if (refresh)
-            foreach (var item in variants) providerArtwork.Remove((provider, item.Url!));
-        // One gate lease per rendition; a batch yields between fallback URLs.
-        foreach (var (name, address) in variants)
+        try
         {
-            var key = (provider, address!);
-            if (providerArtwork.TryGetValue<ProviderCoverDownload>(key, out var cached) &&
-                !(retryUnavailable && cached is null) && !refresh)
-            {
-                if (cached is not null) return cached;
-                continue;
-            }
-            var scheduler = Scheduler(new Uri(address!).IdnHost);
-            try
-            {
-                using var lease = await scheduler.EnterRequestAsync(priority, cancellationToken);
-                if (!refresh && providerArtwork.TryGetValue<ProviderCoverDownload>(key, out cached) &&
-                    !(retryUnavailable && cached is null))
+            return await ProviderRequestTimeouts.RunAsync<ProviderCoverDownload?>(provider,
+                ProviderRequestTimeouts.OperationBudget(priority), "overall-timeout", cancellationToken, async overall =>
                 {
-                    if (cached is not null) return cached;
-                    continue;
-                }
-                var image = await DownloadRendition(provider, name, address!, scheduler, cancellationToken);
-                providerArtwork.Set(key, image, new MemoryCacheEntryOptions
-                {
-                    Size = (image?.Encoded.Length ?? 0) + 512,
-                    AbsoluteExpirationRelativeToNow = image is null ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(15),
+                    if (refresh)
+                        foreach (var item in variants) providerArtwork.Remove((provider, item.Url!));
+                    // One lease per rendition. Recheck cache under the gate
+                    // before any cooldown check or network slot reservation.
+                    foreach (var (name, address) in variants)
+                    {
+                        var key = (provider, address!);
+                        ProviderCoverDownload? cached = null;
+                        bool TryCached() => !refresh && providerArtwork.TryGetValue<ProviderCoverDownload>(key, out cached) &&
+                            !(retryUnavailable && cached is null);
+                        if (TryCached())
+                        {
+                            if (cached is not null) return cached;
+                            continue;
+                        }
+                        var scheduler = Scheduler(new Uri(address!).IdnHost);
+                        try
+                        {
+                            var cacheHit = false;
+                            using var lease = await scheduler.EnterRequestAsync(priority, overall,
+                                cacheReady: () => cacheHit = TryCached());
+                            if (cacheHit)
+                            {
+                                if (cached is not null) return cached;
+                                continue;
+                            }
+                            var image = await scheduler.ExecuteAsync(overall,
+                                network => DownloadRendition(provider, name, address!, scheduler, network));
+                            providerArtwork.Set(key, image, new MemoryCacheEntryOptions
+                            {
+                                Size = (image?.Encoded.Length ?? 0) + 512,
+                                AbsoluteExpirationRelativeToNow = image is null ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(15),
+                            });
+                            if (image is not null) return image;
+                        }
+                        catch (MetadataLookupException error)
+                        {
+                            // Transient scheduling and execution failures are not negative cache entries.
+                            logger.LogDebug("{Provider} artwork unavailable ({Kind}).", provider, error.Kind);
+                        }
+                    }
+                    return null;
                 });
-                if (image is not null) return image;
-            }
-            catch (MetadataLookupException error)
-            {
-                // Scheduling and rate-limit errors must not poison the image cache.
-                logger.LogDebug("{Provider} artwork unavailable ({Kind}).", provider, error.Kind);
-            }
         }
-        return null;
+        catch (MetadataLookupException error) when (error.Kind == "overall-timeout")
+        {
+            // Preserve the existing nullable artwork contract.
+            logger.LogDebug("{Provider} artwork unavailable ({Kind}).", provider, error.Kind);
+            return null;
+        }
     }
 
     private async Task<ProviderCoverDownload?> DownloadRendition(string provider, string variant, string validated,
         ProviderRequestScheduler scheduler, CancellationToken cancellationToken)
     {
         var asset = new Uri(validated);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
             var url = localEndpoint is { } local
                 ? new UriBuilder(local) { Path = asset.AbsolutePath, Query = asset.Query }.Uri : asset;
-            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 throw scheduler.RateLimited(response.Headers.RetryAfter);
             if (!response.IsSuccessStatusCode)
@@ -124,12 +141,12 @@ internal sealed class ProviderArtworkService : IDisposable
                 logger.LogDebug("{Provider} cover {Variant} {Path} exceeds the download limit.", provider, variant, asset.AbsolutePath);
                 return null;
             }
-            using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+            using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
             using var data = new MemoryStream();
             var buffer = new byte[64 * 1024];
             while (data.Length <= MaxProviderCoverBytes)
             {
-                var read = await stream.ReadAsync(buffer, deadline.Token);
+                var read = await stream.ReadAsync(buffer, cancellationToken);
                 if (read == 0) break;
                 data.Write(buffer, 0, read);
             }
@@ -148,11 +165,10 @@ internal sealed class ProviderArtworkService : IDisposable
             logger.LogDebug("Prepared {Provider} cover {Variant} {Path}, {Width} by {Height} pixels.", provider, variant, asset.AbsolutePath, saved.Width, saved.Height);
             return new(encoded, SHA256.HashData(image.Bytes), validated);
         }
-        catch (Exception error) when (error is HttpRequestException or IOException ||
-            error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception error) when (error is HttpRequestException or IOException)
         {
             logger.LogDebug("{Provider} cover {Variant} {Path} request failed ({Failure}).", provider, variant, asset.AbsolutePath,
-                error is OperationCanceledException ? "timeout" : error.GetType().Name);
+                error.GetType().Name);
         }
         return null;
     }

@@ -85,7 +85,82 @@ using (var active = await other.EnterAsync(ProviderRequestPriority.Batch, token)
     catch (MetadataLookupException error) { Check(error.Kind == "queue-timeout", "distinct queue timeout"); }
 }
 using (var resumed = await other.EnterRequestAsync(ProviderRequestPriority.Interactive, token)) { }
+// A cache hit acquired under the gate never consumes a network slot,
+// even if a previous request has imposed spacing or a cooldown.
+using var cachedGate = new ProviderRequestScheduler("cache", policy with { MinimumSpacing = TimeSpan.FromMinutes(1) });
+using (var cachedLease = await cachedGate.EnterRequestAsync(ProviderRequestPriority.Interactive, token, cacheReady: () => true)) { }
+using (var realRequest = await cachedGate.EnterRequestAsync(ProviderRequestPriority.Background, token)) { }
+foreach (var priority in new[] { ProviderRequestPriority.Interactive, ProviderRequestPriority.Batch, ProviderRequestPriority.Background })
+{
+    using var cachedLease = await cachedGate.EnterRequestAsync(priority, token,
+        TimeSpan.FromMilliseconds(50), cacheReady: () => true);
+}
+using (var active = await cachedGate.EnterAsync(ProviderRequestPriority.Interactive, token))
+    _ = cachedGate.RateLimited(new RetryConditionHeaderValue(TimeSpan.FromMinutes(1)));
+foreach (var priority in new[] { ProviderRequestPriority.Interactive, ProviderRequestPriority.Batch, ProviderRequestPriority.Background })
+{
+    using var cachedLease = await cachedGate.EnterRequestAsync(priority, token, cacheReady: () => true);
+}
+await Failure("rate-limited", async () =>
+{
+    using var unused = await cachedGate.EnterRequestAsync(ProviderRequestPriority.Interactive, token, cacheReady: () => false);
+});
+
+// A result becoming cached while waiting must bypass the newly set cooldown.
+using var newlyCachedGate = new ProviderRequestScheduler("new-cache", policy);
+using (var active = await newlyCachedGate.EnterAsync(ProviderRequestPriority.Interactive, token))
+{
+    var cacheAvailable = false;
+    var waiting = newlyCachedGate.EnterRequestAsync(ProviderRequestPriority.Interactive, token, cacheReady: () => cacheAvailable);
+    Check(!waiting.IsCompleted, "interactive request must be waiting");
+    _ = newlyCachedGate.RateLimited(new RetryConditionHeaderValue(TimeSpan.FromMinutes(1)));
+    cacheAvailable = true;
+    active.Dispose();
+    using var cachedLease = await waiting;
+}
+
+// Each deadline must report its own phase, not the phase it interrupted.
+using var budgets = new ProviderRequestScheduler("budgets", policy with
+{
+    QueueBudget = TimeSpan.FromSeconds(2), ExecutionBudget = TimeSpan.FromMilliseconds(50),
+    OperationBudget = TimeSpan.FromMilliseconds(100),
+});
+await Failure("execution-timeout", () => budgets.ExecuteAsync(token, async network =>
+{
+    await Task.Delay(Timeout.InfiniteTimeSpan, network);
+    return true;
+}));
+using (var active = await budgets.EnterAsync(ProviderRequestPriority.Batch, token))
+    await Failure("overall-timeout", () => budgets.RunOperationAsync(ProviderRequestPriority.Interactive, token, async overall =>
+    {
+        using var unused = await budgets.EnterRequestAsync(ProviderRequestPriority.Interactive, overall);
+        return true;
+    }));
+using (var recovered = await budgets.EnterRequestAsync(ProviderRequestPriority.Interactive, token)) { }
+using (var caller = new CancellationTokenSource())
+{
+    caller.Cancel();
+    try
+    {
+        await budgets.RunOperationAsync(ProviderRequestPriority.Interactive, caller.Token, _ => Task.FromResult(true));
+        throw new Exception("expected caller cancellation");
+    }
+    catch (OperationCanceledException) { }
+}
+Check(!ProviderRequestTimeouts.MayWaitForCooldown(ProviderRequestPriority.Interactive), "interactive must not wait for cooldown");
+Check(ProviderRequestTimeouts.MayWaitForCooldown(ProviderRequestPriority.Batch), "batch may retry after cooldown");
 Console.WriteLine("Provider request scheduling smoke passed.");
+
+static async Task Failure(string kind, Func<Task> work)
+{
+    try { await work(); }
+    catch (MetadataLookupException error)
+    {
+        Check(error.Kind == kind, $"expected {kind}, got {error.Kind}");
+        return;
+    }
+    throw new InvalidOperationException($"expected {kind}");
+}
 
 static void Check(bool condition, string message)
 {

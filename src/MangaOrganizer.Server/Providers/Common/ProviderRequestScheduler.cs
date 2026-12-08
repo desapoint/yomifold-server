@@ -8,7 +8,55 @@ namespace MangaOrganizer.Server;
 internal enum ProviderRequestPriority { Interactive, Background, Batch }
 
 internal sealed record ProviderRequestPolicy(TimeSpan MinimumSpacing, TimeSpan DefaultCooldown,
-    TimeSpan MinimumCooldown);
+    TimeSpan MinimumCooldown, TimeSpan? QueueBudget = null, TimeSpan? ExecutionBudget = null, TimeSpan? OperationBudget = null)
+{
+    internal TimeSpan InteractiveQueue => QueueBudget ?? ProviderRequestTimeouts.InteractiveQueue;
+    internal TimeSpan Execution => ExecutionBudget ?? ProviderRequestTimeouts.NetworkExecution;
+    internal TimeSpan InteractiveOperation => OperationBudget ?? ProviderRequestTimeouts.InteractiveOperation;
+}
+
+// Queue, transport and enclosing workflow budgets are deliberately distinct.
+// A nested deadline propagates caller cancellation; only the owner of the
+// expired deadline translates it into a classified provider failure.
+internal static class ProviderRequestTimeouts
+{
+    internal static readonly TimeSpan InteractiveQueue = TimeSpan.FromSeconds(18);
+    internal static readonly TimeSpan NetworkExecution = TimeSpan.FromSeconds(12);
+    internal static readonly TimeSpan InteractiveOperation = TimeSpan.FromSeconds(60);
+    internal static readonly TimeSpan InteractiveSearch = TimeSpan.FromSeconds(90);
+    internal static readonly TimeSpan BackgroundSearch = TimeSpan.FromSeconds(15);
+    internal static readonly TimeSpan PublicationSummary = TimeSpan.FromSeconds(45);
+    internal static readonly TimeSpan ArtworkExecution = TimeSpan.FromSeconds(10);
+
+    internal static TimeSpan? OperationBudget(ProviderRequestPriority priority) =>
+        priority == ProviderRequestPriority.Interactive ? InteractiveOperation : null;
+
+    internal static TimeSpan SearchBudget(ProviderRequestPriority priority) =>
+        priority == ProviderRequestPriority.Background ? BackgroundSearch : InteractiveSearch;
+
+    internal static bool MayWaitForCooldown(ProviderRequestPriority priority) =>
+        priority == ProviderRequestPriority.Batch;
+
+    internal static async Task<T> RunAsync<T>(string provider, TimeSpan? budget, string kind,
+        CancellationToken cancellationToken, Func<CancellationToken, Task<T>> work)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (budget is null) return await work(cancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(budget.Value);
+        try
+        {
+            var result = await work(deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw new MetadataLookupException(kind == "execution-timeout" ? $"{provider} timed out during execution." :
+                $"{provider} exceeded the overall operation deadline.", kind: kind);
+        }
+    }
+}
 
 internal sealed class ProviderRequestDeferredException(DateTimeOffset retryAt) : Exception("Provider request deferred.")
 {
@@ -52,23 +100,39 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
         }
     }
 
+    internal Task<T> RunOperationAsync<T>(ProviderRequestPriority priority, CancellationToken cancellationToken,
+        Func<CancellationToken, Task<T>> work) =>
+        ProviderRequestTimeouts.RunAsync(provider, priority == ProviderRequestPriority.Interactive ? policy.InteractiveOperation : null,
+            "overall-timeout", cancellationToken, work);
+
+    internal Task<T> ExecuteAsync<T>(CancellationToken cancellationToken, Func<CancellationToken, Task<T>> work) =>
+        ProviderRequestTimeouts.RunAsync(provider, policy.Execution, "execution-timeout", cancellationToken, work);
+
     // Queue/spacing time is separate from the upstream execution budget.
     // Caller cancellation always wins; only an exhausted queue budget is a
     // scheduling failure. Background work retains its durable deferral.
     internal async Task<IDisposable> EnterRequestAsync(ProviderRequestPriority priority, CancellationToken cancellationToken,
-        TimeSpan? interactiveQueueBudget = null)
+        TimeSpan? interactiveQueueBudget = null, Func<bool>? cacheReady = null)
     {
+        // The callback captures the cached value, including a cached null.
+        // Once it succeeds, never re-read an entry that might expire.
+        var cacheHit = false;
+        bool CacheReady() => cacheHit || (cacheHit = cacheReady?.Invoke() == true);
         using var queue = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (priority == ProviderRequestPriority.Interactive)
-            queue.CancelAfter(interactiveQueueBudget ?? TimeSpan.FromSeconds(18));
+            queue.CancelAfter(interactiveQueueBudget ?? policy.InteractiveQueue);
         IDisposable? lease = null;
         try
         {
-            lease = await EnterAsync(priority, queue.Token);
-            await WaitForSlotAsync(priority, queue.Token);
+            lease = priority == ProviderRequestPriority.Batch
+                ? await EnterBatchAsync(queue.Token, CacheReady)
+                : await EnterAsync(priority, queue.Token);
+            queue.Token.ThrowIfCancellationRequested();
+            // Cache recheck precedes cooldown, spacing and slot consumption.
+            if (!CacheReady()) await WaitForSlotAsync(priority, queue.Token);
             return lease;
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && queue.IsCancellationRequested)
         {
             lease?.Dispose();
             throw new MetadataLookupException($"{provider} is busy. Try the lookup again.", kind: "queue-timeout");
@@ -83,7 +147,7 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
     // Bulk operations can wait, but must do so outside the request gate.
     // Recheck interactive demand and spacing on every attempt. A durable
     // background scan instead uses Background and persists its deferred retry.
-    private async Task<IDisposable> EnterBatchAsync(CancellationToken cancellationToken)
+    private async Task<IDisposable> EnterBatchAsync(CancellationToken cancellationToken, Func<bool>? cacheReady = null)
     {
         while (true)
         {
@@ -91,6 +155,7 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
             try
             {
                 lease = await EnterAsync(ProviderRequestPriority.Background, cancellationToken);
+                if (cacheReady?.Invoke() == true) return lease;
                 var now = DateTimeOffset.UtcNow;
                 if (cooldownUntil > now) throw new MetadataLookupException($"{provider} is rate limited.", cooldownUntil);
                 if (Volatile.Read(ref interactiveWaiters) != 0) throw Deferred();
