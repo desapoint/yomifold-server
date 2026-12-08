@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Caching.Memory;
+
 namespace MangaOrganizer.Server;
 
 internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDisposable
@@ -9,6 +11,12 @@ internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDis
     private readonly ProviderRequestScheduler requests = new(ComicInfoProvider.Definition.Id,
         new(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero));
 
+    // Keep bounded per-file extraction results across deferred attempts.
+    // Only background work reuses them: explicit reviews and save validation
+    // still reopen the actual archives.
+    private readonly MemoryCache archiveSamples = new(new MemoryCacheOptions { SizeLimit = 32768 });
+    private int disposed;
+
     public async Task<MetadataSourceReading?> ReadArchivesAsync(ReaderDetectionSource[] archives,
         CancellationToken cancellationToken, ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
@@ -17,13 +25,20 @@ internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDis
         foreach (var source in archives)
         {
             using var lease = await requests.EnterRequestAsync(priority, cancellationToken);
-            if (await Task.Run(() => ReadArchive(source, cancellationToken), cancellationToken) is { } sample)
-                samples.Add(sample);
+            var sample = await Task.Run(() => priority == ProviderRequestPriority.Background
+                ? ReadBackgroundArchive(source, cancellationToken)
+                : ReadArchive(source, cancellationToken), cancellationToken);
+            if (sample is not null) samples.Add(sample);
         }
         return CombineSamples(samples.ToArray());
     }
 
-    public void Dispose() => requests.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        archiveSamples.Dispose();
+        requests.Dispose();
+    }
     public LibraryMetadataSourceInfo Info { get; } = new(Source, "ComicInfo", "Read embedded series title, creators, and genres from indexed archives.");
 
     public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false,
@@ -57,7 +72,32 @@ internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDis
 
     private sealed record Embedded(string Path, string? Series, string? Writer, string? Artist, string? Genre);
 
-    private static Embedded? ReadArchive(ReaderDetectionSource source, CancellationToken cancellationToken)
+    private sealed record ArchiveSample(Embedded? Metadata);
+
+    private Embedded? ReadBackgroundArchive(ReaderDetectionSource source, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var key = (source.RootPath, source.RelativePath, source.Size, source.ModifiedAt);
+        var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
+        if (file is null) return null;
+        if (archiveSamples.TryGetValue<ArchiveSample>(key, out var saved) && saved is not null &&
+            RegularFile.Read(file, source.Size, source.ModifiedAt.UtcDateTime, _ => saved) is { } validated)
+            return validated.Metadata;
+        var sample = ExtractArchive(source, cancellationToken);
+        // A missing/unreadable/changed file is not a cacheable negative result.
+        if (sample is not null)
+            archiveSamples.Set(key, sample, new MemoryCacheEntryOptions
+            {
+                Size = 1,
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30),
+            });
+        return sample?.Metadata;
+    }
+
+    private static Embedded? ReadArchive(ReaderDetectionSource source, CancellationToken cancellationToken) =>
+        ExtractArchive(source, cancellationToken)?.Metadata;
+
+    private static ArchiveSample? ExtractArchive(ReaderDetectionSource source, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         try
@@ -66,10 +106,11 @@ internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDis
             return file is null ? null : MediaFiles.Read(file, source.Size, source.ModifiedAt, stream =>
             {
                 using var archive = ArchivePages.Open(stream);
-                if (archive is null || ComicInfoXml.Read(archive) is not { } info) return null;
+                if (archive is null) return null;
+                if (ComicInfoXml.Read(archive) is not { } info) return new ArchiveSample(null);
                 string? Field(string name) => info.Element(info.Name.Namespace + name)?.Value.Trim() is { Length: > 0 and <= 300 } value
                     && !value.Any(char.IsControl) ? value : null;
-                return new Embedded(source.RelativePath, Field("Series"), Field("Writer"), Field("Penciller"), Field("Genre"));
+                return new ArchiveSample(new Embedded(source.RelativePath, Field("Series"), Field("Writer"), Field("Penciller"), Field("Genre")));
             });
         }
         catch (Exception error) when (error is UnauthorizedAccessException || ArchivePages.IsUnreadable(error))

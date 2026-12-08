@@ -149,6 +149,30 @@ using (var caller = new CancellationTokenSource())
 }
 Check(!ProviderRequestTimeouts.MayWaitForCooldown(ProviderRequestPriority.Interactive), "interactive must not wait for cooldown");
 Check(ProviderRequestTimeouts.MayWaitForCooldown(ProviderRequestPriority.Batch), "batch may retry after cooldown");
+// Explicit actions outrank passive display, which outranks batch.
+// Background work is deferred while any of those requests are waiting.
+using var fourLevels = new ProviderRequestScheduler("four-levels", policy);
+using (var active = await fourLevels.EnterRequestAsync(ProviderRequestPriority.Background, token))
+{
+    var bulkWait = fourLevels.EnterRequestAsync(ProviderRequestPriority.Batch, token);
+    var displayWait = fourLevels.EnterRequestAsync(ProviderRequestPriority.Display, token);
+    var actionWait = fourLevels.EnterRequestAsync(ProviderRequestPriority.Interactive, token);
+    await Deferred(async () => { using var unused = await fourLevels.EnterRequestAsync(ProviderRequestPriority.Background, token); });
+    active.Dispose();
+    using (var action = await actionWait)
+        Check(!displayWait.IsCompleted && !bulkWait.IsCompleted, "explicit action precedes display and batch");
+    using (var display = await displayWait)
+        Check(!bulkWait.IsCompleted, "display precedes batch");
+    using var bulk = await bulkWait;
+}
+using (var active = await fourLevels.EnterRequestAsync(ProviderRequestPriority.Interactive, token))
+{
+    await Failure("queue-timeout", async () =>
+    {
+        using var unused = await fourLevels.EnterRequestAsync(ProviderRequestPriority.Display, token, TimeSpan.FromMilliseconds(50));
+    });
+}
+using (var resumed = await fourLevels.EnterRequestAsync(ProviderRequestPriority.Background, token)) { }
 Console.WriteLine("Provider request scheduling smoke passed.");
 
 static async Task Failure(string kind, Func<Task> work)

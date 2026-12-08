@@ -5,7 +5,8 @@ namespace MangaOrganizer.Server;
 // Provider-specific policy, shared scheduling. Background import work never
 // waits in the semaphore queue: it yields and the durable suggestion worker
 // reschedules it without consuming a failed attempt.
-internal enum ProviderRequestPriority { Interactive, Background, Batch }
+// Explicit actions outrank passive screen loading, then bulk and durable background work.
+internal enum ProviderRequestPriority { Interactive, Display, Batch, Background }
 
 internal sealed record ProviderRequestPolicy(TimeSpan MinimumSpacing, TimeSpan DefaultCooldown,
     TimeSpan MinimumCooldown, TimeSpan? QueueBudget = null, TimeSpan? ExecutionBudget = null, TimeSpan? OperationBudget = null)
@@ -28,8 +29,11 @@ internal static class ProviderRequestTimeouts
     internal static readonly TimeSpan PublicationSummary = TimeSpan.FromSeconds(45);
     internal static readonly TimeSpan ArtworkExecution = TimeSpan.FromSeconds(10);
 
+    internal static bool IsForeground(ProviderRequestPriority priority) =>
+        priority is ProviderRequestPriority.Interactive or ProviderRequestPriority.Display;
+
     internal static TimeSpan? OperationBudget(ProviderRequestPriority priority) =>
-        priority == ProviderRequestPriority.Interactive ? InteractiveOperation : null;
+        IsForeground(priority) ? InteractiveOperation : null;
 
     internal static TimeSpan SearchBudget(ProviderRequestPriority priority) =>
         priority == ProviderRequestPriority.Background ? BackgroundSearch : InteractiveSearch;
@@ -67,15 +71,25 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
 {
     private readonly SemaphoreSlim gate = new(1);
     private int interactiveWaiters;
+    private int displayWaiters;
+    private int batchWaiters;
     private int disposed;
     // These timestamps are only accessed while holding the gate.
     private DateTimeOffset nextRequestAt;
     private DateTimeOffset cooldownUntil;
 
-    internal async Task<IDisposable> EnterAsync(ProviderRequestPriority priority, CancellationToken cancellationToken)
+    private bool HigherPriorityWaiting(ProviderRequestPriority priority) =>
+        priority != ProviderRequestPriority.Interactive && Volatile.Read(ref interactiveWaiters) != 0 ||
+        (priority is ProviderRequestPriority.Batch or ProviderRequestPriority.Background) && Volatile.Read(ref displayWaiters) != 0 ||
+        priority == ProviderRequestPriority.Background && Volatile.Read(ref batchWaiters) != 0;
+
+    internal Task<IDisposable> EnterAsync(ProviderRequestPriority priority, CancellationToken cancellationToken) =>
+        priority is ProviderRequestPriority.Display or ProviderRequestPriority.Batch
+            ? EnterCooperativeAsync(priority, cancellationToken, reserveSlot: false)
+            : EnterGateAsync(priority, cancellationToken);
+
+    private async Task<IDisposable> EnterGateAsync(ProviderRequestPriority priority, CancellationToken cancellationToken)
     {
-        if (priority == ProviderRequestPriority.Batch)
-            return await EnterBatchAsync(cancellationToken);
         var interactive = priority == ProviderRequestPriority.Interactive;
         if (interactive) Interlocked.Increment(ref interactiveWaiters);
         var acquired = false;
@@ -83,10 +97,11 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
         {
             if (interactive)
                 await gate.WaitAsync(cancellationToken);
-            else if (Volatile.Read(ref interactiveWaiters) != 0 || !await gate.WaitAsync(0, cancellationToken))
+            else if (HigherPriorityWaiting(priority) || !await gate.WaitAsync(0, cancellationToken))
                 throw Deferred();
             acquired = true;
-            if (!interactive && Volatile.Read(ref interactiveWaiters) != 0) throw Deferred();
+            if (!interactive && HigherPriorityWaiting(priority)) throw Deferred();
+            cancellationToken.ThrowIfCancellationRequested();
             return new Lease(gate);
         }
         catch
@@ -102,7 +117,7 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
 
     internal Task<T> RunOperationAsync<T>(ProviderRequestPriority priority, CancellationToken cancellationToken,
         Func<CancellationToken, Task<T>> work) =>
-        ProviderRequestTimeouts.RunAsync(provider, priority == ProviderRequestPriority.Interactive ? policy.InteractiveOperation : null,
+        ProviderRequestTimeouts.RunAsync(provider, ProviderRequestTimeouts.IsForeground(priority) ? policy.InteractiveOperation : null,
             "overall-timeout", cancellationToken, work);
 
     internal Task<T> ExecuteAsync<T>(CancellationToken cancellationToken, Func<CancellationToken, Task<T>> work) =>
@@ -119,14 +134,14 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
         var cacheHit = false;
         bool CacheReady() => cacheHit || (cacheHit = cacheReady?.Invoke() == true);
         using var queue = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (priority == ProviderRequestPriority.Interactive)
+        if (ProviderRequestTimeouts.IsForeground(priority))
             queue.CancelAfter(interactiveQueueBudget ?? policy.InteractiveQueue);
         IDisposable? lease = null;
         try
         {
-            lease = priority == ProviderRequestPriority.Batch
-                ? await EnterBatchAsync(queue.Token, CacheReady)
-                : await EnterAsync(priority, queue.Token);
+            if (priority is ProviderRequestPriority.Display or ProviderRequestPriority.Batch)
+                return await EnterCooperativeAsync(priority, queue.Token, reserveSlot: true, CacheReady);
+            lease = await EnterGateAsync(priority, queue.Token);
             queue.Token.ThrowIfCancellationRequested();
             // Cache recheck precedes cooldown, spacing and slot consumption.
             if (!CacheReady()) await WaitForSlotAsync(priority, queue.Token);
@@ -144,36 +159,48 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
         }
     }
 
-    // Bulk operations can wait, but must do so outside the request gate.
-    // Recheck interactive demand and spacing on every attempt. A durable
-    // background scan instead uses Background and persists its deferred retry.
-    private async Task<IDisposable> EnterBatchAsync(CancellationToken cancellationToken, Func<bool>? cacheReady = null)
+    // Passive display and bulk work wait outside the gate. They must not
+    // reserve a future slot ahead of an explicit action. Durable background
+    // work never queues: it persists its next retry instead.
+    private async Task<IDisposable> EnterCooperativeAsync(ProviderRequestPriority priority, CancellationToken cancellationToken,
+        bool reserveSlot, Func<bool>? cacheReady = null)
     {
-        while (true)
+        if (priority == ProviderRequestPriority.Display) Interlocked.Increment(ref displayWaiters);
+        else Interlocked.Increment(ref batchWaiters);
+        try
         {
-            IDisposable? lease = null;
-            try
+            while (true)
             {
-                lease = await EnterAsync(ProviderRequestPriority.Background, cancellationToken);
-                if (cacheReady?.Invoke() == true) return lease;
-                var now = DateTimeOffset.UtcNow;
-                if (cooldownUntil > now) throw new MetadataLookupException($"{provider} is rate limited.", cooldownUntil);
-                if (Volatile.Read(ref interactiveWaiters) != 0) throw Deferred();
-                if (nextRequestAt > now) throw new ProviderRequestDeferredException(nextRequestAt);
-                return lease;
+                IDisposable? lease = null;
+                try
+                {
+                    lease = await EnterGateAsync(priority, cancellationToken);
+                    if (cacheReady?.Invoke() == true) return lease;
+                    var now = DateTimeOffset.UtcNow;
+                    if (cooldownUntil > now) throw new MetadataLookupException($"{provider} is rate limited.", cooldownUntil);
+                    if (HigherPriorityWaiting(priority)) throw Deferred();
+                    if (nextRequestAt > now) throw new ProviderRequestDeferredException(nextRequestAt);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (reserveSlot) nextRequestAt = now + policy.MinimumSpacing;
+                    return lease;
+                }
+                catch (ProviderRequestDeferredException deferred)
+                {
+                    lease?.Dispose();
+                    var delay = deferred.RetryAt - DateTimeOffset.UtcNow;
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp(delay.TotalMilliseconds, 25, 250)), cancellationToken);
+                }
+                catch
+                {
+                    lease?.Dispose();
+                    throw;
+                }
             }
-            catch (ProviderRequestDeferredException deferred)
-            {
-                lease?.Dispose();
-                var delay = deferred.RetryAt - DateTimeOffset.UtcNow;
-                // Poll modestly while busy so a free provider is not left idle.
-                await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp(delay.TotalMilliseconds, 25, 250)), cancellationToken);
-            }
-            catch
-            {
-                lease?.Dispose();
-                throw;
-            }
+        }
+        finally
+        {
+            if (priority == ProviderRequestPriority.Display) Interlocked.Decrement(ref displayWaiters);
+            else Interlocked.Decrement(ref batchWaiters);
         }
     }
 
@@ -181,7 +208,7 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
     internal async Task WaitForSlotAsync(ProviderRequestPriority priority, CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
-        if (priority == ProviderRequestPriority.Background && Volatile.Read(ref interactiveWaiters) != 0)
+        if (priority == ProviderRequestPriority.Background && HigherPriorityWaiting(priority))
             throw Deferred();
         if (cooldownUntil > now) throw new MetadataLookupException($"{provider} is rate limited.", cooldownUntil);
         if (nextRequestAt > now)
