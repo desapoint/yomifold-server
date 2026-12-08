@@ -5791,6 +5791,9 @@ def verify_metadata_providers(executable, fixture):
     data = fixture / "provider-data"
     password = uuid4().hex
     mu_id = 17360452316
+    # Keep search hits independent from the third listing linked by MangaDex.
+    linked_mu_slug = "53olqck"
+    linked_mu_id = int(linked_mu_slug, 36)
     mu = {"series_id": mu_id, "title": "Fixture Match", "associated": [{"title": "Alternate"}],
           "description": "Fixture summary", "completed": True, "type": "Manga",
           "authors": [{"name": "Fixture Artist", "type": "Artist"}],
@@ -5809,7 +5812,7 @@ def verify_metadata_providers(executable, fixture):
     dex = {"id": dex_id, "type": "manga", "attributes": {"title": {"en": "Fixture Match"},
            "altTitles": [{"ja-ro": "Alternate Dex"}], "description": {"en": "Fixture series"},
            "status": "ongoing", "lastChapter": "5.5", "lastVolume": "3",
-           "links": {"al": "42", "mu": "53olqck", "bw": "fixture-edition", "future": "future-entry"},
+           "links": {"al": "42", "mu": linked_mu_slug, "bw": "fixture-edition", "future": "future-entry"},
            "tags": [{"attributes": {"name": {"en": "Adventure"}, "group": "genre"}},
                     {"attributes": {"name": {"en": "fantasy"}, "group": "genre"}}]},
            "relationships": [{"type": "artist", "attributes": {"name": "Dex Artist"}},
@@ -5861,7 +5864,8 @@ def verify_metadata_providers(executable, fixture):
                 return
             body = json.loads(raw)
             if self.path == "/v1/series/search" and body.get("search") == "Unavailable":
-                self.respond({}, 503)
+                # Exercise the cooldown without blocking unrelated later fixture lookups.
+                self.respond({}, 503, {"Retry-After": "3"})
             elif self.path == "/v1/series/search" and body.get("search") == "Fixture Match":
                 calls.append("mangaupdates")
                 assert body == {"search": "Fixture Match", "perpage": 8}, body
@@ -5934,6 +5938,10 @@ def verify_metadata_providers(executable, fixture):
             elif self.path == "/v2/series/search?limit=8&q=Fixture%20Match":
                 calls.append("mangabaka")
                 self.respond({"data": [baka]})
+            elif self.path == f"/v1/series/{linked_mu_id}":
+                summary_reads.append("mangaupdates")
+                # The cross-linked record has a publication status but no artwork or totals.
+                self.respond({"series_id": linked_mu_id, "title": "Fixture Match", "completed": True})
             elif self.path == f"/v1/series/{mu_id}":
                 self.respond(mu)
             elif self.path == "/v1/series/5":
@@ -6067,7 +6075,7 @@ def verify_metadata_providers(executable, fixture):
                 assert [(match["provider"], match["id"]) for match in result["matches"][:3]] == [
                     ("comicinfo", None), ("mangabaka", "23"), ("mangadex", dex_id)]
                 assert {match["id"] for match in updates} == {str(mu_id), "5"}
-                assert manga_dex["upstream"]["anilist"]["id"] == "42" and manga_dex["upstream"]["manga_updates"]["id"] == "53olqck"
+                assert manga_dex["upstream"]["anilist"]["id"] == "42" and manga_dex["upstream"]["manga_updates"]["id"] == linked_mu_slug
                 assert manga_dex["metadata"]["artist"] == "Dex Artist" and manga_dex["metadata"]["totalChapters"] is None
                 assert manga_dex["metadata"]["totalVolumes"] is None
                 assert local["metadata"]["author"] == "Local Writer" and local["origin"]["source"] == "comicinfo"
@@ -6274,7 +6282,7 @@ def verify_metadata_providers(executable, fixture):
                     body={"provider": "mangadex", "id": dex_id}))
                 assert dex_links["conflicts"] == []
                 expected_ids = {"anilist": "42", "myanimelist": "17", "mangadex": dex_id,
-                    "mangaupdates": str(int("53olqck", 36)), "bookwalker": "fixture-edition", "mangadexfuture": "future-entry"}
+                    "mangaupdates": str(linked_mu_id), "bookwalker": "fixture-edition", "mangadexfuture": "future-entry"}
                 assert link_map(dex_links["links"]) == expected_ids
                 owner.request(links, 200, method="PATCH", token=owner.csrf(),
                               body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None}]})
@@ -6513,13 +6521,14 @@ def verify_metadata_providers(executable, fixture):
                 assert link_map(json.loads(owner.request(links, 200))) == expected_ids
 
                 # New process: no in-memory full listing cache. Publication
-                # summaries use the smaller Baka and Dex paths, never artwork.
+                # summaries use the smaller Baka and Dex paths and the linked
+                # MangaUpdates listing; none of them fetch artwork.
                 summary_reads.clear()
                 before_cover_lookups = len(dex_cover_lookups)
                 before_artwork_reads = len(cover_reads)
                 before_summary = json.loads(owner.request(series_url + "/details?published=true", 200))["metadata"]
                 cold_review = json.loads(owner.request(release_refresh, 202, method="POST", token=owner.csrf()))
-                assert sorted(summary_reads) == ["mangabaka", "mangadex"], summary_reads
+                assert sorted(summary_reads) == ["mangabaka", "mangadex", "mangaupdates"], summary_reads
                 assert len(dex_cover_lookups) == before_cover_lookups
                 assert len(cover_reads) == before_artwork_reads
                 cold_batch = wait_for_provider_batch("ready")
