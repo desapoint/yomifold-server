@@ -1,6 +1,6 @@
 import { Link2 } from 'lucide-react';
-import { useState } from 'react';
-import { MetadataResultCard, ProviderSearchForm, providerNames, searchProviders } from './MetadataSearch';
+import { useEffect, useRef, useState } from 'react';
+import { MetadataResultCard, ProviderSearchForm, providerNames, providerSearchStatus, searchProviders } from './MetadataSearch';
 import type { MetadataCandidate, ProviderIdentity, ProviderReview } from './MetadataSearch';
 import { Button, Modal, ModalFooter } from './ui';
 
@@ -10,6 +10,8 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
   onPick: (candidate: MetadataCandidate, review: ProviderReview, selected: ProviderIdentity[]) => void | Promise<void>;
 }) {
   const [query, setQuery] = useState(title);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
   const [results, setResults] = useState<MetadataCandidate[]>();
   const [confirm, setConfirm] = useState<{ candidate: MetadataCandidate; review: ProviderReview; selected: ProviderIdentity[]; replacements: ProviderIdentity[] }>();
   const [busy, setBusy] = useState(false);
@@ -20,14 +22,22 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
     setBusy(true);
     setError('');
     setWarning('');
+    setResults(undefined);
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     try {
-      const result = await searchProviders(query, provider, {}, onSignedOut, exact);
+      const result = await searchProviders(query, provider, {}, onSignedOut, exact, (snapshot, pending) => {
+        if (controller.signal.aborted) return;
+        setResults(snapshot.matches.filter(item => !!item.id));
+        setWarning(providerSearchStatus(snapshot, pending));
+      }, controller.signal);
       if (!result) return;
       setResults(result.matches.filter(item => !!item.id));
-      if (result.failures.length) setWarning('Unavailable providers · ' + result.failures.map(entry => providerNames[entry.provider] ?? entry.provider).join(' · '));
+      setWarning(providerSearchStatus(result, []));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not search metadata providers.');
-    } finally { setBusy(false); }
+      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not search metadata providers.');
+    } finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
   async function apply(candidate: MetadataCandidate, review: ProviderReview, selected: ProviderIdentity[]) {
@@ -82,7 +92,7 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
             {multiple && <Button disabled={busy} onClick={() => void pick(item, true)}>Add all</Button>}
           </>} />;
         })}
-      </ul> : <p>No provider matches found.</p>)}
+      </ul> : !busy && <p>No provider matches found.</p>)}
     </>}
   </Modal>;
 }

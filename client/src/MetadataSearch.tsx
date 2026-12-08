@@ -17,7 +17,7 @@ export type MetadataGroupPreview = {
   coverSource?: string | null; mode: 'single' | 'combined'; combineLists: boolean; automaticOnly: boolean;
 };
 export type MetadataSearchResults = {
-  matches: MetadataCandidate[]; groups: { members: MetadataCandidate[] }[]; failures: { provider: string }[];
+  matches: MetadataCandidate[]; groups: { members: MetadataCandidate[] }[]; failures: { provider: string; retryAt?: string | null; kind?: string; deferred?: boolean }[];
 };
 export const providerNames: Record<string, string> = {
   anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex',
@@ -64,18 +64,58 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
   </form>;
 }
 
-export async function searchProviders(query: string, provider: string, scope: Record<string, string>, onSignedOut: () => void, exact = false) {
+export async function searchProviders(query: string, provider: string, scope: Record<string, string>, onSignedOut: () => void, exact = false, onProgress?: (result: MetadataSearchResults, pending: string[]) => void, signal?: AbortSignal) {
   const value = query.trim();
   const params = new URLSearchParams({ ...scope, title: value });
   if (provider) params.set('provider', provider);
   if (exact && !value.includes(':')) params.set('id', value);
-  const response = await fetch(metadataProviderRoutes.search + '?' + params);
+  if (onProgress) params.set('stream', 'true');
+  const response = await fetch(metadataProviderRoutes.search + '?' + params, { signal });
   if (response.status === 401) { onSignedOut(); return null; }
   if (!response.ok) {
     const issue = await response.json().catch(() => null) as { message?: string } | null;
     throw new Error(issue?.message ?? 'Could not search metadata providers.');
   }
-  return await response.json() as MetadataSearchResults;
+  if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    const result = await response.json() as MetadataSearchResults;
+    onProgress?.(result, []);
+    return result;
+  }
+  if (!response.body) throw new Error('No metadata response stream.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let latest: MetadataSearchResults | undefined;
+  let complete = false;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const snapshot = JSON.parse(line) as { result: MetadataSearchResults; pending: string[] };
+        latest = snapshot.result;
+        complete = snapshot.pending.length === 0;
+        onProgress?.(latest, snapshot.pending);
+      }
+      if (done) break;
+    }
+    if (!latest || !complete || buffer.trim()) throw new Error('Metadata search ended before all providers finished.');
+    return latest;
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+
+export function providerSearchStatus(result: MetadataSearchResults, pending: string[]) {
+  const name = (id: string) => providerNames[id] ?? id;
+  return [
+    pending.length ? 'Searching: ' + pending.map(name).join(', ') : '',
+    ...result.failures.map(item => name(item.provider) + ': ' +
+      (item.kind === 'rate-limited' ? 'rate limited' : item.kind === 'queue-timeout' ? 'busy' :
+        item.kind?.includes('timeout') ? 'timed out' : 'unavailable') +
+      (item.retryAt ? ' (retry after ' + new Date(item.retryAt).toLocaleTimeString() + ')' : '')),
+  ].filter(Boolean).join(' · ');
 }
 
 export function MetadataResultCard({ candidate, providers = [candidate.provider], actions }: {

@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataProviderFailure(string Provider, DateTimeOffset? RetryAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Deferred = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Deferred = false, string Kind = "upstream");
 internal sealed record RankedMetadataResult(CatalogMetadataMatch[] Matches, MetadataProviderFailure[] Failures)
 {
     public MetadataCandidateGroup[] Groups => MetadataCandidateGroups.Group(Matches);
@@ -16,21 +16,41 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
     private readonly Dictionary<string, IEmbeddedMetadataProvider> embedded = embeddedAdapters.ToDictionary(adapter => adapter.Id);
 
     public async Task<RankedMetadataResult> Search(string title, MetadataProviderPreference[] preferences,
-        ReaderDetectionSource[] archives, CancellationToken cancellationToken, bool queued = false)
+        ReaderDetectionSource[] archives, CancellationToken cancellationToken, bool queued = false, Func<RankedMetadataResult, string[], Task>? onProgress = null)
     {
         var titleOrder = store.ReadMetadataProviderConfiguration().PreferredTitles;
         var titleKey = SeriesSuggestions.Key("", title);
-        var results = await Task.WhenAll(preferences.Where(preference => preference.AllowsManual &&
+        var ids = preferences.Where(preference => preference.AllowsManual &&
                 (embedded.ContainsKey(preference.Id) || remote.ContainsKey(preference.Id)))
-            .Select(preference => SearchProvider(preference.Id)));
-
-        return new(results.SelectMany(result => result.Matches).ToArray(),
-            results.SelectMany(result => result.Failures).ToArray());
+            .Select(preference => preference.Id).ToArray();
+        var results = new RankedMetadataResult?[ids.Length];
+        RankedMetadataResult Snapshot() => new(results.OfType<RankedMetadataResult>().SelectMany(result => result.Matches).ToArray(),
+            results.OfType<RankedMetadataResult>().SelectMany(result => result.Failures).ToArray());
+        var pending = ids.Select((id, index) => (Index: index, Work: SearchProvider(id))).ToList();
+        try
+        {
+            if (onProgress is not null) await onProgress(Snapshot(), ids);
+            while (pending.Count > 0)
+            {
+                var finished = await Task.WhenAny(pending.Select(item => item.Work));
+                var item = pending.First(entry => entry.Work == finished);
+                results[item.Index] = await finished;
+                pending.Remove(item);
+                if (onProgress is not null) await onProgress(Snapshot(), pending.Select(entry => ids[entry.Index]).ToArray());
+            }
+            return Snapshot();
+        }
+        finally
+        {
+            // Observe remaining tasks if a disconnected stream fails to write.
+            try { await Task.WhenAll(pending.Select(item => item.Work)); }
+            catch when (cancellationToken.IsCancellationRequested) { }
+        }
 
         async Task<RankedMetadataResult> SearchProvider(string id)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(TimeSpan.FromSeconds(13));
+            deadline.CancelAfter(TimeSpan.FromSeconds(queued ? 15 : 90));
             try
             {
                 var priority = queued ? ProviderRequestPriority.Background : ProviderRequestPriority.Interactive;
@@ -53,11 +73,11 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
             }
             catch (MetadataLookupException error)
             {
-                return new([], [new(id, error.RetryAt)]);
+                return new([], [new(id, error.RetryAt, Kind: error.Kind)]);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                return new([], [new(id, null)]);
+                return new([], [new(id, null, Kind: "overall-timeout")]);
             }
         }
     }

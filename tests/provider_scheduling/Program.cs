@@ -74,6 +74,17 @@ foreach (var priority in new[] { ProviderRequestPriority.Interactive, ProviderRe
     }
     catch (MetadataLookupException error) { Check(error.RetryAt > DateTimeOffset.UtcNow, "shared cooldown"); }
 }
+// Queue expiration must not be reported as an upstream failure or leak a lease.
+using (var active = await other.EnterAsync(ProviderRequestPriority.Batch, token))
+{
+    try
+    {
+        using var waiting = await other.EnterRequestAsync(ProviderRequestPriority.Interactive, token, TimeSpan.FromMilliseconds(50));
+        throw new Exception("expected queue timeout");
+    }
+    catch (MetadataLookupException error) { Check(error.Kind == "queue-timeout", "distinct queue timeout"); }
+}
+using (var resumed = await other.EnterRequestAsync(ProviderRequestPriority.Interactive, token)) { }
 Console.WriteLine("Provider request scheduling smoke passed.");
 
 static void Check(bool condition, string message)

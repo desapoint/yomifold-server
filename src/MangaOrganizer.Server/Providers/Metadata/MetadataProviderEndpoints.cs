@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
@@ -26,7 +27,7 @@ internal static class MetadataProviderEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         group.MapGet("/search", async (string? title, Guid? root, string? seriesKey, bool? published, string? exclude, string? provider, string? id,
-            LibraryStore store, RankedMetadataCatalog catalog, CancellationToken cancellationToken) =>
+            LibraryStore store, RankedMetadataCatalog catalog, HttpContext context, bool? stream, CancellationToken cancellationToken) =>
         {
             if (string.IsNullOrWhiteSpace(title ?? id) || title is { Length: > 300 } || id is { Length: > 64 } || provider is { Length: > 32 } || exclude is { Length: > 512 } || (root.HasValue != (seriesKey is not null)) ||
                 (seriesKey is not null && !LibraryEndpoints.IsSeriesKey(seriesKey))) return Results.BadRequest();
@@ -87,7 +88,17 @@ internal static class MetadataProviderEndpoints
                 if (evidence is null) return Results.NotFound();
                 archives = evidence;
             }
-            return Results.Ok(await catalog.Search(query, preferences, archives, cancellationToken));
+            if (stream != true) return Results.Ok(await catalog.Search(query, preferences, archives, cancellationToken));
+            return Results.Stream(async output =>
+            {
+                var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+                await catalog.Search(query, preferences, archives, cancellationToken, onProgress: async (snapshot, pending) =>
+                {
+                    await JsonSerializer.SerializeAsync(output, new { result = snapshot, pending }, options, cancellationToken);
+                    await output.WriteAsync(new byte[] { 10 }, cancellationToken);
+                    await output.FlushAsync(cancellationToken);
+                });
+            }, "application/x-ndjson");
         });
 
         group.MapGet("/cover-preview", async (string? url, LibraryStore store, ProviderArtworkService artwork,
@@ -138,7 +149,7 @@ internal static class MetadataProviderEndpoints
     }
 
     internal static IResult LookupFailure(MetadataLookupException error) =>
-        Results.Json(new { message = error.Message, error.RetryAt }, statusCode: StatusCodes.Status502BadGateway);
+        Results.Json(new { message = error.Message, error.RetryAt, error.Kind }, statusCode: StatusCodes.Status502BadGateway);
 
     private static IResult Settings(MetadataProviderConfiguration configuration) => Results.Ok(new
     {

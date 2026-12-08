@@ -8,7 +8,7 @@ import { attachExistingSeries, SavedSeriesRows, searchSavedSeries } from './Libr
 import type { SavedSeriesMatch, SavedSeriesPage } from './LibraryAssociation';
 import { usePageSize } from './PageSize';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
-import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, searchProviders, useProviderArtwork } from './MetadataSearch';
+import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, providerSearchStatus, searchProviders, useProviderArtwork } from './MetadataSearch';
 import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
@@ -892,6 +892,8 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   const pageSize = usePageSize();
   const libraryAllowed = !!props.allowLibraryMatch && !!props.reviewFiles?.length && !props.published;
   const [groups, setGroups] = useState<RankedGroup[] | undefined>(props.initialGroups);
+  const searchRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => searchRequest.current?.abort(), []);
   const [cachedRevision, setCachedRevision] = useState(props.suggestionRevision);
   const [preferences, setPreferences] = useState<{ mode: 'single' | 'combined'; combineLists: boolean }>();
   const [busy, setBusy] = useState(false);
@@ -920,6 +922,9 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
     setCachedRevision(undefined);
     setLibraryTarget(undefined);
     const request = { query, provider, exact };
+    searchRequest.current?.abort();
+    const controller = new AbortController();
+    searchRequest.current = controller;
     try {
       if (libraryAllowed && !providersOnly) {
         const page = await searchSavedSeries(query, provider, exact, 0, pageSize, props.onSignedOut);
@@ -928,13 +933,18 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
         if (page.total > 0) return;
       }
       const result = await searchProviders(query, provider,
-        { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact);
+        { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact,
+        (snapshot, pending) => {
+          if (controller.signal.aborted) return;
+          setGroups(snapshot.groups);
+          setWarning(providerSearchStatus(snapshot, pending));
+        }, controller.signal);
       if (!result) return;
       setGroups(result.groups);
-      if (result.failures.length) setWarning('Unavailable providers · ' + result.failures.map(item => sourceNames[item.provider] ?? item.provider).join(' · '));
+      setWarning(providerSearchStatus(result, []));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not search metadata.');
-    } finally { setBusy(false); }
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not search metadata.');
+    } finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
   async function libraryPageAt(offset: number) {
@@ -1040,7 +1050,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
           onClick={() => void search(libraryQuery.provider, libraryQuery.exact, true)}>Search external providers anyway</Button>}
       </section>}
       {warning && <p role="status">{warning}</p>}
-      {groups?.length === 0 && <p>No matching metadata found.</p>}
+      {!busy && groups?.length === 0 && <p>No matching metadata found.</p>}
       {props.intake && (libraryAllowed || groups?.length === 0) && <Button variant="secondary" disabled={busy} onClick={() => setLocal(true)}>Assign manual metadata</Button>}
       {!!groups?.length && <ul className="m-0 grid list-none gap-2 p-0" aria-label="Metadata results">
         {groups.map((group, index) => {
