@@ -48,11 +48,19 @@ jobs:
           dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish
       - name: Check source diff
         run: git diff --check "$BASE_REF" HEAD
-      - name: Qualify same-database upgrade and benchmark filters
-        run: python tests/t01b_qualification.py --baseline baseline/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server --output t01b-evidence.json
+      - name: Qualify same-database upgrade
+        id: upgrade
+        run: python tests/t01b_qualification.py --mode upgrade --baseline baseline/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server --output t01b-upgrade.json
+      - name: Qualify exact catalog cases
+        id: catalog
+        if: ${{ !cancelled() && (steps.upgrade.outcome == 'success' || steps.upgrade.outcome == 'failure') }}
+        run: python tests/t01b_qualification.py --mode catalog --baseline baseline/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server --output t01b-catalog.json
+      - name: Benchmark coverage filters
+        if: ${{ !cancelled() && (steps.upgrade.outcome == 'success' || steps.upgrade.outcome == 'failure') }}
+        run: python tests/t01b_qualification.py --mode benchmark --baseline baseline/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server --output t01b-performance.json
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: t01b-qualification-evidence
-          path: t01b-evidence.json
+          path: t01b-*.json
           if-no-files-found: warn

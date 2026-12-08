@@ -63,10 +63,10 @@ def verify_upgrade(baseline, candidate, fixture, evidence):
     primary = media / "primary"
     primary.mkdir(parents=True)
     (media / "archive").mkdir()
-    title = "T01B Upgrade Fixture"
+    title = "Upgrade Evidence Fixture"
     english = primary / f"{title} Ch.01 [English].cbz"
     french = primary / f"{title} Ch.01 [French].cbz"
-    duplicate = primary / f"{title} Ch.01 [English] (Copy).cbz"
+    duplicate = english.with_name(english.name + ".cbz")
     second = primary / f"{title} Ch.02.cbz"
     removed = primary / f"{title} Ch.08.cbz"
     for number, path in enumerate((english, french, second, removed)):
@@ -225,6 +225,144 @@ def verify_upgrade(baseline, candidate, fixture, evidence):
         print("E15/E18: offline/re-add and private synthetic owner state assertions passed", flush=True)
 
 
+def verify_catalog(executable, fixture, evidence):
+    """Focused E03/E06/E07: exact labels, release identity, and unresolved scope."""
+    media, data = fixture / "media", fixture / "data"
+    primary = media / "primary"
+    primary.mkdir(parents=True)
+    (media / "archive").mkdir()
+    for number in range(1, 11):
+        for language, color in (("English", 30 + number), ("French", 50 + number)):
+            book = primary / f"Language Evidence Ch.{number:02} [{language}].cbz"
+            write_book(book, color)
+            book.with_name(book.name + ".cbz").write_bytes(book.read_bytes())
+    for number in range(1, 8):
+        write_book(primary / f"Fraction Evidence Ch.{number:02}.cbz", 80 + number)
+    for volume in (1, 2):
+        write_book(primary / f"Reset Evidence Vol.{volume:02}.cbz", 110 + volume)
+    for number in (1, 2, 4, 5):
+        write_book(primary / f"Gap Evidence Ch.{number:02}.cbz", 130 + number)
+    password = uuid4().hex
+    with start_app(executable, data, media, password) as address:
+        wait_for_server(address)
+        owner = Browser(address)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+
+        def register(title, count, volumes=None):
+            (series,) = owner.series(root, "?" + urlencode({"search": title}))["items"]
+            url = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}"
+            put(owner, url + "/metadata", {"title": title, "kind": "manga",
+                "totalChapters": count, "totalVolumes": volumes, "status": "RELEASING"}, 200)
+            files = owner.files(root, "?" + urlencode({"view": "library", "search": title, "limit": 100}))["items"]
+            return url, {Path(row["relativePath"]).name: row for row in files}
+
+        def catalog(url, query=""):
+            return read_json(owner, url + "/chapters?published=true&limit=100" + query)
+
+        def summary(url):
+            return read_json(owner, url + "/details?published=true")["chapterSummary"]
+
+        def ending(row):
+            return read_json(owner, f"/api/reader/{row['contentId']}/ending?file={row['id']}")
+
+        def manifest(url, edition, volume, labels, content_ids, absolute=False, full=None):
+            change = {"edition": edition, "volume": volume, "chapters": labels,
+                      "contentIds": content_ids, "absoluteNumbering": absolute}
+            if full:
+                change["fullVolumeContentId"] = full
+            put(owner, url + "/edition-volumes?published=true", change)
+
+        # E03: seven integer files and one reviewed fractional missing label.
+        fraction, files = register("Fraction Evidence", 8)
+        initial = summary(fraction)
+        assert initial["identifiedChapterCount"] == 7 and initial["knownMissingChapterCount"] == 0, initial
+        manifest(fraction, "Absolute reviewed", "1", ["1-6", "6.5", "7"], [], absolute=True)
+        identified = summary(fraction)
+        assert identified["identifiedChapterCount"] == 8 and identified["ownedChapterCount"] == 7, identified
+        assert identified["knownMissingChapterCount"] == 1 and identified["highestObservedChapterLabel"] == "7", identified
+        missing = catalog(fraction, "&availability=missing")
+        assert missing["total"] == 1 and missing["items"][0]["chapter"] == "6.5", missing
+        gap = ending(files["Fraction Evidence Ch.06.cbz"])
+        assert gap["gap"] and gap["next"]["chapter"] == "7", gap
+        assert [row["chapter"] for row in gap["missingChapterLabels"]] == ["6.5"], gap
+        assert gap["missingChapters"] == [] and gap["possibleChapterGaps"] == [], gap
+        # E11: update the same ordered reviewed manifest, keeping the exact fractional ID.
+        manifest(fraction, "Absolute reviewed", "1", ["1-6", "6.5", "7", "Extra: Afterword"], [], absolute=True)
+        tail = ending(files["Fraction Evidence Ch.07.cbz"])
+        assert tail["next"] is None and [row["chapter"] for row in tail["missingChapterLabels"]] == ["Extra: Afterword"], tail
+        assert tail["missingChapters"] == [] and tail["unplacedMissingChapterLabels"] == []
+        assert catalog(fraction, "&search=6.5")["items"][0]["chapterId"] == missing["items"][0]["chapterId"]
+        evidence["E03_E11"] = {"before": initial, "after": identified, "fractionalGap": gap, "namedTail": tail}
+        print("E03/E11: summary, missing filter, decimal gap, reviewed named ordering", flush=True)
+
+        # E06: forty physical locations, twenty different contents, ten logical chapters.
+        language, files = register("Language Evidence", 10)
+        assert len(files) == 40 and len({row["contentId"] for row in files.values()}) == 20
+        rows = catalog(language, "&availability=multiple")
+        assert rows["total"] == 10 and all(row["readableFiles"] == 2 for row in rows["items"]), rows
+        preferred = files["Language Evidence Ch.01 [French].cbz"]["contentId"]
+        english = files["Language Evidence Ch.01 [English].cbz"]["contentId"]
+        put(owner, language + "/chapter-preference?published=true", {"chapter": "1", "contentId": preferred})
+        put(owner, f"/api/reader/{english}/progress", {"updateId": str(uuid4()), "baseRevision": 0,
+                                                       "pageIndex": 2, "completed": True}, 200)
+        after = catalog(language)
+        assert after["total"] == 10 and sum(row["completed"] for row in after["items"]) == 1, after
+        assert after["items"][0]["preferredContentId"] == preferred
+        assert read_json(owner, f"/api/reader/{preferred}")["progress"]["revision"] == 0
+        languages = summary(language)
+        assert languages["identifiedChapterCount"] == 10 and languages["readChapterCount"] == 1, languages
+        evidence["E06"] = {"locations": len(files), "contents": 20, "summary": languages,
+                           "preferred": preferred}
+        print("E06: duplicate locations and translations preserve preference and independent positions", flush=True)
+
+        # E07: volume-local reset labels are distinct. A third unowned edition
+        # claiming the same tuple is reviewable, not a third identified chapter.
+        reset, files = register("Reset Evidence", 2, 2)
+        for volume in ("1", "2"):
+            asset = files[f"Reset Evidence Vol.{int(volume):02}.cbz"]["contentId"]
+            manifest(reset, "Reset " + volume, volume, ["1"], [asset], full=asset)
+        local = catalog(reset)
+        assert local["total"] == 2, local
+        assert len({row["chapterId"] for row in local["items"]}) == 2, local
+        assert summary(reset)["identifiedChapterCount"] == 2
+        manifest(reset, "Unresolved alternate", "1", ["1"], [])
+        review = read_json(owner, reset + "/chapter-model?published=true&limit=100")["items"]
+        alternate = next(row for row in review if row["edition"] == "Unresolved alternate")
+        assert alternate["publicationEvidence"] == "unresolved", alternate
+        disputed = summary(reset)
+        assert disputed["identifiedChapterCount"] == 2 and disputed["unresolvedChapterCount"] >= 1, disputed
+        put(owner, reset + "/chapter-declaration", {"chapter": "1", "active": True, "revision": "0" * 64}, 409)
+        owner.request(reset + "/chapter-declaration/preview", 409, method="POST", token=owner.csrf(),
+                      body={"chapter": "1", "active": True})
+        canonical = next(row for row in local["items"] if row["volume"] == "1")["chapterId"]
+        mapping = {"referenceId": alternate["id"], "expectedId": alternate["canonicalId"], "canonicalId": canonical}
+        impact = json.loads(owner.request(reset + "/chapter-model/preview?published=true", 200,
+                                          method="POST", token=owner.csrf(), body=mapping))
+        put(owner, reset + "/chapter-model?published=true", {**mapping, "revision": impact["revision"]})
+        resolved = summary(reset)
+        assert resolved["identifiedChapterCount"] == 2 and resolved["unresolvedChapterCount"] == 0, resolved
+        assert {row["chapterId"] for row in catalog(reset)["items"]} == {row["chapterId"] for row in local["items"]}
+        evidence["E07"] = {"beforeReview": disputed, "afterReview": resolved}
+        print("E07: scoped reset identities and explicit crosswalk", flush=True)
+
+        # E09: possible numeric gap becomes confirmed only on declaration.
+        gap_url, files = register("Gap Evidence", 5)
+        source = files["Gap Evidence Ch.02.cbz"]
+        possible = ending(source)
+        assert possible["possibleChapterGaps"] == [{"first": 3, "last": 3}]
+        assert possible["missingChapterLabels"] == [] and summary(gap_url)["knownMissingChapterCount"] == 0
+        declare_chapter(owner, gap_url, "3")
+        confirmed = ending(source)
+        assert confirmed["missingChapters"] == [{"first": 3, "last": 3}], confirmed
+        assert confirmed["possibleChapterGaps"] == [] and summary(gap_url)["knownMissingChapterCount"] == 1
+        final = ending(files["Gap Evidence Ch.05.cbz"])
+        assert final["next"] is None and final["missingChapters"] == [] and final["coverageUnknown"]
+        evidence["E09"] = {"possible": possible, "confirmed": confirmed, "tail": final}
+        print("E09: no count-generated missing or terminal labels", flush=True)
+
+
 def benchmark(executable, fixture, count):
     media, data = fixture / "media", fixture / "data"
     primary = media / "primary"
@@ -270,18 +408,23 @@ def main():
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--mode", choices=("upgrade", "catalog", "benchmark", "all"), default="all")
     args = parser.parse_args()
     baseline, candidate = str(args.baseline.resolve()), str(args.candidate.resolve())
     evidence = {}
     with tempfile.TemporaryDirectory() as directory:
         fixture = Path(directory)
         try:
-            verify_upgrade(baseline, candidate, fixture / "upgrade", evidence)
-            evidence["performance"] = {
-                "series": 60, "baseline": benchmark(baseline, fixture / "baseline-bench", 60),
-                "candidate": benchmark(candidate, fixture / "candidate-bench", 60),
-            }
-            print("Filter benchmark (synthetic, seconds):", json.dumps(evidence["performance"]), flush=True)
+            if args.mode in ("upgrade", "all"):
+                verify_upgrade(baseline, candidate, fixture / "upgrade", evidence)
+            if args.mode in ("catalog", "all"):
+                verify_catalog(candidate, fixture / "catalog", evidence)
+            if args.mode in ("benchmark", "all"):
+                evidence["performance"] = {
+                    "series": 60, "baseline": benchmark(baseline, fixture / "baseline-bench", 60),
+                    "candidate": benchmark(candidate, fixture / "candidate-bench", 60),
+                }
+                print("Filter benchmark (synthetic, seconds):", json.dumps(evidence["performance"]), flush=True)
         finally:
             args.output.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 

@@ -35,6 +35,12 @@
 - Qualification/benchmark commit: `8a38444ce2007fc825ec4f70ac07a49348b73549`. Separate filter-performance slice: reuse published cohort member keys already returned by the series query, apply identical cheap metadata/search/tag/collection predicates before calculating canonical metrics, materialize only selected metrics and scope the downstream file/volume/page work to those groups. Both passes remain in one read transaction; no new persistent cache or change to owner state. Hosted correctness and benchmark results are pending, and broad coverage still needs one canonical projection per selected work.
 - Next: qualify the exact-base gate, inspect fresh smoke and benchmark results, finish case-by-case E01–E18 coverage and frontend evidence.
 
+### Further acceptance coverage
+
+- Performance candidate `2fd185f2f449a89d2aff4367c9bcb021dbd206e4` incorporates preselection/cohort reuse. Its [audit](https://github.com/desapoint/yomifold-server/actions/runs/48183909864) passed; foundation, migrations and packaging were still running. Initial [qualification run](https://github.com/desapoint/yomifold-server/actions/runs/48183740372) failed before runtime at git diff --check: trailing whitespace in impact ledger line 93; removed it. The gate now executes upgrade, exact catalog fixtures and benchmark independently after successful builds/diff, so a runtime regression does not suppress performance evidence.
+- Added focused E03/E06/E07/E09/E11 fixtures: seven owned plus fractional missing, named manifest position, twenty contents/forty locations/ten logical chapters, independently scoped reset identities and unresolved alternate edition, explicit review, possible-to-confirmed gap. Corrected unresolved summary to include active manifest claims not represented by a resolved canonical identity, without counting them as additional known publications. New assertions and runtime behavior unverified.
+- Next: inspect all three dedicated steps and regular smoke/package results, resolve failures, produce UI evidence and final E01–E18 ledger. Keep PR draft.
+
 ## Phase 0.1 — initial parsing and archive discovery relocation
 
 - Date: 2026-12-08.

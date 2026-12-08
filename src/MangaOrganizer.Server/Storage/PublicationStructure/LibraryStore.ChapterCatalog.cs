@@ -96,7 +96,20 @@ internal sealed partial class LibraryStore
                 COUNT(*) FILTER (WHERE resolved AND readable_count > 0),
                 COUNT(*) FILTER (WHERE resolved AND missing),
                 COUNT(*) FILTER (WHERE resolved AND NOT missing AND readable_count = 0),
-                COUNT(*) FILTER (WHERE NOT resolved),
+                -- Edition claims without a resolved active identity are distinct
+                -- review candidates, even if a different edition already owns
+                -- the same (volume, label) tuple. Count them once by canonical
+                -- ID, plus unmatched ambiguous tuples with no member reference.
+                (SELECT COUNT(DISTINCT member.canonical_id)
+                    FROM chapter_edition_member member JOIN chapter_refs ref ON ref.id = member.reference_id
+                    WHERE NOT EXISTS (SELECT 1 FROM catalog_logical active
+                        WHERE active.resolved AND active.identity = member.canonical_id))
+                + COUNT(*) FILTER (WHERE NOT resolved AND NOT EXISTS (
+                    SELECT 1 FROM catalog unresolved JOIN chapter_edition_member member
+                        ON member.volume = unresolved.volume AND member.label = unresolved.chapter
+                    JOIN chapter_refs ref ON ref.id = member.reference_id
+                    WHERE unresolved.canonical_id IS NULL
+                        AND json_array(unresolved.volume, unresolved.chapter) = catalog_logical.identity)),
                 COUNT(*) FILTER (WHERE resolved AND completed),
                 COUNT(*) FILTER (WHERE resolved AND completed AND NOT missing),
                 (SELECT COUNT(*) FROM chapter_state state WHERE state.completed
