@@ -63,6 +63,8 @@ internal sealed partial class LibraryStore
         new("library_content", "Coverage and page counts on recovery content",
             "(archive_page_count IS NOT NULL OR manual_volume IS NOT NULL) AND EXISTS (SELECT 1 FROM file_operation operation WHERE operation.content_id = library_content.id)",
             "id", "archive_page_count = NULL, manual_volume = NULL"),
+        ClearTable("chapter_availability_dependency", "Cached chapter-availability dependencies", "work_key, summary_id"),
+        ClearTable("chapter_availability_summary", "Cached chapter-availability summaries", "id"),
         ClearTable("cover_reading_dependency", "Cached reading-summary dependencies", "work_key, summary_id"),
         ClearTable("cover_reading_summary", "Cached reading summaries", "id"),
         new("library_root", "Folder scan records", HasScanState, "id", ClearScanState),

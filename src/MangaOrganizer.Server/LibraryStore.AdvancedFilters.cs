@@ -140,113 +140,31 @@ internal sealed partial class LibraryStore
 
     private static string SeriesFilterCandidates(LibraryFilters? filter) => filter is not { NeedsCoverage: true } ? "folder_series" : "filter_metrics";
 
-    // Use the same per-work projection as details, without recalculating work
-    // membership for every candidate. Preselect using only predicates shared
-    // with the final query; never page or filter by coverage before computing it.
-    // Both phases stay in the listing transaction, with no additional cache.
-    private static void BindChapterCoverageMetrics(SqliteCommand listing, string seriesQuery, LibraryFilters? filter, Guid? owner,
-        string selection)
-    {
-        if (filter is not { NeedsCoverage: true }) return;
-        listing.CommandText = seriesQuery + """
-            , coverage_members AS MATERIALIZED (
-                SELECT root_id, library_key, json_group_array(series_key ORDER BY series_key) AS member_keys
-                FROM published_members GROUP BY root_id, library_key
-            )
-            SELECT candidate.root_id, candidate.series_key, candidate.total_chapters, members.member_keys
-            FROM folder_series candidate JOIN coverage_members members
-                ON members.root_id = candidate.root_id AND members.library_key = candidate.series_key
-            """ + selection + ReportedSeriesFilter;
-        var groups = new List<(Guid Root, string Series, int? Reported, string MemberKeys)>();
-        using (var rows = listing.ExecuteReader())
-            while (rows.Read()) groups.Add((rows.GetGuid(0), rows.GetString(1), ReadInt(rows, 2), rows.GetString(3)));
-
-        var metrics = new List<object>(groups.Count);
-        // Keep the canonical summary SQL identical to the detail projection, but
-        // prepare its expensive query plan only once per listing transaction.
-        using var projection = listing.Connection!.CreateCommand();
-        projection.Transaction = listing.Transaction;
-        projection.CommandText = ChapterCountSummarySql(true);
-        foreach (var group in groups)
-        {
-            // The published cohort is already available from SeriesQuery, as
-            // it is in CoverReadingCache. Reuse it rather than scan all groups
-            // again through BindSeriesGroup for each candidate.
-            using var command = listing.Connection!.CreateCommand();
-            command.Transaction = listing.Transaction;
-            command.Parameters.AddWithValue("$root", group.Root);
-            command.Parameters.AddWithValue("$series", group.Series);
-            command.Parameters.AddWithValue("$seriesKeys", group.MemberKeys);
-            AddWorkKey(command, group.Root);
-            command.Parameters.AddWithValue("$owner", owner ?? Guid.Empty);
-            command.Parameters.AddWithValue("$released", group.Reported ?? 0);
-            if (projection.Parameters.Count == 0)
-            {
-                foreach (SqliteParameter parameter in command.Parameters)
-                    projection.Parameters.AddWithValue(parameter.ParameterName, parameter.Value ?? DBNull.Value);
-                projection.Prepare();
-            }
-            else
-            {
-                foreach (SqliteParameter parameter in projection.Parameters)
-                    parameter.Value = command.Parameters.Contains(parameter.ParameterName)
-                        ? command.Parameters[parameter.ParameterName].Value ?? DBNull.Value : DBNull.Value;
-            }
-            var summary = ExecuteChapterCountSummary(projection, group.Reported);
-            metrics.Add(new { key = $"{group.Root:D}/{group.Series}", owned = summary.OwnedChapterCount,
-                identified = summary.IdentifiedChapterCount, missing = summary.KnownMissingChapterCount,
-                unavailable = summary.UnavailableChapterCount, unresolved = summary.UnresolvedChapterCount });
-        }
-        listing.Parameters.AddWithValue("$chapterMetrics", JsonSerializer.Serialize(metrics));
-    }
-
-    private static string SeriesCoverageFilter(LibraryFilters? filter)
+    private static string SeriesCoverageFilter(LibraryFilters? filter, string selection)
     {
         if (filter is not { NeedsCoverage: true }) return "";
 
-        return """
+        return CoverageCandidates(selection) + """
             , chapter_metrics AS MATERIALIZED (
-                SELECT json_extract(value, '$.key') AS work_group,
-                    json_extract(value, '$.owned') AS available_chapters,
-                    json_extract(value, '$.identified') AS identified_chapters,
-                    json_extract(value, '$.missing') AS known_missing,
-                    json_extract(value, '$.unavailable') AS unavailable_chapters,
-                    json_extract(value, '$.unresolved') AS unresolved_chapters
-                FROM json_each($chapterMetrics)
-            ), filter_files AS MATERIALIZED (
-                SELECT f.id, f.root_id, f.series_key, f.content_id, f.volume_hint, f.chapter_hint, member.library_key
-                FROM published_members member JOIN library_file_numbered f ON f.root_id = member.root_id AND f.series_key = member.series_key
-                JOIN chapter_metrics metrics ON metrics.work_group = lower(member.root_id) || '/' || member.library_key
-                WHERE f.content_id IS NOT NULL
-            """ + LibraryVisibility + """
-            ), filter_chapters AS MATERIALIZED (
-            """ + IndexedChapterRows("filter_files", "f.root_id, f.library_key, f.content_id", "1") + """
-            ), filter_content AS MATERIALIZED (
-                SELECT files.root_id, files.library_key, files.content_id,
-                    MIN(files.volume_hint) AS volume, COUNT(DISTINCT files.volume_hint) = 1
-                        AND COUNT(files.volume_hint) = COUNT(*) AS has_volume,
-                    EXISTS (SELECT 1 FROM filter_chapters chapter WHERE chapter.root_id = files.root_id
-                        AND chapter.library_key = files.library_key AND chapter.content_id = files.content_id) AS mapped
-                FROM filter_files files GROUP BY files.root_id, files.library_key, files.content_id
-            ), filter_volumes AS (
-                SELECT DISTINCT file.root_id, file.library_key, file.volume_hint AS volume
-                FROM filter_files file WHERE file.volume_hint IS NOT NULL AND file.chapter_hint IS NULL
-                    AND NOT EXISTS (SELECT 1 FROM filter_chapters chapter WHERE chapter.root_id = file.root_id
-                        AND chapter.library_key = file.library_key AND chapter.content_id = file.content_id
-                        AND chapter.volume <> file.volume_hint)
+                SELECT scope.root_id, scope.series_key, cached.owned_count AS available_chapters,
+                    cached.identified_count AS identified_chapters, cached.missing_count AS known_missing,
+                    cached.unavailable_count AS unavailable_chapters, cached.unresolved_count AS unresolved_chapters,
+                    cached.volume_slots, cached.all_chapters_mapped, cached.page_sum
+                FROM coverage_candidates scope
+                JOIN chapter_availability_summary cached ON
+            """ + " " + AvailabilityCacheMatch + """
+                UNION ALL
+                SELECT json_extract(value, '$.root'), json_extract(value, '$.series'),
+                    json_extract(value, '$.owned'), json_extract(value, '$.identified'), json_extract(value, '$.missing'),
+                    json_extract(value, '$.unavailable'), json_extract(value, '$.unresolved'),
+                    json_extract(value, '$.volumeSlots'), json_extract(value, '$.allMapped'), json_extract(value, '$.pageSum')
+                FROM json_each($freshChapterMetrics)
             ), filter_coverage AS (
-                SELECT candidate.*,
-                    metrics.available_chapters, metrics.identified_chapters, metrics.known_missing,
-                    metrics.unavailable_chapters, metrics.unresolved_chapters,
-                    (SELECT COUNT(*) FROM filter_volumes volume WHERE volume.root_id = candidate.root_id
-                        AND volume.library_key = candidate.series_key
-                        AND CAST(CAST(volume.volume AS INTEGER) AS TEXT) = volume.volume
-                        AND CAST(volume.volume AS INTEGER) BETWEEN 1 AND candidate.total_volumes) AS volume_slots,
-                    NOT EXISTS (SELECT 1 FROM filter_content content WHERE content.root_id = candidate.root_id
-                        AND content.library_key = candidate.series_key AND NOT content.mapped) AS all_chapters_mapped
-                FROM folder_series candidate
-                JOIN chapter_metrics metrics
-                    ON metrics.work_group = lower(candidate.root_id) || '/' || candidate.series_key
+                SELECT candidate.*, metrics.available_chapters, metrics.identified_chapters, metrics.known_missing,
+                    metrics.unavailable_chapters, metrics.unresolved_chapters, metrics.volume_slots,
+                    metrics.all_chapters_mapped, metrics.page_sum
+                FROM folder_series candidate JOIN chapter_metrics metrics
+                    ON lower(metrics.root_id) = lower(candidate.root_id) AND metrics.series_key = candidate.series_key
             ), filter_metrics AS (
                 SELECT candidate.*, CASE
                     WHEN known_missing > 0 THEN 'missing'
@@ -257,22 +175,8 @@ internal sealed partial class LibraryStore
                         ELSE 'unknown' END
                     WHEN total_volumes > 0 AND volume_slots = total_volumes THEN 'complete'
                     WHEN total_volumes > 0 AND volume_slots > 0 THEN 'missing'
-                    ELSE 'unknown' END AS availability
-            """ + (filter.NeedsPages ? """
-                , CASE WHEN total_chapters > 0 THEN (
-                    SELECT CASE WHEN COUNT(*) = COUNT(NULLIF(c.archive_page_count, 0)) AND (
-                        COUNT(*) = 1 OR (
-                            MIN(content.mapped) AND NOT EXISTS (
-                                SELECT 1 FROM filter_chapters label WHERE label.root_id = candidate.root_id
-                                    AND label.library_key = candidate.series_key
-                                GROUP BY label.chapter HAVING COUNT(DISTINCT label.content_id) > 1
-                            )
-                        ) OR (NOT MAX(content.mapped) AND MIN(content.has_volume) AND COUNT(DISTINCT content.volume) = COUNT(*))
-                    ) THEN 1.0 * SUM(c.archive_page_count) / total_chapters END
-                    FROM filter_content content JOIN library_content c ON c.id = content.content_id
-                    WHERE content.root_id = candidate.root_id AND content.library_key = candidate.series_key
-                ) END AS pages_per_chapter
-            """ : "") + """
+                    ELSE 'unknown' END AS availability,
+                    CASE WHEN total_chapters > 0 THEN 1.0 * page_sum / total_chapters END AS pages_per_chapter
                 FROM filter_coverage candidate
             )
             """;

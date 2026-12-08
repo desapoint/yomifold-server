@@ -182,6 +182,7 @@ internal sealed partial class LibraryStore
         includeReading = includeReading && published && owner.HasValue;
         var readingCache = owner is { } reader && (includeReading || advanced?.Reading is not null)
             ? new CoverReadingCache(database, reader) : null;
+        var availabilityCache = advanced is { NeedsCoverage: true } ? new ChapterAvailabilityCache(database) : null;
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
@@ -211,13 +212,13 @@ internal sealed partial class LibraryStore
         filter += BindYomiCatalogFilters(command, readerFilters);
         var seriesQuery = SeriesQuery(view, review: includeMatches,
             sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort);
-        var query = seriesQuery + SeriesCoverageFilter(advanced);
+        var query = seriesQuery + SeriesCoverageFilter(advanced, selection);
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
         command.Parameters.AddWithValue("$seriesKey", (object?)seriesKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$search", filters.Search);
         BindTagFilter(command, filters);
         command.Parameters.AddWithValue("$collection", (object?)manualCollection ?? DBNull.Value);
-        BindChapterCoverageMetrics(command, seriesQuery, advanced, owner, selection);
+        availabilityCache?.Bind(command, seriesQuery, selection);
         if (readingCache is not null)
         {
             if (!command.Parameters.Contains("$readingOwner")) command.Parameters.AddWithValue("$readingOwner", owner!.Value);
@@ -348,7 +349,7 @@ internal sealed partial class LibraryStore
         foreach (var (index, group) in missingProgress)
             items[index] = items[index] with { ReadingProgress = readingCache!.Get(command, group) };
 
-        readingCache?.Save(transaction);
+        SaveListingCaches(transaction, readingCache, availabilityCache);
         return new(total, items, lookupQueued);
     }
 

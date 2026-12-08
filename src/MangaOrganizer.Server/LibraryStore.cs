@@ -130,6 +130,8 @@ internal sealed partial class LibraryStore
         RegisterTitleSearch(database);
         var readingCache = relatedSeries is not null && advanced?.Reading is not null && owner is { } reader
             ? new CoverReadingCache(database, reader) : null;
+        var availabilityCache = relatedSeries is not null && advanced is { NeedsCoverage: true }
+            ? new ChapterAvailabilityCache(database) : null;
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
@@ -165,11 +167,11 @@ internal sealed partial class LibraryStore
             if (!command.Parameters.Contains("$seriesKey")) command.Parameters.AddWithValue("$seriesKey", DBNull.Value);
             var candidate = SeriesFilterCandidates(advanced);
             var seriesQuery = SeriesQuery("library");
-            var query = seriesQuery + SeriesCoverageFilter(advanced);
             var selection = " WHERE " + SeriesTagFilter;
+            var query = seriesQuery + SeriesCoverageFilter(advanced, selection);
             var filter = " FROM " + candidate + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
                 + selection + BindAdvancedFilter(command, advanced, owner);
-            BindChapterCoverageMetrics(command, seriesQuery, advanced, owner, selection);
+            availabilityCache?.Bind(command, seriesQuery, selection);
             if (readingCache is not null) filter = readingCache.BindStatusFilter(command, query, filter, advanced?.Reading);
             var filters = query + ", filtered_series AS (SELECT candidate.root_id, candidate.series_key" + filter + ") ";
             volumeCoverage = filters + (volumeCoverage.Length == 0 ? "" : ", " + volumeCoverage["WITH ".Length..]);
@@ -308,7 +310,7 @@ internal sealed partial class LibraryStore
                 destinationColumn < 0 || rows.IsDBNull(destinationColumn) ? null : rows.GetGuid(destinationColumn), ReadInt(rows, pageCountColumn)));
         }
         rows.Close();
-        readingCache?.Save(transaction);
+        SaveListingCaches(transaction, readingCache, availabilityCache);
         return new(total, items);
     }
 

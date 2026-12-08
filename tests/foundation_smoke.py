@@ -99,7 +99,16 @@ class Browser:
             time.sleep(0.25)
 
 
+def drop_chapter_availability_schema(database):
+    triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'chapter_availability_*'").fetchall()
+    for (trigger,) in triggers:
+        database.execute(f'DROP TRIGGER "{trigger}"')
+    database.execute("DROP TABLE IF EXISTS chapter_availability_dependency")
+    database.execute("DROP TABLE IF EXISTS chapter_availability_summary")
+
+
 def drop_reading_summary_schema(database):
+    drop_chapter_availability_schema(database)
     triggers = database.execute("""
         SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'cover_reading_*'
         """).fetchall()

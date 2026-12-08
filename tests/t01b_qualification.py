@@ -153,10 +153,11 @@ def verify_upgrade(baseline, candidate, fixture, evidence):
         wait_for_server(address)
         owner = Browser(address)
         owner.sign_in(password)
-        assert version(data) == 82, version(data)
+        assert version(data) == 83, version(data)
         assert durable_state(data) == before_db, "Migration changed authoritative state"
         with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
             assert db.execute("SELECT COUNT(*) FROM chapter_publication_declaration").fetchone() == (0,)
+            assert db.execute("SELECT COUNT(*) FROM chapter_availability_summary").fetchone() == (0,)
             assert db.execute("SELECT COUNT(*) FROM cover_reading_summary").fetchone() == (0,)
         after_model = models(owner, url)
         assert {id_: {k: v for k, v in row.items() if k != "publicationEvidence"}

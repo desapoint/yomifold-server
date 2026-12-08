@@ -48,7 +48,7 @@ internal sealed partial class LibraryStore
 
     private sealed class CoverReadingCache(SqliteConnection database, Guid owner)
     {
-        private readonly long dataVersion = ReadDataVersion(database);
+        private readonly long dataVersion = ReadListingDataVersion(database);
         private readonly Dictionary<(Guid Root, string Series), (CoverReadingProgress Progress, string[] WorkKeys)> calculated = [];
 
         public string BindStatusFilter(SqliteCommand command, string query, string filter, string? status)
@@ -89,10 +89,11 @@ internal sealed partial class LibraryStore
             return progress;
         }
 
-        public void Save(SqliteTransaction snapshot)
+        public bool HasPending => calculated.Count != 0;
+
+        public void Save()
         {
-            if (calculated.Count == 0) return;
-            snapshot.Commit();
+            if (!HasPending) return;
 
             // Persist only if no writer committed after we started reading this snapshot.
             var timeout = database.DefaultTimeout;
@@ -100,7 +101,7 @@ internal sealed partial class LibraryStore
             try
             {
                 using var transaction = database.BeginTransaction(deferred: false);
-                if (dataVersion != ReadDataVersion(database, transaction)) return;
+                if (dataVersion != ReadListingDataVersion(database, transaction)) return;
 
                 using var command = database.CreateCommand();
                 command.Transaction = transaction;
@@ -141,13 +142,22 @@ internal sealed partial class LibraryStore
             }
         }
 
-        private static long ReadDataVersion(SqliteConnection database, SqliteTransaction? transaction = null)
-        {
-            using var command = database.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = "PRAGMA main.data_version;";
-            return (long)command.ExecuteScalar()!;
-        }
+    }
+
+    private static long ReadListingDataVersion(SqliteConnection database, SqliteTransaction? transaction = null)
+    {
+        using var command = database.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "PRAGMA main.data_version;";
+        return (long)command.ExecuteScalar()!;
+    }
+
+    private static void SaveListingCaches(SqliteTransaction snapshot, CoverReadingCache? reading, ChapterAvailabilityCache? availability)
+    {
+        if (reading?.HasPending != true && availability?.HasPending != true) return;
+        snapshot.Commit();
+        reading?.Save();
+        availability?.Save();
     }
 
     private static CoverReadingProgress ReadCoverProgress(SqliteCommand command, int totalChapters,

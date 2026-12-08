@@ -88,8 +88,8 @@ internal sealed partial class LibraryStore
         )
         """;
 
-    private static string ChapterCountSummarySql(bool published) => ChapterCatalog(published) + """
-            SELECT COUNT(*) FILTER (WHERE resolved),
+    private const string ChapterAvailabilityFields = """
+            COUNT(*) FILTER (WHERE resolved),
                 COUNT(*) FILTER (WHERE resolved AND NOT missing),
                 COUNT(*) FILTER (WHERE resolved AND readable_count > 0),
                 COUNT(*) FILTER (WHERE resolved AND missing),
@@ -107,8 +107,11 @@ internal sealed partial class LibraryStore
                         ON member.volume = unresolved.volume AND member.label = unresolved.chapter
                     JOIN chapter_refs ref ON ref.id = member.reference_id
                     WHERE unresolved.canonical_id IS NULL
-                        AND json_array(unresolved.volume, unresolved.chapter) = catalog_logical.identity)),
-                COUNT(*) FILTER (WHERE resolved AND completed),
+                        AND json_array(unresolved.volume, unresolved.chapter) = catalog_logical.identity))
+            """;
+
+    private static string ChapterCountSummarySql(bool published) => ChapterCatalog(published) + " SELECT " + ChapterAvailabilityFields + """
+                , COUNT(*) FILTER (WHERE resolved AND completed),
                 COUNT(*) FILTER (WHERE resolved AND completed AND NOT missing),
                 (SELECT COUNT(*) FROM chapter_state state WHERE state.completed
                     AND NOT EXISTS (SELECT 1 FROM catalog_logical current WHERE current.identity = state.canonical_id)),
