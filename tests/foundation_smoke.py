@@ -2717,6 +2717,8 @@ def verify_reader_continuation(owner, root_id, path):
         "Reading Overlap": ["Ch.02", "Vol.01 Ch.2-4", "Ch.05"],
         "Reading Volumes": ["Vol.01", "Vol.02", "Vol.04"],
         "Reading Gap": ["Ch.01", "Ch.03"],
+        "Reading Decimal Gap": ["Ch.06", "Ch.07"],
+        "Reading Decimal Tail": ["Ch.06", "Ch.06.5", "Ch.07"],
         "Reading Marks": [f"Ch.{number:02}" for number in range(1, 8)],
     }
     for index, (title, entries) in enumerate(samples.items()):
@@ -2807,11 +2809,41 @@ def verify_reader_continuation(owner, root_id, path):
     contiguous = ending("Reading Sequence", "Ch.01")
     assert not contiguous["gap"] and contiguous["next"]["chapter"] == "2"
     gap = ending("Reading Gap", "Ch.01")
-    assert gap["gap"] and gap["next"]["chapter"] == "3" and gap["missingChapters"] == [{"first": 2, "last": 2}]
+    assert gap["gap"] and gap["next"]["chapter"] == "3" and gap["missingChapters"] == []
+    assert gap["possibleChapterGaps"] == [{"first": 2, "last": 2}] and gap["missingChapterLabels"] == []
     volume_gap = ending("Reading Volumes", "Vol.02")
     assert volume_gap["gap"] and volume_gap["next"]["volume"] == "4" and volume_gap["missingVolumes"] == [{"first": 3, "last": 3}]
     terminal = ending("Reading Gap", "Ch.03")
-    assert terminal["next"] is None and not terminal["gap"] and terminal["missingChapters"] == [{"first": 4, "last": 5}]
+    assert terminal["next"] is None and not terminal["gap"] and terminal["missingChapters"] == []
+    assert terminal["coverageUnknown"] and terminal["possibleChapterGaps"] == []
+    # The old count-only fixture is now explicitly qualified using a reviewed manifest.
+    owner.request(endpoints["Reading Gap"] + "/edition-volumes?published=true", 204, method="PUT", token=owner.csrf(),
+                  body={"edition": "Reviewed sequence", "volume": "1", "chapters": ["1-5"],
+                        "contentIds": [], "absoluteNumbering": True})
+    gap = ending("Reading Gap", "Ch.01")
+    assert gap["gap"] and gap["next"]["chapter"] == "3"
+    assert gap["missingChapters"] == [{"first": 2, "last": 2}] and gap["possibleChapterGaps"] == []
+    assert [item["chapter"] for item in gap["missingChapterLabels"]] == ["2"]
+    terminal = ending("Reading Gap", "Ch.03")
+    assert terminal["missingChapters"] == [{"first": 4, "last": 5}]
+    assert [item["chapter"] for item in terminal["missingChapterLabels"]] == ["4", "5"]
+
+    # E03/E11: a known fractional label between consecutive integer releases
+    # is not an integer range. Named labels without an established position stay unplaced.
+    owner.request(endpoints["Reading Decimal Gap"] + "/edition-volumes?published=true", 204, method="PUT", token=owner.csrf(),
+                  body={"edition": "Reviewed sequence", "volume": "1", "chapters": ["6", "6.5", "7", "Extra: Afterword"],
+                        "contentIds": [], "absoluteNumbering": True})
+    fractional_gap = ending("Reading Decimal Gap", "Ch.06")
+    assert fractional_gap["gap"] and fractional_gap["next"]["chapter"] == "7"
+    assert fractional_gap["missingChapters"] == [] and fractional_gap["possibleChapterGaps"] == []
+    assert [item["chapter"] for item in fractional_gap["missingChapterLabels"]] == ["6.5"]
+    next_release("Reading Decimal Gap", "Ch.06")
+    # E10: highest known label 7, reported count 8. No fabricated terminal chapter.
+    owner.request(endpoints["Reading Decimal Tail"] + "/metadata", 200, method="PUT", token=owner.csrf(),
+                  body={"title": "Reading Decimal Tail", "kind": "manga", "totalChapters": 8})
+    tail = ending("Reading Decimal Tail", "Ch.07")
+    assert tail["next"] is None and tail["coverageUnknown"] and tail["missingChapters"] == []
+    assert tail["missingChapterLabels"] == [] and tail["possibleChapterGaps"] == []
     terminal_volume = ending("Reading Volumes", "Vol.04")
     assert terminal_volume["next"] is None and terminal_volume["missingVolumes"] == [{"first": 5, "last": 6}]
     assert ending("Reading Switch", "Ch.08")["coverageUnknown"]

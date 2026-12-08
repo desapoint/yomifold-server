@@ -1,6 +1,6 @@
 # T01B — catalog and chapter-count correctness
 
-Status: **preflight / not implemented**. Owner-provided plan.md sections 7.0, 11.7 (E01–E18), and 12.1 are the acceptance specification. No parser, archive discovery, title extraction, new provider, page-boundary, virtual-ID or Android behavior changes (T02A and later are excluded).
+Status: **staged functional implementation — not ready for release**. Owner-provided plan.md sections 7.0, 11.7 (E01–E18), and 12.1 are the acceptance specification. No parser, archive discovery, title extraction, new provider, page-boundary, virtual-ID or Android behavior changes (T02A and later are excluded).
 
 ## Verified starting point (2026-12-08)
 
@@ -11,7 +11,7 @@ Status: **preflight / not implemented**. Owner-provided plan.md sections 7.0, 11
 
 ## Initial confirmed impact map (not exhaustive)
 
-Paths are relative to repository root. The actual full baseline search results will be added/reconciled before implementation.
+Paths are relative to repository root. The exact baseline search inventory is recorded below; see the linked job log for matched lines. The staged reader correction uses existing catalog evidence; other consumers remain open.
 
 | Area | Current dependency / intentional correction |
 | --- | --- |
@@ -31,3 +31,59 @@ Paths are relative to repository root. The actual full baseline search results w
 - Declare an exact new label with reviewed scope/conflict preview and explicit confirmation before marking/assignment, including zero, decimal and named extras. Existing tuple/canonical and batch marks, reviewed links, preference/progress/history, CSRF/authorization, idempotency and stale protection must survive.
 - A count gap is not a missing label. Exact known missing, unavailable and possible numeric gaps are separate. Reader continuation and cover status use the same scoped catalog; preserve physical positions, release selection, full-file/volume fallback and cached summary invalidation.
 - Run every E01–E18 acceptance case, all prior valid behavior tests, deliberate smoke replacements listed in 7.0.2 and report before/after JSON and fixture/UI output. No isolated production SQL edit or shipping mismatched semantics; complete the integrated cutover in this draft before requesting review. No T02A.
+
+## Verified hosted consumer inventory and staged reader cutover (2026-12-08)
+
+[Audit run 48179828863](https://github.com/desapoint/yomifold-server/actions/runs/48179828863) ([job log](https://github.com/desapoint/yomifold-server/actions/runs/48179828863/job/147879486473)) passed at `6098a2fdf8b3e5a7ee0cc1f08f038ef95f05de95`, checking out main `35f25ee0df305a526ba44cca94b3b24c013b26dd`. Ripgrep found 325 matched source lines in 45 files; includes immutable migrations and provider metadata writers that must retain count semantics. Full line inventory below. Additional inspected readers include Yomi and canonical-state/edition consumers; no mobile transport or ID changes. This is static evidence, not runtime qualification.
+
+The advanced availability filter also uses integer chapter slots and reported totals to infer missing/completeness; preserve reported-count filters but correct this projection. Metadata persistence owns details/default inventory selection and currently derives available/read counts from tuple rows. Cover cache invalidation and volume/file fallback must be qualified together. Existing client structure code is an evidence review display, not a replacement authoritative chapter catalog. The `FinishedOneShot` provider-backed inference needs explicit review during the integrated catalog cutover to preserve the existing reviewed one-shot workflow without general count-based invention.
+
+Reader slice: use the existing catalog's explicit `identified` evidence and canonical crosswalk to obtain exact missing labels, never use provider chapter total as a final label, keep possible internal integer gaps distinct, and do not infer positions for unplaced names. Preserve ordinary next selection, volume gap behavior and resume handoff. Use additive JSON fields and existing integer ranges for confirmed integers only; WebUI distinguishes known from possible gaps. Named nonabsolute or ambiguously scoped entries remain unresolved; explicit ordinal placement is not yet complete. Update the exact Reading Gap fixture to check both count-only and reviewed membership; add decimal-gap and terminal count cases. E03/E09–E11 are **not qualified** until native/Docker checks pass and integrated catalog/count semantics are complete. No schema, parser, scan, physical progress or mobile changes in this commit.
+
+| Baseline source | Matching line numbers |
+| --- | --- |
+| `client/src/CatalogFilters.tsx` | 12, 13, 33 |
+| `client/src/CatalogInventory.tsx` | 27, 28, 80, 746, 781, 785, 800, 848, 889, 890, 891, 892, 941 |
+| `client/src/EditionCoverage.tsx` | 201, 358, 422 |
+| `client/src/IntakeSeriesMatch.tsx` | 64, 103, 134, 187, 214, 215, 221 |
+| `client/src/LibraryAssociation.tsx` | 19 |
+| `client/src/LibraryCoverSettings.tsx` | 94, 96, 106, 114 |
+| `client/src/MetadataComparison.tsx` | 138 |
+| `client/src/ReaderFinishTile.tsx` | 9, 37 |
+| `client/src/SeriesChapterMapDialog.tsx` | 73, 83, 85, 138, 169 |
+| `client/src/SeriesInfo.tsx` | 49, 72, 74, 139, 182, 373, 467, 531, 608, 716, 717, 1024, 1193 |
+| `client/src/SeriesStructureOverview.tsx` | 38 |
+| `client/src/seriesStructure.ts` | 33, 35, 62, 63 |
+| `src/MangaOrganizer.Server/DatabaseMigrations.cs` | 59, 91, 95, 249 |
+| `src/MangaOrganizer.Server/Endpoints/ChapterEditionEndpoints.cs` | 83, 87, 99, 157, 179 |
+| `src/MangaOrganizer.Server/Library/Metadata/Endpoints/MetadataEndpoints.cs` | 10, 45, 120, 140 |
+| `src/MangaOrganizer.Server/Library/Metadata/Persistence/LibraryStore.Metadata.cs` | 9, 82, 162, 163, 239, 258, 276, 286, 289, 305, 316, 320, 353, 555, 556, 568, 573, 628 |
+| `src/MangaOrganizer.Server/Library/Metadata/Publication/PublicationSummaryRefresh.cs` | 21, 22, 29, 30 |
+| `src/MangaOrganizer.Server/Library/Metadata/Refresh/MetadataRefreshPlan.cs` | 46, 47, 410 |
+| `src/MangaOrganizer.Server/LibraryStore.AdvancedFilters.cs` | 7, 10, 11, 13, 42, 43, 47, 77, 78, 80, 86, 87, 91, 173, 186, 187, 192, 201 |
+| `src/MangaOrganizer.Server/LibraryStore.CoverReading.cs` | 8, 11, 16, 17, 33, 35, 37, 40, 44, 49, 52, 58, 60, 62, 70, 73, 153, 154, 156, 158, 162, 163, 164, 170, 180, 190, 192, 193, 196, 198, 199, 208, 209, 212, 213, 220, 226, 227, 249, 251, 252, 254, 255, 259 |
+| `src/MangaOrganizer.Server/LibraryStore.ReleaseProgress.cs` | 28, 29, 34 |
+| `src/MangaOrganizer.Server/LibraryStore.Series.cs` | 8, 19, 140, 163, 181, 193, 253, 267, 285, 286 |
+| `src/MangaOrganizer.Server/LibraryStore.VolumeProgress.cs` | 15, 16, 51, 56, 61 |
+| `src/MangaOrganizer.Server/LibraryStore.cs` | 132, 168 |
+| `src/MangaOrganizer.Server/Migrations/0005-series-metadata.sql` | 12 |
+| `src/MangaOrganizer.Server/Migrations/0036-canonical-chapters.sql` | 44 |
+| `src/MangaOrganizer.Server/Migrations/0064-metadata-field-origins.sql` | 33, 50, 52 |
+| `src/MangaOrganizer.Server/Migrations/0072-provider-neutral-chapter-coverage.sql` | 20, 28 |
+| `src/MangaOrganizer.Server/Providers/MangaBaka/MangaBakaClient.cs` | 39 |
+| `src/MangaOrganizer.Server/Providers/Metadata/AniList/AniListCatalogProvider.cs` | 40 |
+| `src/MangaOrganizer.Server/Providers/Metadata/AniList/AniListMetadataMatch.cs` | 6, 18, 22 |
+| `src/MangaOrganizer.Server/Providers/Metadata/AniList/Legacy/LegacyImportProviderDraftMigration.cs` | 163 |
+| `src/MangaOrganizer.Server/Providers/Metadata/Common/PublicationSummary.cs` | 6, 11 |
+| `src/MangaOrganizer.Server/Providers/Metadata/MangaBaka/MangaBakaMetadataProvider.cs` | 49, 88 |
+| `src/MangaOrganizer.Server/Storage/PublicationStructure/LibraryStore.CanonicalChapterState.cs` | 69, 152, 158, 171, 197 |
+| `src/MangaOrganizer.Server/Storage/PublicationStructure/LibraryStore.ChapterCatalog.cs` | 16, 20, 23, 24, 25, 32, 44, 50, 90, 101, 113, 127, 160, 164 |
+| `src/MangaOrganizer.Server/Storage/PublicationStructure/LibraryStore.ChapterIdentities.cs` | 54, 55, 99, 100, 176, 209, 210 |
+| `src/MangaOrganizer.Server/Storage/PublicationStructure/LibraryStore.Editions.cs` | 133, 138, 149, 156, 173 |
+| `src/MangaOrganizer.Server/Storage/Reading/LibraryStore.Reader.cs` | 221, 223 |
+| `src/MangaOrganizer.Server/Storage/Reading/LibraryStore.ReaderContinuation.cs` | 28, 31, 34, 49, 50, 55, 59, 61, 62, 67, 70, 77, 80, 92, 109, 112, 137, 138, 186 |
+| `src/MangaOrganizer.Server/Storage/Reading/LibraryStore.ReaderContinuity.cs` | 30 |
+| `tests/foundation_smoke.py` | 1365, 1380, 1624, 1733, 1930, 1932, 1935, 2038, 2041, 2060, 2065, 2068, 2776, 2806, 2810, 2814, 2826, 3018, 3045, 3046, 3050, 3152, 3156, 3166, 3170, 3172, 3178, 3194, 3209, 3237, 3315, 3374, 3400, 3413, 3438, 3439, 3440, 3441, 3442, 3443, 3456, 3458, 3477, 3480, 3486, 3500, 3502, 3534, 3591, 3621, 3753, 3763, 3775, 3780, 3826, 3862, 3866, 3874, 3910, 4541, 5835, 5987, 6114, 6124, 6128, 6463, 6466, 6549, 6555, 6660, 6661, 6663, 6750 |
+| `tests/migrations_smoke.py` | 327, 481 |
+| `tests/publication_structure_parity.py` | 166 |
+| `tests/series_chapter_map.test.mjs` | 5, 11 |

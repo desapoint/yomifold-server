@@ -5,8 +5,14 @@ namespace MangaOrganizer.Server;
 internal sealed record ReaderContinuation(string ContentId, string FileId, Guid RootId, string SeriesKey,
     string? Volume, string? Chapter, bool VolumeArchive);
 internal sealed record MissingReleaseRange(int First, int Last);
+internal sealed record MissingChapterLabel(string? Volume, string Chapter, string ChapterId);
 internal sealed record ReaderEnding(ReaderContinuation? Next, bool Gap, MissingReleaseRange[] MissingChapters,
-    MissingReleaseRange[] MissingVolumes, bool CoverageUnknown);
+    MissingReleaseRange[] MissingVolumes, bool CoverageUnknown)
+{
+    public MissingChapterLabel[] MissingChapterLabels { get; init; } = [];
+    public MissingReleaseRange[] PossibleChapterGaps { get; init; } = [];
+    public MissingChapterLabel[] UnplacedMissingChapterLabels { get; init; } = [];
+}
 internal sealed record ReaderHandoff(string ContentId, string SeriesKey, string FileId, string RelativePath,
     int PageIndex, int? PageCount, bool AtEnding);
 
@@ -17,28 +23,30 @@ internal sealed partial class LibraryStore
 
     public IReadOnlyList<ReaderContinuation> ReadContinuations(ReaderSource source, string contentId, Guid owner, bool published)
     {
-        var (ranges, _, _) = ReadReaderSequence(source.RootId, source.SeriesKey, owner, published);
+        var (ranges, _, _, knownMissing) = ReadReaderSequence(source.RootId, source.SeriesKey, owner, published);
         var current = ranges.Find(range => range.Release.FileId == source.FileId);
-        return current is null ? [] : FollowingRanges(ranges, current, contentId).Select(candidate => candidate.Release).ToArray();
+        return current is null ? [] : FollowingRanges(ranges, current, contentId)
+            .Where(candidate => !knownMissing.Any(label => IsMissingBetween(current, candidate, label)))
+            .Select(candidate => candidate.Release).ToArray();
     }
 
     public ReaderEnding ReadReaderEnding(Guid root, string series, string file, string contentId, Guid owner, bool published,
         Func<ReaderContinuation, bool>? canOpen = null)
     {
-        var (ranges, totalChapters, totalVolumes) = ReadReaderSequence(root, series, owner, published);
+        var (ranges, _, totalVolumes, knownMissing) = ReadReaderSequence(root, series, owner, published);
         var current = ranges.Find(range => range.Release.FileId == file && range.Release.ContentId == contentId);
         return current is null ? new(null, false, [], [], true)
-            : ResolveEnding(ranges, current, totalChapters, totalVolumes, canOpen);
+            : ResolveEnding(ranges, current, totalVolumes, knownMissing, canOpen);
     }
 
-    private static ReaderEnding ResolveEnding(List<ReaderRange> ranges, ReaderRange current, int? totalChapters, int? totalVolumes,
-        Func<ReaderContinuation, bool>? canOpen = null)
+    private static ReaderEnding ResolveEnding(List<ReaderRange> ranges, ReaderRange current, int? totalVolumes,
+        MissingChapterLabel[] knownMissing, Func<ReaderContinuation, bool>? canOpen = null)
     {
         var contentId = current.Release.ContentId;
         var next = FollowingRanges(ranges, current, contentId).FirstOrDefault(candidate => canOpen?.Invoke(candidate.Release) != false);
-        if (next is not null) return new(next.Release, false, [], [], false);
+        var consecutive = next is not null;
 
-        next = ranges.Where(candidate => candidate.Release.ContentId != contentId && IsLater(current, candidate))
+        next ??= ranges.Where(candidate => candidate.Release.ContentId != contentId && IsLater(current, candidate))
             .OrderBy(candidate => current.LastChapter.HasValue && candidate.FirstChapter > current.LastChapter
                 ? candidate.FirstChapter : decimal.MaxValue)
             .ThenBy(candidate => candidate.FirstVolume ?? decimal.MaxValue)
@@ -46,28 +54,42 @@ internal sealed partial class LibraryStore
             .ThenByDescending(candidate => candidate.Preferred)
             .FirstOrDefault(candidate => canOpen?.Invoke(candidate.Release) != false);
 
-        var chapterEnd = GapEnd(next, next?.FirstChapter, totalChapters);
+        // A reported chapter count is not a terminal label. Only the next actual
+        // release can bound a possible numeric gap; explicit evidence supplies known missing labels.
+        var chapterEnd = GapEnd(next, next?.FirstChapter, null);
         var volumeEnd = GapEnd(next, next?.FirstVolume, totalVolumes);
         // An unmapped volume might contain a chapter that has no standalone file.
         var unmappedVolumes = ranges.Any(candidate => candidate.Release.VolumeArchive && candidate.Chapters.Length == 0
             && (current.LastVolume is null || candidate.LastVolume is null || candidate.LastVolume >= current.LastVolume)
             && (next?.FirstVolume is null || candidate.FirstVolume is null || candidate.FirstVolume <= next.FirstVolume));
-        var missingChapters = unmappedVolumes ? [] : MissingRanges(current.LastChapter, chapterEnd, ranges.SelectMany(candidate => candidate.Chapters));
+        var missing = knownMissing.Where(label => IsMissingBetween(current, next, label)).ToArray();
+        var confirmedNumbers = missing.Select(label => CoverOrder.Parse(label.Chapter)).OfType<decimal>().ToArray();
+        var missingChapters = ConfirmedIntegerRanges(confirmedNumbers);
+        MissingReleaseRange[] possible = unmappedVolumes || consecutive ? [] : MissingRanges(current.LastChapter, chapterEnd,
+            ranges.SelectMany(candidate => candidate.Chapters).Concat(confirmedNumbers));
         // Standalone chapters establish volume ownership only when their complete edition coverage is known.
         // Their volume labels alone can still tell us that the volume is not entirely absent.
-        var missingVolumes = current.Release.VolumeArchive
+        var missingVolumes = current.Release.VolumeArchive && !consecutive
             ? MissingRanges(current.LastVolume, volumeEnd, ranges.SelectMany(candidate => candidate.Volumes)) : [];
-        var coverageUnknown = next is null && (totalChapters is null || current.LastChapter is null || unmappedVolumes)
+        // Named labels without a qualified position must not be invented as the next chapter.
+        MissingChapterLabel[] unplaced = next is null
+            ? knownMissing.Where(label => CoverOrder.Parse(label.Chapter) is null && InSequenceScope(current, next, label)).ToArray() : [];
+        var coverageUnknown = next is null
             && (!current.Release.VolumeArchive || totalVolumes is null || current.LastVolume is null);
-        return new(next?.Release, next is not null, missingChapters, missingVolumes, coverageUnknown);
+        return new(next?.Release, next is not null && (!consecutive || missing.Length > 0), missingChapters, missingVolumes, coverageUnknown)
+        {
+            MissingChapterLabels = missing,
+            PossibleChapterGaps = possible,
+            UnplacedMissingChapterLabels = unplaced,
+        };
     }
 
     private ReaderHandoff? ReadResumeHandoff(Guid root, string series, string file, string contentId, Guid owner)
     {
-        var (ranges, totalChapters, totalVolumes) = ReadReaderSequence(root, series, owner, published: true);
+        var (ranges, totalChapters, totalVolumes, knownMissing) = ReadReaderSequence(root, series, owner, published: true);
         var current = ranges.Find(range => range.Release.FileId == file && range.Release.ContentId == contentId);
         if (current is null) return null;
-        var ending = ResolveEnding(ranges, current, totalChapters, totalVolumes);
+        var ending = ResolveEnding(ranges, current, totalVolumes, knownMissing);
         if (ending.Next is null) return null;
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
@@ -89,7 +111,7 @@ internal sealed partial class LibraryStore
             while (!ending.Gap && ending.Next is { } candidate && completed.Remove(candidate.ContentId))
             {
                 current = ranges.First(range => range.Release.FileId == candidate.FileId);
-                ending = ResolveEnding(ranges, current, totalChapters, totalVolumes);
+                ending = ResolveEnding(ranges, current, totalVolumes, knownMissing);
             }
         }
         if (ending.Next is not { } next) return null;
@@ -104,6 +126,34 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         if (!rows.Read()) return null;
         return new(target.ContentId, target.SeriesKey, target.FileId, rows.GetString(0), rows.GetInt32(1), ReadInt(rows, 2), ending.Gap);
+    }
+
+    private static bool InSequenceScope(ReaderRange current, ReaderRange? next, MissingChapterLabel label)
+    {
+        // A canonical unqualified label (including an established absolute crosswalk)
+        // can be compared across volumes. A volume-local identity needs corroborating scope.
+        if (label.Volume is null) return true;
+        if (CoverOrder.Parse(label.Volume) is not { } volume || current.LastVolume != volume) return false;
+        return next is null || next.FirstVolume == volume;
+    }
+
+    private static bool IsMissingBetween(ReaderRange current, ReaderRange? next, MissingChapterLabel label) =>
+        InSequenceScope(current, next, label)
+        && CoverOrder.Parse(label.Chapter) is { } number
+        && current.LastChapter is { } last && number > last
+        && (next is null || next.FirstChapter is { } first && number < first);
+
+    private static MissingReleaseRange[] ConfirmedIntegerRanges(IEnumerable<decimal> labels)
+    {
+        var ranges = new List<MissingReleaseRange>();
+        foreach (var number in labels.Where(number => number >= 0 && number <= int.MaxValue && decimal.Truncate(number) == number)
+                     .Distinct().Order().Select(number => (int)number))
+        {
+            if (ranges.Count > 0 && (long)ranges[^1].Last + 1 == number)
+                ranges[^1] = new(ranges[^1].First, number);
+            else ranges.Add(new(number, number));
+        }
+        return ranges.ToArray();
     }
 
     private static decimal? GapEnd(ReaderRange? next, decimal? first, int? total) =>
@@ -125,7 +175,8 @@ internal sealed partial class LibraryStore
         return gaps.ToArray();
     }
 
-    private (List<ReaderRange> Ranges, int? Chapters, int? Volumes) ReadReaderSequence(Guid root, string series, Guid owner, bool published)
+    private (List<ReaderRange> Ranges, int? Chapters, int? Volumes, MissingChapterLabel[] KnownMissing)
+        ReadReaderSequence(Guid root, string series, Guid owner, bool published)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
@@ -183,7 +234,26 @@ internal sealed partial class LibraryStore
             }
         }
 
-        return (ranges, metadata?.TotalChapters, metadata?.TotalVolumes);
+        // The existing catalog's identified CTE contains only coverage and reviewed
+        // membership. Exclude count-derived and mark-only legacy placeholders, even
+        // while the catalog's public cutover is staged in this draft.
+        command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
+        command.CommandText = ChapterCatalog(published, progressOnly: true) + """
+            SELECT DISTINCT NULLIF(anchor.volume, ''), anchor.label, anchor.id
+            FROM catalog JOIN identified USING(volume, chapter)
+            JOIN canonical_chapter anchor ON anchor.id = catalog.canonical_id
+            WHERE catalog.missing AND (anchor.source = '' OR EXISTS (
+                SELECT 1 FROM chapter_edition_member member
+                WHERE member.reference_id = anchor.id AND member.absolute_numbering))
+                AND NOT EXISTS (SELECT 1 FROM catalog available
+                    WHERE available.canonical_id = anchor.id AND NOT available.missing)
+            ORDER BY chapter_sort(anchor.label), anchor.id;
+            """;
+        var knownMissing = new List<MissingChapterLabel>();
+        using (var rows = command.ExecuteReader())
+            while (rows.Read()) knownMissing.Add(new(ReadText(rows, 0), rows.GetString(1), rows.GetString(2)));
+
+        return (ranges, metadata?.TotalChapters, metadata?.TotalVolumes, knownMissing.ToArray());
     }
 
     private static IEnumerable<ReaderRange> FollowingRanges(IEnumerable<ReaderRange> ranges, ReaderRange current, string contentId) =>
