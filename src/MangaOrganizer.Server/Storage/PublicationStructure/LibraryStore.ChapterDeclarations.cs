@@ -59,6 +59,7 @@ internal sealed partial class LibraryStore
         if (exact.Select(candidate => candidate.CanonicalId).Distinct(StringComparer.Ordinal).Count() > 1
             || exact.Length == 0 && volume.Length == 0 && candidates.Count > 0) return null;
         var reference = exact.OrderByDescending(candidate => candidate.Active)
+            .ThenByDescending(candidate => candidate.ReferenceId == candidate.CanonicalId)
             .ThenBy(candidate => candidate.Source.Length > 0)
             .ThenByDescending(candidate => candidate.WorkKey == (string)command.Parameters["$work"].Value!)
             .ThenBy(candidate => candidate.ReferenceId, StringComparer.Ordinal).FirstOrDefault();

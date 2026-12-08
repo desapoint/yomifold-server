@@ -88,9 +88,7 @@ internal sealed partial class LibraryStore
         )
         """;
 
-    private static ChapterCountSummary ReadChapterCountSummary(SqliteCommand command, bool published, int? reported)
-    {
-        command.CommandText = ChapterCatalog(published) + """
+    private static string ChapterCountSummarySql(bool published) => ChapterCatalog(published) + """
             SELECT COUNT(*) FILTER (WHERE resolved),
                 COUNT(*) FILTER (WHERE resolved AND NOT missing),
                 COUNT(*) FILTER (WHERE resolved AND readable_count > 0),
@@ -123,6 +121,15 @@ internal sealed partial class LibraryStore
                     ORDER BY chapter_sort(anchor.label) DESC, anchor.label DESC LIMIT 1)
             FROM catalog_logical;
             """;
+
+    private static ChapterCountSummary ReadChapterCountSummary(SqliteCommand command, bool published, int? reported)
+    {
+        command.CommandText = ChapterCountSummarySql(published);
+        return ExecuteChapterCountSummary(command, reported);
+    }
+
+    private static ChapterCountSummary ExecuteChapterCountSummary(SqliteCommand command, int? reported)
+    {
         using var rows = command.ExecuteReader();
         rows.Read();
         return new(rows.GetInt32(0), rows.GetInt32(1), rows.GetInt32(2), rows.GetInt32(3), rows.GetInt32(4),

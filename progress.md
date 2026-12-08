@@ -46,6 +46,12 @@
 - Latest focused-catalog commit `7ff82f90f97b16f0ba49d01517408aa95b542812`. Prior corrective revision `8a38444` passed its non-root Docker foundation job; preselection revision `2fd185f` also passed Docker smoke. Native/release checks remain independently tracked, no later revision inferred green. Added validation-only actual TSX rendering and HTML/screenshot fixture output using existing locked React/Vite dependencies; tests not yet run. No new app dependency or client API change.
 - The focused catalog/upgrade/benchmark gate must now execute past the repaired diff check; finish E01–E18 ledger with exact results after the hosted jobs complete.
 
+### First exact-base runtime results and follow-up
+
+- [Qualification run 48184341744](https://github.com/desapoint/yomifold-server/actions/runs/48184341744), head `7ff82f9`: focused catalog step passed (E03/E06/E07/E09/E11 fixtures); upgrade step verified unchanged authoritative state, physical reader bytes, mobile IDs and owner isolation, then failed because declaration preview selected an alias reference instead of its canonical anchor. Prefer the canonical anchor for new declarations after existing active declarations, without changing reviewed mappings or scope-conflict checks. Full upgrade gate remains open.
+- Same run, 60 synthetic works: baseline broad/selective median 0.0333/0.0342 s; candidate 5.6777/0.1284 s. Result-count assertions passed but broad latency is unacceptable. Reuse a single prepared canonical summary statement across candidate groups in the same read snapshot, preserving identical detail/filter semantics. This optimization is unmeasured until CI completes; if insufficient, reduce the projection cost without changing identity semantics.
+- Latest presentation fixture commit `6a7ab24`: actual TSX SSR evidence workflow pending. All final-head checks, case ledger and benchmark remeasurement remain required. No merge or T02A.
+
 ## Phase 0.1 — initial parsing and archive discovery relocation
 
 - Date: 2026-12-08.

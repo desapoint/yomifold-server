@@ -162,6 +162,11 @@ internal sealed partial class LibraryStore
             while (rows.Read()) groups.Add((rows.GetGuid(0), rows.GetString(1), ReadInt(rows, 2), rows.GetString(3)));
 
         var metrics = new List<object>(groups.Count);
+        // Keep the canonical summary SQL identical to the detail projection, but
+        // prepare its expensive query plan only once per listing transaction.
+        using var projection = listing.Connection!.CreateCommand();
+        projection.Transaction = listing.Transaction;
+        projection.CommandText = ChapterCountSummarySql(true);
         foreach (var group in groups)
         {
             // The published cohort is already available from SeriesQuery, as
@@ -175,7 +180,19 @@ internal sealed partial class LibraryStore
             AddWorkKey(command, group.Root);
             command.Parameters.AddWithValue("$owner", owner ?? Guid.Empty);
             command.Parameters.AddWithValue("$released", group.Reported ?? 0);
-            var summary = ReadChapterCountSummary(command, true, group.Reported);
+            if (projection.Parameters.Count == 0)
+            {
+                foreach (SqliteParameter parameter in command.Parameters)
+                    projection.Parameters.AddWithValue(parameter.ParameterName, parameter.Value ?? DBNull.Value);
+                projection.Prepare();
+            }
+            else
+            {
+                foreach (SqliteParameter parameter in projection.Parameters)
+                    parameter.Value = command.Parameters.Contains(parameter.ParameterName)
+                        ? command.Parameters[parameter.ParameterName].Value ?? DBNull.Value : DBNull.Value;
+            }
+            var summary = ExecuteChapterCountSummary(projection, group.Reported);
             metrics.Add(new { key = $"{group.Root:D}/{group.Series}", owned = summary.OwnedChapterCount,
                 identified = summary.IdentifiedChapterCount, missing = summary.KnownMissingChapterCount,
                 unavailable = summary.UnavailableChapterCount, unresolved = summary.UnresolvedChapterCount });
