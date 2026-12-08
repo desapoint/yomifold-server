@@ -8,7 +8,7 @@ import { attachExistingSeries, SavedSeriesRows, searchSavedSeries } from './Libr
 import type { SavedSeriesMatch, SavedSeriesPage } from './LibraryAssociation';
 import { usePageSize } from './PageSize';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
-import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, providerSearchStatus, searchProviders, useProviderArtwork } from './MetadataSearch';
+import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, ProviderSearchProgress, searchProviders, useProviderArtwork, useProviderSearchSession } from './MetadataSearch';
 import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
@@ -905,13 +905,12 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   const pageSize = usePageSize();
   const libraryAllowed = !!props.allowLibraryMatch && !!props.reviewFiles?.length && !props.published;
   const [groups, setGroups] = useState<RankedGroup[] | undefined>(props.initialGroups);
-  const searchRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => searchRequest.current?.abort(), []);
+  const searchSession = useProviderSearchSession();
+  const lastSearch = useRef<{ query: string; provider: string; exact: boolean } | null>(null);
   const [cachedRevision, setCachedRevision] = useState(props.suggestionRevision);
   const [preferences, setPreferences] = useState<{ mode: 'single' | 'combined'; combineLists: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [warning, setWarning] = useState('');
   const [review, setReview] = useState<ProviderReview>();
   const [local, setLocal] = useState(false);
   const notify = useToast();
@@ -927,51 +926,51 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
     return () => request.abort();
   }, [props.onSignedOut]);
 
-  async function search(provider: string, exact: boolean, providersOnly = false) {
-    setBusy(true);
+  async function search(provider: string, exact: boolean, providersOnly = false, searchQuery = query) {
+    if (busy) return;
+    const controller = searchSession.begin();
     setError('');
-    setWarning('');
     setGroups(undefined);
     setCachedRevision(undefined);
     setLibraryTarget(undefined);
-    const request = { query, provider, exact };
-    searchRequest.current?.abort();
-    const controller = new AbortController();
-    searchRequest.current = controller;
+    if (!providersOnly) { setLibraryPage(undefined); setLibraryQuery(undefined); }
+    const request = { query: searchQuery, provider, exact };
+    lastSearch.current = request;
+    let interrupted = false;
     try {
       if (libraryAllowed && !providersOnly) {
-        const page = await searchSavedSeries(query, provider, exact, 0, pageSize, props.onSignedOut);
-        if (!page) return;
+        const page = await searchSavedSeries(searchQuery, provider, exact, 0, pageSize, props.onSignedOut, controller.signal);
+        if (!page || !searchSession.current(controller)) return;
         setLibraryPage(page); setLibraryOffset(0); setLibraryQuery(request);
         if (page.total > 0) return;
       }
-      const result = await searchProviders(query, provider,
+      const result = await searchProviders(searchQuery, provider,
         { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact,
         (snapshot, pending) => {
-          if (controller.signal.aborted) return;
-          setGroups(snapshot.groups);
-          setWarning(providerSearchStatus(snapshot, pending));
+          if (searchSession.accept(controller, snapshot, pending, provider)) setGroups(snapshot.groups);
         }, controller.signal);
-      if (!result) return;
-      setGroups(result.groups);
-      setWarning(providerSearchStatus(result, []));
+      if (result && searchSession.accept(controller, result, [], provider)) setGroups(result.groups);
     } catch (reason) {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not search metadata.');
-    } finally { if (!controller.signal.aborted) setBusy(false); }
+      interrupted = true;
+      if (searchSession.current(controller)) setError(reason instanceof Error ? reason.message : 'Could not search metadata.');
+    } finally { searchSession.finish(controller, interrupted); }
   }
 
   async function libraryPageAt(offset: number) {
-    if (!libraryQuery) return;
-    setBusy(true); setError(''); setLibraryTarget(undefined);
+    if (!libraryQuery || busy || searchSession.searching) return;
+    const controller = searchSession.begin();
+    setError(''); setLibraryTarget(undefined);
     try {
-      const page = await searchSavedSeries(libraryQuery.query, libraryQuery.provider, libraryQuery.exact, offset, pageSize, props.onSignedOut);
-      if (page) { setLibraryPage(page); setLibraryOffset(offset); }
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load Library results.'); }
-    finally { setBusy(false); }
+      const page = await searchSavedSeries(libraryQuery.query, libraryQuery.provider, libraryQuery.exact, offset, pageSize, props.onSignedOut, controller.signal);
+      if (page && searchSession.current(controller)) { setLibraryPage(page); setLibraryOffset(offset); }
+    } catch (reason) {
+      if (searchSession.current(controller)) setError(reason instanceof Error ? reason.message : 'Could not load Library results.');
+    } finally { searchSession.finish(controller); }
   }
 
   async function chooseLibrary(match: SavedSeriesMatch, defer = false) {
-    if (!props.reviewFiles?.length || !libraryAllowed) return;
+    if (busy || !props.reviewFiles?.length || !libraryAllowed) return;
+    searchSession.cancel();
     setBusy(true); setError('');
     try {
       if (defer) {
@@ -993,6 +992,8 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
     setBusy(true);
     const sourceMode = mode;
     try {
+      // Capture the selected identities now; later cumulative snapshots may
+      // regroup the result cards but cannot change this review or save.
       const references = [primary, ...group.members.filter(item => item !== primary)]
         .map(({ provider, id }) => ({ provider, id }));
       const sourceKey = metadataSourceKey(references, sourceMode, combineLists);
@@ -1002,6 +1003,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
         ? { metadata: saved.candidate, reference: saved.providerReview, origins: saved.reviewOrigins }
         : await prepareProviderReview(metadataUrl(props), !!props.published, references, sourceMode, combineLists, props.onSignedOut, false, cached);
       if (!prepared) return;
+      searchSession.cancel();
       const metadata = { ...prepared.metadata, sourceKey, references, providerUrl: primary.url ?? primary.metadata.providerUrl };
       if (action === 'review') {
         setReview({ ...prepared, links: prepared.metadata.providerLinks ?? [], metadata });
@@ -1034,22 +1036,22 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
     intakeDraft={review.metadata.sourceKey ? props.readIntakeDraft?.(review.metadata.sourceKey) : undefined} onClose={onClose} />;
   if (local) return <MetadataDraftDialog {...props} metadata={null} intakeDraft={props.readIntakeDraft?.(null)} onClose={onClose} />;
 
-  return <Modal title="Find metadata" wide onClose={onClose}>
+  return <Modal title="Find metadata" wide onClose={() => { if (!busy) { searchSession.cancel(); onClose(); } }}>
     {error && <p role="alert">{error}</p>}
-      <div className="mb-3"><ProviderSearchForm query={query} setQuery={setQuery} busy={busy}
+      <div className="mb-3"><ProviderSearchForm query={query} setQuery={setQuery} busy={busy} searching={searchSession.searching} onCancel={searchSession.cancel}
         searchLabel={libraryAllowed ? 'Find matches' : undefined}
         onSubmit={(provider, exact) => void search(provider, exact)} onSignedOut={props.onSignedOut} /></div>
       {libraryAllowed && <section aria-label="Existing Library series" className="grid gap-2">
         <h3 className="m-0 text-sm font-semibold">Existing Library series</h3>
         <p className="m-0 text-sm text-muted">Attach reviewed files without replacing the saved series metadata, links or artwork.</p>
-        <SavedSeriesRows label="Existing Library matches" matches={libraryPage?.items ?? props.initialLibraryMatches ?? []}
+        <SavedSeriesRows label="Existing Library matches" matches={libraryPage?.items ?? (searchSession.searching ? [] : props.initialLibraryMatches ?? [])}
           actions={match => <Button variant="secondary" disabled={busy} onClick={() => setLibraryTarget(match)}>
             {libraryTarget?.id === match.id ? 'Selected for review' : 'Review attachment'}</Button>} />
         {libraryPage?.total === 0 && <p className="m-0 text-sm text-muted">No matching existing Library series.</p>}
         {libraryPage && libraryPage.total > pageSize && <div className="action-row">
-          <Button variant="secondary" disabled={busy || libraryOffset === 0} onClick={() => void libraryPageAt(Math.max(0, libraryOffset - pageSize))}>Previous</Button>
+          <Button variant="secondary" disabled={busy || searchSession.searching || libraryOffset === 0} onClick={() => void libraryPageAt(Math.max(0, libraryOffset - pageSize))}>Previous</Button>
           <span className="text-sm">{libraryOffset + 1}–{libraryOffset + libraryPage.items.length} of {libraryPage.total}</span>
-          <Button variant="secondary" disabled={busy || libraryOffset + libraryPage.items.length >= libraryPage.total} onClick={() => void libraryPageAt(libraryOffset + pageSize)}>Next</Button>
+          <Button variant="secondary" disabled={busy || searchSession.searching || libraryOffset + libraryPage.items.length >= libraryPage.total} onClick={() => void libraryPageAt(libraryOffset + pageSize)}>Next</Button>
         </div>}
         {libraryTarget && <div className="grid gap-2 rounded-lg border border-line p-3">
           <strong>Attach {props.reviewFiles?.length ?? 0} reviewed files to {libraryTarget.title}?</strong>
@@ -1059,12 +1061,13 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
             <Button disabled={busy} icon={Check} onClick={() => void chooseLibrary(libraryTarget)}>Confirm files and attach</Button>
           </div>
         </div>}
-        {!!libraryPage?.total && libraryQuery && !groups && <Button variant="secondary" disabled={busy || query !== libraryQuery.query}
+        {!!libraryPage?.total && libraryQuery && !groups && <Button variant="secondary" disabled={busy || searchSession.searching || query !== libraryQuery.query}
           onClick={() => void search(libraryQuery.provider, libraryQuery.exact, true)}>Search external providers anyway</Button>}
       </section>}
-      {warning && <p role="status">{warning}</p>}
-      {!busy && groups?.length === 0 && <p>No matching metadata found.</p>}
-      {props.intake && (libraryAllowed || groups?.length === 0) && <Button variant="secondary" disabled={busy} onClick={() => setLocal(true)}>Assign manual metadata</Button>}
+      <ProviderSearchProgress statuses={searchSession.statuses} searching={searchSession.searching} locked={busy}
+        onRetry={provider => { if (lastSearch.current) void search(provider, lastSearch.current.exact, true, lastSearch.current.query); }} />
+      {!searchSession.searching && groups?.length === 0 && searchSession.statuses.every(item => item.state === 'complete') && <p>No matching metadata found.</p>}
+      {props.intake && (libraryAllowed || groups?.length === 0) && <Button variant="secondary" disabled={busy} onClick={() => { searchSession.cancel(); setLocal(true); }}>Assign manual metadata</Button>}
       {!!groups?.length && <ul className="m-0 grid list-none gap-2 p-0" aria-label="Metadata results">
         {groups.map((group, index) => {
           const first = group.members[0];

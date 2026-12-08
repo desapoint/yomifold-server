@@ -1,6 +1,6 @@
 import { Link2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { MetadataResultCard, ProviderSearchForm, providerNames, providerSearchStatus, searchProviders } from './MetadataSearch';
+import { useRef, useState } from 'react';
+import { MetadataResultCard, ProviderSearchForm, providerNames, ProviderSearchProgress, searchProviders, useProviderSearchSession } from './MetadataSearch';
 import type { MetadataCandidate, ProviderIdentity, ProviderReview } from './MetadataSearch';
 import { Button, Modal, ModalFooter } from './ui';
 
@@ -10,37 +10,33 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
   onPick: (candidate: MetadataCandidate, review: ProviderReview, selected: ProviderIdentity[]) => void | Promise<void>;
 }) {
   const [query, setQuery] = useState(title);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const searchSession = useProviderSearchSession();
+  const lastSearch = useRef<{ query: string; exact: boolean } | null>(null);
   const [results, setResults] = useState<MetadataCandidate[]>();
   const [confirm, setConfirm] = useState<{ candidate: MetadataCandidate; review: ProviderReview; selected: ProviderIdentity[]; replacements: ProviderIdentity[] }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [warning, setWarning] = useState('');
 
-  async function search(provider: string, exact: boolean) {
-    setBusy(true);
+  async function search(provider: string, exact: boolean, searchQuery = query) {
+    if (busy) return;
+    const controller = searchSession.begin();
+    lastSearch.current = { query: searchQuery, exact };
     setError('');
-    setWarning('');
     setResults(undefined);
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
+    let interrupted = false;
     try {
-      const result = await searchProviders(query, provider, {}, onSignedOut, exact, (snapshot, pending) => {
-        if (controller.signal.aborted) return;
-        setResults(snapshot.matches.filter(item => !!item.id));
-        setWarning(providerSearchStatus(snapshot, pending));
+      const result = await searchProviders(searchQuery, provider, {}, onSignedOut, exact, (snapshot, pending) => {
+        if (searchSession.accept(controller, snapshot, pending, provider)) setResults(snapshot.matches.filter(item => !!item.id));
       }, controller.signal);
-      if (!result) return;
-      setResults(result.matches.filter(item => !!item.id));
-      setWarning(providerSearchStatus(result, []));
+      if (result && searchSession.accept(controller, result, [], provider)) setResults(result.matches.filter(item => !!item.id));
     } catch (failure) {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not search metadata providers.');
-    } finally { if (!controller.signal.aborted) setBusy(false); }
+      interrupted = true;
+      if (searchSession.current(controller)) setError(failure instanceof Error ? failure.message : 'Could not search metadata providers.');
+    } finally { searchSession.finish(controller, interrupted); }
   }
 
   async function apply(candidate: MetadataCandidate, review: ProviderReview, selected: ProviderIdentity[]) {
+    searchSession.cancel();
     setError('');
     setBusy(true);
     try {
@@ -52,6 +48,7 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
   }
 
   async function pick(candidate: MetadataCandidate, all: boolean) {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
@@ -67,7 +64,7 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
   }
 
   return <Modal title={confirm ? 'Review link replacements' : 'Find provider links'} wide
-    onClose={() => { if (!busy) { if (confirm) setConfirm(undefined); else onClose(); } }}>
+    onClose={() => { if (!busy) { if (confirm) setConfirm(undefined); else { searchSession.cancel(); onClose(); } } }}>
     {error && <p role="alert">{error}</p>}
     {confirm ? <>
       <ul className="grid gap-2">
@@ -79,8 +76,10 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
         <Button disabled={busy} onClick={() => void apply(confirm.candidate, confirm.review, confirm.selected)}>Apply link changes</Button>
       </ModalFooter>
     </> : <>
-      <ProviderSearchForm query={query} setQuery={setQuery} busy={busy} onSignedOut={onSignedOut} onSubmit={(provider, exact) => void search(provider, exact)} />
-      {warning && <p role="status">{warning}</p>}
+      <ProviderSearchForm query={query} setQuery={setQuery} busy={busy} searching={searchSession.searching} onCancel={searchSession.cancel}
+        onSignedOut={onSignedOut} onSubmit={(provider, exact) => void search(provider, exact)} />
+      <ProviderSearchProgress statuses={searchSession.statuses} searching={searchSession.searching} locked={busy}
+        onRetry={provider => { if (lastSearch.current) void search(provider, lastSearch.current.exact, lastSearch.current.query); }} />
       {results && (results.length ? <ul aria-label="Provider candidates" className="m-0 mt-3 grid list-none gap-2 p-0">
         {results.map(item => {
           const multiple = Object.keys(item.upstream ?? {}).length > 0;
@@ -92,7 +91,7 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
             {multiple && <Button disabled={busy} onClick={() => void pick(item, true)}>Add all</Button>}
           </>} />;
         })}
-      </ul> : !busy && <p>No provider matches found.</p>)}
+      </ul> : !searchSession.searching && searchSession.statuses.every(item => item.state === 'complete') && <p>No provider matches found.</p>)}
     </>}
   </Modal>;
 }

@@ -4,7 +4,7 @@ import { getCsrfToken, metadataProviderRoutes } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import { CoverImage, CoverPreview } from './SeriesCover';
-import { MetadataResultCard, ProviderSearchForm, searchProviders } from './MetadataSearch';
+import { MetadataResultCard, ProviderSearchForm, ProviderSearchProgress, searchProviders, useProviderSearchSession } from './MetadataSearch';
 import type { MetadataCandidate, ProviderReference } from './MetadataSearch';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, ProgressBar } from './ui';
@@ -453,39 +453,43 @@ function ReviewProviderMatch({ row, source, locked, onSignedOut, onPick, onClose
 }) {
   const [query, setQuery] = useState(row.title ?? '');
   const [matches, setMatches] = useState<MetadataCandidate[]>();
-  const [loading, setLoading] = useState(false);
+  const searchSession = useProviderSearchSession();
   const [error, setError] = useState('');
   const match = row.links?.find(item => item.provider === source.id);
 
   async function load(exact: boolean) {
-    setLoading(true);
+    const controller = searchSession.begin();
     setError('');
     setMatches(undefined);
+    let interrupted = false;
     try {
-      const result = await searchProviders(query, source.id, {}, onSignedOut, exact);
-      if (result) {
+      const result = await searchProviders(query, source.id, {}, onSignedOut, exact, (snapshot, pending) => {
+        if (searchSession.accept(controller, snapshot, pending, source.id))
+          setMatches(snapshot.matches.filter(candidate => candidate.id && candidate.provider === source.id));
+      }, controller.signal);
+      if (result && searchSession.accept(controller, result, [], source.id))
         setMatches(result.matches.filter(candidate => candidate.id && candidate.provider === source.id));
-        if (result.failures.length) setError(`Could not reach ${source.label}.`);
-      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : `Could not search ${source.label}.`);
+      interrupted = true;
+      if (searchSession.current(controller)) setError(reason instanceof Error ? reason.message : `Could not search ${source.label}.`);
     } finally {
-      setLoading(false);
+      searchSession.finish(controller, interrupted);
     }
   }
 
-  return <Modal title={`Find match on ${source.label}`} wide onClose={onClose}>
+  return <Modal title={`Find match on ${source.label}`} wide onClose={() => { searchSession.cancel(); onClose(); }}>
     <div className="mb-3">
-      <ProviderSearchForm query={query} setQuery={setQuery} busy={loading}
+      <ProviderSearchForm query={query} setQuery={setQuery} busy={false} searching={searchSession.searching} onCancel={searchSession.cancel}
         onSubmit={(_, exact) => void load(exact)} onSignedOut={onSignedOut} fixedProvider={source.id} />
     </div>
     {error && <p role="alert">{error}</p>}
+    <ProviderSearchProgress statuses={searchSession.statuses} searching={searchSession.searching} />
     {matches && (matches.length ? <ul className="m-0 grid list-none gap-2 p-0">
       {matches.map(candidate => <MetadataResultCard key={candidate.provider + '/' + candidate.id} candidate={candidate}
         actions={<Button disabled={locked || match?.id === candidate.id}
-          onClick={() => onPick({ provider: candidate.provider, id: candidate.id })}>
+          onClick={() => { searchSession.cancel(); onPick({ provider: candidate.provider, id: candidate.id }); }}>
           {match?.id === candidate.id ? 'Current match' : 'Use in review'}
         </Button>} />)}
-    </ul> : <p role="status">No matches found.</p>)}
+    </ul> : !searchSession.searching && searchSession.statuses.every(item => item.state === 'complete') && <p role="status">No matches found.</p>)}
   </Modal>;
 }

@@ -1,6 +1,6 @@
 import { getCsrfToken, metadataProviderRoutes } from './api';
 import { Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Select } from './Select';
 import { ProviderCoverPreview } from './SeriesCover';
@@ -25,9 +25,10 @@ export const providerNames: Record<string, string> = {
   bookwalker: 'BookWalker', shikimori: 'Shikimori', manual: 'Manual', combined: 'Combined metadata',
 };
 
-export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOut, excluded = '', fixedProvider, searchLabel }: {
+export function ProviderSearchForm({ query, setQuery, busy, searching = false, onCancel, onSubmit, onSignedOut, excluded = '', fixedProvider, searchLabel }: {
   query: string; setQuery: (query: string) => void; busy: boolean; onSubmit: (provider: string, exact: boolean) => void;
   onSignedOut: () => void; excluded?: string; fixedProvider?: string; searchLabel?: string;
+  searching?: boolean; onCancel?: () => void;
 }) {
   const [options, setOptions] = useState<{ value: string; label: string }[]>([]);
   const [provider, setProvider] = useState('all');
@@ -56,7 +57,10 @@ export function ProviderSearchForm({ query, setQuery, busy, onSubmit, onSignedOu
       onChange={event => setQuery(event.target.value)} />
     {!fixedProvider && <Select label="Metadata provider" hideLabel value={selected} onChange={setProvider} disabled={busy}
         options={[{ value: 'all', label: 'All available providers' }, ...options]} />}
-    <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{busy ? 'Searching…' : searchLabel ?? (fixedProvider ? 'Search' : 'Search providers')}</Button>
+    <div className="flex flex-wrap gap-2">
+      <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{searching ? 'Search again' : searchLabel ?? (fixedProvider ? 'Search' : 'Search providers')}</Button>
+      {searching && onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Stop search</Button>}
+    </div>
     <label className="flex items-center gap-2 text-sm text-muted sm:col-span-full">
       <input type="checkbox" checked={exact} disabled={busy} onChange={event => setExact(event.target.checked)} />
       Look up an exact ID
@@ -107,16 +111,95 @@ export async function searchProviders(query: string, provider: string, scope: Re
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
-export function providerSearchStatus(result: MetadataSearchResults, pending: string[]) {
-  const name = (id: string) => providerNames[id] ?? id;
-  return [
-    pending.length ? 'Searching: ' + pending.map(name).join(', ') : '',
-    ...result.failures.map(item => name(item.provider) + ': ' +
-      (item.kind === 'rate-limited' ? 'rate limited' : item.kind === 'authentication' ? 'authentication failed' :
-        item.kind === 'queue-timeout' || item.deferred ? 'busy' :
-        item.kind?.includes('timeout') ? 'timed out' : 'unavailable') +
-      (item.retryAt ? ' (retry after ' + new Date(item.retryAt).toLocaleTimeString() + ')' : '')),
-  ].filter(Boolean).join(' · ');
+type ProviderFailure = MetadataSearchResults['failures'][number];
+export type ProviderSearchState = {
+  provider: string; state: 'searching' | 'complete' | 'failed' | 'cancelled' | 'interrupted';
+  count: number; failure?: ProviderFailure;
+};
+
+// Each search has an independent controller and generation. Late snapshots,
+// JSON fallbacks and finally handlers cannot overwrite a replacement search.
+export function useProviderSearchSession() {
+  const request = useRef<AbortController | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [statuses, setStatuses] = useState<ProviderSearchState[]>([]);
+  useEffect(() => () => { request.current?.abort(); request.current = null; }, []);
+
+  function current(controller: AbortController) {
+    return request.current === controller && !controller.signal.aborted;
+  }
+  function begin() {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setStatuses([]);
+    setSearching(true);
+    return controller;
+  }
+  function accept(controller: AbortController, result: MetadataSearchResults, pending: string[], selected?: string) {
+    if (!current(controller)) return false;
+    setStatuses(previous => {
+      const ids = [...new Set([...previous.map(item => item.provider), ...pending,
+        ...result.matches.map(item => item.provider), ...result.failures.map(item => item.provider),
+        ...(selected ? [selected] : [])])];
+      return ids.map(provider => {
+        const failure = result.failures.find(item => item.provider === provider);
+        return { provider, count: result.matches.filter(item => item.provider === provider).length,
+          state: pending.includes(provider) ? 'searching' : failure ? 'failed' : 'complete', failure };
+      });
+    });
+    return true;
+  }
+  function finish(controller: AbortController, interrupted = false) {
+    if (!current(controller)) return;
+    request.current = null;
+    setSearching(false);
+    if (interrupted) setStatuses(previous => previous.map(item =>
+      item.state === 'searching' ? { ...item, state: 'interrupted' } : item));
+  }
+  function cancel() {
+    request.current?.abort();
+    request.current = null;
+    setSearching(false);
+    setStatuses(previous => previous.map(item => item.state === 'searching' ? { ...item, state: 'cancelled' } : item));
+  }
+  return { searching, statuses, current, begin, accept, finish, cancel };
+}
+
+function providerStateLabel(item: ProviderSearchState) {
+  if (item.state === 'searching') return 'Searching…';
+  if (item.state === 'complete') return item.count ? item.count + (item.count === 1 ? ' result' : ' results') : 'Complete · no matches';
+  if (item.state === 'cancelled') return 'Cancelled';
+  if (item.state === 'interrupted') return 'Connection interrupted';
+  const failure = item.failure;
+  return failure?.kind === 'rate-limited' ? 'Rate limited' : failure?.kind === 'authentication' ? 'Authentication failed' :
+    failure?.kind === 'queue-timeout' || failure?.deferred ? 'Busy' :
+    failure?.kind === 'execution-timeout' ? 'Request timed out' :
+    failure?.kind === 'overall-timeout' ? 'Operation timed out' : 'Unavailable';
+}
+
+export function ProviderSearchProgress({ statuses, searching, onRetry, locked = false }: {
+  statuses: ProviderSearchState[]; searching: boolean; onRetry?: (provider: string) => void; locked?: boolean;
+}) {
+  if (!statuses.length) return searching ? <p role="status" className="text-sm text-muted">Starting search…</p> : null;
+  return <section aria-label="Provider search progress" className="my-3 grid gap-1 rounded-lg border border-line p-3">
+    <p role="status" className="m-0 text-sm font-medium">{statuses.filter(item => item.state !== 'searching').length} of {statuses.length} providers finished</p>
+    <ul className="m-0 grid list-none gap-1 p-0">
+      {statuses.map(item => <li key={item.provider} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span>{providerNames[item.provider] ?? item.provider}</span>
+        <span className={item.state === 'failed' || item.state === 'interrupted' ? 'text-warning' : 'text-muted'}>
+          {providerStateLabel(item)}
+          {item.failure?.retryAt && ' · Retry after ' + new Date(item.failure.retryAt).toLocaleTimeString()}
+        </span>
+        {onRetry && ['failed', 'cancelled', 'interrupted'].includes(item.state) &&
+          <Button type="button" variant="secondary" disabled={locked || searching} onClick={() => onRetry(item.provider)}
+            title="Start a new search using only this provider">Retry only this provider</Button>}
+      </li>)}
+    </ul>
+    {searching && <p className="m-0 text-xs text-muted">Available results can be reviewed while other providers finish.</p>}
+    {!searching && onRetry && statuses.some(item => ['failed', 'cancelled', 'interrupted'].includes(item.state)) &&
+      <p className="m-0 text-xs text-muted">Retrying one provider starts a new search limited to that provider.</p>}
+  </section>;
 }
 
 export function MetadataResultCard({ candidate, providers = [candidate.provider], actions }: {

@@ -38,10 +38,10 @@ export async function attachExistingSeries(scope: { rootId: string; seriesKey: s
   return true;
 }
 
-export async function searchSavedSeries(search: string, provider: string, exact: boolean, offset: number, limit: number, onSignedOut: () => void) {
+export async function searchSavedSeries(search: string, provider: string, exact: boolean, offset: number, limit: number, onSignedOut: () => void, signal?: AbortSignal) {
   const params = new URLSearchParams({ publishedOnly: 'true', search: search.trim(), offset: String(offset), limit: String(limit), exact: String(exact) });
   if (provider) params.set('provider', provider);
-  const response = await fetch('/api/file-associations/series?' + params);
+  const response = await fetch('/api/file-associations/series?' + params, { signal });
   if (response.status === 401) { onSignedOut(); return null; }
   if (!response.ok) throw new Error('Could not search existing Library series. Try again before choosing external metadata.');
   return await response.json() as SavedSeriesPage;
