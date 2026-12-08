@@ -739,7 +739,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
         <dl className="m-0 mt-3 grid grid-cols-2 gap-2 md:grid-cols-3">
           {Object.entries(context.reviewOrigins).map(([field, origin]) => <div key={field} className="rounded-lg border border-line bg-inset p-2">
             <dt className="text-xs text-muted">{metadataFieldNames[field] ?? field}</dt>
-            <dd className="m-0 text-sm">{sourceNames[origin.source] ?? origin.source}</dd>
+            <dd className="m-0 text-sm">{providerNames[origin.source] ?? origin.source}</dd>
           </div>)}
         </dl>
       </details>}
@@ -901,10 +901,6 @@ function metadataUrl({ rootId, seriesKey }: Pick<EditorProps, 'rootId' | 'series
 
 type RankedCandidate = MetadataCandidate;
 export type RankedGroup = { members: RankedCandidate[]; preview?: MetadataGroupPreview; close?: boolean };
-const sourceNames: Record<string, string> = {
-  anilist: 'AniList', mangaupdates: 'MangaUpdates', mangabaka: 'MangaBaka', mangadex: 'MangaDex', comicinfo: 'ComicInfo',
-  combined: 'Combined metadata', manual: 'Manual',
-};
 
 export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearchProps & { onClose: () => void }) {
   const [query, setQuery] = useState(props.lookupTitle ?? props.title);

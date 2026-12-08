@@ -1,6 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react';
 import { useId } from 'react';
 import { Select } from './Select';
+import { providerLabel } from './providerPresentation';
 import { Button } from './ui';
 
 export type OriginLink = { source: string; reference?: string | null };
@@ -10,13 +11,7 @@ export type StaffCredit = { name: string; role: string | null; origin: CreditOri
 export type StaffDraft = StaffCredit & { id: number; custom?: boolean };
 
 export function creditSourceName(source: string) {
-  switch (source) {
-    case 'anilist': return 'AniList';
-    case 'comicinfo': return 'ComicInfo';
-    case 'manual': return 'Manual';
-    case 'legacy': return 'Source unknown';
-    default: return source;
-  }
+  return providerLabel(source);
 }
 
 const noJob = '__no_job__';

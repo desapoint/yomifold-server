@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAppearance } from './appearance';
 import { getCsrfToken } from './api';
+import { installProviderPresentation, type ProviderPresentation } from './providerPresentation';
 import { migrateHashBookmark, navigate, useWebLocation, webPath } from './navigation';
 import { PageSizeProvider } from './PageSize';
 import { Workspace } from './Workspace';
@@ -13,7 +14,7 @@ import { ContainerUpdateNotice } from './SoftwareUpdates';
 import { AuthLayout, Button, PageHeader } from './ui';
 import './styles.css';
 
-type Server = { id: string };
+type Server = { id: string; metadataProviders?: ProviderPresentation[] };
 type Connection = 'checking' | 'signed-out' | 'unavailable' | Server | SetupStatus;
 
 async function loadServer(signal?: AbortSignal): Promise<Connection> {
@@ -30,7 +31,10 @@ async function loadServer(signal?: AbortSignal): Promise<Connection> {
   }
   if (!response.ok) return 'unavailable';
   leaveSetup();
-  return response.json() as Promise<Server>;
+  const server = await response.json() as Server;
+  signal?.throwIfAborted();
+  installProviderPresentation(server.metadataProviders ?? []);
+  return server;
 }
 
 function leaveSetup() {
