@@ -117,3 +117,7 @@ The prior staged filter did a fresh published-group discovery and canonical proj
 ### Independent acceptance modes and unresolved edition claims
 
 The dedicated workflow now runs upgrade, focused catalog cases and timing independently after successful builds/diff. E03/E06/E07/E09/E11 get exact summary, API, mapping and release tests; evidence files are separate. The summary counts unresolved edition references by canonical identity if not represented by an active resolved identity, plus unmatched ambiguous tuples, so a competing edition claim cannot silently vanish behind a resolved tuple. This correction does not create additional confirmed publications. Initial gate failed only at documentation whitespace before runtime; fixed. No case qualified until test execution.
+
+### Rendered presentation evidence
+
+Added a validation-only Vite SSR harness rendering the actual existing React components (ReaderFinishTile, LibraryCoverFrame, SeriesStructureOverview), using installed locked dependencies only. It asserts distinct possible/known/unplaced labels, exact decimals, named extras, no phantom terminal label, scoped progress/accessible text, and reported-versus-identified/missing/unavailable/history presentation. The qualification workflow writes the rendered HTML with the built stylesheet and takes a screenshot if Chrome is present. This is component fixture evidence, not an end-to-end browser interaction test of declaration/undo or a comprehensive accessibility review. Those remain unqualified until explicitly exercised.

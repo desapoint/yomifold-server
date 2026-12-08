@@ -41,6 +41,11 @@
 - Added focused E03/E06/E07/E09/E11 fixtures: seven owned plus fractional missing, named manifest position, twenty contents/forty locations/ten logical chapters, independently scoped reset identities and unresolved alternate edition, explicit review, possible-to-confirmed gap. Corrected unresolved summary to include active manifest claims not represented by a resolved canonical identity, without counting them as additional known publications. New assertions and runtime behavior unverified.
 - Next: inspect all three dedicated steps and regular smoke/package results, resolve failures, produce UI evidence and final E01–E18 ledger. Keep PR draft.
 
+### Presentation evidence
+
+- Latest focused-catalog commit `7ff82f90f97b16f0ba49d01517408aa95b542812`. Prior corrective revision `8a38444` passed its non-root Docker foundation job; preselection revision `2fd185f` also passed Docker smoke. Native/release checks remain independently tracked, no later revision inferred green. Added validation-only actual TSX rendering and HTML/screenshot fixture output using existing locked React/Vite dependencies; tests not yet run. No new app dependency or client API change.
+- The focused catalog/upgrade/benchmark gate must now execute past the repaired diff check; finish E01–E18 ledger with exact results after the hosted jobs complete.
+
 ## Phase 0.1 — initial parsing and archive discovery relocation
 
 - Date: 2026-12-08.
