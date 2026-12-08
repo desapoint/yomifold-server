@@ -3,7 +3,7 @@
 ## Phase 0.1 — initial parsing and archive discovery relocation
 
 - Date: 2026-12-08.
-- Status: Phase 0.1 complete and qualified by hosted CI at 77b1cb34257f724a1307e6f0eb0de2fb5be2caf6; PR #149 remains unmerged.
+- Status: Phase 0.1 qualified by hosted CI and merged into main via PR #149 at `0067e52`.
 - Plan: owner-provided plan.md; T01/T01A first slice only.
 - Main: c39209ce3ef4fe1b0bf77ac4b6f13a82c0e66218.
 - Stacked base: PR #148, 87216f86e8d2d3863ce87f3ba8aa59658513b13b; chosen because it is green and touches the same architecture and Docker rules.
@@ -17,12 +17,12 @@
 
 - Documentation and Docker allowlist commit: `9d639aaaba8560f90a388b60c38bae41815782f6`.
 - Exact three-file move commit: `4e40b5a0455a6fd86ec29b18c846e5f47dde7468`.
-- PR: [#149](https://github.com/desapoint/yomifold-server/pull/149), stacked on #148; draft, not merged.
+- PR: [#149](https://github.com/desapoint/yomifold-server/pull/149), originally stacked on #148, subsequently retargeted to main and merged.
 - RF01: Git tree comparison verified exactly six changed paths in the move commit (three deletions, three additions), original and destination blob IDs identical, old paths absent and each filename present exactly once.
 - RF02–RF07: baseline and post-move hosted CI passed on `adab996293b2cba00bc22a552de498affba46b40`; see the verified runs below.
 - RF08: SDK compile glob, Docker allowlist, workflow path filters and inspected explicit project links checked; tracked-path search and Git whitespace check passed in the new parity workflow.
 - RF09: explicit same-database baseline-to-candidate parity test and cross-revision checkpoint resume passed.
-- RF01–RF09 qualified for this structural slice; no subsequent slice started and no merge authorized.
+- RF01–RF09 qualified for this structural slice; merge subsequently authorized and completed.
 
 ### CI revalidation
 
@@ -46,12 +46,12 @@ Validated commit: `77b1cb34257f724a1307e6f0eb0de2fb5be2caf6`; base: `87216f86e8d
 - [SQLite migrations](https://github.com/desapoint/yomifold-server/actions/runs/48123787920): Windows and Linux passed.
 - [Development release](https://github.com/desapoint/yomifold-server/actions/runs/48123787869): all seven applicable jobs passed; publication skipped as expected.
 
-Thirteen jobs succeeded, zero failed; one publication job skipped. RF01–RF09 are satisfied for Phase 0.1 using the baseline/after CI suites and dedicated parity job. The final documentation-only record does not alter the validated code or tests. PR #149 remains draft/unmerged pending owner review; no personal media or live library data was used. Next: independently review and implement Phase 0.2 on the qualified stack after confirming current refs and the plan; do not mix later functional work into it.
+Thirteen jobs succeeded, zero failed; one publication job skipped. RF01–RF09 are satisfied for Phase 0.1 using the baseline/after CI suites and dedicated parity job. The final documentation-only record does not alter the validated code or tests. PR #149 was draft at this qualification checkpoint and subsequently merged; no personal media or live library data was used. Next: independently review and implement Phase 0.2 on the qualified stack after confirming current refs and the plan; do not mix later functional work into it.
 
 ## Phase 0.2 — scanning and indexing organization
 
 - Date: 2026-12-08.
-- Status: Phase 0.2 complete and qualified by hosted CI at f33dfa521558d8dfa7f00f4fe27f7de0f9509068; PR #150 remains unmerged.
+- Status: Phase 0.2 qualified by hosted CI and merged into main via PR #150 at `1292c88`.
 - Main: `93c1b0319c804c853b7b74efd99f9be4a91ff8d2`; PR #148 merged.
 - Base: PR #149, `ca61396cc7f47707dacfe4ceeac6cae3531622b2`, retargeted to main, open/draft and mergeable. All four workflows are green on this head.
 - Branch: `refactor/publication-structure-scanning`. Independent stacked PR; no merge authorization.
@@ -65,12 +65,12 @@ Thirteen jobs succeeded, zero failed; one publication job skipped. RF01–RF09 a
 
 - Documentation and Docker allowlist commit: `82ee70e158abb66a43a6a606a98068afd46247f7`.
 - Exact six-file move commit: `6d35f07008fb225284a8d42fccfab614d3232dc6`.
-- PR: [#150](https://github.com/desapoint/yomifold-server/pull/150), base `refactor/publication-structure-foundation` (PR #149). Draft; no merge.
+- PR: [#150](https://github.com/desapoint/yomifold-server/pull/150), original base `refactor/publication-structure-foundation` (PR #149), subsequently retargeted to main and merged.
 - RF01: inspected original and destination Git trees; exactly twelve changed paths in the move commit (six old removed, six new added). Each original blob ID matches its destination and each filename appears exactly once. GitHub compare against the stacked base reports six renames with zero added/deleted C# lines; remaining five changed paths are docs/progress and the two-line Docker allowlist.
 - RF02–RF07: baseline and candidate hosted builds, tests and package checks passed.
 - RF08: inspected SDK compile globs, explicit test links, Docker recursive copy and CI path filters. Candidate hosted old-path/whitespace audit passed.
 - RF09: unchanged same-database rescan/rename/checkpoint test passed.
-- All RF01–RF09 gates qualified. Next: Phase 0.3 in a separate stacked PR; no merge authorized.
+- All RF01–RF09 gates qualified. Phase 0.3 followed in a separate PR; merge subsequently authorized.
 
 ### Final Phase 0.2 qualification (2026-12-08)
 
@@ -86,7 +86,7 @@ Thirteen jobs passed, zero failed. Final qualification record changes documentat
 ## Phase 0.3 — publication persistence organization
 
 - Date: 2026-12-08.
-- Status: eight source relocations implemented and draft PR opened; post-move RF01–RF09 qualification pending.
+- Status: Phase 0.3 qualified by hosted CI at `28088b706069546aaaece09e554749d04d7acaa2` and merged into main via PR #151 at `3c8e537`.
 - Base: PR #150, `ab18e36b4f14a19b8c2c1bc52d9527e374eb9faf` (documentation-only qualification record following green `f33dfa5`).
 - Branch: `refactor/publication-structure-persistence`. Separate stacked PR; no merge authorization.
 - Scope: relocate eight existing LibraryStore partials into `Storage/PublicationStructure/` per plan section 2.3.2. Preserve the current metadata location of `LibraryStore.ReleaseMetadata.cs` as an explicitly documented current-HEAD exception; do not duplicate or move provider/metadata infrastructure.
@@ -99,9 +99,61 @@ Thirteen jobs passed, zero failed. Final qualification record changes documentat
 
 - Documentation and Docker allowlist commit: `384076a7a9b9b933fb6e6c4a3f06fb3d0f7defae`.
 - Exact eight-file move commit: `2e56fb29591fd82914394178b679ba11ed58e34f`.
-- PR: [#151](https://github.com/desapoint/yomifold-server/pull/151), stacked on PR #150, draft/unmerged.
+- PR: [#151](https://github.com/desapoint/yomifold-server/pull/151), originally stacked on PR #150, subsequently retargeted to main and merged.
 - RF01: Git trees show exactly 16 changed paths in the move commit (eight removed and eight added); every destination blob matches its original, with no duplicate filenames. GitHub compare shows eight zero-line renames. The existing release-metadata partial remains byte-identical at its established path.
-- RF02–RF07: baseline passed; candidate CI pending.
-- RF08: SDK compile globs, test links, Docker allowlist and workflow guard checked; hosted path/whitespace audit pending.
-- RF09: reuse unchanged cross-revision indexed-library and checkpoint fixture; candidate execution pending.
-- Phase 0.4 has not started. Qualify candidate before proceeding.
+- RF02–RF07: baseline and candidate CI passed.
+- RF08: SDK compile globs, test links, Docker allowlist and workflow guard checked; hosted path/whitespace audit passed.
+- RF09: unchanged cross-revision indexed-library and checkpoint fixture passed.
+- All RF01–RF09 qualified. Phase 0.4 starts independently from merged main.
+
+### Final Phase 0.3 qualification and sequential merges (2026-12-08)
+
+Validated Phase 0.3 head: `28088b706069546aaaece09e554749d04d7acaa2`.
+
+- [Foundation](https://github.com/desapoint/yomifold-server/actions/runs/48137133074), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48137133032), [release](https://github.com/desapoint/yomifold-server/actions/runs/48137133014) and [cross-revision parity](https://github.com/desapoint/yomifold-server/actions/runs/48137132523): all passed. Thirteen applicable jobs succeeded; publication skipped.
+- [Parity job log](https://github.com/desapoint/yomifold-server/actions/runs/48137132523/job/147728538309) confirms eight byte-identical moves, RF01/RF08 path/whitespace/uniqueness and RF09 same-database coverage, IDs, preferences, progress, page bytes, reuse, rename and checkpoint resume.
+
+Owner-authorized sequential merges into main:
+
+| PR | Merge commit | Validated head |
+| --- | --- | --- |
+| #149 | 0067e52008967bfdf2536020fa3810e61ba315d4 | ca61396cc7f47707dacfe4ceeac6cae3531622b2 |
+| #150 | 1292c884c11f8be609fb69ac2c9698f35a195f94 | ab18e36b4f14a19b8c2c1bc52d9527e374eb9faf |
+| #151 | 3c8e537e4dd4a27ae703925d3f0df63bea3324d0 | 28088b706069546aaaece09e554749d04d7acaa2 |
+
+Each retargeted diff was checked and the new main base tree matched the previously tested base byte for byte. Existing head checks were all green; no new retargeted workflow execution is claimed. Each merge tree matches the qualified head. Fresh main push CI is separate. From here use one structural PR directly against merged main at a time, qualify it and obtain owner-authorized merge before starting the next slice.
+
+## Phase 0.4 — reader and continuity organization
+
+- Date: 2026-12-08.
+- Status: Phase 0.4 qualified by hosted CI at `eaa1c432d993f5200a89ea79dd0cb6095cd17042`; PR #152 remains unmerged.
+- Base: main `3c8e537e4dd4a27ae703925d3f0df63bea3324d0`, full Git tree identical to qualified Phase 0.3 head. Fresh main push workflows subsequently all passed.
+- Branch: `refactor/publication-structure-reading`. Independent PR against main; no merge authorization for this slice.
+- Scope: two BookReader partials to `Reading/`; four LibraryStore reader partials to `Storage/Reading/` per plan section 2.3.2. Exact blob manifest and consumer impact in [impact document](docs/PUBLICATION-STRUCTURE-IMPACT.md).
+- Preserve page revision, ordered manifests, IDs, alignment, progress, cache keys, token behavior, namespaces, schema, API, and tests. Reader preferences/profiles/detection and endpoints remain at their existing paths.
+- Reuse existing hosted RF01–RF09, native Windows/Linux, non-root Docker, migrations, frontend and packaging workflows. Local clone/.NET/Docker and real-library qualification unavailable.
+- Next task after Phase 0.4 qualification and merge: Phase 0.5 intake persistence and endpoint relocation. Do not implement that slice here.
+
+### Phase 0.4 implementation evidence
+
+- Documentation, prior merge ledger and Docker allowlist commit: `4832723e064c62ce3efc6fa0145aa01d4a8e6854`.
+- Exact six-file move commit: `f869ad703bb7d8e2847bb47a472ecc3541ad2908`.
+- PR: [#152](https://github.com/desapoint/yomifold-server/pull/152), directly against main, draft/unmerged.
+- RF01: tree comparison verified six deleted old paths and six byte-identical new paths; each moved filename exists exactly once. GitHub compare shows six zero-line renames plus five documentation/Docker paths.
+- RF02–RF07: main baseline and candidate hosted CI passed.
+- RF08: SDK recursive compilation, explicit test links, Docker allowlist and path filters inspected; full hosted path/whitespace audit passed.
+- RF09: existing same-database rescan, rename, page bytes and checkpoint parity fixture passed unchanged.
+- All RF01–RF09 qualified; merge remains subject to owner authorization. Do not start Phase 0.5 until Phase 0.4 is merged.
+
+### Final Phase 0.4 qualification (2026-12-08)
+
+Validated candidate: `eaa1c432d993f5200a89ea79dd0cb6095cd17042`; exact tested main base: `3c8e537e4dd4a27ae703925d3f0df63bea3324d0`.
+
+- [Foundation](https://github.com/desapoint/yomifold-server/actions/runs/48146984323): native Windows/Linux build and foundation smoke, frontend tests, metadata architecture, scheduling tests and non-root Docker smoke passed.
+- [Migrations](https://github.com/desapoint/yomifold-server/actions/runs/48146986278): Windows and Linux passed.
+- [Development release](https://github.com/desapoint/yomifold-server/actions/runs/48146984318): seven applicable jobs passed, publication intentionally skipped on PR.
+- [parity](https://github.com/desapoint/yomifold-server/actions/runs/48146984343) ([job log](https://github.com/desapoint/yomifold-server/actions/runs/48146984343/job/147763508154)): both binaries published; logs explicitly confirm six byte-identical moves, RF01/RF08 path/whitespace/uniqueness, RF09 preserved same-database IDs, coverage, preferences, progress, virtual page bytes, reuse and rename behavior, and successful resume of a paused baseline checkpoint on the candidate.
+
+Thirteen applicable jobs succeeded, zero failed. All RF01–RF09 gates are qualified on the tested revision. The final evidence commit is documentation-only, leaving validated code and tests unchanged.
+
+Main post-merge CI for `3c8e537`: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48146434938), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48146434922) and [development release](https://github.com/desapoint/yomifold-server/actions/runs/48146434841) all passed, including the main release publish job. No local runtime or real-library qualification claimed. PR #152 is draft/unmerged; next task is owner-authorized merge, then Phase 0.5 directly from main.
