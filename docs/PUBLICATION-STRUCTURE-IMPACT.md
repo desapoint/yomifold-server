@@ -243,4 +243,19 @@ The current AGENTS instructions were reread and previously reviewed required ref
 ### Baseline and candidate qualification
 
 - The exact baseline tree has passed all four Phase 0.4 PR workflows (including the successful Windows retry); fresh main push workflows were still running at implementation start.
-- Candidate RF01–RF09 qualification pending. Phase 0 is not yet complete. After qualification and owner-authorized merge, record final Phase 0 manifest and proceed to T01B in a separate functional PR, not this structural slice.
+- Candidate RF01–RF09 qualification passed; owner-authorized merge completed. Final cumulative qualification follows.
+
+### Final Phase 0.5 qualification and Phase 0 completion (2026-12-08)
+
+Validated PR #153 head: `0201ce17f10b9e7fc1c6bd5d6c508596e8e61bfc`; exact main base: `effecfae132a33b5bf132e0d91b82d9010b4df72`.
+
+- [Foundation](https://github.com/desapoint/yomifold-server/actions/runs/48171619450), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48171617461), [development release](https://github.com/desapoint/yomifold-server/actions/runs/48171619335), and [cross-revision parity](https://github.com/desapoint/yomifold-server/actions/runs/48171617725) all passed: 13 applicable jobs, zero failed; PR release publication intentionally skipped. Windows ZIP and installer smoke tests passed.
+- [Parity log](https://github.com/desapoint/yomifold-server/actions/runs/48171617725/job/147850786650) explicitly verifies the five exact moves, RF01/RF08 source layout checks and RF09 same-database coverage, IDs, preferences, progress, page bytes, reuse, rename and checkpoint resume. All RF01–RF09 qualified.
+- Phase 0.4 post-merge main workflows also passed: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48171169136), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48171168768), [release](https://github.com/desapoint/yomifold-server/actions/runs/48171168806).
+- Owner-authorized merge of [PR #153](https://github.com/desapoint/yomifold-server/pull/153) into main: [`6ad5f7d`](https://github.com/desapoint/yomifold-server/commit/6ad5f7d36fa8f0f83a36244d9f3c0c65efa9f4e2). Verified main tree `d5f5d3bcd3729ffbb7984da3916476a0da341649` equals tested head exactly. Fresh post-merge main [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48177471298), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48177471308), and [release](https://github.com/desapoint/yomifold-server/actions/runs/48177471283) were pending at handoff.
+
+Cumulative GitHub comparison against post-#148 main `93c1b0319c804c853b7b74efd99f9be4a91ff8d2` confirms exactly 28 zero-line C# renames, no other server source changes. The previously organized `LibraryStore.ReleaseMetadata.cs` remains in its existing metadata location. All five slices were qualified and merged in order. The cumulative non-source changes consist of Docker inclusion, documentation and the cross-revision validation-only test/workflow.
+
+The Windows root-persistence smoke assertion from Phase 0.4 remains a recorded intermittent-risk observation; its same-revision retry and subsequent Phase 0.5 packaging checks passed, but the original root cause was not established. No local .NET/Docker, actual Android device or real-library runtime qualification is claimed.
+
+T01A structural implementation and PR qualification complete. Next: T01B catalog/count correctness in a separate functional PR from main, after checking post-merge CI and the authoritative plan. T02A follows separately. No functional implementation has started.
