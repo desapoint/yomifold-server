@@ -51,3 +51,49 @@ Do not begin the next slice until RF01–RF09 evidence is recorded and the new P
 ## Post-move qualification follow-up
 
 The regular foundation, migration and release workflows passed at `adab996293b2cba00bc22a552de498affba46b40`. See [progress](../progress.md) for the run links. The additional `tests/publication_structure_parity.py` / `publication-structure-parity.yml` gate addresses the outstanding tracked-path and same-database cross-revision checks. It reuses the existing scan checkpoint fixture with a candidate executable for restart. All four workflows passed at `77b1cb34257f724a1307e6f0eb0de2fb5be2caf6`. [Publication structure parity](https://github.com/desapoint/yomifold-server/actions/runs/48123787918) ([job log](https://github.com/desapoint/yomifold-server/actions/runs/48123787918/job/147681193165)) logs confirm RF01/RF08 and RF09 assertions ran successfully. The production C# moves remain byte-identical. See [progress](../progress.md) for the final validation evidence and next-slice handoff.
+
+## Phase 0.2 — scanning and indexing relocation
+
+Date: 2026-12-08. Plan sections 2.3.1–2.3.4, 11.6 and 12.1. Main is now `93c1b0319c804c853b7b74efd99f9be4a91ff8d2` (PR #148 merged). PR #149 was retargeted to main and its head `ca61396cc7f47707dacfe4ceeac6cae3531622b2` passed all four workflows. Phase 0.2 is stacked on that exact qualified head, not on an unqualified build or a divergent main.
+
+### Exact six-file move manifest
+
+Paths relative to `src/MangaOrganizer.Server/`. Original blobs verified at the selected head.
+
+| Old path | New path | Original Git blob |
+| --- | --- | --- |
+| LibraryScanner.cs | Scanning/LibraryScanner.cs | 1c7609110247f86f68ec224bc10c88c2dc8a1051 |
+| LibraryScanQueue.cs | Scanning/LibraryScanQueue.cs | 5bc9341af52766f7da7c5d878b8591142c87c76f |
+| LibraryFileHasher.cs | Scanning/LibraryFileHasher.cs | a9f8bebf0a9369525477edd27f24ea07e1973fc2 |
+| ScanProgress.cs | Scanning/ScanProgress.cs | 3bfcf764224c91d6ea00d39834e845fcc2a14365 |
+| LibraryStore.Hashes.cs | Storage/Scanning/LibraryStore.Hashes.cs | 28b50af144c12993ffe6d86580b8fbdd4814c346 |
+| LibraryStore.ScanCheckpoint.cs | Storage/Scanning/LibraryStore.ScanCheckpoint.cs | c248fe927df520fcd76c8f00cb015fc90220b3f4 |
+
+### Consumer and build impact
+
+| Existing consumer / boundary | Dependency and preserved behavior |
+| --- | --- |
+| Program.cs | LibraryScanner.ReadRoots, NormalizeRoot; LibraryScanQueue singleton and hosted service registration. |
+| LibraryEndpoints.cs | LibraryScanQueue.Status, queue and scan-control routes. Preserve JSON snapshots and authorization. |
+| LibraryStore.cs | LibraryRoot scan snapshots, Refresh, StageFiles, PublishScan, StageHashes, ReadScanPlan and SaveScanCheckpoint. Leave mixed methods in place; preserve partial relationship and scan publication. |
+| LibraryScanner / LibraryFileFact | Existing media extension allowlist, root/path normalization, containment and enumeration. |
+| LibraryScanQueue | Existing channel, active work, persisted paused state, cancellation and error handling. |
+| LibraryFileHasher / IndexedDigest | RegularFile validation, SHA-256, scan stamps, cached evidence and existing VolumeChapterDetection/ArchivePages access. |
+| ScanProgress / ScanSnapshot | Existing phase, counters, timing, requested action, serialized progress and checkpoint state. |
+| LibraryStore.Hashes | Existing temp tables, reuse, cancellation transaction semantics, loose image hashing and archive discovery. |
+| LibraryStore.ScanCheckpoint | Existing serialized snapshot, file plan, digests and paused/stopped transitions. |
+| LibraryStore.Covers.cs | ScanProgress during StageCovers. |
+| ManagedFileOperations.cs, RegularFile.cs, MediaFiles.cs, FolderBrowser.cs | Shared path containment, root/directory and file validation. Keep existing behavior and names. |
+| Server SDK project and provider scheduling test project | Recursive C# compile; no explicit linked scan source paths in the inspected projects. SQL resources, dependency locks and migrations unchanged. |
+| Dockerfile and release packaging | Recursive server COPY; add Scanning/**/*.cs and Storage/Scanning/**/*.cs to the Docker context. Existing workflow src/** filters cover moves. |
+| Existing CI tests | Reuse native and Docker foundation smoke, migrations, frontend/build, release packaging and cross-revision parity; no new test implementation or skipped expectations. The parity workflow checks exact renames, old paths, unchanged database/rescan and rename, and resumes a baseline-created checkpoint on the candidate. |
+
+The repository instructions and previously reviewed required reference/architecture documents were rechecked against their pinned blobs: README, REFERENCES, upstream audit, feature matrix, selection, extensions, file organization, implementation decisions, remote reading, reading continuity and release identity remain unchanged. The impact table is a focused set of directly inspected consumers, not an exhaustive local search. The inherited hosted Git path audit checks active path references; local clone and SDK/Docker execution remain unavailable.
+
+### Qualified baseline and candidate validation
+
+- [Foundation](https://github.com/desapoint/yomifold-server/actions/runs/48126288761), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48126289217), [release](https://github.com/desapoint/yomifold-server/actions/runs/48126288717), [parity](https://github.com/desapoint/yomifold-server/actions/runs/48126288850): all passed on the selected Phase 0.1 head after retargeting. Thirteen applicable jobs passed and release publication was skipped.
+- Reuse `tests/publication_structure_parity.py` and its existing workflow without changing fixtures or expectations; the new branch name matches the workflow's structural-refactor guard. Candidate RF01–RF09 hosted validation passed at `f33dfa521558d8dfa7f00f4fe27f7de0f9509068`.
+- No changes to the earlier publication parsing/discovery source paths, namespace, API, schema, media, provider modules or client.
+
+Phase 0.2 qualification: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48130099234), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48130099227), [release](https://github.com/desapoint/yomifold-server/actions/runs/48130099220), [cross-revision parity](https://github.com/desapoint/yomifold-server/actions/runs/48130099229) all succeeded. The [parity log](https://github.com/desapoint/yomifold-server/actions/runs/48130099229/job/147703646329) verifies RF01/RF08 and RF09, including baseline checkpoint resume. See the progress ledger for the final handoff.
