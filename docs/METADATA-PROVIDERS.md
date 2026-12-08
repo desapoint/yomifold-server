@@ -23,6 +23,7 @@ Providers/
     ProviderHttpClient.cs
     ProviderIdentityRules.cs
     ProviderJson.cs
+    ProviderRequestScheduler.cs
   Core/
     IProviderCapability.cs
     IProviderModule.cs
@@ -70,6 +71,7 @@ Providers/
       MetadataProviderCapabilities.cs
       ProviderArtworkService.cs
       ProviderArtworkUrls.cs
+      PublicationSummary.cs
     EHentai/
       GalleryMetadataProvider.cs
     MangaBaka/
@@ -103,9 +105,9 @@ Providers/
 - Provider-specific clients own network communication and service
   authentication. `Common/ProviderHttpClient` provides existing bounded
   requests, origin validation, rate limits and caching for REST services.
-  `AniListClient` preserves its GraphQL transport and interactive/queued request
-  priority. Shared clients are singletons; adapters map responses without
-  owning or disposing their shared connections.
+  `AniListClient` uses the same scheduler with its GraphQL transport. Shared
+  clients are singletons; adapters map responses without owning or disposing
+  their shared connections.
 - `Metadata/Common/IRemoteMetadataProvider` is the remote series lookup
   contract. `IEmbeddedMetadataProvider` reads local archive evidence;
   `IGalleryMetadataProvider` handles gallery link lookup. Neither local nor
@@ -175,16 +177,18 @@ schema and existing environment configuration keys are unchanged.
 Publication-summary refresh (`publication-summary-refresh`) is available for all
 four remote providers. The existing series-owned refresh operation updates only
 nonempty status and reported chapter/volume totals; it neither imports chapter
-or volume membership nor changes reader progress. AniList uses a narrow GraphQL
-query; other adapters reuse the normal series listing and its existing cache
-policy. Current mapped fields:
+or volume membership nor changes reader progress. All remote adapters return
+the same typed `PublicationSummary` (status, nullable totals and provenance).
+They project these fields directly from provider responses rather than mapping
+full series records. Cached full listings can supply the summary without any
+new request. Current mapped fields and request paths:
 
-| Provider | Status | Chapter total | Volume total |
-| --- | --- | --- | --- |
-| AniList | Yes | Yes | Yes |
-| MangaBaka | Yes | Reported total_chapters | Existing final_volume mapping (a final number is not necessarily a count) |
-| MangaDex | Yes | Not supplied | Not supplied |
-| MangaUpdates | Completed only (FINISHED) | Not supplied | Not supplied |
+| Provider | Summary request | Status | Chapter total | Volume total |
+| --- | --- | --- | --- | --- |
+| AniList | GraphQL id/status/chapters/volumes only | Yes | Yes | Yes |
+| MangaBaka | Default series schema; full fallback if required keys absent | Yes | Reported total_chapters | Existing final_volume mapping (a final number is not necessarily a count) |
+| MangaDex | Manga listing without relationship expansion; no cover lookup | Yes | Not supplied | Not supplied |
+| MangaUpdates | Existing series listing; project completed only | Completed only (FINISHED) | Not supplied | Not supplied |
 
 MangaDex's lastChapter and lastVolume are intentionally not interpreted as counts.
 Missing values do not clear existing totals. Queued search prioritization is
@@ -195,6 +199,44 @@ artwork discovery. MangaDex remains series-only; see
 [MangaDex publication structure notes](MANGADEX-PUBLICATION-STRUCTURE.md)
 for future work. Future capabilities such as Artwork, PublicationStructure,
 Tracking, Content and Identification have no placeholder adapters.
+
+## Shared request scheduling
+
+Every remote client has an independent `ProviderRequestScheduler` configured
+with its own policy. Current remote policies retain the conservative existing
+three-second request-start interval and default one-minute cooldown; upstream
+Retry-After overrides the default. E-Hentai uses the same REST transport even
+though its gallery lookup is interactive-only. ComicInfo uses the same gate
+without network spacing and runs archive reads asynchronously.
+
+- Interactive search, exact lookup, single-series refresh and review use
+  interactive priority. They can wait for an already in-flight request and
+  provider spacing, but do not queue behind automatic metadata scans.
+- Durable automatic suggestions use non-waiting background priority. Busy
+  providers or future request slots defer the lookup without consuming an
+  attempt; the existing suggestion worker persists the retry time.
+- Multi-series/bulk and unattended refresh uses cooperative batch priority:
+  it waits outside the gate and yields to interactive requests. Provider
+  errors, cancellation and cooldown remain handled by the refresh workflow.
+- Network caches are checked before scheduling. Rate limits are shared across
+  priorities within a service and independent across services. No additional
+  parallel network requests or faster default rates are introduced.
+- The scheduler prioritizes metadata operations, not general disk scanning,
+  rendering or CDN artwork transfer. It cannot interrupt an HTTP request or
+  archive read that has already started. Continuous interactive demand can
+  defer background work.
+
+## Shared response contracts
+
+All four remote series adapters map to `CatalogMetadataMatch` containing the
+provider, string external ID, optional listing URL, `SeriesMetadata`, origin
+and optional upstream identities. Ranked search wraps these matches, groups
+and failures in `RankedMetadataResult`; exact lookup returns a single match.
+ComicInfo contributes the same candidate shape with a null external ID and
+embedded-file provenance. Composition and the WebUI consume these common
+records; unavailable fields remain null or empty. `GalleryMetadata` remains
+a separate gallery-operation contract (title, alternate title, category,
+tags); it is not silently presented as a remote series match.
 
 ## Adding a provider or capability
 
@@ -227,3 +269,9 @@ The fixture-backed provider smoke test checks authentication, all six registry
 entries and actual feature sets, unchanged defaults and priority, disabled
 provider behavior, lookup/refresh, gallery and local metadata, cover workflows,
 cross-provider identities, and retirement of the old provider API routes.
+A dependency-free scheduler smoke project runs in native CI on Windows and
+Linux and tests interactive priority, background deferral, batch yielding,
+cancellation, independent providers, request spacing and shared cooldown.
+Provider fixtures also verify normalized candidate keys, cold-cache lightweight
+summary requests, and that summary reads do not fetch artwork or change
+unrelated metadata.

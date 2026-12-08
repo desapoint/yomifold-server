@@ -5816,6 +5816,8 @@ def verify_metadata_providers(executable, fixture):
                              {"type": "cover_art", "id": dex_cover_id, "attributes": {"fileName": dex_filename}}]}
     calls = []
     dex_reads = []
+    summary_reads = []
+    dex_cover_lookups = []
     credentials = {"username": "fixture-user", "password": "fixture-password",
                    "client_id": "fixture-client", "client_secret": "fixture-secret"}
     grants = []
@@ -5903,10 +5905,17 @@ def verify_metadata_providers(executable, fixture):
                 calls.append("mangadex")
                 self.respond({"data": [dex]})
             elif target.path == f"/manga/{dex_id}":
-                dex_reads.append(dex_id)
-                self.respond({"data": {**dex, "relationships": [*dex["relationships"][:-1],
-                    {"type": "cover_art", "id": dex_cover_id}]}})
+                if not query:
+                    summary_reads.append("mangadex")
+                    # No title or expanded cover needed to read publication status.
+                    self.respond({"data": {"id": dex_id, "type": "manga",
+                        "attributes": {key: dex["attributes"][key] for key in ("status", "lastChapter", "lastVolume")}}})
+                else:
+                    dex_reads.append(dex_id)
+                    self.respond({"data": {**dex, "relationships": [*dex["relationships"][:-1],
+                        {"type": "cover_art", "id": dex_cover_id}]}})
             elif target.path == f"/cover/{dex_cover_id}":
+                dex_cover_lookups.append(dex_cover_id)
                 self.respond({"data": {"type": "cover_art", "id": dex_cover_id, "attributes": {"fileName": dex_filename}}})
             elif self.path == "/v2/series/search?limit=8&q=Fixture%20Match":
                 calls.append("mangabaka")
@@ -5917,6 +5926,10 @@ def verify_metadata_providers(executable, fixture):
                 self.respond({**mu, "series_id": 5, "title": "Related Title"})
             elif self.path == "/v2/series/23?schema=full":
                 self.respond({"data": baka})
+            elif self.path == "/v2/series/23":
+                summary_reads.append("mangabaka")
+                # The lightweight record does not contain full metadata.
+                self.respond({"data": {key: baka[key] for key in ("id", "status", "total_chapters", "final_volume", "canonical_url")}})
             elif self.path == "/v2/series/search?limit=8&q=Unavailable":
                 self.respond({}, 429, {"Retry-After": "60"})
             else:
@@ -6030,6 +6043,10 @@ def verify_metadata_providers(executable, fixture):
                 query = urlencode({"title": "Fixture Match", "root": root_id, "seriesKey": series["key"]})
                 result = json.loads(owner.request(search + "?" + query, 200))
                 assert result["failures"] == [], result
+                for candidate in result["matches"]:
+                    assert {"provider", "id", "metadata", "origin"} <= candidate.keys(), candidate
+                    assert {"title", "kind", "status", "totalChapters", "totalVolumes", "providerDetails"} <= candidate["metadata"].keys(), candidate
+                    assert candidate["origin"]["source"] == candidate["provider"], candidate
                 local, manga_baka, manga_dex, *updates = result["matches"]
                 manga_updates = next(match for match in updates if match["id"] == str(mu_id))
                 related = next(match for match in updates if match["id"] == "5")
@@ -6439,6 +6456,21 @@ def verify_metadata_providers(executable, fixture):
                 owner.sign_in(password)
                 assert json.loads(owner.request(settings_endpoint, 200)) == saved
                 assert link_map(json.loads(owner.request(links, 200))) == expected_ids
+
+                # New process: no in-memory full listing cache. Publication
+                # summaries use the smaller Baka and Dex paths, never artwork.
+                summary_reads.clear()
+                before_cover_lookups = len(dex_cover_lookups)
+                before_artwork_reads = len(cover_reads)
+                before_summary = json.loads(owner.request(series_url + "/details?published=true", 200))["metadata"]
+                cold_review = json.loads(owner.request(release_refresh, 202, method="POST", token=owner.csrf()))
+                assert sorted(summary_reads) == ["mangabaka", "mangadex"], summary_reads
+                assert len(dex_cover_lookups) == before_cover_lookups
+                assert len(cover_reads) == before_artwork_reads
+                cold_batch = wait_for_provider_batch("ready")
+                assert cold_batch["id"] == cold_review["reviewId"]
+                assert all(field["key"] in {"status", "chapters", "volumes"} for row in cold_batch["rows"] for field in row["fields"])
+                assert json.loads(owner.request(series_url + "/details?published=true", 200))["metadata"] == before_summary
 
                 all_covers_url = provider_covers + "/refresh"
                 owner.request(all_covers_url, 400, method="POST")
