@@ -9,8 +9,8 @@ internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClie
     private const string Includes = "includes%5B%5D=author&includes%5B%5D=artist&includes%5B%5D=cover_art";
 
     public override string Id => MangaDexProvider.Definition.Id;
-    protected override ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestPriority priority) =>
-        personalClient.Authorize(apiOrigin, cancellationToken, priority);
+    protected override ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestDemand demand) =>
+        personalClient.Authorize(apiOrigin, cancellationToken, demand);
     protected override void RejectAuthorization(string token) => personalClient.Reject(token);
     protected override bool IsAuthorizationCurrent(string? token) => personalClient.IsCurrent(token);
 

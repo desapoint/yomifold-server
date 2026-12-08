@@ -173,6 +173,49 @@ using (var active = await fourLevels.EnterRequestAsync(ProviderRequestPriority.I
     });
 }
 using (var resumed = await fourLevels.EnterRequestAsync(ProviderRequestPriority.Background, token)) { }
+// An explicit subscriber promotes a queued passive flight ahead of unrelated
+// display work, without performing a duplicate upstream request.
+using var sharedGate = new ProviderRequestScheduler("shared", policy);
+var flights = new ProviderRequestFlights<string, int>();
+var executions = 0;
+using (var active = await sharedGate.EnterRequestAsync(ProviderRequestPriority.Interactive, token))
+{
+    using var passive = new CancellationTokenSource();
+    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var first = flights.RunAsync("same", ProviderRequestPriority.Display, passive.Token, async (demand, lifetime) =>
+    {
+        started.TrySetResult();
+        using var slot = await sharedGate.EnterRequestAsync(demand, lifetime);
+        Interlocked.Increment(ref executions);
+        Check(demand.Priority == ProviderRequestPriority.Interactive, "flight promoted");
+        return 42;
+    });
+    await started.Task.WaitAsync(token);
+    var unrelated = sharedGate.EnterRequestAsync(ProviderRequestPriority.Display, token);
+    var second = flights.RunAsync("same", ProviderRequestPriority.Interactive, token, (_, _) =>
+        throw new Exception("duplicate worker"));
+    passive.Cancel();
+    try { await first; throw new Exception("expected subscriber cancellation"); }
+    catch (OperationCanceledException) { }
+    active.Dispose();
+    Check(await second == 42 && executions == 1, "shared result survives one cancelled subscriber");
+    using var display = await unrelated;
+}
+var abandoned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+using (var subscriber = new CancellationTokenSource())
+{
+    var pending = flights.RunAsync("abandoned", ProviderRequestPriority.Interactive, subscriber.Token, async (_, lifetime) =>
+    {
+        try { await Task.Delay(Timeout.InfiniteTimeSpan, lifetime); return 0; }
+        finally { abandoned.TrySetResult(); }
+    });
+    subscriber.Cancel();
+    try { await pending; throw new Exception("expected last subscriber cancellation"); }
+    catch (OperationCanceledException) { }
+    await abandoned.Task.WaitAsync(token);
+}
+Check(await flights.RunAsync("abandoned", ProviderRequestPriority.Interactive, token, (_, _) => Task.FromResult(9)) == 9,
+    "cancelled flight removed");
 Console.WriteLine("Provider request scheduling smoke passed.");
 
 static async Task Failure(string kind, Func<Task> work)

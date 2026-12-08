@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/MangaOrganizer.Server/Providers/Common/ProviderRequestScheduler.cs" Link="ProviderRequestScheduler.cs" />
+    <Compile Include="../../src/MangaOrganizer.Server/Providers/Common/ProviderRequestFlights.cs" Link="ProviderRequestFlights.cs" />
     <Compile Include="../../src/MangaOrganizer.Server/Providers/Common/MetadataLookupException.cs" Link="MetadataLookupException.cs" />
   </ItemGroup>
 </Project>

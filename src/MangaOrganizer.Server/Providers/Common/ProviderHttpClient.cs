@@ -10,6 +10,7 @@ internal abstract class ProviderHttpClient : IDisposable
     private readonly HttpClient client;
     private readonly MemoryCache cache = new(new MemoryCacheOptions { SizeLimit = 8 * 1024 * 1024 });
     private readonly ProviderRequestScheduler requests;
+    private readonly ProviderRequestFlights<(string Path, string? Body, bool Refresh), ProviderResponse?> flights = new();
 
     protected ProviderHttpClient(Uri endpoint, string? localEndpoint, string provider, ProviderRequestPolicy policy)
     {
@@ -35,7 +36,7 @@ internal abstract class ProviderHttpClient : IDisposable
 
     public abstract string Id { get; }
     protected virtual bool CacheResponses => true;
-    protected virtual ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestPriority priority) =>
+    protected virtual ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestDemand demand) =>
         ValueTask.FromResult<string?>(null);
     protected virtual void RejectAuthorization(string token) { }
     protected virtual bool IsAuthorizationCurrent(string? token) => true;
@@ -49,9 +50,13 @@ internal abstract class ProviderHttpClient : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var body = payload is null ? null : JsonSerializer.Serialize(payload);
         var key = (path, body);
-        if (!refresh && cache.TryGetValue<ProviderResponse>(key, out var cached)) return cached;
-        return await requests.RunOperationAsync<ProviderResponse?>(priority, cancellationToken, async overall =>
+        if (!refresh && cache.TryGetValue<ProviderResponse>(key, out var hit)) return hit;
+        // Explicit refreshes coalesce with other refreshes, never with an
+        // ordinary cached read. Payload is part of the identity (read-only POSTs).
+        return await requests.RunOperationAsync(priority, cancellationToken, subscriber =>
+            flights.RunAsync((path, body, refresh), priority, subscriber, async (demand, overall) =>
         {
+            ProviderResponse? cached = null;
             try
             {
                 var origin = client.BaseAddress!;
@@ -65,14 +70,14 @@ internal abstract class ProviderHttpClient : IDisposable
                     // Authentication owns a separate prioritized scheduler. Never hold
                     // the metadata API gate while waiting for or exchanging a token.
                     string? token;
-                    try { token = await Authorize(origin, overall, priority); }
+                    try { token = await Authorize(origin, overall, demand); }
                     catch (MetadataLookupException) when (!refresh && cache.TryGetValue<ProviderResponse>(key, out cached))
                     {
                         return cached;
                     }
                     var cacheHit = false;
                     var authorizationChanged = false;
-                    using var lease = await requests.EnterRequestAsync(priority, overall, cacheReady: () =>
+                    using var lease = await requests.EnterRequestAsync(demand, overall, cacheReady: () =>
                     {
                         cacheHit = !refresh && cache.TryGetValue<ProviderResponse>(key, out cached);
                         if (cacheHit) return true;
@@ -122,7 +127,7 @@ internal abstract class ProviderHttpClient : IDisposable
             {
                 throw new MetadataLookupException($"{Id} returned an unreadable response.");
             }
-        });
+        }));
     }
 
     private async Task<HttpResponseMessage> Send(Uri destination, string? body, string? token, CancellationToken cancellationToken)

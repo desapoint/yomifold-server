@@ -39,7 +39,7 @@ internal sealed class MangaDexPersonalClient(string? username, string? password,
             if (ReferenceEquals(Interlocked.CompareExchange(ref access, null, current), current)) return;
     }
 
-    internal async ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestPriority priority)
+    internal async ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestDemand demand)
     {
         if (new[] { username, password, clientId, clientSecret }.All(string.IsNullOrEmpty)) return null;
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password) ||
@@ -50,7 +50,7 @@ internal sealed class MangaDexPersonalClient(string? username, string? password,
         if (CurrentToken() is { } token) return token;
         // A loopback override keeps fixture tokens and credentials local.
         var endpoint = apiOrigin.IsLoopback ? new Uri(apiOrigin, TokenPath) : AuthEndpoint;
-        return await requests.RunOperationAsync<string?>(priority, cancellationToken, async overall =>
+        return await requests.RunOperationAsync<string?>(demand.Priority, cancellationToken, async overall =>
         {
             try
             {
@@ -59,7 +59,7 @@ internal sealed class MangaDexPersonalClient(string? username, string? password,
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
                     string? cached = null;
-                    using var lease = await requests.EnterRequestAsync(priority, overall,
+                    using var lease = await requests.EnterRequestAsync(demand, overall,
                         cacheReady: () =>
                         {
                             cached = CurrentToken();

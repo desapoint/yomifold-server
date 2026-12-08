@@ -11,6 +11,7 @@ internal sealed class AniListClient : IDisposable
 {
     private readonly HttpClient client;
     private readonly Uri endpoint;
+    private readonly ProviderRequestFlights<string, MetadataData?> flights = new();
     private readonly ProviderRequestScheduler requests = new(AniListProvider.Definition.Id,
         new(TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(3)));
 
@@ -44,18 +45,20 @@ internal sealed class AniListClient : IDisposable
     internal async Task<MetadataData?> Request(string query, object variables, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        return await requests.RunOperationAsync(priority, cancellationToken, async overall =>
-        {
-            using var lease = await requests.EnterRequestAsync(priority, overall);
-            return await requests.ExecuteAsync(overall, network => SendRequest(query, variables, network));
-        });
+        var payload = JsonSerializer.Serialize(new { query, variables });
+        return await requests.RunOperationAsync(priority, cancellationToken, subscriber =>
+            flights.RunAsync(payload, priority, subscriber, async (demand, overall) =>
+            {
+                using var lease = await requests.EnterRequestAsync(demand, overall);
+                return await requests.ExecuteAsync(overall, network => SendRequest(payload, network));
+            }));
     }
 
-    private async Task<MetadataData?> SendRequest(string query, object variables, CancellationToken cancellationToken)
+    private async Task<MetadataData?> SendRequest(string payload, CancellationToken cancellationToken)
     {
         try
         {
-            using var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { query, variables }));
+            using var content = new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(payload));
             content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             using var response = await client.PostAsync(endpoint, content, cancellationToken);
             if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)

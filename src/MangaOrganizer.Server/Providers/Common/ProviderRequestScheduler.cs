@@ -124,6 +124,24 @@ internal sealed class ProviderRequestScheduler(string provider, ProviderRequestP
     internal Task<T> ExecuteAsync<T>(CancellationToken cancellationToken, Func<CancellationToken, Task<T>> work) =>
         ProviderRequestTimeouts.RunAsync(provider, policy.Execution, "execution-timeout", cancellationToken, work);
 
+    // Requeue a promoted demand using the new priority. The acquired lease
+    // is returned unchanged once a slot is reserved, even if promotion races
+    // with the start of execution.
+    internal async Task<IDisposable> EnterRequestAsync(ProviderRequestDemand demand, CancellationToken cancellationToken,
+        Func<bool>? cacheReady = null)
+    {
+        while (true)
+        {
+            var (priority, changed) = demand.Snapshot();
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, changed);
+            try { return await EnterRequestAsync(priority, waiting.Token, cacheReady: cacheReady); }
+            catch (OperationCanceledException) when (changed.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
+            catch (ProviderRequestDeferredException) when (demand.Priority != priority && !cancellationToken.IsCancellationRequested) { }
+            catch (MetadataLookupException error) when (error.Kind == "queue-timeout" &&
+                changed.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
+        }
+    }
+
     // Queue/spacing time is separate from the upstream execution budget.
     // Caller cancellation always wins; only an exhausted queue budget is a
     // scheduling failure. Background work retains its durable deferral.

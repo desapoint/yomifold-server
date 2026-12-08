@@ -20,6 +20,7 @@ internal sealed class ProviderArtworkService : IDisposable
     private readonly ProviderRequestScheduler processing = new("Artwork processing", new(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero));
     private readonly object cacheMutation = new();
     private long cacheGeneration;
+    private readonly ProviderRequestFlights<(string Provider, string Variants, bool Refresh, bool RetryUnavailable), ProviderArtworkResult> artworkFlights = new();
     private int disposed;
 
     private ProviderRequestScheduler Scheduler(string host) => artworkRequests.GetOrAdd(host,
@@ -82,6 +83,19 @@ internal sealed class ProviderArtworkService : IDisposable
             .Select(item => (item.Name, Url: ProviderArtworkUrls.Validate(provider, item.Url))).Where(item => item.Url is not null)
             .DistinctBy(item => item.Url, StringComparer.Ordinal).ToArray();
         if (variants.Length == 0) return new(null);
+        var variantKey = string.Join("\n", variants.Select(item => item.Url));
+        try
+        {
+            return await ProviderRequestTimeouts.RunAsync(provider, ProviderRequestTimeouts.OperationBudget(priority), "overall-timeout",
+                cancellationToken, subscriber => artworkFlights.RunAsync((provider, variantKey, refresh, retryUnavailable), priority, subscriber,
+                    (demand, overall) => DownloadVariants(variants, provider, refresh, retryUnavailable, demand, overall)));
+        }
+        catch (MetadataLookupException error) when (error.Kind == "overall-timeout") { return new(null, error); }
+    }
+
+    private async Task<ProviderArtworkResult> DownloadVariants((string Name, string? Url)[] variants, string provider,
+        bool refresh, bool retryUnavailable, ProviderRequestDemand demand, CancellationToken overall)
+    {
         // Invalidate all requested renditions atomically. An older in-flight
         // download cannot repopulate an invalidated entry after a refresh.
         if (refresh)
@@ -92,73 +106,62 @@ internal sealed class ProviderArtworkService : IDisposable
                 foreach (var item in variants) providerArtwork.Remove((provider, item.Url!));
             }
         }
-        try
+        MetadataLookupException? failure = null;
+        foreach (var (name, address) in variants)
         {
-            return await ProviderRequestTimeouts.RunAsync<ProviderArtworkResult>(provider,
-                ProviderRequestTimeouts.OperationBudget(priority), "overall-timeout", cancellationToken, async overall =>
+            var key = (provider, address!);
+            ProviderCoverDownload? cached = null;
+            bool TryCached() => !refresh && providerArtwork.TryGetValue<ProviderCoverDownload>(key, out cached) &&
+                !(retryUnavailable && cached is null);
+            if (TryCached())
+            {
+                if (cached is not null) return new(cached);
+                continue;
+            }
+            var scheduler = Scheduler(new Uri(address!).IdnHost);
+            try
+            {
+                var cacheHit = false;
+                using var lease = await scheduler.EnterRequestAsync(demand, overall,
+                    cacheReady: () => cacheHit = TryCached());
+                if (cacheHit)
                 {
-                    MetadataLookupException? failure = null;
-                    foreach (var (name, address) in variants)
-                    {
-                        var key = (provider, address!);
-                        ProviderCoverDownload? cached = null;
-                        bool TryCached() => !refresh && providerArtwork.TryGetValue<ProviderCoverDownload>(key, out cached) &&
-                            !(retryUnavailable && cached is null);
-                        if (TryCached())
+                    if (cached is not null) return new(cached);
+                    continue;
+                }
+                long generation;
+                lock (cacheMutation) generation = cacheGeneration;
+                var bytes = await scheduler.ExecuteAsync(overall,
+                    network => DownloadBytes(provider, name, address!, scheduler, network));
+                ProviderCoverDownload? image = null;
+                if (bytes is not null)
+                {
+                    // Waiting for the decoder is not network execution time.
+                    using var decode = await processing.EnterRequestAsync(demand, overall);
+                    image = await processing.ExecuteAsync(overall, token =>
+                        Task.Run(() => EncodeRendition(provider, name, address!, bytes, token), token));
+                }
+                lock (cacheMutation)
+                {
+                    if (generation == cacheGeneration)
+                        providerArtwork.Set(key, image, new MemoryCacheEntryOptions
                         {
-                            if (cached is not null) return new(cached);
-                            continue;
-                        }
-                        var scheduler = Scheduler(new Uri(address!).IdnHost);
-                        try
-                        {
-                            var cacheHit = false;
-                            using var lease = await scheduler.EnterRequestAsync(priority, overall,
-                                cacheReady: () => cacheHit = TryCached());
-                            if (cacheHit)
-                            {
-                                if (cached is not null) return new(cached);
-                                continue;
-                            }
-                            long generation;
-                            lock (cacheMutation) generation = cacheGeneration;
-                            var bytes = await scheduler.ExecuteAsync(overall,
-                                network => DownloadBytes(provider, name, address!, scheduler, network));
-                            ProviderCoverDownload? image = null;
-                            if (bytes is not null)
-                            {
-                                // Waiting for the decoder is not network execution time.
-                                using var decode = await processing.EnterRequestAsync(priority, overall);
-                                image = await processing.ExecuteAsync(overall, token =>
-                                    Task.Run(() => EncodeRendition(provider, name, address!, bytes, token), token));
-                            }
-                            lock (cacheMutation)
-                            {
-                                if (generation == cacheGeneration)
-                                    providerArtwork.Set(key, image, new MemoryCacheEntryOptions
-                                    {
-                                        Size = (image?.Encoded.Length ?? 0) + 512,
-                                        AbsoluteExpirationRelativeToNow = image is null ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(15),
-                                    });
-                            }
-                            if (image is not null) return new(image);
-                        }
-                        catch (MetadataLookupException error)
-                        {
-                            // Transient failures never become negative cache entries.
-                            failure ??= error;
-                            logger.LogDebug("{Provider} artwork unavailable ({Kind}).", provider, error.Kind);
-                        }
-                        // ProviderRequestDeferredException deliberately escapes for
-                        // durable background work; its owner must persist RetryAt.
-                    }
-                    return new(null, failure);
-                });
+                            Size = (image?.Encoded.Length ?? 0) + 512,
+                            AbsoluteExpirationRelativeToNow = image is null ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(15),
+                        });
+                }
+                if (image is not null) return new(image);
+            }
+            catch (MetadataLookupException error)
+            {
+                // Transient failures never become negative cache entries.
+                failure ??= error;
+                logger.LogDebug("{Provider} artwork unavailable ({Kind}).", provider, error.Kind);
+            }
+            // ProviderRequestDeferredException deliberately escapes for
+            // durable background work; its owner must persist RetryAt.
         }
-        catch (MetadataLookupException error) when (error.Kind == "overall-timeout")
-        {
-            return new(null, error);
-        }
+        return new(null, failure);
     }
 
     private async Task<byte[]?> DownloadBytes(string provider, string variant, string validated,
