@@ -2,7 +2,7 @@ name: Development release
 
 on:
   pull_request:
-    paths: ['src/**', 'client/**', 'packaging/**', 'docs/INSTALL.md', 'tests/foundation_smoke.py', 'tests/release_plan_smoke.py', 'tests/windows_update_smoke.py', 'Dockerfile', '.dockerignore', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', '.github/workflows/release.yml']
+    paths: ['src/**', 'client/**', 'packaging/**', 'docs/INSTALL.md', 'tests/foundation_smoke.py', 'tests/release_plan_smoke.py', 'tests/windows_update_smoke.py', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', '.github/workflows/release.yml']
   push:
     branches: [main]
     tags: ['v*']
@@ -60,6 +60,8 @@ jobs:
           cache-dependency-path: client/package-lock.json
       - working-directory: client
         run: npm ci && npm run build
+      - run: node --test tests/file_coverage.test.mjs tests/series_chapter_map.test.mjs tests/provider_presentation.test.mjs
+      - run: python3 tests/metadata_architecture.py
       - uses: actions/upload-artifact@v6
         with:
           name: web-dist

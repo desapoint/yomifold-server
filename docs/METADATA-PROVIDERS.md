@@ -23,6 +23,7 @@ Providers/
     ProviderHttpClient.cs
     ProviderIdentityRules.cs
     ProviderJson.cs
+    ProviderRequestFlights.cs
     ProviderRequestScheduler.cs
   Core/
     IProviderCapability.cs
@@ -55,6 +56,7 @@ Providers/
       AniListCatalogProvider.cs
       AniListMetadataAgent.cs
       AniListMetadataMatch.cs
+      AniListMetadataModels.cs
     ComicInfo/
       LibraryComicInfoMetadata.cs
     Common/
@@ -69,6 +71,9 @@ Providers/
       MetadataDescriptions.cs
       MetadataDetails.cs
       MetadataProviderCapabilities.cs
+      MetadataTitlePreferences.cs
+      ProviderIdentities.cs
+      ProviderArtworkPipeline.cs
       ProviderArtworkService.cs
       ProviderArtworkUrls.cs
       PublicationSummary.cs
@@ -82,6 +87,7 @@ Providers/
       MangaUpdatesMetadataProvider.cs
     LibraryMetadataSources.cs
     MetadataProviderEndpoints.cs
+    MetadataProviderPresentation.cs
     MetadataProviderRegistration.cs
     MetadataProviderSettings.cs
     ProviderCoverEndpoints.cs
@@ -133,9 +139,25 @@ Providers/
   live under `Metadata/AniList/`. Legacy migrations retain their existing
   entry points and database behavior. The generic composition, metadata
   lookup, refresh and cover workflows do not depend on AniList's agent.
-- Existing catalog persistence, import and refresh workflows, series-facing
-  endpoints, embedded XML parsing and local artwork extraction remain outside
-  the provider module structure.
+- Library-owned metadata workflows are grouped under `Library/Metadata/`:
+  Composition, Endpoints, Links, Persistence, Publication, Queue and Refresh.
+  Provider identity normalization lives in the capability common directory;
+  transactional link persistence stays in the library. The local ComicInfo
+  XML parser is shared file-format infrastructure under `Media/Formats/ComicInfo/`.
+  The rest of the server's folder reorganization is outside this change.
+- Queue target scope, library matching, embedded-evidence revalidation and
+  publication-summary eligibility derive from registered features rather than
+  particular provider IDs. Missing embedded titles are neutral evidence;
+  contradictory nonempty titles still block preferred automatic matches.
+  Combined refresh reviews retain their contributing embedded snapshots for
+  apply-time validation without serializing them into persisted caches.
+- AniList's GraphQL transport returns a caller-selected response type; manga
+  response models belong to the metadata adapter. Explicit refreshes and
+  ordinary reads use distinct single-flight keys, as in REST transports.
+- The authenticated server response supplies provider presentation, including
+  registered capability features and listing URL templates. The WebUI has one
+  presentation helper for labels, safe HTTPS listing links and feature checks.
+  Link-only identities have presentation but no advertised lookup capabilities.
 
 ## Metadata API
 
@@ -147,6 +169,7 @@ responses do not expose credentials.
 
 | Method | Route | Purpose |
 | --- | --- | --- |
+| GET | /api/server | Server identity and metadata provider presentation | 
 | GET | /api/providers | All registered modules and supported capabilities |
 | GET | /api/providers/{providerId} | One provider's descriptor and features |
 | GET | /api/providers/metadata/settings | Metadata preferences, usage and priority |
@@ -294,10 +317,12 @@ The owner then approved migrating the remaining five providers in separate
 commits without waiting for CI between each commit. The batch includes all
 provider module, API, WebUI and registry test changes. Follow-up commits standardize publication-summary feature discovery, preserve
 queued request scheduling internally, and isolate provider-specific mapping,
-cover validation and identity rules. The final head requires full native and
-Docker build, packaging, migration and fixture regression validation before
-merge. Runtime verification of the final head is pending.
-No new database migration is required.
+cover validation and identity rules. The original migration merged as PR #147 at
+[c39209ce](https://github.com/desapoint/yomifold-server/commit/c39209ce3ef4fe1b0bf77ac4b6f13a82c0e66218).
+Its native, Docker, migration and development-release workflows succeeded.
+This follow-up requires fresh CI verification before merge. It preserves all
+historical migration files, persisted provider identities, settings and
+existing API paths. No new database migration is required.
 
 The fixture-backed provider smoke test checks authentication, all six registry
 entries and actual feature sets, unchanged defaults and priority, disabled
@@ -309,3 +334,9 @@ cancellation, independent providers, request spacing and shared cooldown.
 Provider fixtures also verify normalized candidate keys, cold-cache lightweight
 summary requests, and that summary reads do not fetch artwork or change
 unrelated metadata.
+
+Architecture checks run in CI alongside the file-coverage, chapter-structure
+and provider-presentation JavaScript tests. Native smoke fixtures verify that
+provider discovery and presentation agree, incomplete embedded titles do not
+block a saved-work match, contradictory titles still require review, and
+combined-only refreshes can safely apply embedded fields.

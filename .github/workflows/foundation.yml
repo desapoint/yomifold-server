@@ -2,10 +2,10 @@ name: Primary server foundation
 
 on:
   pull_request:
-    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/provider_scheduling/**', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
+    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/provider_scheduling/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
   push:
     branches: [main]
-    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/provider_scheduling/**', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
+    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/provider_scheduling/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
   workflow_dispatch:
 
 permissions:
@@ -44,6 +44,8 @@ jobs:
         run: |
           npm ci
           npm run build
+      - run: node --test tests/file_coverage.test.mjs tests/series_chapter_map.test.mjs tests/provider_presentation.test.mjs
+      - run: python tests/metadata_architecture.py
       - run: dotnet run --project tests/provider_scheduling --configuration Release
       - run: dotnet restore src/MangaOrganizer.Server --locked-mode
       - run: dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish

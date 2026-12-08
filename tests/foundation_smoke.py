@@ -1989,6 +1989,15 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     members = json.loads(browser.request(collection_series, 200))["items"]
     assert {item["key"] for item in members} == set(keys[:2])
 
+    # A combined-only preview must retain and revalidate its embedded inputs,
+    # even though the embedded provider has no standalone comparison column.
+    combined_request = {"seriesKeys": keys[:1], "mode": "all", "sources": ["combined"]}
+    browser.request(refresh, 202, method="POST", token=token, body=combined_request)
+    batch = wait_batch("ready")
+    assert "combined" in fields(batch["rows"][0])["genres"]["candidates"], batch
+    assert apply(batch, [{"seriesKey": keys[0], "fields": {"genres": "combined"}, "link": False}])["rows"][0]["status"] == "updated"
+    assert details(0)["providerDetails"]["genres"] == ["Drama"]
+
 
 def verify_same_provider_group(browser, root, path):
     first = "Western grouping fixture Ch.1.cbz"
@@ -6001,6 +6010,16 @@ def verify_metadata_providers(executable, fixture):
                 assert {item["descriptor"]["id"] for item in registry} == {
                     "anilist", "mangaupdates", "mangabaka", "comicinfo", "mangadex", "e-hentai"}
                 owner.request("/api/providers/unknown-provider", 404)
+                presentation = {item["id"]: item for item in json.loads(owner.request("/api/server", 200))["metadataProviders"]}
+                for item in registry:
+                    provider = presentation[item["descriptor"]["id"]]
+                    assert provider["label"] == item["descriptor"]["label"]
+                    assert provider["features"] == item["capabilities"][0]["features"]
+                assert presentation["anilist"]["listingUrlTemplate"] == "https://anilist.co/manga/{id}"
+                assert presentation["mangadex"]["listingUrlTemplate"] == "https://mangadex.org/title/{id}"
+                assert presentation["bookwalker"]["alternateIdPrefix"] == "de"
+                assert not presentation["myanimelist"].get("features")
+                assert not calls
                 # The retired provider endpoints must not remain live aliases.
                 owner.request("/api/metadata/providers", 404)
                 owner.request("/api/metadata/providers/search?title=Fixture", 404)
@@ -6012,6 +6031,7 @@ def verify_metadata_providers(executable, fixture):
                 assert {entry["id"] for entry in settings["providers"]} == {
                     item["descriptor"]["id"] for item in registry}
                 assert settings["mainProvider"] == "anilist"
+                assert all(entry["features"] == presentation[entry["id"]]["features"] for entry in settings["providers"])
                 assert {item["id"]: item["usage"] for item in settings["providers"]} == {
                     "anilist": "automatic", "comicinfo": "automatic", "mangaupdates": "disabled",
                     "mangabaka": "disabled", "mangadex": "disabled", "e-hentai": "disabled"}
@@ -6831,7 +6851,7 @@ def verify_existing_intake_match(executable, fixture):
         base = f"{LIBRARY_ROOTS}/{root}/series/{key}"
         owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(),
                       body={"reviewFiles": series["reviewFiles"], "title": "Saved Title", "summary": "Saved summary",
-                            "alternateTitles": ["Saved Alias", "Another Alias"], "kind": "manga"})
+                            "alternateTitles": ["Saved Alias", "Another Alias", "Embedded Title Missing", "Embedded Title Conflict"], "kind": "manga"})
         with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
             (work,) = database.execute("SELECT id FROM series_metadata WHERE title = 'Saved Title'").fetchone()
             database.execute("INSERT INTO series_metadata_provider (series_id, provider, external_id) VALUES (?, 'anilist', '934')", (work,))
@@ -6950,6 +6970,34 @@ def verify_existing_intake_match(executable, fixture):
             assert database.execute("SELECT * FROM series_metadata WHERE id = ?", (work,)).fetchone() == saved_before
             assert database.execute("SELECT * FROM series_metadata_provider WHERE series_id = ?", (work,)).fetchall() == links_before
         assert owner.request(base + "/cover", 200) == cover_before
+
+        # Embedded creator evidence without a series title is neutral. A real
+        # conflicting title must still prevent an automatic preferred match.
+        owner.request(settings, 200, method="PUT", token=owner.csrf(),
+                      body={"providers": [{"id": provider["id"], "usage": "automatic" if provider["id"] == "comicinfo" else "disabled"}
+                                          for provider in providers]})
+        for index, (name, embedded) in enumerate((
+            ("Embedded Title Missing", "<Writer>Local Writer</Writer>"),
+            ("Embedded Title Conflict", "<Series>Unrelated Embedded Work</Series><Writer>Local Writer</Writer>"),
+        )):
+            with ZipFile(media / "archive" / f"{name} Ch.1.cbz", "w") as book:
+                book.writestr("001.png", synthetic_png(110 + index, 31, 47))
+                book.writestr("ComicInfo.xml", "<ComicInfo>" + embedded + "</ComicInfo>")
+        owner.scan(archive_root)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            rows = json.loads(owner.request(f"/api/metadata-suggestions?root={archive_root}", 200))["items"]
+            if len(rows) == 2 and all(row["lookupComplete"] and not row["queued"] for row in rows):
+                break
+            time.sleep(0.25)
+        else:
+            raise AssertionError(f"Embedded metadata queue did not settle: {rows}")
+        by_title = {row["title"]: row for row in rows}
+        missing = by_title["Embedded Title Missing"]
+        conflict = by_title["Embedded Title Conflict"]
+        assert missing["libraryMatches"][0]["id"] == work and missing["libraryMatches"][0]["preferred"], missing
+        assert conflict["libraryMatches"][0]["id"] == work and not conflict["libraryMatches"][0]["preferred"], conflict
+        assert owner.files(archive_root, "?view=library")["total"] == 4
 
 
 def verify_installed_app(executable, fixture):
