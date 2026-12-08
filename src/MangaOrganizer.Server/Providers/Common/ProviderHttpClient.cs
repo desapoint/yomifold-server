@@ -35,8 +35,9 @@ internal abstract class ProviderHttpClient : IDisposable
 
     public abstract string Id { get; }
     protected virtual bool CacheResponses => true;
-    protected virtual ValueTask<string?> Authorize(Uri apiOrigin, string? rejected, CancellationToken cancellationToken) =>
+    protected virtual ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestPriority priority) =>
         ValueTask.FromResult<string?>(null);
+    protected virtual void RejectAuthorization(string token) { }
 
     protected ProviderResponse? CachedGet(string path) =>
         cache.TryGetValue<ProviderResponse>((path, (string?)null), out var result) ? result : null;
@@ -51,25 +52,30 @@ internal abstract class ProviderHttpClient : IDisposable
         {
             try
             {
+                var origin = client.BaseAddress!;
+                var destination = new Uri(origin, path);
+                if (destination.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority))
+                    throw new MetadataLookupException($"Invalid {Id} request destination.");
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
+                    if (attempt == 0 && !refresh && cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
+                    // Authentication owns a separate prioritized scheduler. Never hold
+                    // the metadata API gate while waiting for or exchanging a token.
+                    var token = await Authorize(origin, overall, priority);
                     var cacheHit = false;
                     using var lease = await requests.EnterRequestAsync(priority, overall, cacheReady:
                         attempt == 0 && !refresh ? () => cacheHit = cache.TryGetValue<ProviderResponse>(key, out cached) : null);
                     if (cacheHit) return cached;
                     var result = await requests.ExecuteAsync<(bool Retry, ProviderResponse? Value)>(overall, async network =>
                     {
-                        var origin = client.BaseAddress!;
-                        var destination = new Uri(origin, path);
-                        if (destination.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority))
-                            throw new MetadataLookupException($"Invalid {Id} request destination.");
-                        var token = await Authorize(origin, null, network);
                         using var response = await Send(destination, body, token, network);
-                        if (attempt == 0 && response.StatusCode == HttpStatusCode.Unauthorized && token is not null)
+                        if (response.StatusCode == HttpStatusCode.Unauthorized && token is not null)
                         {
-                            // Renew before yielding; the retry itself needs a fresh slot.
-                            await Authorize(origin, token, network);
-                            return (true, null);
+                            // Invalidate only the rejected token, without performing network
+                            // work inside the metadata gate. Retry after both gates are released.
+                            RejectAuthorization(token);
+                            if (attempt == 0) return (true, null);
+                            throw new MetadataLookupException($"{Id} rejected authentication.", kind: "authentication");
                         }
                         if (response.StatusCode == HttpStatusCode.NotFound && body is null) return (false, null);
                         if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)

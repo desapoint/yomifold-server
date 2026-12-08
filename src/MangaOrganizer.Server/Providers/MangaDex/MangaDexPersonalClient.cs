@@ -12,42 +12,86 @@ internal sealed class MangaDexPersonalClient(string? username, string? password,
         Timeout = System.Threading.Timeout.InfiniteTimeSpan,
         MaxResponseContentBufferSize = 64 * 1024,
     };
-    private string? accessToken;
+    // Authentication has its own host policy. The token state is immutable
+    // for lock-free cache hits; refresh credentials are only accessed under
+    // the authentication scheduler's gate.
+    private readonly ProviderRequestScheduler requests = new("MangaDex authentication",
+        new(TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(3),
+            ExecutionBudget: ProviderRequestTimeouts.AuthenticationExecution));
+    private sealed record Access(string Token, DateTimeOffset Expires);
+    private Access? access;
     private string? refreshToken;
-    private DateTimeOffset expires;
     private DateTimeOffset retryAt;
 
-    // The provider transport serializes requests, including token exchanges.
-    internal async ValueTask<string?> Authorize(Uri apiOrigin, string? rejected, CancellationToken cancellationToken)
+    private string? CurrentToken()
+    {
+        var current = Volatile.Read(ref access);
+        return current is not null && DateTimeOffset.UtcNow < current.Expires ? current.Token : null;
+    }
+
+    internal void Reject(string token)
+    {
+        // Another request may already have renewed the rejected token.
+        // Never invalidate that newer token.
+        while (Volatile.Read(ref access) is { } current && current.Token == token)
+            if (Interlocked.CompareExchange(ref access, null, current) == current) return;
+    }
+
+    internal async ValueTask<string?> Authorize(Uri apiOrigin, CancellationToken cancellationToken, ProviderRequestPriority priority)
     {
         if (new[] { username, password, clientId, clientSecret }.All(string.IsNullOrEmpty)) return null;
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password) ||
             string.IsNullOrWhiteSpace(clientId) || string.IsNullOrEmpty(clientSecret))
             throw new MetadataLookupException("Configure all four MangaDex personal-client credentials.", kind: "authentication");
 
-        var now = DateTimeOffset.UtcNow;
-        if (accessToken is not null && accessToken != rejected && now < expires) return accessToken;
-        if (now < retryAt) throw new MetadataLookupException("MangaDex authentication is temporarily unavailable.", retryAt, kind: "authentication");
-
-        // A loopback provider override keeps its fixture tokens and credentials on the same machine.
+        cancellationToken.ThrowIfCancellationRequested();
+        if (CurrentToken() is { } token) return token;
+        // A loopback override keeps fixture tokens and credentials local.
         var endpoint = apiOrigin.IsLoopback ? new Uri(apiOrigin, TokenPath) : AuthEndpoint;
-        if (refreshToken is { } existing && await Exchange(endpoint, new()
-            {
-                ["grant_type"] = "refresh_token",
-                ["refresh_token"] = existing,
-            }, cancellationToken)) return accessToken;
-        refreshToken = null;
-        if (!await Exchange(endpoint, new()
-            {
-                ["grant_type"] = "password",
-                ["username"] = username!,
-                ["password"] = password!,
-            }, cancellationToken))
+        return await requests.RunOperationAsync<string?>(priority, cancellationToken, async overall =>
         {
-            retryAt = now.AddMinutes(5);
-            throw new MetadataLookupException("MangaDex rejected the personal-client credentials. Check the server configuration.", kind: "authentication");
-        }
-        return accessToken;
+            try
+            {
+                // Refresh and password fallback are individual exchanges.
+                // Release the gate between them so explicit actions can win.
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    string? cached = null;
+                    using var lease = await requests.EnterRequestAsync(priority, overall,
+                        cacheReady: () => (cached = CurrentToken()) is not null);
+                    if (cached is not null) return cached;
+                    if (DateTimeOffset.UtcNow < retryAt)
+                        throw new MetadataLookupException("MangaDex authentication is temporarily unavailable.", retryAt, kind: "authentication");
+                    var existing = refreshToken;
+                    var form = existing is not null ? new Dictionary<string, string>
+                    {
+                        ["grant_type"] = "refresh_token",
+                        ["refresh_token"] = existing,
+                    } : new Dictionary<string, string>
+                    {
+                        ["grant_type"] = "password",
+                        ["username"] = username!,
+                        ["password"] = password!,
+                    };
+                    if (await requests.ExecuteAsync(overall, network => Exchange(endpoint, form, network)))
+                        return Volatile.Read(ref access)?.Token ??
+                            throw new MetadataLookupException("MangaDex returned no usable access token.", kind: "authentication");
+                    if (existing is not null)
+                    {
+                        refreshToken = null;
+                        continue;
+                    }
+                    retryAt = DateTimeOffset.UtcNow.AddMinutes(5);
+                    throw new MetadataLookupException("MangaDex rejected the personal-client credentials. Check the server configuration.",
+                        retryAt, kind: "authentication");
+                }
+                throw new MetadataLookupException("MangaDex authentication failed.", kind: "authentication");
+            }
+            catch (Exception error) when (error is HttpRequestException or IOException or JsonException)
+            {
+                throw new MetadataLookupException("MangaDex authentication is unavailable.", kind: "authentication");
+            }
+        });
     }
 
     private async Task<bool> Exchange(Uri endpoint, Dictionary<string, string> form, CancellationToken cancellationToken)
@@ -58,36 +102,36 @@ internal sealed class MangaDexPersonalClient(string? username, string? password,
         request.Headers.UserAgent.ParseAdd("Yomifold/1.0");
         using var response = await http.SendAsync(request, cancellationToken);
         if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
-        {
-            var now = DateTimeOffset.UtcNow;
-            retryAt = response.Headers.RetryAfter?.Date ?? now.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1));
-            throw new MetadataLookupException("MangaDex is temporarily limiting authentication.", retryAt, kind: "rate-limited");
-        }
+            throw requests.RateLimited(response.Headers.RetryAfter);
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
         {
             retryAt = DateTimeOffset.UtcNow.AddMinutes(5);
-            throw new MetadataLookupException("MangaDex refused personal-client authentication.", kind: "authentication");
+            throw new MetadataLookupException("MangaDex refused personal-client authentication.", retryAt, kind: "authentication");
         }
         if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.BadRequest)
             throw new MetadataLookupException("MangaDex authentication is unavailable.", kind: "authentication");
 
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(cancellationToken));
+        using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
+            cancellationToken: cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             if (body.RootElement.Text("error", 50) == "invalid_grant") return false;
             retryAt = DateTimeOffset.UtcNow.AddMinutes(5);
-            throw new MetadataLookupException("MangaDex rejected the personal-client configuration.", kind: "authentication");
+            throw new MetadataLookupException("MangaDex rejected the personal-client configuration.", retryAt, kind: "authentication");
         }
         if (body.RootElement.Text("access_token", 8192) is not { } token ||
             token.Any(character => char.IsControl(character) || char.IsWhiteSpace(character)))
             throw new MetadataLookupException("MangaDex returned an invalid access token.", kind: "authentication");
 
         var lifetime = body.RootElement.Number("expires_in", 86_400) ?? 900;
-        expires = DateTimeOffset.UtcNow.AddSeconds(Math.Max(0, lifetime - 30));
-        accessToken = token;
         refreshToken = body.RootElement.Text("refresh_token", 8192) ?? refreshToken;
+        Volatile.Write(ref access, new Access(token, DateTimeOffset.UtcNow.AddSeconds(Math.Max(0, lifetime - 30))));
         return true;
     }
 
-    public void Dispose() => http.Dispose();
+    public void Dispose()
+    {
+        http.Dispose();
+        requests.Dispose();
+    }
 }

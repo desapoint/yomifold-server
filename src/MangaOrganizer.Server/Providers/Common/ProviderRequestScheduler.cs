@@ -28,6 +28,7 @@ internal static class ProviderRequestTimeouts
     internal static readonly TimeSpan BackgroundSearch = TimeSpan.FromSeconds(15);
     internal static readonly TimeSpan PublicationSummary = TimeSpan.FromSeconds(45);
     internal static readonly TimeSpan ArtworkExecution = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan AuthenticationExecution = TimeSpan.FromSeconds(10);
 
     internal static bool IsForeground(ProviderRequestPriority priority) =>
         priority is ProviderRequestPriority.Interactive or ProviderRequestPriority.Display;
