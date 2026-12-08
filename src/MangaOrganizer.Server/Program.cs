@@ -99,7 +99,7 @@ builder.Services.AddSingleton(services => new ManagedFileOperations(services.Get
 builder.Services.AddProviderModules();
 builder.Services.AddMetadataProviderSources();
 builder.Services.AddSingleton<LibraryMetadataRefresh>();
-builder.Services.AddSingleton<ProviderProgressSync>();
+builder.Services.AddSingleton<PublicationSummaryRefresh>();
 builder.Services.AddSingleton<GitHubReleaseFeed>();
 builder.Services.AddSingleton(services => new ServerUpdater(services.GetRequiredService<GitHubReleaseFeed>(), installation, dataDirectory, args));
 builder.Services.AddHostedService(services => services.GetRequiredService<LibraryScanQueue>());
