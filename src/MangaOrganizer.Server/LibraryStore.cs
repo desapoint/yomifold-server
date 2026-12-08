@@ -165,10 +165,11 @@ internal sealed partial class LibraryStore
             if (!command.Parameters.Contains("$seriesKey")) command.Parameters.AddWithValue("$seriesKey", DBNull.Value);
             var candidate = SeriesFilterCandidates(advanced);
             var seriesQuery = SeriesQuery("library");
-            BindChapterCoverageMetrics(command, seriesQuery, advanced, owner);
             var query = seriesQuery + SeriesCoverageFilter(advanced);
+            var selection = " WHERE " + SeriesTagFilter;
             var filter = " FROM " + candidate + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
-                + " WHERE " + SeriesTagFilter + BindAdvancedFilter(command, advanced, owner);
+                + selection + BindAdvancedFilter(command, advanced, owner);
+            BindChapterCoverageMetrics(command, seriesQuery, advanced, owner, selection);
             if (readingCache is not null) filter = readingCache.BindStatusFilter(command, query, filter, advanced?.Reading);
             var filters = query + ", filtered_series AS (SELECT candidate.root_id, candidate.series_key" + filter + ") ";
             volumeCoverage = filters + (volumeCoverage.Length == 0 ? "" : ", " + volumeCoverage["WITH ".Length..]);

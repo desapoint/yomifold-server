@@ -193,9 +193,7 @@ internal sealed partial class LibraryStore
             ($collection IS NULL OR EXISTS (SELECT 1 FROM series_collection_item i
                 WHERE i.collection_id = $collection AND i.root_id = candidate.root_id AND i.series_key = candidate.series_key))
             """;
-        var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
-            + " WHERE " + SeriesTagFilter +
-            BindAdvancedFilter(command, advanced, owner) + (published ? """
+        var selection = " WHERE " + SeriesTagFilter + (published ? """
                  AND ($search = '' OR EXISTS(SELECT 1 FROM published_members candidate_member
                     WHERE candidate_member.root_id = candidate.root_id AND candidate_member.library_key = candidate.series_key AND
                 """ + " " + TitleMatch("candidate_member") + """
@@ -204,6 +202,8 @@ internal sealed partial class LibraryStore
                     ON member.root_id = i.root_id AND member.series_key = i.series_key
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
+        var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
+            + selection + BindAdvancedFilter(command, advanced, owner);
         var includeMatches = IsIntakeView(view);
         var configuration = includeMatches ? ReadMetadataProviderConfiguration(database, transaction) : new([]);
         var preferences = configuration.Providers;
@@ -217,7 +217,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$search", filters.Search);
         BindTagFilter(command, filters);
         command.Parameters.AddWithValue("$collection", (object?)manualCollection ?? DBNull.Value);
-        BindChapterCoverageMetrics(command, seriesQuery, advanced, owner);
+        BindChapterCoverageMetrics(command, seriesQuery, advanced, owner, selection);
         if (readingCache is not null)
         {
             if (!command.Parameters.Contains("$readingOwner")) command.Parameters.AddWithValue("$readingOwner", owner!.Value);

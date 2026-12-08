@@ -70,6 +70,14 @@ internal sealed partial class LibraryStore
     private static void RegisterTagMatch(SqliteConnection database) => database.CreateFunction<string?, string, bool>("tag_equals",
         (left, right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase), isDeterministic: true);
 
+    // Keep the cheap metadata predicates identical in preselection and in the
+    // final filter. They do not depend on chapter or reader-state projection.
+    private const string ReportedSeriesFilter = """
+         AND ($minTotalChapters IS NULL OR candidate.total_chapters >= $minTotalChapters)
+         AND ($maxTotalChapters IS NULL OR candidate.total_chapters <= $maxTotalChapters)
+         AND ($publicationStatus IS NULL OR replace(trim(candidate.status), ' ', '_') = $publicationStatus COLLATE NOCASE)
+        """;
+
     private static string BindAdvancedFilter(SqliteCommand command, LibraryFilters? filter, Guid? owner)
     {
         if (filter is not { Active: true }) return "";
@@ -82,11 +90,7 @@ internal sealed partial class LibraryStore
         Add("$maxPagesPerChapter", filter.MaxPagesPerChapter);
         Add("$availability", filter.Availability);
         Add("$publicationStatus", filter.PublicationStatus);
-        return """
-             AND ($minTotalChapters IS NULL OR candidate.total_chapters >= $minTotalChapters)
-             AND ($maxTotalChapters IS NULL OR candidate.total_chapters <= $maxTotalChapters)
-             AND ($publicationStatus IS NULL OR replace(trim(candidate.status), ' ', '_') = $publicationStatus COLLATE NOCASE)
-            """ + (filter.NeedsCoverage ? """
+        return ReportedSeriesFilter + (filter.NeedsCoverage ? """
              AND ($minAvailableChapters IS NULL OR candidate.available_chapters >= $minAvailableChapters)
              AND ($maxAvailableChapters IS NULL OR candidate.available_chapters <= $maxAvailableChapters)
              AND ($availability IS NULL OR candidate.availability = $availability)
@@ -136,21 +140,38 @@ internal sealed partial class LibraryStore
 
     private static string SeriesFilterCandidates(LibraryFilters? filter) => filter is not { NeedsCoverage: true } ? "folder_series" : "filter_metrics";
 
-    // Use the exact same per-work projection as the chapter list/details and reading cards.
-    // Only advanced coverage requests pay this cost. The listing transaction keeps the
-    // candidate groups and their metrics in one snapshot, without persistent parallel counts.
-    private static void BindChapterCoverageMetrics(SqliteCommand listing, string seriesQuery, LibraryFilters? filter, Guid? owner)
+    // Use the same per-work projection as details, without recalculating work
+    // membership for every candidate. Preselect using only predicates shared
+    // with the final query; never page or filter by coverage before computing it.
+    // Both phases stay in the listing transaction, with no additional cache.
+    private static void BindChapterCoverageMetrics(SqliteCommand listing, string seriesQuery, LibraryFilters? filter, Guid? owner,
+        string selection)
     {
         if (filter is not { NeedsCoverage: true }) return;
-        listing.CommandText = seriesQuery + " SELECT root_id, series_key, total_chapters FROM folder_series;";
-        var groups = new List<(Guid Root, string Series, int? Reported)>();
+        listing.CommandText = seriesQuery + """
+            , coverage_members AS MATERIALIZED (
+                SELECT root_id, library_key, json_group_array(series_key ORDER BY series_key) AS member_keys
+                FROM published_members GROUP BY root_id, library_key
+            )
+            SELECT candidate.root_id, candidate.series_key, candidate.total_chapters, members.member_keys
+            FROM folder_series candidate JOIN coverage_members members
+                ON members.root_id = candidate.root_id AND members.library_key = candidate.series_key
+            """ + selection + ReportedSeriesFilter;
+        var groups = new List<(Guid Root, string Series, int? Reported, string MemberKeys)>();
         using (var rows = listing.ExecuteReader())
-            while (rows.Read()) groups.Add((rows.GetGuid(0), rows.GetString(1), ReadInt(rows, 2)));
+            while (rows.Read()) groups.Add((rows.GetGuid(0), rows.GetString(1), ReadInt(rows, 2), rows.GetString(3)));
 
         var metrics = new List<object>(groups.Count);
         foreach (var group in groups)
         {
-            using var command = GroupCommand(listing.Connection!, listing.Transaction!, group.Root, group.Series, published: true);
+            // The published cohort is already available from SeriesQuery, as
+            // it is in CoverReadingCache. Reuse it rather than scan all groups
+            // again through BindSeriesGroup for each candidate.
+            using var command = listing.Connection!.CreateCommand();
+            command.Transaction = listing.Transaction;
+            command.Parameters.AddWithValue("$root", group.Root);
+            command.Parameters.AddWithValue("$series", group.Series);
+            command.Parameters.AddWithValue("$seriesKeys", group.MemberKeys);
             AddWorkKey(command, group.Root);
             command.Parameters.AddWithValue("$owner", owner ?? Guid.Empty);
             command.Parameters.AddWithValue("$released", group.Reported ?? 0);
@@ -167,15 +188,22 @@ internal sealed partial class LibraryStore
         if (filter is not { NeedsCoverage: true }) return "";
 
         return """
-            , filter_files AS MATERIALIZED (
+            , chapter_metrics AS MATERIALIZED (
+                SELECT json_extract(value, '$.key') AS work_group,
+                    json_extract(value, '$.owned') AS available_chapters,
+                    json_extract(value, '$.identified') AS identified_chapters,
+                    json_extract(value, '$.missing') AS known_missing,
+                    json_extract(value, '$.unavailable') AS unavailable_chapters,
+                    json_extract(value, '$.unresolved') AS unresolved_chapters
+                FROM json_each($chapterMetrics)
+            ), filter_files AS MATERIALIZED (
                 SELECT f.id, f.root_id, f.series_key, f.content_id, f.volume_hint, f.chapter_hint, member.library_key
                 FROM published_members member JOIN library_file_numbered f ON f.root_id = member.root_id AND f.series_key = member.series_key
+                JOIN chapter_metrics metrics ON metrics.work_group = lower(member.root_id) || '/' || member.library_key
                 WHERE f.content_id IS NOT NULL
             """ + LibraryVisibility + """
             ), filter_chapters AS MATERIALIZED (
             """ + IndexedChapterRows("filter_files", "f.root_id, f.library_key, f.content_id", "1") + """
-            ), filter_labels AS MATERIALIZED (
-                SELECT root_id, library_key, volume, chapter FROM filter_chapters GROUP BY root_id, library_key, volume, chapter
             ), filter_content AS MATERIALIZED (
                 SELECT files.root_id, files.library_key, files.content_id,
                     MIN(files.volume_hint) AS volume, COUNT(DISTINCT files.volume_hint) = 1
@@ -191,11 +219,8 @@ internal sealed partial class LibraryStore
                         AND chapter.volume <> file.volume_hint)
             ), filter_coverage AS (
                 SELECT candidate.*,
-                    COALESCE(json_extract(metrics.value, '$.owned'), 0) AS available_chapters,
-                    COALESCE(json_extract(metrics.value, '$.identified'), 0) AS identified_chapters,
-                    COALESCE(json_extract(metrics.value, '$.missing'), 0) AS known_missing,
-                    COALESCE(json_extract(metrics.value, '$.unavailable'), 0) AS unavailable_chapters,
-                    COALESCE(json_extract(metrics.value, '$.unresolved'), 0) AS unresolved_chapters,
+                    metrics.available_chapters, metrics.identified_chapters, metrics.known_missing,
+                    metrics.unavailable_chapters, metrics.unresolved_chapters,
                     (SELECT COUNT(*) FROM filter_volumes volume WHERE volume.root_id = candidate.root_id
                         AND volume.library_key = candidate.series_key
                         AND CAST(CAST(volume.volume AS INTEGER) AS TEXT) = volume.volume
@@ -203,8 +228,8 @@ internal sealed partial class LibraryStore
                     NOT EXISTS (SELECT 1 FROM filter_content content WHERE content.root_id = candidate.root_id
                         AND content.library_key = candidate.series_key AND NOT content.mapped) AS all_chapters_mapped
                 FROM folder_series candidate
-                LEFT JOIN json_each($chapterMetrics) metrics
-                    ON json_extract(metrics.value, '$.key') = lower(candidate.root_id) || '/' || candidate.series_key
+                JOIN chapter_metrics metrics
+                    ON metrics.work_group = lower(candidate.root_id) || '/' || candidate.series_key
             ), filter_metrics AS (
                 SELECT candidate.*, CASE
                     WHEN known_missing > 0 THEN 'missing'
