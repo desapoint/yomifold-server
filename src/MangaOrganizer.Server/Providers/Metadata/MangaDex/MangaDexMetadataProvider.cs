@@ -14,12 +14,13 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
     public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh) =>
         ReadListing(id, cancellationToken, refresh);
 
-    public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        var response = await client.SearchSeries(title, cancellationToken);
+        var response = await client.SearchSeries(title, cancellationToken, priority);
         var matches = new List<CatalogMetadataMatch>();
         foreach (var series in response.Json.RequiredArray("data", Id).EnumerateArray().Take(8))
-            if (await Map(series, response.ObservedAt, cancellationToken) is { } match) matches.Add(match);
+            if (await Map(series, response.ObservedAt, cancellationToken, priority: priority) is { } match) matches.Add(match);
         return matches;
     }
 
@@ -31,7 +32,8 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
         return result?.Id == key ? result : throw new MetadataLookupException("MangaDex did not return the requested series.");
     }
 
-    private async Task<CatalogMetadataMatch?> Map(JsonElement series, DateTimeOffset observedAt, CancellationToken cancellationToken, bool refresh = false)
+    private async Task<CatalogMetadataMatch?> Map(JsonElement series, DateTimeOffset observedAt, CancellationToken cancellationToken, bool refresh = false,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         if (MangaDexClient.ResourceId(series) is not { } id || series.Text("type", 20) != "manga") return null;
         var values = series.Get("attributes");
@@ -48,7 +50,7 @@ internal sealed class MangaDexMetadataProvider(MangaDexClient client) : IRemoteM
             .Where(entry => entry.Name is not null && entry.Type is "author" or "artist")
             .Select(entry => new MetadataCredit(entry.Name!, entry.Type == "author" ? "Story" : "Art")).ToArray();
         var coverArt = relationships.FirstOrDefault(entry => entry.Text("type", 20) == "cover_art");
-        var cover = await client.ReadCover(id, coverArt, cancellationToken, refresh);
+        var cover = await client.ReadCover(id, coverArt, cancellationToken, refresh, priority);
         var tags = values.Items("tags").Select(entry => entry.Get("attributes")).ToArray();
         var genres = tags.Where(entry => entry.Text("group", 20) == "genre")
             .Select(entry => Localized(entry.Get("name"), 100)).Names();

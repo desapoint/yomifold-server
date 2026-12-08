@@ -9,11 +9,9 @@ internal abstract class ProviderHttpClient : IDisposable
 {
     private readonly HttpClient client;
     private readonly MemoryCache cache = new(new MemoryCacheOptions { SizeLimit = 8 * 1024 * 1024 });
-    private readonly SemaphoreSlim requests = new(1);
-    private DateTimeOffset nextRequest;
-    private DateTimeOffset cooldown;
+    private readonly ProviderRequestScheduler requests;
 
-    protected ProviderHttpClient(Uri endpoint, string? localEndpoint)
+    protected ProviderHttpClient(Uri endpoint, string? localEndpoint, string provider, ProviderRequestPolicy policy)
     {
         if (!string.IsNullOrWhiteSpace(localEndpoint))
         {
@@ -32,6 +30,7 @@ internal abstract class ProviderHttpClient : IDisposable
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Yomifold/1.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        requests = new(provider, policy);
     }
 
     public abstract string Id { get; }
@@ -39,7 +38,11 @@ internal abstract class ProviderHttpClient : IDisposable
     protected virtual ValueTask<string?> Authorize(Uri apiOrigin, string? rejected, CancellationToken cancellationToken) =>
         ValueTask.FromResult<string?>(null);
 
-    protected async Task<ProviderResponse?> Request(string path, CancellationToken cancellationToken, object? payload = null, bool refresh = false)
+    protected ProviderResponse? CachedGet(string path) =>
+        cache.TryGetValue<ProviderResponse>((path, (string?)null), out var result) ? result : null;
+
+    protected async Task<ProviderResponse?> Request(string path, CancellationToken cancellationToken, object? payload = null,
+        bool refresh = false, ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         var body = payload is null ? null : JsonSerializer.Serialize(payload);
         var key = (path, body);
@@ -48,14 +51,10 @@ internal abstract class ProviderHttpClient : IDisposable
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
         try
         {
-            await requests.WaitAsync(deadline.Token);
-            try
+            using (await requests.EnterAsync(priority, deadline.Token))
             {
                 if (!refresh && cache.TryGetValue<ProviderResponse>(key, out cached)) return cached;
-                var now = DateTimeOffset.UtcNow;
-                if (cooldown > now) throw new MetadataLookupException($"{Id} is rate limited.", cooldown);
-                if (nextRequest > now) await Task.Delay(nextRequest - now, deadline.Token);
-                nextRequest = DateTimeOffset.UtcNow.AddSeconds(3);
+                await requests.WaitForSlotAsync(priority, deadline.Token);
                 var origin = client.BaseAddress!;
                 var destination = new Uri(origin, path);
                 if (destination.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority))
@@ -68,11 +67,7 @@ internal abstract class ProviderHttpClient : IDisposable
                 var response = retry ?? first;
                 if (response.StatusCode == HttpStatusCode.NotFound && body is null) return null;
                 if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
-                {
-                    cooldown = response.Headers.RetryAfter?.Date ??
-                        DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1));
-                    throw new MetadataLookupException($"{Id} is temporarily unavailable.", cooldown);
-                }
+                    throw requests.RateLimited(response.Headers.RetryAfter);
                 if (!response.IsSuccessStatusCode) throw new MetadataLookupException($"{Id} rejected the request.");
                 using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(deadline.Token),
                     cancellationToken: deadline.Token);
@@ -84,7 +79,6 @@ internal abstract class ProviderHttpClient : IDisposable
                 });
                 return result;
             }
-            finally { requests.Release(); }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

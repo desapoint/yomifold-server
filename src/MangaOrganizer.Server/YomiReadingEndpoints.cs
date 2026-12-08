@@ -60,7 +60,7 @@ internal static class YomiReadingEndpoints
             });
         });
 
-        reading.MapGet("/series/{root:guid}/{key}/cover", async (Guid root, string key, LibraryStore store, MetadataAgent agent,
+        reading.MapGet("/series/{root:guid}/{key}/cover", async (Guid root, string key, LibraryStore store, ProviderArtworkService agent,
             HttpContext context, CancellationToken cancellation) =>
         {
             if (ReadPublishedSeries(store, root, key) is not { CoverSeriesKey: { } coverKey } ||

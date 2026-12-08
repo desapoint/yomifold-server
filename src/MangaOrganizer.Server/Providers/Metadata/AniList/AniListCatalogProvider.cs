@@ -7,11 +7,9 @@ internal sealed class AniListCatalogProvider(AniListMetadataAgent agent) : IRemo
     public string Id => AniListProvider.Definition.Id;
     public bool IsValidId(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0;
 
-    public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken) =>
-        (await agent.Search(title, cancellationToken)).Select(ToCandidate).ToArray();
-
-    public async Task<IReadOnlyList<CatalogMetadataMatch>?> SearchQueued(string title, CancellationToken cancellationToken) =>
-        await agent.SearchQueued(title, cancellationToken) is { } matches ? matches.Select(ToCandidate).ToArray() : null;
+    public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
+        (await agent.Search(title, cancellationToken, priority)).Select(ToCandidate).ToArray();
 
     public async Task<CatalogMetadataMatch?> Read(string id, CancellationToken cancellationToken)
     {

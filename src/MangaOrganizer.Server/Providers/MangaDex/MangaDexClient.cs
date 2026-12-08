@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClient personalClient)
-    : ProviderHttpClient(new Uri("https://api.mangadex.org/"), localEndpoint)
+    : ProviderHttpClient(new Uri("https://api.mangadex.org/"), localEndpoint, MangaDexProvider.Definition.Id,
+        new(TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(3)))
 {
     private const string Includes = "includes%5B%5D=author&includes%5B%5D=artist&includes%5B%5D=cover_art";
 
@@ -12,9 +13,9 @@ internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClie
         personalClient.Authorize(apiOrigin, rejected, cancellationToken);
 
     internal async Task<(JsonElement Json, DateTimeOffset ObservedAt)> SearchSeries(string title,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ProviderRequestPriority priority)
     {
-        var response = await Request($"manga?limit=8&title={Uri.EscapeDataString(title)}&{Includes}", cancellationToken)
+        var response = await Request($"manga?limit=8&title={Uri.EscapeDataString(title)}&{Includes}", cancellationToken, priority: priority)
             ?? throw new MetadataLookupException("MangaDex search is unavailable.");
         return (response.Json, response.ObservedAt);
     }
@@ -26,14 +27,15 @@ internal sealed class MangaDexClient(string? localEndpoint, MangaDexPersonalClie
         return response is null ? null : (response.Json, response.ObservedAt);
     }
 
-    internal async Task<string?> ReadCover(string mangaId, JsonElement relationship, CancellationToken cancellationToken, bool refresh)
+    internal async Task<string?> ReadCover(string mangaId, JsonElement relationship, CancellationToken cancellationToken, bool refresh,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         var filename = relationship.Get("attributes").Text("fileName", 200);
         if (!IsCoverFilename(filename) && ResourceId(relationship) is { } coverId)
         {
             try
             {
-                var response = await Request($"cover/{coverId}", cancellationToken, refresh: refresh);
+                var response = await Request($"cover/{coverId}", cancellationToken, refresh: refresh, priority: priority);
                 var cover = response?.Json.Get("data") ?? default;
                 if (ResourceId(cover) == coverId && cover.Text("type", 20) == "cover_art")
                     filename = cover.Get("attributes").Text("fileName", 200);

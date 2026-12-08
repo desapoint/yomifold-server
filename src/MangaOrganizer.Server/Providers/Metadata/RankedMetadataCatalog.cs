@@ -43,9 +43,13 @@ internal sealed class RankedMetadataCatalog(IEnumerable<IRemoteMetadataProvider>
             deadline.CancelAfter(TimeSpan.FromSeconds(13));
             try
             {
-                var matches = queued ? await remote[id].SearchQueued(title, deadline.Token) : await remote[id].Search(title, deadline.Token);
-                if (matches is null) return new([], [new(id, DateTimeOffset.UtcNow.AddSeconds(3), Deferred: true)]);
+                var matches = await remote[id].Search(title, deadline.Token,
+                    queued ? ProviderRequestPriority.Background : ProviderRequestPriority.Interactive);
                 return new(matches.DistinctBy(match => match.Id).Select(match => MetadataTitlePreferences.Apply(match, titleOrder)).OrderByDescending(match => MatchRank(match.Metadata, titleKey)).ToArray(), []);
+            }
+            catch (ProviderRequestDeferredException deferred)
+            {
+                return new([], [new(id, deferred.RetryAt, Deferred: true)]);
             }
             catch (MetadataLookupException error)
             {

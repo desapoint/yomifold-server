@@ -11,11 +11,8 @@ internal sealed class AniListClient : IDisposable
 {
     private readonly HttpClient client;
     private readonly Uri endpoint;
-    private static readonly TimeSpan MinimumRequestSpacing = TimeSpan.FromSeconds(3);
-    private readonly SemaphoreSlim requestGate = new(1);
-    private int interactiveRequests;
-    private DateTimeOffset rateLimitUntil;
-    private DateTimeOffset nextRequestAt;
+    private readonly ProviderRequestScheduler requests = new(AniListProvider.Definition.Id,
+        new(TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(3)));
 
     public AniListClient(string? localEndpoint)
     {
@@ -41,48 +38,15 @@ internal sealed class AniListClient : IDisposable
     public void Dispose()
     {
         client.Dispose();
-        requestGate.Dispose();
+        requests.Dispose();
     }
 
-    internal async Task<MetadataData?> Request(string query, object variables, CancellationToken cancellationToken, bool queued = false)
+    internal async Task<MetadataData?> Request(string query, object variables, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        if (!queued) Interlocked.Increment(ref interactiveRequests);
-        try
-        {
-            if (queued)
-            {
-                if (Volatile.Read(ref interactiveRequests) != 0 || !await requestGate.WaitAsync(0, cancellationToken))
-                    return null;
-            }
-            else
-            {
-                await requestGate.WaitAsync(cancellationToken);
-            }
-
-            try
-            {
-                if (queued && Volatile.Read(ref interactiveRequests) != 0) return null;
-                var now = DateTimeOffset.UtcNow;
-                if (rateLimitUntil > now)
-                    throw RateLimited(rateLimitUntil);
-                var wait = nextRequestAt - now;
-                if (wait > TimeSpan.Zero)
-                {
-                    if (queued) return null;
-                    await Task.Delay(wait, cancellationToken);
-                }
-                nextRequestAt = DateTimeOffset.UtcNow + MinimumRequestSpacing;
-                return await SendRequest(query, variables, cancellationToken);
-            }
-            finally
-            {
-                requestGate.Release();
-            }
-        }
-        finally
-        {
-            if (!queued) Interlocked.Decrement(ref interactiveRequests);
-        }
+        using var lease = await requests.EnterAsync(priority, cancellationToken);
+        await requests.WaitForSlotAsync(priority, cancellationToken);
+        return await SendRequest(query, variables, cancellationToken);
     }
 
     private async Task<MetadataData?> SendRequest(string query, object variables, CancellationToken cancellationToken)
@@ -93,14 +57,7 @@ internal sealed class AniListClient : IDisposable
             content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             using var response = await client.PostAsync(endpoint, content, cancellationToken);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            {
-                var now = DateTimeOffset.UtcNow;
-                var retry = response.Headers.RetryAfter;
-                var resume = retry?.Date ?? now.Add(retry?.Delta ?? TimeSpan.FromSeconds(60));
-                if (resume <= now) resume = now.AddSeconds(3);
-                rateLimitUntil = resume;
-                throw RateLimited(resume);
-            }
+                throw requests.RateLimited(response.Headers.RetryAfter);
             if (!response.IsSuccessStatusCode)
             {
                 throw new MetadataLookupException("The metadata provider is unavailable. You can enter details manually.");
@@ -120,9 +77,6 @@ internal sealed class AniListClient : IDisposable
             throw new MetadataLookupException("The metadata provider could not be reached. Try again or enter details manually.");
         }
     }
-
-    private static MetadataLookupException RateLimited(DateTimeOffset retryAt) =>
-        new("AniList is rate-limiting requests. Queued lookups will retry later.", retryAt);
 
     internal sealed record MetadataResponse(MetadataData? Data);
     internal sealed record MetadataData(ProviderPage? Page, ProviderMedia? Media);

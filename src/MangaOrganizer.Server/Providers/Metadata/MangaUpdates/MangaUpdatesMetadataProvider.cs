@@ -16,9 +16,10 @@ internal sealed class MangaUpdatesMetadataProvider(MangaUpdatesClient client) : 
     public Task<CatalogMetadataMatch?> ReadForRefresh(string id, CancellationToken cancellationToken, bool refresh) =>
         ReadListing(id, cancellationToken, refresh);
 
-    public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<CatalogMetadataMatch>> Search(string title, CancellationToken cancellationToken,
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        var response = await client.SearchSeries(title, cancellationToken);
+        var response = await client.SearchSeries(title, cancellationToken, priority);
         return response.Json.RequiredArray("results", Id).EnumerateArray().Take(8)
             .Select(result => Map(result.Get("record"), response.ObservedAt, result.Text("hit_title", 300)))
             .OfType<CatalogMetadataMatch>().ToArray();
