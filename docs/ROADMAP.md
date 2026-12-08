@@ -51,7 +51,7 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 
 ### Publication structure refactor (separate implementation sequence)
 
-- [ ] Phase 0.1 (T01/T01A first slice): relocate the three existing parsing/discovery source files without changing their bytes; verify compile, Docker and packaging paths and RF01–RF09 parity gates.
+- [x] Phase 0.1 (T01/T01A first slice): relocate the three existing parsing/discovery source files without changing their bytes; verify compile, Docker and packaging paths and RF01–RF09 parity gates. Hosted CI passed at `77b1cb3`; [PR #149](https://github.com/desapoint/yomifold-server/pull/149) remains unmerged.
 - [ ] Remaining Phase 0 slices: scanning/indexing, publication persistence, reader/continuity, then intake/endpoints; each requires its own qualified PR.
 - [ ] After Phase 0 is green, deliver the independent catalog/count correction (T01B), followed by the bounded numeric-title parser correction (T02A). No functional change is included in Phase 0.1.
 
