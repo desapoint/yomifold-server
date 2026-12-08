@@ -6036,9 +6036,9 @@ def verify_metadata_providers(executable, fixture):
                 owner.request("/api/providers/unknown-provider", 404)
                 presentation = {item["id"]: item for item in json.loads(owner.request("/api/server", 200))["metadataProviders"]}
                 for item in registry:
-                    provider = presentation[item["descriptor"]["id"]]
-                    assert provider["label"] == item["descriptor"]["label"]
-                    assert provider["features"] == item["capabilities"][0]["features"]
+                    descriptor = presentation[item["descriptor"]["id"]]
+                    assert descriptor["label"] == item["descriptor"]["label"]
+                    assert descriptor["features"] == item["capabilities"][0]["features"]
                 assert presentation["anilist"]["listingUrlTemplate"] == "https://anilist.co/manga/{id}"
                 assert presentation["mangadex"]["listingUrlTemplate"] == "https://mangadex.org/title/{id}"
                 assert presentation["bookwalker"]["alternateIdPrefix"] == "de"
