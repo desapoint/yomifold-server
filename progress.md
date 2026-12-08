@@ -51,7 +51,7 @@ Thirteen jobs succeeded, zero failed; one publication job skipped. RF01–RF09 a
 ## Phase 0.2 — scanning and indexing organization
 
 - Date: 2026-12-08.
-- Status: baseline validated; structural implementation in progress.
+- Status: six source relocations implemented and draft PR opened; post-move RF01–RF09 qualification pending.
 - Main: `93c1b0319c804c853b7b74efd99f9be4a91ff8d2`; PR #148 merged.
 - Base: PR #149, `ca61396cc7f47707dacfe4ceeac6cae3531622b2`, retargeted to main, open/draft and mergeable. All four workflows are green on this head.
 - Branch: `refactor/publication-structure-scanning`. Independent stacked PR; no merge authorization.
@@ -60,3 +60,14 @@ Thirteen jobs succeeded, zero failed; one publication job skipped. RF01–RF09 a
 - No new schema or behavior, no split of LibraryStore.cs, no API/client changes. Retain the original scan tests and parity workflow.
 - Local limitations: no local clone, .NET or Docker; hosted checks supply runtime evidence. No real-library/platform qualification claimed.
 - Next recommended task, only after Phase 0.2 RF01–RF09 are green: Phase 0.3 publication persistence. Recheck paths and ownership, particularly release metadata already organized under Library/Metadata/Publication by #148. No subsequent slice included.
+
+### Phase 0.2 implementation evidence
+
+- Documentation and Docker allowlist commit: `82ee70e158abb66a43a6a606a98068afd46247f7`.
+- Exact six-file move commit: `6d35f07008fb225284a8d42fccfab614d3232dc6`.
+- PR: [#150](https://github.com/desapoint/yomifold-server/pull/150), base `refactor/publication-structure-foundation` (PR #149). Draft; no merge.
+- RF01: inspected original and destination Git trees; exactly twelve changed paths in the move commit (six old removed, six new added). Each original blob ID matches its destination and each filename appears exactly once. GitHub compare against the stacked base reports six renames with zero added/deleted C# lines; remaining five changed paths are docs/progress and the two-line Docker allowlist.
+- RF02–RF07: selected baseline passed; candidate hosted builds, tests and package checks pending.
+- RF08: inspected SDK compile globs, explicit test links, Docker recursive copy and CI path filters. Candidate hosted old-path/whitespace audit pending.
+- RF09: reuse the unchanged same-database rescan/rename/checkpoint test; candidate execution pending.
+- Phase 0.3 has not started. Do not mark this slice qualified until candidate CI is green.
