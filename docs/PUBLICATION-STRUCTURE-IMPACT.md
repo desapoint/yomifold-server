@@ -195,4 +195,52 @@ Current AGENTS and plan boundaries rechecked. Required reference documents were 
 ### Baseline and candidate qualification
 
 - Baseline Phase 0.3 PR: all four workflows at `28088b7` passed; exact full tree now on main. Fresh main push qualification subsequently passed: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48146434938), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48146434922), [release](https://github.com/desapoint/yomifold-server/actions/runs/48146434841), including publication.
-- Candidate qualified on `eaa1c432d993f5200a89ea79dd0cb6095cd17042`: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48146984323), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48146986278), [release](https://github.com/desapoint/yomifold-server/actions/runs/48146984318) and [parity](https://github.com/desapoint/yomifold-server/actions/runs/48146984343) ([job log](https://github.com/desapoint/yomifold-server/actions/runs/48146984343/job/147763508154)) passed. Thirteen applicable jobs succeeded, publication skipped. Logs verify six exact renames and RF01/RF08/RF09 same-database, page bytes, progress, rename and checkpoint assertions. RF01–RF09 qualified; merge awaits authorization. No subsequent phase implemented.
+- Candidate qualified on `eaa1c432d993f5200a89ea79dd0cb6095cd17042`: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48146984323), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48146986278), [release](https://github.com/desapoint/yomifold-server/actions/runs/48146984318) and [parity](https://github.com/desapoint/yomifold-server/actions/runs/48146984343) ([job log](https://github.com/desapoint/yomifold-server/actions/runs/48146984343/job/147763508154)) passed. Thirteen applicable jobs succeeded, publication skipped. Logs verify six exact renames and RF01/RF08/RF09 same-database, page bytes, progress, rename and checkpoint assertions. RF01–RF09 qualified at this checkpoint; subsequent final-head retry and owner-authorized merge recorded below.
+
+### Phase 0.4 final-head retry and merge
+
+All four workflows at `04229564a0190dc37914edc8cd1a9fed197cb968` ultimately passed: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48154696625), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48154696645), [parity](https://github.com/desapoint/yomifold-server/actions/runs/48154696628) and [development release](https://github.com/desapoint/yomifold-server/actions/runs/48154696585). The [parity log](https://github.com/desapoint/yomifold-server/actions/runs/48154696628/job/147790782184) confirms six exact moves and RF01/RF08/RF09.
+
+The first Windows ZIP packaging smoke attempt failed at `tests/foundation_smoke.py:4394`, `assert browser.roots() == roots`, after restarting the server ([failed job](https://github.com/desapoint/yomifold-server/actions/runs/48154696585/job/147791315632)). Only documentation differed from the previously green head. The failed job was retried on the identical revision without changes or skipped assertions. The [retry](https://github.com/desapoint/yomifold-server/actions/runs/48154696585/job/147841798993) passed both Windows ZIP and installer smoke tests. Root cause remains unconfirmed; treat the failure as a recorded intermittent-risk observation, not a proven fix. Investigate recurrence independently of the source relocation.
+
+PR #152 was merged with owner authorization into main at `effecfae132a33b5bf132e0d91b82d9010b4df72`. The full merge tree `7a3985b960f3cfc373b334fbff977abb3efab7ab` matches the qualified PR head exactly. Fresh main push CI is separate and pending at this handoff.
+
+## Phase 0.5 — intake persistence and endpoints relocation
+
+Date: 2026-12-08. Plan sections 2.3.1–2.3.4, 11.6 and 12.1. Base main `effecfae132a33b5bf132e0d91b82d9010b4df72`, exact validated Phase 0.4 tree. All five plan-listed files remain at their original paths. No additional layout exception is needed.
+
+### Exact five-file move manifest
+
+Paths relative to `src/MangaOrganizer.Server/`.
+
+| Old path | New path | Original Git blob |
+| --- | --- | --- |
+| LibraryStore.ImportCoverage.cs | Storage/Intake/LibraryStore.ImportCoverage.cs | 0288bad3be67c9609111259a87a3c684097c0e2f |
+| LibraryStore.IntakeNumbering.cs | Storage/Intake/LibraryStore.IntakeNumbering.cs | 1b173e8606f4eeba53f09b05ebd37e8c7f53e6a5 |
+| ChapterEditionEndpoints.cs | Endpoints/ChapterEditionEndpoints.cs | 12d9051ffaf56b49a7fa02d34b9266c9dd128a8a |
+| ReaderEndpoints.cs | Endpoints/ReaderEndpoints.cs | fb42fd4843077b3963c1aab99bb2babf50cadfb4 |
+| YomiReadingEndpoints.cs | Endpoints/YomiReadingEndpoints.cs | 00bc32bdc7025253ffe27bb191a1df85131d2b02 |
+
+### Consumer and build impact
+
+| Existing consumer / boundary | Dependency and preserved behavior |
+| --- | --- |
+| LibraryStore.cs | DraftCoverageJoin and DraftCoverage in inventory queries; preserve staged-versus-published coverage. |
+| Storage/PublicationStructure/LibraryStore.FileCoverage.cs | StageImportCoverage for unpublished coverage edits. Preserve review and revision checks. |
+| LibraryStore.IntakeGrouping.cs | ReadIntakeNumbering, WriteIntakeNumbering and PublishImportDecisions; existing grouping, inferred numbering, reviewed writes and publication transaction boundaries unchanged. |
+| LibraryEndpoints.cs / LibraryStore.IntakeReview.cs | IntakeNumberingEdit and existing intake plan DTOs. Keep grouping endpoints and review implementation in place. |
+| Program.cs | api.MapReader and api.MapYomiReading registrations remain unchanged. |
+| LibraryEndpoints.cs | MapChapterEditions and MapSeriesReaderProfiles extension registration and ReaderEndpoints.TryOwner calls unchanged. |
+| ChapterEditionEndpoints | Existing chapter crosswalk, release/catalog, volume mapping, completion, preference and edition routes and authorization remain unchanged. |
+| ReaderEndpoints | Existing authenticated reader routes, antiforgery, page caching/delivery, progress and continuation; same BookReader and LibraryStore calls. |
+| YomiReadingEndpoints | Existing token and Yomi v1 catalog, virtual chapter IDs, page offsets and cover/page access; no Android or WebUI change. |
+| SDK and test links | Recursive SDK compilation; inspected provider scheduling Compile links unrelated. Migration resources, dependency locks, schema and namespace unchanged. |
+| Dockerfile / CI | Recursive server COPY and src/** filters; add only Storage/Intake/**/*.cs and Endpoints/**/*.cs to Docker allowlist. |
+| Existing tests | Foundation intake grouping, reviewed numbering, split, import evidence reset, chapter crosswalk, reader, Yomi and continuation tests. Existing RF01–RF09 cross-revision parity and migration/package tests reused without changing expectations. |
+
+The current AGENTS instructions were reread and previously reviewed required reference documents' blob IDs rechecked unchanged. The impact inventory is a focused inspection rather than exhaustive local source search; hosted RF08 covers stale paths and whitespace. No local clone, SDK, Docker or live-library runtime result claimed. The known release metadata exception from Phase 0.3 remains unchanged.
+
+### Baseline and candidate qualification
+
+- The exact baseline tree has passed all four Phase 0.4 PR workflows (including the successful Windows retry); fresh main push workflows were still running at implementation start.
+- Candidate RF01–RF09 qualification pending. Phase 0 is not yet complete. After qualification and owner-authorized merge, record final Phase 0 manifest and proceed to T01B in a separate functional PR, not this structural slice.
