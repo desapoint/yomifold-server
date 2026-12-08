@@ -13,6 +13,7 @@ its upstream connection.
 ```text
 Providers/
   AniList/
+    AniListArtworkUrls.cs
     AniListClient.cs
     AniListProvider.cs
   ComicInfo/
@@ -20,6 +21,7 @@ Providers/
   Common/
     MetadataLookupException.cs
     ProviderHttpClient.cs
+    ProviderIdentityRules.cs
     ProviderJson.cs
   Core/
     IProviderCapability.cs
@@ -33,32 +35,41 @@ Providers/
     EHentaiProvider.cs
   MangaBaka/
     MangaBakaClient.cs
+    MangaBakaPolicies.cs
     MangaBakaProvider.cs
   MangaDex/
     MangaDexClient.cs
     MangaDexPersonalClient.cs
+    MangaDexPolicies.cs
     MangaDexProvider.cs
   MangaUpdates/
     MangaUpdatesClient.cs
+    MangaUpdatesPolicies.cs
     MangaUpdatesProvider.cs
   Metadata/
     AniList/
+      Legacy/
+        LegacyImportProviderDraftMigration.cs
+        LegacyProviderSuggestionMigration.cs
       AniListCatalogProvider.cs
-      MetadataAgent.cs
-      MetadataMatch.cs
+      AniListMetadataAgent.cs
+      AniListMetadataMatch.cs
     ComicInfo/
       LibraryComicInfoMetadata.cs
     Common/
       CatalogMetadataMatch.cs
+      ExternalMetadataIdentityPolicies.cs
       IEmbeddedMetadataProvider.cs
       IGalleryMetadataProvider.cs
       ILibraryMetadataSource.cs
       IMetadataProviderModule.cs
       IRemoteMetadataProvider.cs
-      MetadataAgent.Covers.cs
       MetadataCandidateFactory.cs
+      MetadataDescriptions.cs
       MetadataDetails.cs
       MetadataProviderCapabilities.cs
+      ProviderArtworkService.cs
+      ProviderArtworkUrls.cs
     EHentai/
       GalleryMetadataProvider.cs
     MangaBaka/
@@ -106,11 +117,20 @@ Providers/
 - `Metadata/RankedMetadataCatalog` coordinates remote and embedded lookup;
   composition and combined metadata use the registered contracts. The
   shared metadata candidate factory preserves normalized data and provenance.
-- The existing `MetadataAgent` keeps AniList metadata mapping and legacy
-  shared cover processing. Its partial cover implementation uses the same
-  HTTP client as before through `AniListClient.GetArtwork`. This is transitional
-  coupling, not an independent artwork provider. Independent artwork discovery,
-  credentials/settings management, and publication structure are separate work.
+- `Metadata/Common/ProviderArtworkService` owns shared bounded artwork
+  downloads, validation, cache, and processing independently of AniList's
+  GraphQL connection. `ProviderArtworkUrls` dispatches validation through
+  provider module policies. The optional `MANGA_ORGANIZER_ARTWORK_SERVICE_URL`
+  loopback override falls back to the existing metadata service override.
+  This is shared cover processing, not independent artwork discovery.
+- `MetadataDescriptions` provides provider-neutral synopsis normalization.
+  Provider-specific ID and artwork URL rules live with each service, exposed
+  through metadata module policies. Link-only identity normalization is kept
+  separately; unknown external links retain existing normalization behavior.
+- AniList's metadata agent, DTO, adapter and historical data conversion code
+  live under `Metadata/AniList/`. Legacy migrations retain their existing
+  entry points and database behavior. The generic composition, metadata
+  lookup, refresh and cover workflows do not depend on AniList's agent.
 - Existing catalog persistence, import and refresh workflows, series-facing
   endpoints, embedded XML parsing and local artwork extraction remain outside
   the provider module structure.
@@ -196,9 +216,11 @@ passed all 12 executed CI checks at
 [b53f25ef](https://github.com/desapoint/yomifold-server/commit/b53f25ef3ae8fd7cc680e565a9bea832432a092e).
 The owner then approved migrating the remaining five providers in separate
 commits without waiting for CI between each commit. The batch includes all
-provider module, API, WebUI and registry test changes. The final head requires
-full native and Docker build, packaging, migration and fixture regression
-validation before merge. Runtime verification of this final batch is pending.
+provider module, API, WebUI and registry test changes. Follow-up commits standardize publication-summary feature discovery, preserve
+queued request scheduling internally, and isolate provider-specific mapping,
+cover validation and identity rules. The final head requires full native and
+Docker build, packaging, migration and fixture regression validation before
+merge. Runtime verification of the final head is pending.
 No new database migration is required.
 
 The fixture-backed provider smoke test checks authentication, all six registry
