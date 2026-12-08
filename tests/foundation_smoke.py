@@ -1731,6 +1731,9 @@ def verify_external_metadata(executable, fixture):
                     body={**edit, "useProviderTags": True}))
                 assert restored["tags"] == original_tags and not restored.get("hasManualTags")
                 status = {"chapter": "1", "completed": True}
+                assert json.loads(browser.request(url + "/chapters?published=true&search=1", 200))["total"] == 0
+                browser.request(url + "/chapter-progress?published=true", 404, method="PUT", token=browser.csrf(), body=status)
+                declare_chapter(browser, url, "1")
                 browser.request(url + "/chapter-progress?published=true", 204, method="PUT", token=browser.csrf(), body=status)
                 links_url = url + "/provider-links"
                 unlink = {"edits": [{"provider": "anilist", "id": None, "expected": "123"}]}
@@ -4036,7 +4039,10 @@ def verify_catalog_visibility(owner, root, path):
     mapped_releases = json.loads(owner.request(url + "/chapter-releases?published=true&volume=1&chapter=1", 200))
     assert {row["relativePath"] for row in mapped_releases} == {first, later}
     mapped_chapters = json.loads(owner.request(catalog_url + "&availability=multiple", 200))["items"]
-    assert any(chapter["chapter"] == "1" and chapter["readableFiles"] == 2 for chapter in mapped_chapters)
+    canonical = [chapter for chapter in mapped_chapters if chapter.get("chapterId") == extra["id"]]
+    assert len(canonical) == 1 and canonical[0]["chapter"] == "Extra: Afterword" and canonical[0]["readableFiles"] == 2, mapped_chapters
+    aliases = json.loads(owner.request(catalog_url + "&volume=1&search=1&availability=multiple", 200))["items"]
+    assert any(chapter["chapter"] == "1" and chapter["chapterId"] == extra["id"] and chapter["readableFiles"] == 2 for chapter in aliases), aliases
     owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
                   body={"volume": "1", "chapter": "1", "completed": True})
     assert next(row for row in json.loads(owner.request(model, 200))["items"] if row["id"] == extra["id"])["completed"]

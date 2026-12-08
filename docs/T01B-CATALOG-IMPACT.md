@@ -101,3 +101,7 @@ The cover card, details summary and advanced availability filter consume `ReadCh
 ### Additional acceptance fixtures
 
 Added synthetic E01/E02/E04/E05 examples and manual E08/E12/E13/E18 transitions. A reviewed manifest ordinal is used to place named missing units only when the current/next assets share the manifest and evidence agrees. Identity review now distinguishes active indexed/declared references from retained or history-only references; completion/preference still come from the existing owner-scoped canonical state. No claim of full E01–E18 coverage or green runtime gate yet.
+
+### Integrated smoke follow-up
+
+Native and Docker failures on `abb3306` identified two old fixture expectations: provider-only total as permission to mark a nonexistent chapter, and displaying a reviewed alias rather than its canonical label in an unfiltered multiple-release list. Tests now assert rejection before declaration, successful explicit registration and mark, single canonical row with stable ID and both releases, and continued volume/alias-filtered access plus completion. These revised assertions must pass fresh hosted tests; prior reader-only green CI does not qualify this combined candidate. See progress.md for exact runs and remaining gates.
