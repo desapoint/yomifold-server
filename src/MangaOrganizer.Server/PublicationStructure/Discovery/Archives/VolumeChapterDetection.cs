@@ -18,7 +18,7 @@ internal static partial class VolumeChapterDetection
         var pages = ArchivePages.Entries(archive).ToArray();
         if (pages.Length == 0) return null;
 
-        var filename = BookNumbers.ExplicitChapterRange(Path.GetFileNameWithoutExtension(relativePath));
+        var filename = ReleaseNameParser.ExplicitChapterRangeForPath(relativePath);
         var volume = BookNumbers.FromPath(relativePath).Volume;
         var folders = ReadFolders(pages.Select(page => page.FullName), volume, cancellationToken, scan: true)
             .Select(range => range.Chapter).OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).ToArray();

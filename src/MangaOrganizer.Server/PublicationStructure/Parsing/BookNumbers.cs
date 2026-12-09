@@ -10,9 +10,9 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
     internal const string WholeNumber = NumericPublicationLabel.WholeNumber;
     internal const string Number = NumericPublicationLabel.Number;
 
-    public static BookNumbers FromPath(string path, bool useRangeStart = false)
+    public static BookNumbers FromPath(string path, bool useRangeStart = false, string? knownSeriesTitle = null)
     {
-        var hints = ReleaseNameParser.CompatibilityHints(path, useRangeStart);
+        var hints = ReleaseNameParser.CompatibilityHints(path, useRangeStart, knownSeriesTitle);
         return new(hints.Volume, hints.Chapter);
     }
 

@@ -13,7 +13,12 @@ internal static partial class ReleaseNameParser
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const int MatchTimeoutMs = 100;
 
-    public static ParsedReleaseName ParseStem(string stem, NumberingBasis basis = NumberingBasis.Filename)
+    public static ParsedReleaseName ParseStem(string stem, NumberingBasis basis = NumberingBasis.Filename) =>
+        ParseCore(stem, basis, 0, null);
+
+    // A supplied series title protects that prefix from the lexer. The
+    // caller must establish its context independently of the candidate number.
+    private static ParsedReleaseName ParseCore(string stem, NumberingBasis basis, int start, string? seriesTitle)
     {
         if (stem.Length > NumericPublicationLabel.MaxInputLength)
             return new(stem, [], null, [new(ParseDiagnosticCode.InputTooLong, 0, stem.Length)]);
@@ -22,12 +27,15 @@ internal static partial class ReleaseNameParser
             var claims = new List<NumberingClaim>();
             var diagnostics = new List<ParseDiagnostic>();
             var ambiguousTags = new List<AmbiguousVolumeTag>();
-            var tags = Tag().Matches(stem).Cast<Match>().ToArray();
-            var seasonAliases = ReadSeasonAliases(stem, basis, tags, diagnostics);
+            var tags = Tag().Matches(stem, start).Cast<Match>().ToArray();
+            var seasonAliases = ReadSeasonAliases(stem, basis, tags, diagnostics, start);
             var editionContexts = new List<EditionContext>();
             var annotations = new List<ReleaseAnnotation>();
             string? join = null;
-            var cursor = 0;
+            var cursor = start;
+            var leadingOrdinal = ReadLeadingOrdinal(stem, start);
+            if (leadingOrdinal is not null)
+                cursor = leadingOrdinal.Offset + leadingOrdinal.Length;
 
             while (cursor < stem.Length)
             {
@@ -48,6 +56,10 @@ internal static partial class ReleaseNameParser
                 }
 
                 var match = MarkedNumber().Match(stem, cursor);
+                var bareMatch = seriesTitle is not null && leadingOrdinal is null &&
+                    claims.Count == 0 && cursor == start && join is null ? BareNumber().Match(stem, cursor) : null;
+                var bareInitial = bareMatch is { Success: true };
+                if (bareMatch is { Success: true }) match = bareMatch;
                 var tag = match.Success ? tags.FirstOrDefault(item =>
                     item.Index < match.Index && match.Index < item.Index + item.Length) : null;
 
@@ -150,6 +162,19 @@ internal static partial class ReleaseNameParser
                 // Bare members need stronger boundaries than explicitly
                 // marked members. Do not turn a year or lexical title tail
                 // into a claimed chapter just because it follows a comma.
+                if (bareInitial)
+                {
+                    claim = claim with { IsContextualBare = true };
+                    if (claim.Confidence != NumberingConfidence.Unresolved &&
+                        !ValidContextualBare(stem, claim, end))
+                    {
+                        diagnostics.Add(new(ParseDiagnosticCode.AmbiguousNumericSuffix, claim.Offset, stem.Length - claim.Offset));
+                        claim = claim with { Confidence = NumberingConfidence.Unresolved,
+                            RawText = stem[claim.Offset..], Length = stem.Length - claim.Offset };
+                        end = stem.Length;
+                    }
+                }
+
                 if (bareContinuation && claim.Confidence != NumberingConfidence.Unresolved &&
                     (ReleaseYear().IsMatch(claim.RawLabel) || !ValidBareContinuationTail(stem, end)))
                 {
@@ -231,11 +256,11 @@ internal static partial class ReleaseNameParser
                 }
             }
 
-            if (claims.Count == 0 && basis == NumberingBasis.Filename &&
+            if (claims.Count == 0 && seriesTitle is null && basis == NumberingBasis.Filename &&
                 NumericPublicationLabel.Parse(stem) is { } bare)
                 claims.Add(new(NumberingKind.Chapter, NumberingNamespace.Unknown, basis,
                     NumberingConfidence.Explicit, stem, 0, stem.Length, stem, bare, null));
-            if (claims.Count == 0 && basis == NumberingBasis.Filename &&
+            if (claims.Count == 0 && seriesTitle is null && basis == NumberingBasis.Filename &&
                 TryReadNamedExtra(stem, 0, basis, null, allowListJoin: false, out var standaloneExtra, out _))
                 claims.Add(standaloneExtra);
 
@@ -268,14 +293,17 @@ internal static partial class ReleaseNameParser
             var titleEnd = trailingTags.Length == 0 ? stem.Length : trailingTags[0].Index;
             var chapterTitle = ChapterSubtitle(stem, titleEnd, claims, seasonAliases);
             var volumeTitle = VolumeSubtitle(stem, titleEnd, claims, seasonAliases);
-            return new(stem, claims.ToArray(), chapterTitle, diagnostics.ToArray())
+            var parsed = new ParsedReleaseName(stem, claims.ToArray(), chapterTitle, diagnostics.ToArray())
             {
                 AmbiguousVolumeTags = ambiguousTags.ToArray(),
                 SeasonAliases = seasonAliases.ToArray(),
                 EditionContexts = editionContexts.OrderBy(item => item.Offset).ToArray(),
                 ReleaseAnnotations = annotations.OrderBy(item => item.Offset).ToArray(),
-                VolumeTitleCandidate = volumeTitle
+                VolumeTitleCandidate = volumeTitle,
+                SeriesTitleCandidate = seriesTitle,
+                LeadingOrdinal = leadingOrdinal
             };
+            return parsed with { SeriesTitleCandidate = seriesTitle ?? WorkPrefix(stem, parsed) };
         }
         catch (RegexMatchTimeoutException)
         {
@@ -534,15 +562,22 @@ internal static partial class ReleaseNameParser
         result.Claims.GroupBy(claim => claim.Kind).Any(group => group.Count() > 1);
 
     internal static bool BlocksBareChapter(string path) =>
-        IsComplex(ParseStem(Path.GetFileNameWithoutExtension(path.Split('/')[^1])));
+        IsComplex(ParsePathStem(path));
 
     // Only a complete, contiguous typed numbering suffix may remove a
     // compound expression from a work title. Ordinary title heuristics remain.
     internal static string? CompoundTitle(string stem)
     {
         var parsed = ParseStem(stem);
+        if (!IsComplex(parsed) && parsed.ChapterTitleCandidate is null && parsed.VolumeTitleCandidate is null &&
+                parsed.LeadingOrdinal is null) return null;
+        return parsed.SeriesTitleCandidate;
+    }
+
+    private static string? WorkPrefix(string stem, ParsedReleaseName parsed)
+    {
         var claims = parsed.Claims;
-        if (!IsComplex(parsed) || claims.Any(item => item.Confidence == NumberingConfidence.Unresolved)) return null;
+        if (CannotProject(parsed) || claims.Any(item => item.Confidence == NumberingConfidence.Unresolved)) return null;
         if (parsed.SeasonAliases.Length > 0)
             return SeasonAliasTitle(stem, parsed);
         if (claims.Length == 0) return null;
@@ -556,10 +591,10 @@ internal static partial class ReleaseNameParser
         }
         var end = claims[^1].Offset + claims[^1].Length;
         if (!AnnotationsOnly().IsMatch(stem[end..]) &&
-            !(parsed.EditionContexts.Length > 0 && parsed.VolumeTitleCandidate is not null) &&
-            !(parsed.ReleaseAnnotations.Any(item => item.ChapterClaimOffset.HasValue) && parsed.ChapterTitleCandidate is not null))
+            parsed.VolumeTitleCandidate is null && parsed.ChapterTitleCandidate is null)
             return null;
-        var prefix = stem[..claims[0].Offset];
+        var prefix = parsed.LeadingOrdinal is { } ordinal
+            ? stem[(ordinal.Offset + ordinal.Length)..claims[0].Offset] : stem[..claims[0].Offset];
         // An edition tag alone is not a work title. Do not discard a
         // meaningful work prefix or its edition-specific title wording.
         if (parsed.EditionContexts.Any(item => item.Offset == 0 && item.Length <= prefix.Length &&
@@ -572,11 +607,11 @@ internal static partial class ReleaseNameParser
 
     // BookNumbers delegates scan/cover/legacy consumers here. Compound claims
     // never collapse to one chapter or a single volume.
-    internal static (string? Volume, string? Chapter) CompatibilityHints(string path, bool useRangeStart)
+    internal static (string? Volume, string? Chapter) CompatibilityHints(string path, bool useRangeStart, string? knownSeriesTitle = null)
     {
         if (path.Length > 32768) return (null, null);
         var parts = path.Split('/');
-        var parsed = ParseStem(Path.GetFileNameWithoutExtension(parts[^1]));
+        var parsed = ParsePathStem(path, knownSeriesTitle);
         if (CannotProject(parsed)) return (null, null);
         var volumeClaims = OfKind(parsed, NumberingKind.Volume);
         var volume = Hint(volumeClaims, useRangeStart);
@@ -610,9 +645,13 @@ internal static partial class ReleaseNameParser
         return CannotProject(parsed) ? null : Hint(OfKind(parsed, NumberingKind.EditionUnit), useRangeStart: false);
     }
 
-    internal static string[]? ExplicitChapterRange(string stem)
+    internal static string[]? ExplicitChapterRange(string stem) => DeclaredChapterRange(ParseStem(stem));
+
+    internal static string[]? ExplicitChapterRangeForPath(string path, string? knownSeriesTitle = null) =>
+        DeclaredChapterRange(ParsePathStem(path, knownSeriesTitle));
+
+    private static string[]? DeclaredChapterRange(ParsedReleaseName parsed)
     {
-        var parsed = ParseStem(stem);
         var chapters = OfKind(parsed, NumberingKind.Chapter);
         var volumes = OfKind(parsed, NumberingKind.Volume);
         var numbered = chapters.Where(chapter => chapter.Label is not null || chapter.Interval is not null).ToArray();
