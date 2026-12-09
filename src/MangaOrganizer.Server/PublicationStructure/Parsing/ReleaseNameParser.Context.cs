@@ -217,7 +217,7 @@ internal static partial class ReleaseNameParser
         return prefix.TrimEnd().TrimEnd('.', '_', '-', '–', '—').TrimEnd();
     }
 
-    [GeneratedRegex(@"(?<![^\s._–—\[(,+&-])(?:\[\s*season\s+(?<season>" + NumericToken + ")\s*\]|\(\s*season\s+(?<season>" + NumericToken + ")\s*\)|season\s+(?<season>" + NumericToken + "))\s+(?:episode|ep)[\s._-]*(?<episode>" + NumericToken + ")", Options, MatchTimeoutMs)]
+    [GeneratedRegex(@"(?<![^\s._–—\[(,+&-])(?:\[\s*season\s+(?<season>" + NumericToken + @")\s*\]|\(\s*season\s+(?<season>" + NumericToken + @")\s*\)|season\s+(?<season>" + NumericToken + @"))\s+(?:episode|ep)[\s._-]*(?<episode>" + NumericToken + @")", Options, MatchTimeoutMs)]
     private static partial Regex SeasonEpisode();
 
     [GeneratedRegex(@"^v(?<revision>[0-9]{1,4})(?=$|[\s._\[\](),+&–—-])", Options, MatchTimeoutMs)]
