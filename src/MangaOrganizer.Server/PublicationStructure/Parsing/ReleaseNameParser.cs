@@ -532,10 +532,10 @@ internal static partial class ReleaseNameParser
     [GeneratedRegex(@"^(?<raw>(?<letter>[a-z]))(?=$|[\s._\-\[\](),+&])", Options, MatchTimeoutMs)]
     private static partial Regex LetterPart();
 
-    [GeneratedRegex(@"^(?<raw>\s+part\s+(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\]()])", Options, MatchTimeoutMs)]
+    [GeneratedRegex(@"^(?<raw>\s+part\s+(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\](),+&])", Options, MatchTimeoutMs)]
     private static partial Regex PartOrdinal();
 
-    [GeneratedRegex(@"^(?<raw>#(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\]()])", Options, MatchTimeoutMs)]
+    [GeneratedRegex(@"^(?<raw>#(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\](),+&])", Options, MatchTimeoutMs)]
     private static partial Regex HashOrdinal();
 
     [GeneratedRegex(@"\G(?<label>extra\s*:\s*[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|special|prologue|epilogue|bonus|omake|side[\s._-]*story|one[\s._-]*shot|interlude|afterword)(?=$|[\s._\[(,+&])", Options, MatchTimeoutMs)]
