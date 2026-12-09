@@ -35,10 +35,12 @@ internal static partial class ReleaseNameParser
                 // A continuation must start exactly after the delimiter. It
                 // may repeat its marker or inherit the preceding member kind.
                 var kind = match.Groups["volume"].Success ? NumberingKind.Volume : NumberingKind.Chapter;
+                var bareContinuation = false;
                 if (join is not null && (!match.Success ||
                     (match.Index != cursor && tag?.Index != cursor)))
                 {
                     match = BareNumber().Match(stem, cursor);
+                    bareContinuation = true;
                     tag = null;
                     kind = claims[^1].Kind;
                 }
@@ -65,6 +67,15 @@ internal static partial class ReleaseNameParser
 
                 var claim = ReadClaim(stem, match.Index, token, kind, basis, diagnostics, limit, out var title);
                 var end = claim.Offset + claim.Length;
+                // Bare members need stronger boundaries than explicitly
+                // marked members. Do not turn a year or lexical title tail
+                // into a claimed chapter just because it follows a comma.
+                if (bareContinuation && claim.Confidence != NumberingConfidence.Unresolved &&
+                    (ReleaseYear().IsMatch(claim.RawLabel) || !ValidBareContinuationTail(stem, end)))
+                {
+                    RejectContinuation(claims, diagnostics, cursor - join!.Length, stem.Length - cursor + join.Length);
+                    break;
+                }
                 if (tag is not null)
                 {
                     // Only exact enclosed numbering tokens, never number-like
@@ -101,6 +112,7 @@ internal static partial class ReleaseNameParser
                             cursor = tag.Index + tag.Length;
                             continue;
                         }
+                        claim = claim with { IsContextualVolumeTag = true };
                     }
 
                     claim = claim with { RawText = tag.Value, Offset = tag.Index, Length = tag.Length };
@@ -111,7 +123,11 @@ internal static partial class ReleaseNameParser
                 if (kind == NumberingKind.Chapter && title is not null) chapterTitle = title;
                 cursor = end;
                 join = null;
-                if (claim.Confidence == NumberingConfidence.Unresolved) continue;
+                if (claim.Confidence == NumberingConfidence.Unresolved)
+                {
+                    if (claim.RawJoinBefore is not null) RejectKind(claims, claim.Kind);
+                    continue;
+                }
 
                 var separator = ListJoin().Match(stem, cursor);
                 if (separator.Success)
@@ -140,7 +156,8 @@ internal static partial class ReleaseNameParser
                     diagnostics.Add(new(ParseDiagnosticCode.CompoundTooLarge, first.Offset, length));
                     RejectKind(claims, kind);
                 }
-                else if (members.Length > 1 && members.Skip(1).Any(item => item.RawJoinBefore is null))
+                else if (members.Length > 1 && members.Skip(1).Any(item => item.RawJoinBefore is null) &&
+                    !claims.Any(item => item.Kind != kind && item.RawJoinBefore?.Trim() == "+"))
                     diagnostics.Add(new(ParseDiagnosticCode.MultipleClaims, first.Offset, length));
 
                 if (kind == NumberingKind.Chapter && members.Length > 1) chapterTitle = null;
@@ -242,6 +259,11 @@ internal static partial class ReleaseNameParser
             return Unresolved(ParseDiagnosticCode.InvalidLabel, limit);
 
         var trimmed = suffix.AsSpan().TrimStart();
+        var endpoint = RangeTail().Match(suffix);
+        // A complete chained numeric expression must never be misclassified
+        // as a numeric-start subtitle merely because the connector is a word.
+        if (endpoint.Success && RangeTail().IsMatch(suffix[endpoint.Length..]))
+            return Unresolved(ParseDiagnosticCode.ChainedRange, limit);
         // Preserve T02A's fully-spaced numeric-subtitle distinction. The
         // localized range words and repeated markers are not subtitle dashes.
         if (kind == NumberingKind.Chapter && NumericTitleTail().Match(suffix) is { Success: true } text)
@@ -257,7 +279,6 @@ internal static partial class ReleaseNameParser
             return Unresolved(ParseDiagnosticCode.AmbiguousNumericSuffix, limit);
         }
 
-        var endpoint = RangeTail().Match(suffix);
         if (!endpoint.Success) return Claim(NumberingConfidence.Explicit, tokenEnd, first);
         if ((endpoint.Groups["volume"].Success && kind != NumberingKind.Volume) ||
             (endpoint.Groups["chapter"].Success && kind != NumberingKind.Chapter))
@@ -276,6 +297,16 @@ internal static partial class ReleaseNameParser
         if (last.WholePart - first.WholePart + 1 > NumericPublicationLabel.MaxDeclaredMembers)
             return Unresolved(ParseDiagnosticCode.RangeTooLarge, rangeEnd);
         return Claim(NumberingConfidence.Declared, rangeEnd, interval: new(token.Value, first, endToken.Value, last));
+    }
+
+    private static bool ValidBareContinuationTail(string stem, int end)
+    {
+        var tail = stem.AsSpan(end).TrimStart();
+        if (tail.IsEmpty || tail[0] is ',' or '+' or '&' or '(' or '[' or '-' or '–' or '—') return true;
+        // A bare member can be followed by a new explicitly marked scope,
+        // but arbitrary prose or a resolution token is not a list member.
+        var next = MarkedNumber().Match(stem, end);
+        return next.Success && stem.AsSpan(end, next.Index - end).Trim().IsEmpty;
     }
 
     private static bool MalformedDecimalTail(ReadOnlySpan<char> value) =>
@@ -338,7 +369,7 @@ internal static partial class ReleaseNameParser
         var volumeClaims = OfKind(parsed, NumberingKind.Volume);
         var volume = Hint(volumeClaims, useRangeStart);
         var chapter = Hint(OfKind(parsed, NumberingKind.Chapter), useRangeStart);
-        if (volumeClaims.Length == 0)
+        if (volumeClaims.Length == 0 || volumeClaims is [{ IsContextualVolumeTag: true }])
         {
             for (var index = parts.Length - 2; index >= 0; index--)
             {
@@ -347,7 +378,10 @@ internal static partial class ReleaseNameParser
                 var claims = OfKind(ancestor, NumberingKind.Volume);
                 if (claims.Length == 0) continue;
                 // A directory interval/list is context, not every child's volume.
-                volume = Hint(claims, useRangeStart: false);
+                var inherited = Hint(claims, useRangeStart: false);
+                if (volumeClaims.Length == 0) volume = inherited;
+                else if (inherited is not null && inherited != volume)
+                    volume = null; // Padded tag conflicts with actual folder scope.
                 break;
             }
         }
@@ -376,6 +410,9 @@ internal static partial class ReleaseNameParser
 
     [GeneratedRegex(@"\G\s*[,+&]\s*", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ListJoin();
+
+    [GeneratedRegex(@"^(?:18|19|20|21)[0-9]{2}$", RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex ReleaseYear();
 
     [GeneratedRegex(@"^(?<before>\s+)?[-–—](?<after>\s+)?[0-9]+(?:\.[0-9]+)?(?:\s+|[-–—])(?<text>\p{L}.*)$",
         RegexOptions.CultureInvariant, MatchTimeoutMs)]

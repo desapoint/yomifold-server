@@ -102,6 +102,8 @@ internal sealed record NumberingClaim(
     // offsets retain its position without normalizing punctuation or spacing.
     public string? RawJoinBefore { get; init; }
 
+    public bool IsContextualVolumeTag { get; init; }
+
     // Explicit single volume scope, not inferred edition membership. Keep
     // the originating volume claim's offset so duplicate labels stay distinct.
     public NumericPublicationLabel? VolumeScope { get; init; }

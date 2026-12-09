@@ -155,6 +155,8 @@ foreach (var stem in new[] { "Ch.7 (v2)", "Ch.7 [v2]", "Ch.7 [v02]", "Vol.3 Ch.7
 }
 Hints("Series/Vol.4/Ch.7 (v2).cbz", "4", "7");
 Hints("Vol.3 Ch.7 (v02).cbz", "3", "7");
+Hints("Series/Vol.3/Ch.7 (v02).cbz", null, "7");
+Hints("Series/Vol.2/Ch.7 (v02).cbz", "2", "7");
 Hints("Series [Group Ch.9].cbz", null, null);
 Hints("Series [Vol.2 Digital].cbz", null, null);
 
@@ -219,5 +221,9 @@ Check(bounded.Diagnostics.Any(item => item.Code == ParseDiagnosticCode.CompoundT
 Check(bounded.Claims.All(item => item.Confidence == NumberingConfidence.Unresolved), "No partial over-limit claim");
 Hints("Ch.1-500, 501.cbz", null, null);
 Hints("Ch.1+Ch.3-2.cbz", null, null);
+Invalid("Ch.1 - 3 to 5", ParseDiagnosticCode.ChainedRange);
+Invalid("Ch.1 & 2 Years Later", ParseDiagnosticCode.CompoundExpression);
+Invalid("Ch.1, 2021", ParseDiagnosticCode.CompoundExpression);
+Hints("Ch.1, 3.2px.cbz", null, null);
 Hints("Ch.1-Vol.3.cbz", null, null);
 Console.WriteLine("T02 compound numbering and qualified scope smoke assertions passed.");
