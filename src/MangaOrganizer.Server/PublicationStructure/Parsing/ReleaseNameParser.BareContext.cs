@@ -1,0 +1,169 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace MangaOrganizer.Server;
+
+internal static partial class ReleaseNameParser
+{
+    // The title is supplied by the caller (reviewed title/alias or an
+    // independently observed ancestor). Never manufacture it by stripping
+    // an uncorroborated filename suffix and immediately trusting the result.
+    internal static ParsedReleaseName? ParseForTitle(string stem, string title, NumberingBasis basis = NumberingBasis.Filename)
+    {
+        if (stem.Length > NumericPublicationLabel.MaxInputLength || title.Length > NumericPublicationLabel.MaxInputLength)
+            return null;
+        try
+        {
+            var end = TitlePrefixEnd(stem, title);
+            if (end < 0) return null;
+            return ParseCore(stem, basis, SkipTitleSeparator(stem, end), title);
+        }
+        catch (RegexMatchTimeoutException) { return null; }
+    }
+
+    private static int TitlePrefixEnd(string stem, string title)
+    {
+        title = title.Trim();
+        if (title.Length == 0) return -1;
+        if (stem.StartsWith(title, StringComparison.OrdinalIgnoreCase) &&
+            (stem.Length == title.Length || IsTitleBoundary(stem[title.Length])))
+            return title.Length;
+
+        // Compare whole Unicode words without losing raw source offsets.
+        // Exact punctuation wins above; a digit followed immediately by a
+        // decimal point is never a separator for a new bare number.
+        var expected = TitleWord().Matches(title.Normalize(NormalizationForm.FormKC)).Cast<Match>()
+            .Select(word => word.Value).ToArray();
+        if (expected.Length == 0) return -1;
+        var actual = TitleWord().Matches(stem);
+        if (actual.Count < expected.Length || actual[0].Index != 0) return -1;
+        for (var i = 0; i < expected.Length; i++)
+            if (!actual[i].Value.Normalize(NormalizationForm.FormKC).Equals(expected[i], StringComparison.OrdinalIgnoreCase))
+                return -1;
+        var last = actual[expected.Length - 1];
+        var end = last.Index + last.Length;
+        return end == stem.Length || IsTitleBoundary(stem[end]) ? end : -1;
+    }
+
+    private static bool IsTitleBoundary(char ch) =>
+        char.IsWhiteSpace(ch) || ch is '-' or '–' or '—' or '_' or '(' or '[';
+
+    private static int SkipTitleSeparator(string stem, int offset)
+    {
+        while (offset < stem.Length && (char.IsWhiteSpace(stem[offset]) || stem[offset] is '-' or '–' or '—' or '_'))
+            offset++;
+        return offset;
+    }
+
+    private static bool ValidContextualBare(string stem, NumberingClaim claim, int end)
+    {
+        if (ReleaseYear().IsMatch(claim.Label?.Value ?? claim.Interval?.First.Value ?? claim.RawLabel) ||
+            (claim.Interval is { } interval && ReleaseYear().IsMatch(interval.Last.Value))) return false;
+        if (end == stem.Length) return true;
+        if (ListJoin().IsMatch(stem, end)) return true;
+        var tail = stem[end..];
+        if (AnnotationsOnly().IsMatch(tail)) return true;
+        // A following exact volume marker is allowed by the existing scope
+        // classifier. Do not turn resolution tokens or broken hash parts into
+        // a truncated single chapter.
+        var next = MarkedNumber().Match(stem, end);
+        if (next.Success && IsDirectGap(stem.AsSpan(end, next.Index - end))) return true;
+        return ExplicitSubtitle().IsMatch(tail) || LexicalSubtitle().IsMatch(tail);
+    }
+
+    private static ReleaseOrdinal? ReadLeadingOrdinal(string stem, int start)
+    {
+        var order = LeadingOrder().Match(stem, start);
+        if (!order.Success || NumericPublicationLabel.Parse(order.Groups["number"].Value) is not { } label) return null;
+        var end = order.Index + order.Length;
+        var marked = MarkedNumber().Match(stem, end);
+        if (!marked.Success || marked.Index != end) return null;
+        return new(order.Value, order.Index, order.Length, label);
+    }
+
+    // A sibling-grouping candidate is not a publication claim on its own.
+    // Its numeric interpretation uses the same core lexer as verified titles.
+    // Only terminal expressions qualify here; lexical subtitles require an
+    // independent title instead of guessing where the work name ends.
+    internal static (string Title, NumberingClaim Claim)? BareSuffixCandidate(string stem)
+    {
+        if (stem.Length > NumericPublicationLabel.MaxInputLength) return null;
+        try
+        {
+            var plain = ParseStem(stem);
+            if (plain.Claims.Length != 0 || IsComplex(plain)) return null;
+            foreach (Match match in BareCandidateStart().Matches(stem).Cast<Match>().Take(32))
+            {
+                var offset = match.Index;
+                var title = stem[..offset].TrimEnd().TrimEnd('-', '–', '—', '_').TrimEnd();
+                if (!title.Any(char.IsLetter)) continue;
+                var parsed = ParseCore(stem, NumberingBasis.Filename, offset, title);
+                if (parsed.Claims is not [var claim] || !claim.IsContextualBare) continue;
+                if (claim.Confidence == NumberingConfidence.Unresolved) return null;
+                if (!AnnotationsOnly().IsMatch(stem[(claim.Offset + claim.Length)..])) continue;
+                return (title, claim);
+            }
+            return null;
+        }
+        catch (RegexMatchTimeoutException) { return null; }
+    }
+
+    internal static string? ContextualChapter(string stem, string title)
+    {
+        var parsed = ParseForTitle(stem, title);
+        if (parsed is null || parsed.SeasonAliases.Length != 0 || parsed.EditionContexts.Length != 0 ||
+            parsed.Claims is not [var claim] || !claim.IsContextualBare) return null;
+        return Hint(parsed.Claims, false);
+    }
+
+    // Filename and ancestor interpretations remain separate. A collection
+    // ancestor may corroborate the work prefix, but does not supply its
+    // range members as individual chapter or volume hints.
+    internal static ParsedReleaseName ParsePathStem(string path, string? knownSeriesTitle = null)
+    {
+        if (path.Length > 32768) return new(path, [], null, [new(ParseDiagnosticCode.InputTooLong, 0, path.Length)]);
+        var parts = path.Split('/');
+        var stem = Path.GetFileNameWithoutExtension(parts[^1]);
+        if (knownSeriesTitle is not null && ParseForTitle(stem, knownSeriesTitle) is { } known)
+            return known;
+        ParsedReleaseName? contextual = null;
+        for (var index = parts.Length - 2; index >= 0; index--)
+        {
+            var title = AncestorTitle(parts[index]);
+            if (title is null || (contextual?.SeriesTitleCandidate?.Length ?? -1) >= title.Length) continue;
+            var candidate = ParseForTitle(stem, title);
+            if (candidate is not null) contextual = candidate;
+        }
+        return contextual ?? ParseStem(stem);
+    }
+
+    private static string? AncestorTitle(string component)
+    {
+        if (component.Length == 0 || component.Length > NumericPublicationLabel.MaxInputLength) return null;
+        try
+        {
+            var parsed = ParseStem(component, NumberingBasis.AncestorFolder);
+            if (CannotProject(parsed) || parsed.Claims.Any(claim => claim.Confidence == NumberingConfidence.Unresolved)) return null;
+            if (parsed.Claims.Length > 0 || parsed.SeasonAliases.Length > 0)
+            {
+                var prefix = CompoundTitle(component);
+                if (prefix is null && parsed.Claims.Length == 1)
+                    prefix = component[..parsed.Claims[0].Offset].TrimEnd().TrimEnd('-', '–', '—', '_').TrimEnd();
+                return string.IsNullOrWhiteSpace(prefix) ? null : prefix;
+            }
+            var tags = TrailingAnnotations(component, Tag().Matches(component).Cast<Match>().ToArray());
+            var title = (tags.Length == 0 ? component : component[..tags[0].Index]).Trim();
+            return title.Any(char.IsLetter) ? title : null;
+        }
+        catch (RegexMatchTimeoutException) { return null; }
+    }
+
+    [GeneratedRegex(@"[\p{L}\p{M}\p{N}]+", RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex TitleWord();
+
+    [GeneratedRegex(@"(?<=[\s_])(?=[0-9])", RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex BareCandidateStart();
+
+    [GeneratedRegex(@"\G(?<number>[0-9]+)\s+[-–—]\s+", RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex LeadingOrder();
+}

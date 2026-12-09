@@ -7,10 +7,10 @@ internal static partial class ReleaseNameParser
     // Season/episode syntax is recognized before the ordinary number lexer
     // can mistake Ep.0 for a second absolute chapter.
     private static List<SeasonEpisodeAlias> ReadSeasonAliases(string stem, NumberingBasis basis, Match[] tags,
-        List<ParseDiagnostic> diagnostics)
+        List<ParseDiagnostic> diagnostics, int startAt)
     {
         var aliases = new List<SeasonEpisodeAlias>();
-        foreach (Match match in SeasonEpisode().Matches(stem))
+        foreach (Match match in SeasonEpisode().Matches(stem, startAt))
         {
             var start = match.Index;
             var end = start + match.Length;
@@ -169,14 +169,20 @@ internal static partial class ReleaseNameParser
         }
     }
 
-    // Only explicit, spaced subtitle delimiters are accepted in this slice.
-    // Do not promote arbitrary bare suffixes or assign a bundle title to
-    // every chapter in its range.
+    // A valid single numbering expression may be followed by lexical
+    // title text without a dash. Terminal tags have already been separated.
+    // A naked status/revision token is release evidence, not a subtitle.
     private static string? ReadSubtitle(string stem, int start, int end)
     {
         if (end <= start) return null;
-        var match = ExplicitSubtitle().Match(stem[start..end]);
-        return match.Success ? match.Groups["title"].Value.TrimEnd() : null;
+        var suffix = stem[start..end];
+        var match = ExplicitSubtitle().Match(suffix);
+        if (!match.Success) match = LexicalSubtitle().Match(suffix);
+        if (!match.Success) return null;
+        var title = match.Groups["title"].Value.TrimEnd();
+        return RevisionTag().IsMatch(title) || StatusTag().IsMatch(title) ||
+            SourceTag().IsMatch(title) || LanguageTag().IsMatch(title) || ResolutionTag().IsMatch(title)
+            ? null : title;
     }
 
     private static string? ChapterSubtitle(string stem, int titleEnd, List<NumberingClaim> claims,
@@ -254,4 +260,7 @@ internal static partial class ReleaseNameParser
 
     [GeneratedRegex(@"^\s+[-–—]\s+(?<title>\S.*)$", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ExplicitSubtitle();
+
+    [GeneratedRegex(@"^\s+(?<title>\p{L}.*)$", RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex LexicalSubtitle();
 }

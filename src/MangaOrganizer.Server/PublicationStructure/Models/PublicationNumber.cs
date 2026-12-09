@@ -210,6 +210,9 @@ internal sealed record NumberingClaim(
 
     public bool IsContextualVolumeTag { get; init; }
 
+    // A bare token interpreted only after an independently supplied work prefix.
+    public bool IsContextualBare { get; init; }
+
     public ChapterPart? Part { get; init; }
     public NamedExtra? Extra { get; init; }
     public EditionKind? EditionKind { get; init; }
@@ -224,6 +227,8 @@ internal sealed record ParseDiagnostic(ParseDiagnosticCode Code, int Offset, int
 
 internal sealed record AmbiguousVolumeTag(string RawText, int Offset, int Length, string RawLabel);
 
+internal sealed record ReleaseOrdinal(string RawText, int Offset, int Length, NumericPublicationLabel Label);
+
 internal sealed record ParsedReleaseName(
     string OriginalStem,
     NumberingClaim[] Claims,
@@ -235,4 +240,6 @@ internal sealed record ParsedReleaseName(
     public EditionContext[] EditionContexts { get; init; } = [];
     public ReleaseAnnotation[] ReleaseAnnotations { get; init; } = [];
     public string? VolumeTitleCandidate { get; init; }
+    public string? SeriesTitleCandidate { get; init; }
+    public ReleaseOrdinal? LeadingOrdinal { get; init; }
 }
