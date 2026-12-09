@@ -624,3 +624,129 @@ var exactWork = ReleaseNameParser.MatchingVerifiedTitle(exactWorkPath, "Harbor S
 Check(exactWork == "Harbor Serial 8" && ReleaseNameParser.DeclaredCoverageForPath(exactWorkPath, exactWork) is null,
     "Longer verified title protects meaningful final digits");
 Console.WriteLine("T02 intake coverage and qualified naming grammar smoke assertions passed.");
+
+
+// Seventh T02 slice: audit-derived component evidence, separated from
+// legacy physical reader eligibility. No source media or generated offsets.
+foreach (var (component, expectedLabel, expectedTitle) in new[]
+{
+    ("C07.5a Shopping Special [Fixture Group]", "7.5a", "Shopping Special"),
+    ("C007.50A Shopping Special [Fixture Group]", "7.5a", "Shopping Special"),
+    ("C07.5b Omake [Fixture Group]", "7.5b", "Omake"),
+    ("C14.0", "14", (string?)null),
+    ("C14.5 Omake", "14.5", "Omake"),
+    ("[Fixture Group] - Harbor Epic C37v2", "37", (string?)null),
+    ("Ch.013.5", "13.5", (string?)null),
+    ("Vol.01 Ch.0000 - Prologue (en) [Fixture Group]", "0", "Prologue"),
+    ("Vol.01 Ch.0001 (en) [Fixture Group]", "1", (string?)null),
+    ("Ch.0011.2", "11.2", (string?)null),
+    ("Ch.0012.5", "12.5", (string?)null),
+    ("Chapter 002 Step 2 I Respect That", "2", "Step 2 I Respect That"),
+    ("Chapitre 002 Étape 2 — 日本語", "2", "Étape 2 — 日本語"),
+    ("11 - Vol. 2 Ch. 10 - Title", "10", "Title"),
+    ("Chapter 166.5 - Bonus Chapter", "166.5", "Bonus Chapter"),
+})
+{
+    var componentEvidence = ReleaseNameParser.ParseArchiveFolder(component);
+    var componentClaim = componentEvidence.Claims.Single(item => item.Kind == NumberingKind.Chapter);
+    Check(componentClaim.Basis == NumberingBasis.ArchiveFolder &&
+        componentClaim.Label?.Value + (componentClaim.Part?.CanonicalSuffix ?? "") == expectedLabel &&
+        componentEvidence.ChapterTitleCandidate == expectedTitle &&
+        component.Substring(componentClaim.Offset, componentClaim.Length) == componentClaim.RawText,
+        "EA01–EA09 raw archive component evidence: " + component);
+    foreach (var annotation in componentEvidence.ReleaseAnnotations)
+        Check(component.Substring(annotation.Offset, annotation.Length) == annotation.RawText,
+            "Archive annotation raw offset: " + component);
+}
+var eaOne = ReleaseNameParser.ParseArchiveFolder("C007.50A Shopping Special [Fixture Group]");
+Check(eaOne.Claims.Single().RawLabel == "007.50" && eaOne.Claims.Single().Part?.RawText == "A" &&
+    eaOne.ReleaseAnnotations.Any(item => item.Kind == ReleaseAnnotationKind.Unclassified && item.Value == "Fixture Group"),
+    "EA01 preserve case/raw spelling, normalized suffix and unverified group annotation");
+var wrapper = ReleaseNameParser.ParseArchiveFolder("[Fixture Group] - Harbor Epic V02");
+Check(wrapper.Claims.Single() is { Kind: NumberingKind.Volume, Label.Value: "2", Basis: NumberingBasis.ArchiveFolder },
+    "EA02 wrapper is volume evidence, not a chapter");
+var rangeWrapper = ReleaseNameParser.ParseArchiveFolder("[Fixture Group] - Harbor Epic Chapters 36-40");
+Check(rangeWrapper.Claims.Single().Interval?.DeclaredMembers().Select(item => item.Value)
+    .SequenceEqual(new[] { "36", "37", "38", "39", "40" }) == true &&
+    ReleaseNameParser.LegacyArchiveFolderMember(rangeWrapper.OriginalStem) is null,
+    "EA03 wrapper declaration does not become physical chapter");
+var revisedFolder = ReleaseNameParser.ParseArchiveFolder("[Fixture Group] - Harbor Epic C37v2");
+Check(revisedFolder.Claims.Single().Label?.Value == "37" &&
+    revisedFolder.ReleaseAnnotations.Single(item => item.Kind == ReleaseAnnotationKind.Revision).Value == "2",
+    "EA03 separate revision observation");
+
+foreach (var bareFolder in new[] { "15", "16", "17", "18", "19", "001" })
+{
+    Check(ReleaseNameParser.ParseArchiveFolder(bareFolder).Claims.Length == 0,
+        "EA04 bare wrapper/partition lacks chapter context: " + bareFolder);
+    var corroborated = ReleaseNameParser.ParseArchiveFolder(bareFolder, corroboratedBareChapter: true).Claims.Single();
+    Check(corroborated.IsContextualBare && corroborated.Basis == NumberingBasis.ArchiveFolder &&
+        corroborated.Confidence == NumberingConfidence.Declared &&
+        corroborated.Label?.Value == NumericPublicationLabel.Parse(bareFolder)?.Value &&
+        ReleaseNameParser.LegacyArchiveFolderMember(bareFolder) is null,
+        "EA04 context-backed candidate, not physical slice: " + bareFolder);
+}
+var eaZero = ReleaseNameParser.ParseArchiveFolder("Vol.01 Ch.0000 - Prologue (en) [Fixture Group]");
+Check(eaZero.ReleaseAnnotations.Any(item => item.Kind == ReleaseAnnotationKind.Language && item.Value == "en") &&
+    eaZero.ReleaseAnnotations.Any(item => item.RawText == "[Fixture Group]") &&
+    eaZero.ChapterTitleCandidate == "Prologue", "EA05 language/group separated from title");
+var outerVolume = ReleaseNameParser.ParseStem("Vol.09", NumberingBasis.AncestorFolder).Claims.Single();
+var innerVolume = ReleaseNameParser.ParseArchiveFolder("Vol.08 Ch.0031 (en) [Fixture Group]");
+Check(outerVolume.Label?.Value == "9" && innerVolume.Claims.Single(item => item.Kind == NumberingKind.Volume).Label?.Value == "8" &&
+    innerVolume.Claims.Single(item => item.Kind == NumberingKind.Chapter).VolumeScope?.Value == "8",
+    "EA06 independent conflicting outer and inner volume claims");
+foreach (var (component, expectedNumber, ordinalText) in new[]
+{
+    ("Vol.02 Ch.0008 - Arrival (Part 1) (en) [Fixture Group]", "8", "1"),
+    ("Vol.02 Ch.0008.5 - Arrival (Part 2) (en) [Fixture Group]", "8.5", "2"),
+})
+{
+    var titlePartEvidence = ReleaseNameParser.ParseArchiveFolder(component);
+    var partClaim = titlePartEvidence.Claims.Single(item => item.Kind == NumberingKind.Chapter);
+    var titlePart = titlePartEvidence.ReleaseAnnotations.Single(item => item.Kind == ReleaseAnnotationKind.SubtitlePart);
+    Check(partClaim.Label?.Value == expectedNumber && partClaim.Part is null &&
+        titlePart.Value == ordinalText && titlePart.ChapterClaimOffset == partClaim.Offset &&
+        titlePartEvidence.ChapterTitleCandidate == "Arrival (Part " + ordinalText + ")" &&
+        component.Substring(titlePart.Offset, titlePart.Length) == titlePart.RawText,
+        "EA07 title part observation does not replace numeric identity");
+}
+var eaParts = new[] { "8.5", "8", "12.5", "11.2", "7.025", "7.1 Part 10", "7.1 Part 2" }
+    .OrderBy(PublicationChapterOrdering.SortKey, StringComparer.Ordinal).ToArray();
+Check(eaParts.SequenceEqual(new[] { "7.025", "7.1 Part 2", "7.1 Part 10", "8", "8.5", "11.2", "12.5" }),
+    "EA07/P27 arbitrary decimal and ordinal ordering");
+foreach (var category in new[] { "Ch. Extra", "#", "pages", "001" })
+    Check(ReleaseNameParser.ParseArchiveFolder(category).Claims.Length == 0 &&
+        ReleaseNameParser.LegacyArchiveFolderMember(category) is null,
+        "EA10 unknown category/partition: " + category);
+Check(ReleaseNameParser.ParseArchiveFolder("Ch. 1.5").Claims.Single().Label?.Value == "1.5" &&
+    ReleaseNameParser.ParseArchiveFolder("Ch. 3.5").Claims.Single().Label?.Value == "3.5", "EA10 explicit extra leaves");
+var flatMembers = ReleaseNameParser.DeclaredCoverageForPath("Harbor Epic - c001-011 (v01) [Fixture Group].cbz");
+Check(flatMembers?.Length == 11 && flatMembers.All(member => member.Volume == "1") &&
+    ReleaseNameParser.LegacyArchiveFolderMember("c001-011 (v01)") is null,
+    "EA11 flat declared range does not establish page bounds");
+Check(ReleaseNameParser.ParseArchiveFolder("Harbor Epic").Claims.Length == 0, "EA11 unnumbered collection");
+Check(ReleaseNameParser.ParseArchiveFolder("Vol. 2 Ch. 10 - Title").Claims.Single(item => item.Kind == NumberingKind.Chapter).Label?.Value == "10",
+    "EA09 explicit chapter remains independent from leading ordinal");
+foreach (var (folderName, expectedVolume, expectedChapter) in new[]
+{
+    ("Chapter 6 - Beginnings", (string?)null, "6"),
+    ("Chapter 7.5", (string?)null, "7.5"),
+    ("Vol.01 Ch.006.050 - Title", "1", "6.05"),
+    ("Vol_02-Ch_0000", "2", "0"),
+    ("Tome 2 Chapitre 154 - 15-Year Lie", "2", "154"),
+})
+    Check(ReleaseNameParser.LegacyArchiveFolderMember(folderName) == new PublicationCoverageMember(expectedVolume, expectedChapter),
+        "Legacy folder adapter parity: " + folderName);
+foreach (var unsupportedFolder in new[] { "C07.5a Shopping Special", "Ch.7 Part 2", "Ch.1-4", "C37v2", "Ch.1 [Fixture]",
+    "Chapter 001 Step 1 Komura-San", "11 - Vol. 2 Ch. 10 - Title", "Vol.1+Vol.2 Ch.3", "[Ch.1]", "1", "Ch.1.2.3",
+    "Vol.1 Ch.2 (v2)", "Chapter 1 - Chapter 2", "Extra: Afterword", "[Season 1] Ep.0" })
+    Check(ReleaseNameParser.LegacyArchiveFolderMember(unsupportedFolder) is null,
+        "Do not widen current physical eligibility: " + unsupportedFolder);
+foreach (var acceptedPart in new[] { "007.50A", "020#1", "7 Part 2", "7.1 Part 10", "999999.123456a" })
+    Check(ReleaseNameParser.IsBareChapterPartLabel(acceptedPart), "Shared API part bound: " + acceptedPart);
+foreach (var rejectedPart in new[] { "1000000a", "7.1234567a", "7#12345", "7 Part 12345", "7a+7a", "7a (en)", "7a - title", "Ch.7a" })
+    Check(!ReleaseNameParser.IsBareChapterPartLabel(rejectedPart), "Reject invalid bare API part: " + rejectedPart);
+_ = ReleaseNameParser.ParseForTitle("Harbor \ud800 001", "Harbor \ud800"); // Must not throw.
+Check(ReleaseNameParser.ParseForTitle("Harbor \ud800 001", "Harbor") is null,
+    "Invalid UTF-16 cannot establish contextual numbering");
+Console.WriteLine("T02 P01-P27 and applicable EA component acceptance assertions passed.");
