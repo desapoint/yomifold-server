@@ -82,7 +82,7 @@ AUDIT_RELEASES = (
     # The provisional parent hint remains visible through the old API, but
     # the underlying typed conflict prevents an exact declaration (A09 unit).
     # Do not claim this is a persisted conflict UI before T03.
-    Release("A09", "AuditFixture Parent Conflict", "Vol.3/Ch.7 (v02).cbz", "3", "7", ("7",)),
+    Release("A09", "AuditFixture Parent Conflict", "Vol.3/Ch.7 (v02).cbz", "3", "7", ("7",), preserve_name=True),
 )
 
 RESET = (
@@ -132,12 +132,13 @@ def write_release(root, release, png, seed):
     return entries
 
 
-def inventory(owner, root, paths, *, include=True):
+def inventory(owner, root, paths, *, include=True, suggest=False):
     """Read real paginated inventory, avoiding grouping/search heuristics."""
     result = {}
     offset = 0
     while True:
-        query = urlencode({"view": "all", "includeCoverage": str(include).lower(), "limit": 100, "offset": offset})
+        query = urlencode({"view": "all", "includeCoverage": str(include).lower(),
+                           "suggestCoverage": str(suggest).lower(), "limit": 100, "offset": offset})
         response = owner.files(root, "?" + query)
         rows = response["items"]
         for row in rows:
@@ -195,7 +196,7 @@ def references(owner, base):
                          row["completed"], row["preferredContentId"]) for row in rows}
 
 
-def verify_audit_fixtures(owner, root, path, png, library_roots):
+def verify_audit_fixtures(owner, root, path, png, library_roots, *, cleanup_scan=True):
     """Invoked by the existing foundation smoke on Windows/Linux and Docker."""
     cases = (*AUDIT_RELEASES, *RESET, *CONTINUATION, *EVOLVING)
     entries = {case.path: write_release(path, case, png, 1200 + i * 17) for i, case in enumerate(cases)}
@@ -272,21 +273,54 @@ def verify_audit_fixtures(owner, root, path, png, library_roots):
         owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"blocks": settings["defaultBlocks"]})
         rows = inventory(owner, root, entries)
         without_coverage = inventory(owner, root, entries, include=False)
+        # The real API admits a preview only for an eligible numbered or
+        # reviewed release. A blocked preview is not an offered rename:
+        # the pure PathFor tests separately require original-path fallback.
+        def expected_destination(case, title_only=False, reviewed=False):
+            if not reviewed and case.volume is None and case.chapter is None and not case.chapters:
+                return None
+            if case.preserve_name or title_only and case.preserve_title_only:
+                return case.path
+            return f"{case.work}/{case.work} - {case.destination}.cbz"
+
+        failures = []
         for case in AUDIT_RELEASES:
-            if case.preserve_name:
-                expected = case.path
-            elif case.destination:
-                expected = f"{case.work}/{case.work} - {case.destination}.cbz"
-            else:
+            if not (case.preserve_name or case.destination):
                 continue
-            assert rows[case.path]["intakePath"] == without_coverage[case.path]["intakePath"] == expected, (
-                case.case, expected, rows[case.path])
+            expected = expected_destination(case)
+            actual = (rows[case.path]["intakePath"], without_coverage[case.path]["intakePath"])
+            print("T02 NAMING", case.case, json.dumps({"template": "default", "expected": expected,
+                  "actual": actual}), flush=True)
+            if actual != (expected, expected):
+                failures.append((case.case, expected, actual))
+        assert not failures, failures
         owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"pattern": "{title}"})
         rows = inventory(owner, root, entries)
         for case in AUDIT_RELEASES:
             if case.preserve_title_only or case.preserve_name:
-                assert rows[case.path]["intakePath"] == case.path, (case.case, rows[case.path])
+                expected = expected_destination(case, title_only=True)
+                assert rows[case.path]["intakePath"] == expected, (case.case, expected, rows[case.path])
         owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"blocks": settings["defaultBlocks"]})
+
+        # Qualified unreviewed declaration is a suggestion, not automatic
+        # published membership. Review the exact pairs through the real API
+        # before asserting the lossless normalization and lossy-template guard.
+        qualified = next(case for case in AUDIT_RELEASES if case.case == "F02.19")
+        row = inventory(owner, root, [qualified.path], suggest=True)[qualified.path]
+        assert row["intakePath"] is None and not row["coverage"].get("reviewed"), row
+        proposal = row["coverage"].get("suggestion")
+        assert proposal and set(proposal["chapters"]) == {"1:1", "1:2", "2:3"}, row
+        owner.request(f"{library_roots}/{root}/file-coverage?published=true", 204, method="PUT", token=owner.csrf(),
+                      body={"changes": [{"fileId": row["id"], "contentId": row["contentId"],
+                                        "seriesKey": row["seriesKey"], "revision": row["coverage"]["revision"],
+                                        "volume": "", "chapters": ["Vol.1 Ch.1+Ch.2 + Vol.2 Ch.3"]}]})
+        reviewed = inventory(owner, root, [qualified.path], suggest=True)[qualified.path]
+        assert reviewed["coverage"]["reviewed"] and set(reviewed["coverage"]["chapters"]) == {"1:1", "1:2", "2:3"}, reviewed
+        assert reviewed["intakePath"] == expected_destination(qualified, reviewed=True), reviewed
+        owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"pattern": "{title}"})
+        assert inventory(owner, root, [qualified.path])[qualified.path]["intakePath"] == qualified.path
+        owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"blocks": settings["defaultBlocks"]})
+        reviewed_states = {qualified.path: stable_file(inventory(owner, root, [qualified.path])[qualified.path])}
         # Existing foundation's reviewed rename fixture covers actual moves.
 
         # C08c: an explicit reviewed scheme and content-level progress survive
@@ -313,8 +347,10 @@ def verify_audit_fixtures(owner, root, path, png, library_roots):
         manifest_before = json_get(owner, base + "/edition-volumes?published=true")
         refs_before = references(owner, base)
         resume_before = json_get(owner, reader)["progress"]
-        reviewed_before = inventory(owner, root, entries)[reviewed_case.path]
-        assert reviewed_before["coverage"]["reviewed"] and resume_before["pageIndex"] == 1
+        reviewed_before = inventory(owner, root, [reviewed_case.path])[reviewed_case.path]
+        reviewed_states[reviewed_case.path] = stable_file(reviewed_before)
+        reviewed_evidence = inventory(owner, root, [reviewed_case.path], suggest=True)[reviewed_case.path]
+        assert reviewed_evidence["coverage"]["reviewed"] and resume_before["pageIndex"] == 1
         assert any(ref[4] and ref[5] == content for ref in refs_before.values()), refs_before
         assert any(item["absoluteNumbering"] and item["edition"] == "Reviewed fixture"
                    for item in manifest_before), manifest_before
@@ -326,8 +362,8 @@ def verify_audit_fixtures(owner, root, path, png, library_roots):
             rows = inventory(owner, root, entries)
             for case in cases:
                 row = rows[case.path]
-                if case == reviewed_case:
-                    assert stable_file(row) == stable_file(reviewed_before), row
+                if case.path in reviewed_states:
+                    assert stable_file(row) == reviewed_states[case.path], (case.case, row)
                 else:
                     assert_projection(case, row)
                     if case.path in ids:
@@ -338,6 +374,8 @@ def verify_audit_fixtures(owner, root, path, png, library_roots):
                 else:
                     pages[case.path] = actual_pages
                     ids[case.path] = stable_file(row)
+            for reviewed_path, evidence in inventory(owner, root, reviewed_states, suggest=True).items():
+                assert evidence["coverage"]["reviewed"], (reviewed_path, evidence)
             assert rows[LATER.path]["seriesKey"] == reviewed_row["seriesKey"], rows[LATER.path]
             assert json_get(owner, base + "/edition-volumes?published=true") == manifest_before
             assert json_get(owner, reader)["progress"] == resume_before
@@ -352,7 +390,8 @@ def verify_audit_fixtures(owner, root, path, png, library_roots):
         owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"blocks": settings["blocks"]})
         for work in sorted({case.work for case in cases}):
             rmtree(path / work)
-        owner.scan(root)
+        if cleanup_scan:
+            owner.scan(root)
 
 
 def verify_historical_corrections(baseline, candidate, fixture):
@@ -428,7 +467,9 @@ def verify_fresh_fixtures(candidate, fixture):
         owner.sign_in(password)
         added = json.loads(owner.request(LIBRARY_ROOTS, 200, method="POST", token=owner.csrf(),
                          body={"path": str(media / "intake"), "name": "Audit intake", "kind": "both"}))
-        verify_audit_fixtures(owner, added["id"], media / "intake", synthetic_png, LIBRARY_ROOTS)
+        # Temporary fresh database is discarded on exit; an empty-root
+        # rescan would deliberately require emptyReview and mask failures.
+        verify_audit_fixtures(owner, added["id"], media / "intake", synthetic_png, LIBRARY_ROOTS, cleanup_scan=False)
 
 
 def main():
