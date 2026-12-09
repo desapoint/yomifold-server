@@ -201,7 +201,7 @@ def verify_upgrade(baseline, candidate, fixture, evidence):
         wait_for_server(address)
         owner = Browser(address)
         owner.sign_in(password)
-        assert version(data) == 83, version(data)
+        assert version(data) == 84, version(data)
         assert durable_state(data) == before_db, "Migration changed authoritative state"
         with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
             assert db.execute("SELECT COUNT(*) FROM chapter_publication_declaration").fetchone() == (0,)
@@ -521,7 +521,12 @@ def verify_catalog(executable, fixture, evidence):
         for availability, expected in (("unknown", 1), ("missing", 0), ("complete", 0)):
             assert owner.series(root, "?" + urlencode({"view": "library", "seriesKey": broken_key,
                 "availability": availability}))["total"] == expected
-        evidence["E15_unreadable"] = unavailable
+        # The available first chapter must not advertise the known zero-page
+        # archive as its next readable release or invent a missing label.
+        bad_ending = ending(files["Unavailable Evidence Ch.01.cbz"])
+        assert bad_ending["next"] is None and bad_ending["missingChapterLabels"] == [], bad_ending
+        assert bad_ending["missingChapters"] == [] and bad_ending["coverageUnknown"], bad_ending
+        evidence["E15_unreadable"] = {"summary": unavailable, "ending": bad_ending}
         print("E15: known zero-page archive is owned but unavailable, not missing or complete", flush=True)
 
         # E17: a real intake draft and reviewed file coverage in the same group

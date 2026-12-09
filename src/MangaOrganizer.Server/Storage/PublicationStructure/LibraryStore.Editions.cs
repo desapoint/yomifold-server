@@ -33,10 +33,19 @@ internal sealed partial class LibraryStore
         GROUP BY volume, content_id HAVING COUNT(DISTINCT chapter) > 1
         """;
 
+    // A stored zero page count is explicit evidence from the existing scan,
+    // unlike NULL (not inspected). Keep the asset and identity in coverage,
+    // but do not advertise a known zero-page location as a readable release.
+    private const string ReadableLocation = """
+        r.state <> 'unavailable' AND f.content_id IS NOT NULL
+            AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images')
+            AND NOT EXISTS (SELECT 1 FROM library_content inspected
+                WHERE inspected.id = f.content_id AND inspected.archive_page_count = 0)
+        """;
+
     private const string ReadableGroupFiles = $$"""
         SELECT f.content_id, f.relative_path, f.extension FROM library_file f JOIN library_root r ON r.id = f.root_id
-        WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND r.state <> 'unavailable'
-            AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images')
+        WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND {{ReadableLocation}}
         """;
 
     private static void AddWorkKey(SqliteCommand command, Guid root)

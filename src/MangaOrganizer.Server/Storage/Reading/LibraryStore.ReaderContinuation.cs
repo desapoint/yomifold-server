@@ -236,8 +236,7 @@ internal sealed partial class LibraryStore
                         JOIN chapter_edition_member member ON member.canonical_id = asset.canonical_id
                         WHERE asset.content_id = f.content_id) position)
             FROM library_file f JOIN library_root r ON r.id = f.root_id
-            WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND r.state <> 'unavailable'
-                AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images'){{SeriesVisibility(published)}}
+            WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND {{ReadableLocation}}{{SeriesVisibility(published)}}
             ORDER BY f.relative_path, f.id;
             """;
 

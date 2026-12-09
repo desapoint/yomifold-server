@@ -93,6 +93,12 @@
 - Extend the existing foundation and qualification fixtures (no new suite): E08 exact 10+named bonus, 10→9→null totals with stable full catalog IDs/marks/preferences; E10 physical decimal read and next/terminal; E15 actual zero-page archive, reader 422, live/persisted owned/unavailable distinction; E17 real intake draft metadata/coverage and published counts/filters isolation; E18 same-bytes rename of sole chapter location with checkpoint, mappings, cache and idempotent scan assertions. All new assertions require hosted execution. Source inspection indicates the existing readable-files predicate does not exclude persisted zero-page evidence; E15 may expose a genuine defect. No runtime production changes in this test-only commit. Do not merge if any assertion or required workflow fails.
 - Next: inspect fresh CI, fix actual defects without weakening acceptance assertions, record exact-case results and determine readiness under the owner's conditional merge authorization. No T02A.
 
+### Known unreadable media — narrow evidence correction
+
+- Test-only acceptance commit `89b8fbe92c1153205913e3054e9f3cf4a9390101` triggered full CI; no new assertion result yet. Source review confirmed the existing scan persists `library_content.archive_page_count=0` (0037 allows zero), but the shared readable-file predicate and reader sequence ignored that explicit evidence. Correct those two consumers using one shared predicate. Keep null page counts and all physical coverage/IDs/reading history unchanged; no new probing or parsing. A failed archive open with no stored evidence is still not a verified absence.
+- Add 0084 (do not change already-applied 0083): route page-count changes through the existing work invalidation event for both derived caches; clear only derived summary rows on upgrade. Exact base-to-candidate test now requires schema 84. New E15 assertion also checks that the first readable chapter does not advertise a known zero-page next release or falsely mark that label missing.
+- All additional tests and runtime correction require hosted CI. No merge or T02A until readiness verified.
+
 ## Phase 0.1 — initial parsing and archive discovery relocation
 
 - Date: 2026-12-08.
