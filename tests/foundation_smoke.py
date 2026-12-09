@@ -3152,6 +3152,139 @@ def verify_volume_chapters(owner, root_id, path):
     assert len(coverage(moved, new_url)) == 3
 
 
+def verify_numeric_chapter_subtitles(owner, root_id, path):
+    # E19–E23: synthetic images only; preserve the original filename rather than
+    # introducing a persisted chapter-title field or rewriting a reviewed claim.
+    samples = {
+        "OshiNoKo": [
+            ("Volume 16/Chapter 154 - 15-Year Lie.cbz", "16", "154", ["154"]),
+            ("Volume 16/Chapter 155.cbz", "16", "155", ["155"]),
+        ],
+        "T02A Numeric titles": [
+            ("Volume 2/Ch.5 - 10 Years Later.cbz", "2", "5", ["5"]),
+            ("Volume 2/Ch.6.5 - 2 Years Later.cbz", "2", "6.5", ["6.5"]),
+            ("Volume 2/Ch.12 - 2020 Vision.cbz", "2", "12", ["12"]),
+            ("Volume 2/Ch.7 — 3 Étoiles.cbz", "2", "7", ["7"]),
+        ],
+        "T02A Compact range": [("Volume 2/Ch.5-10.cbz", "2", None, list(map(str, range(5, 11))))],
+        "T02A Spaced range": [("Volume 2/Ch.5 - 10.cbz", "2", None, list(map(str, range(5, 11))))],
+        "T02A En dash range": [("Volume 2/Ch.5–10.cbz", "2", None, list(map(str, range(5, 11))))],
+        "T02A Em dash range": [("Volume 2/Ch.5—10.cbz", "2", None, list(map(str, range(5, 11))))],
+        "T02A Explicit volume range": [("Vol.2 Ch.5-10.cbz", "2", None, list(map(str, range(5, 11))))],
+        "T02A Bundle title": [("Volume 2/Ch.5-10 - Reunion.cbz", "2", None, list(map(str, range(5, 11))))],
+        # Unscoped bundle evidence is not published as volume coverage yet.
+        # Its valid range start must nevertheless beat a later chapter for cover.
+        "T02A Unscoped range cover": [
+            ("Ch.5-10.cbz", None, None, []),
+            ("Ch.11.cbz", None, "11", ["11"]),
+        ],
+        "T02A Series 2": [
+            ("T02A Series 2 Ch.006.50 (2021) [group].cbz", None, "6.5", ["6.5"]),
+            ("T02A Series 2 Ch.7 (v2).cbz", None, "7", ["7"]),
+        ],
+        "T02A Bare suffix": [
+            ("T02A Bare suffix.cbz", None, "1", ["1"]),
+            ("T02A Bare suffix 3.cbz", None, "3", ["3"]),
+        ],
+    }
+    ordinal = 0
+    first_cover_dimensions = {}
+    for title, files in samples.items():
+        first_cover_dimensions[title] = (19 + ordinal, 33 + ordinal)
+        for relative, _, _, _ in files:
+            target = path / title / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with ZipFile(target, "w") as archive:
+                # Different dimensions let us identify the automatic cover, and
+                # different image bytes prevent accidental deduplication.
+                archive.writestr("01.png", synthetic_png(31, 70, ordinal + 30, width=19 + ordinal, height=33 + ordinal))
+            ordinal += 1
+
+    # Do not require the old grouping heuristic to merge malformed releases.
+    # They must stay visible at their original paths with no invented chapter.
+    malformed = path / "T02A Invalid ranges" / "Volume 3"
+    malformed.mkdir(parents=True)
+    invalid_names = ("Ch.10-5.cbz", "Ch.5-10-12.cbz", "Ch.5 - 10-12.cbz", "Ch.5-10 Years Later.cbz")
+    for index, name in enumerate(invalid_names):
+        with ZipFile(malformed / name, "w") as archive:
+            archive.writestr("01.png", synthetic_png(31, 71, 80 + index))
+
+    # Resolution tokens are not volume or chapter numbers.
+    resolution = path / "T02A Resolution" / "T1.1920px.cbz"
+    resolution.parent.mkdir()
+    with ZipFile(resolution, "w") as archive:
+        archive.writestr("01.png", synthetic_png(31, 70, 100))
+
+    def check():
+        identities = {}
+        for title, expected in samples.items():
+            query = "?" + urlencode({"search": title})
+            (group,) = owner.series(root_id, query)["items"]
+            assert group["title"] == title, group
+            group_url = f"{LIBRARY_ROOTS}/{root_id}/series/{group['key']}"
+            rows = owner.files(root_id, "?" + urlencode({"seriesKey": group["key"], "includeCoverage": "true"}))["items"]
+            actual = {item["relativePath"]: item for item in rows}
+            assert set(actual) == {title + "/" + relative for relative, *_ in expected}, actual
+            for relative, volume, chapter, labels in expected:
+                item = actual[title + "/" + relative]
+                assert item["volume"] == volume and item["chapter"] == chapter, item
+                assert item["coverage"]["volume"] == volume and item["coverage"]["chapters"] == labels, item
+                if len(labels) > 1:
+                    coverage = json.loads(owner.request(group_url + "/coverage?contentId=" + item["contentId"], 200))
+                    assert [(row["volume"], row["chapter"], row["source"]) for row in coverage] == [
+                        (volume, label, "filename") for label in labels
+                    ], coverage
+                identities[item["relativePath"]] = (item["id"], item["contentId"], item["seriesKey"])
+            details = json.loads(owner.request(group_url + "/details", 200))
+            assert details["availableChapters"] == len({(volume, label) for _, volume, _, labels in expected for label in labels}), details
+            if title in ("OshiNoKo", "T02A Unscoped range cover"):
+                assert webp_dimensions(owner.request(group_url + "/cover?localOnly=true", 200)) == first_cover_dimensions[title]
+        invalid_rows = owner.files(root_id, "?search=T02A+Invalid+ranges&includeCoverage=true")["items"]
+        assert {item["relativePath"] for item in invalid_rows} == {
+            "T02A Invalid ranges/Volume 3/" + name for name in invalid_names
+        }, invalid_rows
+        for item in invalid_rows:
+            assert item["volume"] == "3" and item["chapter"] is None and item["coverage"]["chapters"] == [], item
+            identities[item["relativePath"]] = (item["id"], item["contentId"], item["seriesKey"])
+        (file,) = owner.files(root_id, "?search=T1.1920px")["items"]
+        assert file["volume"] is None and file["chapter"] is None, file
+        return identities
+
+    owner.scan(root_id)
+    initial = check()
+    owner.scan(root_id)
+    assert check() == initial
+    owner.scan(root_id, full=True)
+    assert check() == initial
+
+    # E23: exercise the real intake naming API, then scan a distinct synthetic
+    # release at its generated destination name without moving original bytes.
+    title = "T02A Numeric titles"
+    original_path = title + "/Volume 2/Ch.6.5 - 2 Years Later.cbz"
+    file_id, content_id, series_key = initial[original_path]
+    group_url = f"{LIBRARY_ROOTS}/{root_id}/series/{series_key}"
+    owner.request(group_url + "/metadata", 200, method="PUT", token=owner.csrf(),
+                  body={"title": title, "kind": "manga"})
+    rows = owner.files(root_id, "?" + urlencode({"seriesKey": series_key, "view": "all"}))["items"]
+    original = next(row for row in rows if row["id"] == file_id)
+    generated = original["intakePath"]
+    assert generated == title + "/" + title + " - Vol.2 Ch.6.5.cbz", original
+    with ZipFile(path / generated, "w") as archive:
+        archive.writestr("01.png", synthetic_png(31, 72, 100))
+    owner.scan(root_id)
+    rows = owner.files(root_id, "?" + urlencode({"seriesKey": series_key, "view": "all", "includeCoverage": "true"}))["items"]
+    original = next(row for row in rows if row["relativePath"] == original_path)
+    roundtrip = next(row for row in rows if row["relativePath"] == generated)
+    assert original["id"] == file_id and original["contentId"] == content_id
+    assert roundtrip["contentId"] != content_id and roundtrip["seriesKey"] == series_key
+    assert roundtrip["volume"] == "2" and roundtrip["chapter"] == "6.5", roundtrip
+    assert roundtrip["coverage"]["chapters"] == ["6.5"], roundtrip
+
+    for title in (*samples, "T02A Invalid ranges", "T02A Resolution"):
+        rmtree(path / title)
+    owner.scan(root_id)
+
+
 def verify_bulk_file_coverage(owner, root, series_key, first, later):
     endpoint = f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true"
 
@@ -4548,6 +4681,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         verify_reader(first, second, roots[-1]["id"], media / "intake")
         verify_reader_formats(first, roots[-1]["id"], media / "intake")
         verify_volume_chapters(first, roots[-1]["id"], media / "intake")
+        verify_numeric_chapter_subtitles(first, roots[-1]["id"], media / "intake")
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
         verify_yomi_reading(first, roots[-1]["id"], media / "intake")
         verify_chapter_crosswalk(first, second, roots[-1]["id"], media / "intake")

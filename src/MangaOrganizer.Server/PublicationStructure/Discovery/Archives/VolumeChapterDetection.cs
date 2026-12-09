@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace MangaOrganizer.Server;
@@ -19,7 +18,7 @@ internal static partial class VolumeChapterDetection
         var pages = ArchivePages.Entries(archive).ToArray();
         if (pages.Length == 0) return null;
 
-        var filename = FromFilename(Path.GetFileNameWithoutExtension(relativePath));
+        var filename = BookNumbers.ExplicitChapterRange(Path.GetFileNameWithoutExtension(relativePath));
         var volume = BookNumbers.FromPath(relativePath).Volume;
         var folders = ReadFolders(pages.Select(page => page.FullName), volume, cancellationToken, scan: true)
             .Select(range => range.Chapter).OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).ToArray();
@@ -27,18 +26,6 @@ internal static partial class VolumeChapterDetection
         if (filename is not null && !filename.SequenceEqual(folders)) return null;
 
         return new(folders, "archive");
-    }
-
-    private static string[]? FromFilename(string name)
-    {
-        var matches = ExplicitRange().Matches(name);
-        if (matches.Count != 1) return null;
-        var range = matches[0];
-        var start = int.Parse(range.Groups[1].Value, CultureInfo.InvariantCulture);
-        var end = int.Parse(range.Groups[2].Value, CultureInfo.InvariantCulture);
-        var count = end - start + 1;
-        return count is >= 2 and <= MaxChapters
-            ? Enumerable.Range(start, count).Select(number => number.ToString(CultureInfo.InvariantCulture)).ToArray() : null;
     }
 
     internal static IReadOnlyList<ArchiveChapterRange> ReadFolders(IEnumerable<string> names, string? volume,
@@ -94,11 +81,6 @@ internal static partial class VolumeChapterDetection
         }
         return folder;
     }
-
-    [GeneratedRegex(@"(?:^|[\s._–—-])(?:" + BookNumbers.ChapterMarker +
-        @")[\s._-]*(" + BookNumbers.WholeNumber + @")\s*[-–—]\s*(" + BookNumbers.WholeNumber +
-        @")(?![0-9]|\.[0-9]|\s*[-–—]\s*[0-9])(?=$|[\s.\[()_–—-])", Parsing)]
-    private static partial Regex ExplicitRange();
 
     [GeneratedRegex(@"^(?:(?:" + BookNumbers.VolumeMarker + @")[\s._-]*(?<volume>" + BookNumbers.Number +
         @")[\s._-]+)?(?:" + BookNumbers.ChapterMarker + @")[\s._-]*(?<chapter>" + BookNumbers.Number +
