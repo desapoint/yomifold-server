@@ -401,7 +401,6 @@ internal sealed partial class LibraryStore
             if (count > 0)
             {
                 StageHashes(database, root, scan, resume, cancellationToken);
-                StageReviewedFirstChapters(database, root.Id);
                 StageKnownSeries(database, root.Id);
                 StageIntakeSplits(database, root.Id);
             }
@@ -622,17 +621,20 @@ internal sealed partial class LibraryStore
             seriesKey.Value = SeriesSuggestions.Key(namingPath, title);
             seriesTitle.Value = (object?)title ?? DBNull.Value;
             directory.Value = loose ? file.RelativePath : namingPath[..Math.Max(namingPath.LastIndexOf('/'), 0)];
-            var hints = BookNumbers.FromPath(namingPath);
+            var folderContext = SeriesSuggestions.SeriesContext(namingPath, path);
+            var hints = BookNumbers.FromPath(namingPath, knownSeriesTitle: folderContext);
             volume.Value = (object?)hints.Volume ?? DBNull.Value;
-            var creatorRelease = hints.Volume is null && hints.Chapter is null
+            var creatorRelease = hints.Volume is null && hints.Chapter is null &&
+                (folderContext is null || title is null || SeriesSuggestions.Normalize(title) != SeriesSuggestions.Normalize(folderContext))
                 ? SeriesSuggestions.NumberedCreatorRelease(namingPath) : null;
-            var chapterHint = hints.Chapter ?? (creatorRelease is null && title is not null
-                ? SeriesSuggestions.ChapterForSelectedTitle(namingPath, title) : null);
+            var chapterHint = hints.Chapter ?? (creatorRelease is null && folderContext is not null && title is not null &&
+                SeriesSuggestions.Normalize(title) == SeriesSuggestions.Normalize(folderContext)
+                ? SeriesSuggestions.ChapterForSelectedTitle(namingPath, folderContext) : null);
             chapter.Value = (object?)chapterHint ?? DBNull.Value;
             creatorKey.Value = (object?)creatorRelease?.Key ?? DBNull.Value;
             creatorTitle.Value = (object?)creatorRelease?.Title ?? DBNull.Value;
             creatorChapter.Value = (object?)creatorRelease?.Chapter ?? DBNull.Value;
-            var localName = SeriesSuggestions.FolderChapterName(namingPath, hints);
+            var localName = SeriesSuggestions.FolderChapterName(namingPath, hints, folderContext);
             folderStem.Value = (object?)localName?.Stem ?? DBNull.Value;
             folderTitle.Value = (object?)localName?.Title ?? DBNull.Value;
             bareChapter.Value = (object?)localName?.BareChapter ?? DBNull.Value;

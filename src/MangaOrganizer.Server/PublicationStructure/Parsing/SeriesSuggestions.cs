@@ -33,7 +33,8 @@ internal static partial class SeriesSuggestions
         if (folder is not null)
         {
             var normalizedFolder = Normalize(folder);
-            if (normalized == normalizedFolder || Normalize(BareNumberSuffix().Replace(title, "")) == normalizedFolder ||
+            var contextual = ReleaseNameParser.ParseForTitle(CleanReleaseStem(doujin?.Title ?? release), folder);
+            if (normalized == normalizedFolder || contextual is { Claims.Length: > 0 } ||
                 Normalize(BracketPrefix().Replace(title, "")) == normalizedFolder)
             {
                 return folder;
@@ -62,34 +63,37 @@ internal static partial class SeriesSuggestions
         var release = stem[prefix.Length..].TrimEnd();
         var annotations = ReleaseAnnotations().Match(release);
         if (annotations.Success) release = release[..annotations.Index];
-        var number = BareNumberSuffix().Match(release);
-        var chapter = number.Groups["chapter"].Value;
-        if (!number.Success || !BookNumbers.IsNumber(chapter) || ReleaseYear().IsMatch(BookNumbers.Canonical(chapter))) return null;
-        var title = release[..number.Index].Trim();
+        if (ReleaseNameParser.BareSuffixCandidate(release) is not { } candidate ||
+            candidate.Claim.Label is not { } chapter) return null;
+        var title = candidate.Title;
         var normalizedTitle = Normalize(title);
         if (normalizedTitle.Length == 0 || Normalize(creator).Length == 0) return null;
 
         var key = Key("creator-series/" + Normalize(creator) + "/" + normalizedTitle, null);
-        return (key, title, BookNumbers.Canonical(chapter));
+        return (key, title, chapter.Value + (candidate.Claim.Part?.CanonicalSuffix ?? ""));
     }
 
-    public static (string Stem, string Title, string? BareChapter)? FolderChapterName(string path, BookNumbers hints)
+    public static (string Stem, string Title, string? BareChapter)? FolderChapterName(string path, BookNumbers hints,
+        string? corroboratedTitle = null)
     {
         // A compound or unresolved expression is not an unnumbered first release.
         if (ReleaseNameParser.BlocksBareChapter(path)) return null;
         var stem = ChapterReleaseStem(path);
-        var number = BareNumberSuffix().Match(stem);
         string? chapter = null;
+        if (corroboratedTitle is not null &&
+            Normalize(DoujinFilename.Parse(stem)?.Title ?? stem) == Normalize(corroboratedTitle))
+            return (Normalize(stem), corroboratedTitle, null);
         if (hints.Volume is not null || hints.Chapter is not null)
         {
-            stem = RemoveNumberSuffix(stem);
+            stem = ReleaseNameParser.CompoundTitle(stem) ?? RemoveNumberSuffix(stem);
         }
-        else if (number.Success)
+        else if (ReleaseNameParser.BareSuffixCandidate(stem) is { } candidate)
         {
-            var label = number.Groups["chapter"].Value;
-            if (!BookNumbers.IsNumber(label) || ReleaseYear().IsMatch(BookNumbers.Canonical(label))) return null;
-            chapter = BookNumbers.Canonical(label);
-            stem = stem[..number.Index].TrimEnd();
+            // A range is typed declaration evidence, never a single sibling
+            // chapter. Single bare candidates still need sibling corroboration.
+            if (candidate.Claim.Label is not { } label) return null;
+            chapter = label.Value + (candidate.Claim.Part?.CanonicalSuffix ?? "");
+            stem = candidate.Title;
         }
 
         var title = DoujinFilename.Parse(stem)?.Title ?? stem;
@@ -98,12 +102,13 @@ internal static partial class SeriesSuggestions
 
     public static string? ChapterForSelectedTitle(string path, string title)
     {
-        if (ReleaseNameParser.BlocksBareChapter(path)) return null;
-        if (NumberedCreatorRelease(path) is { } release && Normalize(release.Title) == Normalize(title))
-            return release.Chapter;
-        var number = BareChapter(path, title);
-        return number is not null && BookNumbers.IsNumber(number) && !ReleaseYear().IsMatch(BookNumbers.Canonical(number))
-            ? BookNumbers.Canonical(number) : null;
+        var stem = ChapterReleaseStem(path);
+        var primary = DoujinFilename.Parse(stem)?.Title ?? stem;
+        var expected = DoujinFilename.Parse(title)?.Title ?? CleanReleaseStem(title);
+        // The caller supplies the selected title. The shared parser protects
+        // it before interpreting the unmarked suffix (including a part).
+        return ReleaseNameParser.ContextualChapter(primary, expected) ??
+            (primary != stem ? ReleaseNameParser.ContextualChapter(stem, expected) : null);
     }
 
     public static (string? Chapter, bool ExactTitle) GroupedChapter(string path, string title)
@@ -114,16 +119,18 @@ internal static partial class SeriesSuggestions
         if (Normalize(stem) == expected) return (null, true);
 
         if (ChapterForSelectedTitle(path, title) is { } trailing) return (trailing, false);
-        var ending = BareNumberSuffix().Match(stem);
+        // Retain the legacy bilingual/repeated-installment review heuristic,
+        // but use the typed numeric label for the candidate and comparison.
+        // It is a review suggestion only, not a scan-time identity rule.
+        var ending = ReleaseNameParser.BareSuffixCandidate(stem);
         foreach (Match number in GroupedInstallment().Matches(stem))
         {
-            var chapter = BookNumbers.Canonical(number.Groups["chapter"].Value);
-            if (ReleaseYear().IsMatch(chapter)) continue;
-            if (Normalize(stem[..number.Index]) == expected) return (chapter, false);
-            if (ending.Success && ending.Index > number.Index
-                && BookNumbers.Canonical(ending.Groups["chapter"].Value) == chapter
-                && Normalize(stem[..number.Index] + stem[(number.Index + number.Length)..ending.Index]) == expected)
-                return (chapter, false);
+            var label = NumericPublicationLabel.Parse(number.Groups["chapter"].Value);
+            if (label is null || ReleaseYear().IsMatch(label.Value)) continue;
+            if (ending is { } terminal && terminal.Claim.Label == label && terminal.Claim.Part is null &&
+                terminal.Claim.Offset > number.Index &&
+                Normalize(stem[..number.Index] + stem[(number.Index + number.Length)..terminal.Claim.Offset]) == expected)
+                return (label.Value, false);
         }
         return (null, false);
     }
@@ -143,12 +150,18 @@ internal static partial class SeriesSuggestions
     [GeneratedRegex(@"\((?<alias>[^()]+)\)\s*$", MatchOptions)]
     private static partial Regex CreatorAlias();
 
-    private static string? BareChapter(string relativePath, string seriesTitle)
+    // Retain the former dated-digital grouping signal, but use it only
+    // together with multiple distinct sibling releases (never by itself).
+    internal static bool HasDatedReleaseContext(string path)
     {
-        var title = ChapterReleaseStem(relativePath);
-        var number = BareNumberSuffix().Match(title);
-        return number.Success && Normalize(title[..number.Index]) == Normalize(seriesTitle) ? number.Groups["chapter"].Value : null;
+        var stem = Path.GetFileNameWithoutExtension(path.Split('/')[^1]);
+        var annotations = ReleaseAnnotations().Match(stem);
+        if (!annotations.Success) return false;
+        var tags = annotations.Groups["tag"].Captures;
+        return tags.Any(tag => ReleaseYear().IsMatch(tag.Value)) && tags.Any(tag => KnownReleaseTag().IsMatch(tag.Value));
     }
+
+    internal static string? SeriesContext(string path, string rootPath) => FindSeriesFolder(path.Split('/'), rootPath);
 
     private static string ChapterReleaseStem(string relativePath) =>
         CleanReleaseStem(Path.GetFileNameWithoutExtension(relativePath.Split('/')[^1]));
@@ -217,11 +230,10 @@ internal static partial class SeriesSuggestions
                     return explicitTitle;
                 }
 
-                // A title can end in a number. Require both a year and a release tag before treating a bare number as a chapter.
-                if (hasYear && hasReleaseTag && BareNumberSuffix().Match(stem) is { Success: true } number)
-                {
-                    return stem[..number.Index];
-                }
+                // A year and Digital tag do not establish a chapter by
+                // themselves. Sibling or independently known title context
+                // must corroborate any unmarked number.
+                return stem;
             }
         }
 
@@ -265,9 +277,6 @@ internal static partial class SeriesSuggestions
 
     [GeneratedRegex("^" + MarkedNumber + @"(?:[\s._-]+" + MarkedNumber + ")*$", MatchOptions)]
     private static partial Regex OnlyMarkedNumbers();
-
-    [GeneratedRegex(@"[\s._-]+(?<chapter>\d+(?:\.\d+)?)$", MatchOptions)]
-    private static partial Regex BareNumberSuffix();
 
     [GeneratedRegex(@"[\s._-]+(?<chapter>" + BookNumbers.Number + @")(?=$|[\s_–—-])", MatchOptions)]
     private static partial Regex GroupedInstallment();

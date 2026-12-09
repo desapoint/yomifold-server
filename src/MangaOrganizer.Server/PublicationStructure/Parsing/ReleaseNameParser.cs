@@ -56,10 +56,10 @@ internal static partial class ReleaseNameParser
                 }
 
                 var match = MarkedNumber().Match(stem, cursor);
-                var bare = seriesTitle is not null && leadingOrdinal is null &&
+                var bareMatch = seriesTitle is not null && leadingOrdinal is null &&
                     claims.Count == 0 && cursor == start && join is null ? BareNumber().Match(stem, cursor) : null;
-                var bareInitial = bare is { Success: true };
-                if (bare is { Success: true }) match = bare;
+                var bareInitial = bareMatch is { Success: true };
+                if (bareMatch is { Success: true }) match = bareMatch;
                 var tag = match.Success ? tags.FirstOrDefault(item =>
                     item.Index < match.Index && match.Index < item.Index + item.Length) : null;
 

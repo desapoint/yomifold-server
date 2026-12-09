@@ -16,7 +16,13 @@ internal static partial class ReleaseNameParser
         {
             var end = TitlePrefixEnd(stem, title);
             if (end < 0) return null;
-            return ParseCore(stem, basis, SkipTitleSeparator(stem, end), title);
+            var start = SkipTitleSeparator(stem, end);
+            var result = ParseCore(stem, basis, start, title);
+            if (AnnotationsOnly().IsMatch(stem[start..])) return result;
+            var firstOffset = result.Claims.FirstOrDefault()?.Offset ?? result.SeasonAliases.FirstOrDefault()?.Offset;
+            // Numbering must be immediately after the protected work prefix
+            // (allow a leading release ordinal before the explicit marker).
+            return firstOffset == start || result.LeadingOrdinal?.Offset == start ? result : null;
         }
         catch (RegexMatchTimeoutException) { return null; }
     }

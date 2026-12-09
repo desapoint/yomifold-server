@@ -177,7 +177,8 @@ internal static partial class ReleaseNameParser
         if (end <= start) return null;
         var suffix = stem[start..end];
         var match = ExplicitSubtitle().Match(suffix);
-        if (!match.Success) match = LexicalSubtitle().Match(suffix);
+        if (match.Success) return match.Groups["title"].Value.TrimEnd();
+        match = LexicalSubtitle().Match(suffix);
         if (!match.Success) return null;
         var title = match.Groups["title"].Value.TrimEnd();
         return RevisionTag().IsMatch(title) || StatusTag().IsMatch(title) ||
