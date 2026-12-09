@@ -7,7 +7,8 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ChapterIdentity(string Id, string Label, string Kind, string? Edition, string? Volume, string CanonicalId,
     string CanonicalLabel, string? CanonicalVolume, string? CanonicalEdition, int Releases, bool? Completed, string? PreferredContentId,
-    string WorkId, string Resolution, bool CompletionConflict, bool PreferenceConflict, int? EditionPosition);
+    string WorkId, string Resolution, bool CompletionConflict, bool PreferenceConflict, int? EditionPosition,
+    string PublicationEvidence);
 internal sealed record ChapterMappingImpact(string Revision, int Releases, int CompletionRecords, int PreferenceRecords);
 internal sealed record ChapterMapping(string? ReferenceId, string? ExpectedId, string? CanonicalId, string? Revision = null);
 
@@ -51,16 +52,22 @@ internal sealed partial class LibraryStore
         var total = (long)command.ExecuteScalar()!;
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
-        command.CommandText = "WITH coverage AS (" + ScopedGroupCoverage(published) + "), " + ChapterStateQueries
-            + ", covered AS (SELECT * FROM coverage), volume_archives AS (" + GroupVolumeArchives + "), " + ChapterAssets
-            + ", readable AS (" + ReadableGroupFiles + SeriesVisibility(published) + """
-            )
+        command.CommandText = ChapterCatalog(published) + """
             SELECT c.id, c.label, c.kind, NULLIF(c.source, ''), NULLIF(c.volume, ''),
                 c.canonical_id, target.label, NULLIF(target.volume, ''), NULLIF(target.source, ''),
                 (SELECT COUNT(DISTINCT asset.content_id) FROM chapter_assets asset
                     JOIN readable USING(content_id) WHERE asset.canonical_id = c.canonical_id),
                 state.completed, state.preference, c.work_id, c.resolution, state.completion_conflict, state.preference_conflict,
-                (SELECT MIN(ordinal) FROM chapter_edition_member WHERE reference_id = c.id) AS edition_position
+                (SELECT MIN(ordinal) FROM chapter_edition_member WHERE reference_id = c.id) AS edition_position,
+                CASE WHEN EXISTS(SELECT 1 FROM chapter_publication_declaration d WHERE d.reference_id = c.id AND d.active)
+                    THEN 'user-declared'
+                    WHEN EXISTS(SELECT 1 FROM catalog_logical current WHERE current.identity = c.canonical_id AND current.resolved)
+                    THEN 'identified'
+                    WHEN state.completed IS NOT NULL OR state.preference IS NOT NULL OR state.completion_conflict OR state.preference_conflict
+                    THEN 'history-only'
+                    WHEN EXISTS(SELECT 1 FROM identified label WHERE label.volume = c.volume AND label.chapter = c.label)
+                    THEN 'unresolved'
+                    ELSE 'retained-reference' END AS publication_evidence
             FROM chapter_refs c JOIN canonical_chapter target ON target.id = c.canonical_id
             JOIN chapter_state state ON state.canonical_id = c.canonical_id
             """ + scope + """
@@ -74,7 +81,7 @@ internal sealed partial class LibraryStore
             items.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), ReadText(rows, 3), ReadText(rows, 4),
                 rows.GetString(5), rows.GetString(6), ReadText(rows, 7), ReadText(rows, 8), rows.GetInt32(9),
                 rows.IsDBNull(10) ? null : rows.GetBoolean(10), ReadText(rows, 11), rows.GetString(12), rows.GetString(13),
-                rows.GetBoolean(14), rows.GetBoolean(15), ReadInt(rows, 16)));
+                rows.GetBoolean(14), rows.GetBoolean(15), ReadInt(rows, 16), rows.GetString(17)));
         return new(total, items);
     }
 

@@ -33,10 +33,19 @@ internal sealed partial class LibraryStore
         GROUP BY volume, content_id HAVING COUNT(DISTINCT chapter) > 1
         """;
 
+    // A stored zero page count is explicit evidence from the existing scan,
+    // unlike NULL (not inspected). Keep the asset and identity in coverage,
+    // but do not advertise a known zero-page location as a readable release.
+    private const string ReadableLocation = """
+        r.state <> 'unavailable' AND f.content_id IS NOT NULL
+            AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images')
+            AND NOT EXISTS (SELECT 1 FROM library_content inspected
+                WHERE inspected.id = f.content_id AND inspected.archive_page_count = 0)
+        """;
+
     private const string ReadableGroupFiles = $$"""
         SELECT f.content_id, f.relative_path, f.extension FROM library_file f JOIN library_root r ON r.id = f.root_id
-        WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND r.state <> 'unavailable'
-            AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images')
+        WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND {{ReadableLocation}}
         """;
 
     private static void AddWorkKey(SqliteCommand command, Guid root)
@@ -128,28 +137,27 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published);
-        if (!GroupExists(command, published)) return false;
+        if (!GroupExists(command, published) && !HasStoredSeriesMetadata(command)) return false;
 
-        var released = ReadMetadata(command)?.TotalChapters ?? 0;
         AddWorkKey(command, root);
         command.Parameters.AddWithValue("$chapters", JsonSerializer.Serialize(chapters));
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$completed", completed);
-        command.Parameters.AddWithValue("$released", released);
         const string targets = """
             SELECT COALESCE(value ->> '$.Volume', '') AS volume, value ->> '$.Chapter' AS chapter FROM json_each($chapters)
             """;
-        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + "), verified AS (" + VerifiedChapterLabels + """
-        ), targets AS (
-        """ + targets + """
+        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + "), verified AS (" + VerifiedChapterLabels
+            + "), " + ChapterStateQueries + ", targets AS (" + targets + """
         )
         SELECT COUNT(*) FROM targets target
         WHERE EXISTS(SELECT 1 FROM covered c WHERE c.volume = target.volume AND c.chapter = target.chapter)
             OR EXISTS(SELECT 1 FROM verified v WHERE v.volume = target.volume AND v.chapter = target.chapter)
-            OR (target.volume = '' AND CAST(target.chapter AS INTEGER) BETWEEN 1 AND $released
-                AND CAST(CAST(target.chapter AS INTEGER) AS TEXT) = target.chapter
-                AND NOT EXISTS(SELECT 1 FROM covered c WHERE c.chapter = target.chapter)
-                AND NOT EXISTS(SELECT 1 FROM verified v WHERE v.chapter = target.chapter));
+            OR EXISTS (
+                SELECT 1 FROM chapter_tuples tuple JOIN chapter_refs ref USING(canonical_id)
+                LEFT JOIN canonical_chapter_state state ON state.chapter_id = ref.id AND state.owner_id = $owner
+                WHERE tuple.volume = target.volume AND tuple.label = target.chapter
+                    AND (state.chapter_id IS NOT NULL OR ref.resolution IN ('reviewed', 'separate'))
+            );
         """;
         if ((long)command.ExecuteScalar()! != chapters.Count) return false;
         EnsureChapterReferences(database, command, targets);

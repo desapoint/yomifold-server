@@ -70,6 +70,14 @@ internal sealed partial class LibraryStore
     private static void RegisterTagMatch(SqliteConnection database) => database.CreateFunction<string?, string, bool>("tag_equals",
         (left, right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase), isDeterministic: true);
 
+    // Keep the cheap metadata predicates identical in preselection and in the
+    // final filter. They do not depend on chapter or reader-state projection.
+    private const string ReportedSeriesFilter = """
+         AND ($minTotalChapters IS NULL OR candidate.total_chapters >= $minTotalChapters)
+         AND ($maxTotalChapters IS NULL OR candidate.total_chapters <= $maxTotalChapters)
+         AND ($publicationStatus IS NULL OR replace(trim(candidate.status), ' ', '_') = $publicationStatus COLLATE NOCASE)
+        """;
+
     private static string BindAdvancedFilter(SqliteCommand command, LibraryFilters? filter, Guid? owner)
     {
         if (filter is not { Active: true }) return "";
@@ -82,11 +90,7 @@ internal sealed partial class LibraryStore
         Add("$maxPagesPerChapter", filter.MaxPagesPerChapter);
         Add("$availability", filter.Availability);
         Add("$publicationStatus", filter.PublicationStatus);
-        return """
-             AND ($minTotalChapters IS NULL OR candidate.total_chapters >= $minTotalChapters)
-             AND ($maxTotalChapters IS NULL OR candidate.total_chapters <= $maxTotalChapters)
-             AND ($publicationStatus IS NULL OR replace(trim(candidate.status), ' ', '_') = $publicationStatus COLLATE NOCASE)
-            """ + (filter.NeedsCoverage ? """
+        return ReportedSeriesFilter + (filter.NeedsCoverage ? """
              AND ($minAvailableChapters IS NULL OR candidate.available_chapters >= $minAvailableChapters)
              AND ($maxAvailableChapters IS NULL OR candidate.available_chapters <= $maxAvailableChapters)
              AND ($availability IS NULL OR candidate.availability = $availability)
@@ -136,73 +140,43 @@ internal sealed partial class LibraryStore
 
     private static string SeriesFilterCandidates(LibraryFilters? filter) => filter is not { NeedsCoverage: true } ? "folder_series" : "filter_metrics";
 
-    private static string SeriesCoverageFilter(LibraryFilters? filter)
+    private static string SeriesCoverageFilter(LibraryFilters? filter, string selection)
     {
         if (filter is not { NeedsCoverage: true }) return "";
 
-        return """
-            , filter_files AS MATERIALIZED (
-                SELECT f.id, f.root_id, f.series_key, f.content_id, f.volume_hint, f.chapter_hint, member.library_key
-                FROM published_members member JOIN library_file_numbered f ON f.root_id = member.root_id AND f.series_key = member.series_key
-                WHERE f.content_id IS NOT NULL
-            """ + LibraryVisibility + """
-            ), filter_chapters AS MATERIALIZED (
-            """ + IndexedChapterRows("filter_files", "f.root_id, f.library_key, f.content_id", "1") + """
-            ), filter_labels AS MATERIALIZED (
-                SELECT root_id, library_key, volume, chapter FROM filter_chapters GROUP BY root_id, library_key, volume, chapter
-            ), filter_content AS MATERIALIZED (
-                SELECT files.root_id, files.library_key, files.content_id,
-                    MIN(files.volume_hint) AS volume, COUNT(DISTINCT files.volume_hint) = 1
-                        AND COUNT(files.volume_hint) = COUNT(*) AS has_volume,
-                    EXISTS (SELECT 1 FROM filter_chapters chapter WHERE chapter.root_id = files.root_id
-                        AND chapter.library_key = files.library_key AND chapter.content_id = files.content_id) AS mapped
-                FROM filter_files files GROUP BY files.root_id, files.library_key, files.content_id
-            ), filter_volumes AS (
-                SELECT DISTINCT file.root_id, file.library_key, file.volume_hint AS volume
-                FROM filter_files file WHERE file.volume_hint IS NOT NULL AND file.chapter_hint IS NULL
-                    AND NOT EXISTS (SELECT 1 FROM filter_chapters chapter WHERE chapter.root_id = file.root_id
-                        AND chapter.library_key = file.library_key AND chapter.content_id = file.content_id
-                        AND chapter.volume <> file.volume_hint)
+        return CoverageCandidates(selection) + """
+            , chapter_metrics AS MATERIALIZED (
+                SELECT scope.root_id, scope.series_key, cached.owned_count AS available_chapters,
+                    cached.identified_count AS identified_chapters, cached.missing_count AS known_missing,
+                    cached.unavailable_count AS unavailable_chapters, cached.unresolved_count AS unresolved_chapters,
+                    cached.volume_slots, cached.all_chapters_mapped, cached.page_sum
+                FROM coverage_candidates scope
+                JOIN chapter_availability_summary cached ON
+            """ + " " + AvailabilityCacheMatch + """
+                UNION ALL
+                SELECT json_extract(value, '$.root'), json_extract(value, '$.series'),
+                    json_extract(value, '$.owned'), json_extract(value, '$.identified'), json_extract(value, '$.missing'),
+                    json_extract(value, '$.unavailable'), json_extract(value, '$.unresolved'),
+                    json_extract(value, '$.volumeSlots'), json_extract(value, '$.allMapped'), json_extract(value, '$.pageSum')
+                FROM json_each($freshChapterMetrics)
             ), filter_coverage AS (
-                SELECT candidate.*,
-                    (SELECT COUNT(*) FROM filter_labels label WHERE label.root_id = candidate.root_id
-                        AND label.library_key = candidate.series_key) AS available_chapters,
-                    (SELECT COUNT(DISTINCT chapter) FROM filter_labels label WHERE label.root_id = candidate.root_id
-                        AND label.library_key = candidate.series_key
-                        AND CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter
-                        AND CAST(chapter AS INTEGER) BETWEEN 1 AND candidate.total_chapters) AS chapter_slots,
-                    (SELECT COUNT(*) FROM filter_volumes volume WHERE volume.root_id = candidate.root_id
-                        AND volume.library_key = candidate.series_key
-                        AND CAST(CAST(volume.volume AS INTEGER) AS TEXT) = volume.volume
-                        AND CAST(volume.volume AS INTEGER) BETWEEN 1 AND candidate.total_volumes) AS volume_slots,
-                    NOT EXISTS (SELECT 1 FROM filter_content content WHERE content.root_id = candidate.root_id
-                        AND content.library_key = candidate.series_key AND NOT content.mapped) AND NOT EXISTS (
-                            SELECT 1 FROM filter_labels label WHERE label.root_id = candidate.root_id AND label.library_key = candidate.series_key
-                            GROUP BY label.chapter HAVING COUNT(DISTINCT NULLIF(label.volume, '')) > 1
-                        ) AS all_chapters_mapped
-                FROM folder_series candidate
+                SELECT candidate.*, metrics.available_chapters, metrics.identified_chapters, metrics.known_missing,
+                    metrics.unavailable_chapters, metrics.unresolved_chapters, metrics.volume_slots,
+                    metrics.all_chapters_mapped, metrics.page_sum
+                FROM folder_series candidate JOIN chapter_metrics metrics
+                    ON metrics.root_id = candidate.root_id AND metrics.series_key = candidate.series_key
             ), filter_metrics AS (
                 SELECT candidate.*, CASE
-                    WHEN total_chapters > 0 AND chapter_slots = total_chapters THEN 'complete'
-                    WHEN total_chapters > 0 AND chapter_slots > 0 AND all_chapters_mapped THEN 'missing'
+                    WHEN known_missing > 0 THEN 'missing'
+                    WHEN unavailable_chapters > 0 OR unresolved_chapters > 0 THEN 'unknown'
+                    WHEN identified_chapters > 0 THEN CASE
+                        WHEN available_chapters = identified_chapters AND all_chapters_mapped
+                            AND (total_chapters IS NULL OR total_chapters <= identified_chapters) THEN 'complete'
+                        ELSE 'unknown' END
                     WHEN total_volumes > 0 AND volume_slots = total_volumes THEN 'complete'
                     WHEN total_volumes > 0 AND volume_slots > 0 THEN 'missing'
-                    ELSE 'unknown' END AS availability
-            """ + (filter.NeedsPages ? """
-                , CASE WHEN total_chapters > 0 THEN (
-                    SELECT CASE WHEN COUNT(*) = COUNT(NULLIF(c.archive_page_count, 0)) AND (
-                        COUNT(*) = 1 OR (
-                            MIN(content.mapped) AND NOT EXISTS (
-                                SELECT 1 FROM filter_chapters label WHERE label.root_id = candidate.root_id
-                                    AND label.library_key = candidate.series_key
-                                GROUP BY label.chapter HAVING COUNT(DISTINCT label.content_id) > 1
-                            )
-                        ) OR (NOT MAX(content.mapped) AND MIN(content.has_volume) AND COUNT(DISTINCT content.volume) = COUNT(*))
-                    ) THEN 1.0 * SUM(c.archive_page_count) / total_chapters END
-                    FROM filter_content content JOIN library_content c ON c.id = content.content_id
-                    WHERE content.root_id = candidate.root_id AND content.library_key = candidate.series_key
-                ) END AS pages_per_chapter
-            """ : "") + """
+                    ELSE 'unknown' END AS availability,
+                    CASE WHEN total_chapters > 0 THEN 1.0 * page_sum / total_chapters END AS pages_per_chapter
                 FROM filter_coverage candidate
             )
             """;

@@ -48,7 +48,7 @@ export function SeriesStructureOverview({ structure, details, files, onFiles, on
       {[
         { label: 'Volume entries', value: structure.volumes.length.toLocaleString(), detail: reportedVolumes === null ? 'Published total unknown' : `${reportedVolumes.toLocaleString()} reported volumes` },
         { label: 'Owned volumes', value: details ? String(owned.size) : '—', detail: 'From library coverage' },
-        { label: 'Known chapter labels', value: structure.knownChapterLabels.toLocaleString(), detail: reportedChapters === null ? 'Published count unknown' : `${reportedChapters.toLocaleString()} reported chapters` },
+        { label: 'Identified chapters', value: details?.chapterSummary?.identifiedChapterCount.toLocaleString() ?? '—', detail: reportedChapters === null ? 'Published count unknown' : `${reportedChapters.toLocaleString()} reported · scope unknown` },
         { label: 'Unassigned files', value: files ? String(structure.unassignedFiles.size) : '—', detail: 'Without indexed coverage' },
       ].map(stat => <div key={stat.label} className="grid min-w-0 gap-1 rounded-lg border border-line bg-inset p-3">
         <span className="text-xs text-muted">{stat.label}</span>
@@ -56,7 +56,8 @@ export function SeriesStructureOverview({ structure, details, files, onFiles, on
         <span className="text-xs text-muted">{stat.detail}</span>
       </div>)}
     </div>
-    <p className="m-0 text-sm text-muted">Known labels come from local coverage, reviewed assignments and absolute-numbered editions. Decimal chapters, chapter zero and named extras count separately. Reported chapter totals do not establish a final chapter number. No publication-structure provider is configured; volume slots suggested by a total are not individually verified.</p>
+    {details?.chapterSummary && <p className="m-0 text-sm text-muted">{details.chapterSummary.knownMissingChapterCount} known missing · {details.chapterSummary.unavailableChapterCount} unavailable · {details.chapterSummary.unresolvedChapterCount} unresolved · {details.chapterSummary.declaredChapterCount} user-declared · {details.chapterSummary.historicalReadCount} historical reads outside the identified catalog.</p>}
+    <p className="m-0 text-sm text-muted">Known labels come from local coverage, user declarations, reviewed assignments and editions. Existing inferred coverage is retained, not proof of physical boundaries. Decimal chapters, chapter zero and named extras count separately. Reported chapter totals do not establish a final chapter number. No publication-structure provider is configured; volume slots suggested by a total are not individually verified.</p>
     <div className="action-row">
       <Button variant="secondary" onClick={onAssignments}>Manage chapter assignments</Button>
       <Button variant="secondary" onClick={onFiles}>Open file associations</Button>

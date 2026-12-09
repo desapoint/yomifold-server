@@ -84,6 +84,29 @@ internal static class ChapterEditionEndpoints
                 volume is null ? null : BookNumbers.Canonical(volume), search?.Trim() ?? "", offset ?? 0, limit ?? 50, availability, reading);
             return catalog is not null ? Results.Ok(catalog) : Results.NotFound();
         });
+        series.MapPost("/chapter-declaration/preview", async (Guid root, string seriesKey, ChapterDeclaration change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !IsChapter(seriesKey, change.Volume, change.Chapter))
+                return Results.BadRequest();
+            return store.PreviewChapterDeclaration(root, seriesKey.ToLowerInvariant(), NormalizeVolume(change.Volume),
+                NormalizeChapter(change.Chapter), change.Active, owner) is { } preview ? Results.Ok(preview)
+                : Results.Conflict(new { message = "The declaration is ambiguous, unavailable, or no active declaration exists. Review the chapter identity and volume scope." });
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
+        series.MapPut("/chapter-declaration", async (Guid root, string seriesKey, ChapterDeclaration change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !IsChapter(seriesKey, change.Volume, change.Chapter)
+                || change.Revision is not { Length: 64 } || !change.Revision.All(char.IsAsciiHexDigit))
+                return Results.BadRequest();
+            return store.SaveChapterDeclaration(root, seriesKey.ToLowerInvariant(), NormalizeVolume(change.Volume),
+                NormalizeChapter(change.Chapter), change.Active, change.Revision, owner) ? Results.NoContent()
+                : Results.Conflict(new { message = "The publication evidence changed. Preview the declaration again." });
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
         series.MapPut("/chapter-volume", async (Guid root, string seriesKey, ChapterVolumeAssignment change, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>
         {

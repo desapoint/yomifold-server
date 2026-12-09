@@ -5,8 +5,10 @@ import { Button } from './ui';
 export type Continuation = { contentId: string; fileId: string; rootId: string; seriesKey: string;
   volume: string | null; chapter: string | null; volumeArchive: boolean };
 type Range = { first: number; last: number };
+type ChapterLabel = { volume: string | null; chapter: string; chapterId: string };
 export type ReaderEnding = { next: Continuation | null; gap: boolean;
-  missingChapters: Range[]; missingVolumes: Range[]; coverageUnknown: boolean };
+  missingChapters: Range[]; missingVolumes: Range[]; coverageUnknown: boolean;
+  missingChapterLabels?: ChapterLabel[]; possibleChapterGaps?: Range[]; unplacedMissingChapterLabels?: ChapterLabel[] };
 
 export function ReaderFinishFrame({ children, className }: { children: ReactNode; className: string }) {
   return <div data-reader-finish-frame className={`grid items-center-safe justify-items-center overflow-y-auto p-4 ${className}`}>
@@ -34,14 +36,23 @@ export function ReaderFinishTile({ ending, failed, kind, releaseName, nextName, 
   releaseName?: string; nextName?: string; blocked: boolean; rtl: boolean; continuous?: boolean;
   onNext: () => void; onMark: () => void; onRetry: () => void;
 }) {
-  const missing = ending && [missingLabel(ending.missingChapters, 'Chapter'), missingLabel(ending.missingVolumes, 'Volume')].filter(Boolean).join(' · ');
+  const explicitLabels = ending?.missingChapterLabels ?? [];
+  const labelText = (labels: ChapterLabel[]) => {
+    const shown = labels.slice(0, 5).map(label => (label.volume ? `Vol. ${label.volume} · ` : '') + label.chapter);
+    if (labels.length > shown.length) shown.push(`and ${labels.length - shown.length} more`);
+    return shown.join(', ');
+  };
+  const known = explicitLabels.length ? `Chapter ${labelText(explicitLabels)}` : ending && missingLabel(ending.missingChapters, 'Chapter');
+  const possible = missingLabel(ending?.possibleChapterGaps ?? [], 'Chapter');
+  const unplaced = labelText(ending?.unplacedMissingChapterLabels ?? []);
+  const missing = ending && [known, missingLabel(ending.missingVolumes, 'Volume')].filter(Boolean).join(' · ');
   const next = ending?.next;
   const nextKind = next?.volumeArchive ? 'volume' : 'chapter';
   const nextNumber = next?.volumeArchive ? next.volume : next?.chapter;
   const nextRelease = `${nextKind}${nextNumber ? ' ' + nextNumber : ''}`;
   const nextLabel = ending?.gap ? `Skip to ${nextRelease}` : `Next ${nextRelease}`;
   const atLocalEnd = ending && !next;
-  const hasWarning = ending?.gap || Boolean(missing);
+  const hasWarning = ending?.gap || Boolean(missing || possible || unplaced);
   const Icon = hasWarning ? TriangleAlert : atLocalEnd ? Flag : completed ? Check : BookOpen;
   const title = atLocalEnd ? 'End of local files' : ending?.gap ? 'Gap before the next file'
     : completed ? `${kind} finished` : `End of ${kind.toLowerCase()}`;
@@ -53,9 +64,11 @@ export function ReaderFinishTile({ ending, failed, kind, releaseName, nextName, 
     {releaseName && <p className="m-0 text-sm text-muted">{releaseName}</p>}
     {continuous && next && <p className="m-0 text-sm font-medium">Next {nextRelease}</p>}
     {continuous && nextName && <p className="m-0 text-sm text-muted">{nextName}</p>}
-    {missing && <p className="m-0 text-sm text-warning">Missing locally · {missing}</p>}
+    {missing && <p className="m-0 text-sm text-warning">Known missing locally · {missing}</p>}
+    {possible && <p className="m-0 text-sm text-warning">Possible numeric gap · {possible} (publication not confirmed)</p>}
+    {unplaced && <p className="m-0 text-sm text-muted">Known missing labels without a confirmed reading position · {unplaced}</p>}
     {ending?.coverageUnknown && <p className="m-0 text-sm text-muted">Release coverage is unknown.</p>}
-    {ending?.gap && !missing && <p className="m-0 text-sm text-muted">The next local file is outside the verified reading sequence.</p>}
+    {ending?.gap && !missing && !possible && <p className="m-0 text-sm text-muted">The next local file is outside the verified reading sequence.</p>}
     {atLocalEnd && !missing && !ending.coverageUnknown && <p className="m-0 text-sm text-muted">You’ve reached the last local release.</p>}
     {!ending && (failed ? <p className="m-0 text-sm text-danger" role="alert">Could not check the next release.</p>
       : <ReaderLoadingCard>Checking for the next release…</ReaderLoadingCard>)}

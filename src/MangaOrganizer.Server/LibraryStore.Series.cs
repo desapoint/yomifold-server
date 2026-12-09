@@ -5,7 +5,10 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record CoverReadingProgress(string Status, string? Unit, long Read, long Total);
+internal sealed record CoverReadingProgress(string Status, string? Unit, long Read, long Total)
+{
+    public string Scope => Unit switch { "chapters" => "identified-chapters", "volumes" => "volume-progress", _ => "local-files" };
+}
 internal sealed record RecentlyAddedSeries(Guid RootId, string SeriesKey, string Title, bool HasCover,
     string? CoverSeriesKey, DateTimeOffset AddedAt);
 internal sealed record LibrarySeriesLocation(Guid RootId, string SeriesKey);
@@ -179,6 +182,7 @@ internal sealed partial class LibraryStore
         includeReading = includeReading && published && owner.HasValue;
         var readingCache = owner is { } reader && (includeReading || advanced?.Reading is not null)
             ? new CoverReadingCache(database, reader) : null;
+        var availabilityCache = advanced is { NeedsCoverage: true } ? new ChapterAvailabilityCache(database) : null;
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
@@ -190,9 +194,7 @@ internal sealed partial class LibraryStore
             ($collection IS NULL OR EXISTS (SELECT 1 FROM series_collection_item i
                 WHERE i.collection_id = $collection AND i.root_id = candidate.root_id AND i.series_key = candidate.series_key))
             """;
-        var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
-            + " WHERE " + SeriesTagFilter +
-            BindAdvancedFilter(command, advanced, owner) + (published ? """
+        var selection = " WHERE " + SeriesTagFilter + (published ? """
                  AND ($search = '' OR EXISTS(SELECT 1 FROM published_members candidate_member
                     WHERE candidate_member.root_id = candidate.root_id AND candidate_member.library_key = candidate.series_key AND
                 """ + " " + TitleMatch("candidate_member") + """
@@ -201,18 +203,22 @@ internal sealed partial class LibraryStore
                     ON member.root_id = i.root_id AND member.series_key = i.series_key
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
+        var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
+            + selection + BindAdvancedFilter(command, advanced, owner);
         var includeMatches = IsIntakeView(view);
         var configuration = includeMatches ? ReadMetadataProviderConfiguration(database, transaction) : new([]);
         var preferences = configuration.Providers;
         if (view == "close") RegisterCloseMetadataSearch(database, preferences);
         filter += BindYomiCatalogFilters(command, readerFilters);
-        var query = SeriesQuery(view, review: includeMatches,
-            sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort) + SeriesCoverageFilter(advanced);
+        var seriesQuery = SeriesQuery(view, review: includeMatches,
+            sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort);
+        var query = seriesQuery + SeriesCoverageFilter(advanced, selection);
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
         command.Parameters.AddWithValue("$seriesKey", (object?)seriesKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$search", filters.Search);
         BindTagFilter(command, filters);
         command.Parameters.AddWithValue("$collection", (object?)manualCollection ?? DBNull.Value);
+        availabilityCache?.Bind(command, seriesQuery, selection);
         if (readingCache is not null)
         {
             if (!command.Parameters.Contains("$readingOwner")) command.Parameters.AddWithValue("$readingOwner", owner!.Value);
@@ -343,7 +349,7 @@ internal sealed partial class LibraryStore
         foreach (var (index, group) in missingProgress)
             items[index] = items[index] with { ReadingProgress = readingCache!.Get(command, group) };
 
-        readingCache?.Save(transaction);
+        SaveListingCaches(transaction, readingCache, availabilityCache);
         return new(total, items, lookupQueued);
     }
 

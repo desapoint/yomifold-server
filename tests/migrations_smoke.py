@@ -12,7 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, drop_reading_summary_schema, start_app, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, drop_chapter_availability_schema, drop_reading_summary_schema, start_app, wait_for_server
 
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "src" / "MangaOrganizer.Server" / "Migrations"
@@ -177,6 +177,7 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
             ALTER TABLE library_settings DROP COLUMN metadata_providers;
             ALTER TABLE metadata_suggestion DROP COLUMN lookup_state;
             ALTER TABLE metadata_suggestion DROP COLUMN lookup_failed;
+            DROP TABLE IF EXISTS chapter_publication_declaration;
             DELETE FROM schema_migration WHERE version > 23;
             INSERT INTO library_settings(singleton) VALUES (1);
             INSERT INTO series_metadata(id, series_key, title, kind, provider_id, updated_at)
@@ -257,6 +258,8 @@ def verify_work_crosswalk_upgrade(app, fresh, data, target_version, previous_app
             database.execute("ALTER TABLE library_settings DROP COLUMN metadata_providers")
             database.execute("ALTER TABLE metadata_suggestion DROP COLUMN lookup_state")
             database.execute("ALTER TABLE metadata_suggestion DROP COLUMN lookup_failed")
+            drop_chapter_availability_schema(database)
+            database.execute("DROP TABLE IF EXISTS chapter_publication_declaration")
             database.execute("DELETE FROM schema_migration WHERE version >= 55")
         assert database.execute("SELECT MAX(version) FROM schema_migration").fetchone() == (54,)
         database.executescript("""
@@ -318,6 +321,8 @@ def verify_provider_coverage_upgrade(app, fresh, data, target_version):
         source.backup(database)
         database.executescript("DROP VIEW canonical_legacy_coverage;" + previous_view)
         restore_tuple_reading_schema(database)
+        drop_chapter_availability_schema(database)
+        database.execute("DROP TABLE IF EXISTS chapter_publication_declaration")
         database.execute("DELETE FROM schema_migration WHERE version >= 72")
         database.execute("ALTER TABLE import_series_draft ADD COLUMN provider_snapshots TEXT NOT NULL DEFAULT '{}'")
         database.execute("INSERT INTO library_root (id, path_key) VALUES (?, ?)", (root, str(data)))
@@ -386,6 +391,8 @@ def verify_import_provider_draft_upgrade(app, data, target_version):
     artwork = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/fixture.jpg"
     with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
         restore_tuple_reading_schema(db)
+        drop_chapter_availability_schema(db)
+        db.execute("DROP TABLE IF EXISTS chapter_publication_declaration")
         db.execute("DELETE FROM schema_migration WHERE version >= 73")
         db.execute("ALTER TABLE import_series_draft ADD COLUMN provider_snapshots TEXT NOT NULL DEFAULT '{}'")
         db.execute("""
@@ -479,6 +486,8 @@ def verify_retired_structure_map_upgrade(app, fresh, data, target_version):
           closing(sqlite3.connect(data / "organizer.sqlite")) as database):
         source.backup(database)
         database.executescript((MIGRATIONS / "0077-series-chapter-volume-map.sql").read_text(encoding="utf-8"))
+        drop_chapter_availability_schema(database)
+        database.execute("DROP TABLE IF EXISTS chapter_publication_declaration")
         database.execute("DELETE FROM schema_migration WHERE version > 80")
         database.execute("""
             INSERT INTO series_metadata(id, series_key, title, kind, updated_at)
@@ -563,6 +572,8 @@ def verify(app, fixture, previous_app=None):
         database.execute("ALTER TABLE series_metadata DROP COLUMN manual_tags")
         database.execute("ALTER TABLE series_metadata DROP COLUMN provider_details")
         database.execute("ALTER TABLE library_settings DROP COLUMN metadata_providers")
+        drop_chapter_availability_schema(database)
+        database.execute("DROP TABLE IF EXISTS chapter_publication_declaration")
         database.execute("DELETE FROM schema_migration WHERE version >= 9")
         database.execute("""
             INSERT INTO series_metadata(id, series_key, title, kind, provider_id, updated_at, alternate_title)
