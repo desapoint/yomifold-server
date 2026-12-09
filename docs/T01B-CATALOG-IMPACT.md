@@ -166,3 +166,16 @@ Published series/file filters now join a rebuildable SQLite summary keyed by roo
 ### Maintained-summary performance and freshness validation
 
 The updated qualification job compares exact baseline and prior qualified T01B 23e6d92 with candidate on 60 works, plus baseline/candidate at 240 works. Logs/artifacts record first access, five warm medians, selective/complete/file filtering, single dirty work and restart. Verify live details equal the six persisted counts; warm reads retain identical rows; owner-only marks do not invalidate; metadata/declaration/page-count writes invalidate exactly the affected work; repeated declaration is idempotent; no orphan dependencies; offline/re-add refresh; persisted rows survive restart. A conservative synthetic warm broad ceiling (max of twice baseline or baseline + 40 ms) and improvement over prior 60-work T01B are explicit engineering gates, not an approved production SLA. 0083 remains unshipped; include explicit dependency cleanup to cover legacy connections regardless of FK enforcement. No results claimed until hosted tests pass.
+
+## Verified maintained-summary performance checkpoint
+
+Source `bdb6c37f50bdd29b0116116313e488d09d6b706a` passed the [expanded qualification workflow](https://github.com/desapoint/yomifold-server/actions/runs/48191440422) and [evidence artifact](https://github.com/desapoint/yomifold-server/actions/runs/48191440422/artifacts/16230468859). Same-database upgrade to 0083 preserved all authoritative rows, reader bytes/mobile IDs and private owner state. Live detail and persisted count equality, root availability transitions, focused catalog, owner-only mark isolation, metadata/declaration/page invalidation, idempotent declaration, stable paging and restart reuse were verified. Exactly 59/239 unrelated summary rows remained byte-for-byte unchanged after affected-work mutations at 60/240 works. No orphan dependency rows or owner-state columns.
+
+| Warm median HTTP query (ms) | Main, 60 | Previous T01B, 60 | Maintained, 60 | Main, 240 | Maintained, 240 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Broad count | 33.576 | 152.853 | 14.293 | 43.639 | 24.647 |
+| Selective count | 32.751 | 108.516 | 15.916 | 52.441 | 42.308 |
+| Complete availability | 32.263 | 142.445 | 14.137 | 44.385 | 24.435 |
+| Files | 36.020 | 142.308 | 14.548 | 46.873 | 26.255 |
+
+Cold population 117.437/247.036 ms; one dirty work 68.518/71.214 ms; first request after restart 46.182/57.860 ms. The maintenance model trades the first access cost for indexed warm reads; 57.4%/43.5% broad median improvement over main, 90.6% over prior T01B at 60 works. All benchmark assertions passed. The fixture is synthetic, not a production latency SLA or worst-case claim. First-call and tail timings remain relevant. Further exact acceptance fixtures and final native/release validation remain open as tracked in progress.md; do not merge or begin T02A.
