@@ -516,7 +516,7 @@ def verify_catalog(executable, fixture, evidence):
         assert unavailable["knownMissingChapterCount"] == 0 and unavailable["catalogCompleteness"] == "unknown"
         assert catalog(broken, "&availability=missing")["total"] == 0
         (bad_row,) = catalog(broken, "&search=2")["items"]
-        assert bad_row["readableFiles"] == 0 and not bad_row["missing"], bad_row
+        assert bad_row["readableFiles"] == 0 and not bad_row.get("missing", False), bad_row
         broken_key = broken.rsplit("/", 1)[-1]
         for availability, expected in (("unknown", 1), ("missing", 0), ("complete", 0)):
             assert owner.series(root, "?" + urlencode({"view": "library", "seriesKey": broken_key,

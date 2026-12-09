@@ -105,6 +105,12 @@
 - Source review: `StageImportCoverage` stores pending edits in `import_file_coverage`, and the coverage review API exposes them (existing import-evidence test); `GroupCoverage`/ordinary chapter catalog reads indexed/committed evidence. E17 fixture now explicitly checks staged label 42 via the real intake coverage API, raw indexed label 11 and intake details via the unpublished endpoints, and absence of both labels and staged metadata from the published catalog, summary and indexed filters. This tests the existing approved contract without promoting draft data or adding new import behavior. No production changes in this clarification.
 - Fresh hosted results remain required before readiness.
 
+### Exact fixture runtime results and DTO correction
+
+- [Test-only qualification 48198781309](https://github.com/desapoint/yomifold-server/actions/runs/48198781309): E08 full ID/state count-change and E18 rename/checkpoint/cache assertions passed. E15 failed exactly at readability classification (2 readable, 0 unavailable for a real zero-page owned archive). Benchmark and UI steps passed. Production correction `e169119` followed.
+- [0084 qualification 48199006141](https://github.com/desapoint/yomifold-server/actions/runs/48199006141): exact upgrade/rename, E08, E15 live and stored counts (2 owned, 1 readable, 1 unavailable, 0 missing) and missing-filter assertions passed. Catalog step stopped at the next assertion with KeyError 'missing'; the existing LibraryChapter DTO intentionally omits false Missing via JsonIgnoreCondition.WhenWritingDefault. Read absent as false, preserving the actual requirement. Remaining E15 reader/filter checks and E17 need fresh execution. Benchmark, UI, migrations and audit passed on that source revision.
+- `526b710529d8651781e821ab8a58901942909a66` clarified the intake coverage fixture before this log was available; its new workflow is pending. These are test-contract corrections, not weakened runtime expectations. No merge yet.
+
 ## Phase 0.1 — initial parsing and archive discovery relocation
 
 - Date: 2026-12-08.
