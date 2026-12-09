@@ -255,6 +255,15 @@ Check(partOrder.SequenceEqual(new[] { "7", "7#1", "7a", "7b", "7 Part 2", "7 Par
     "Exact decimal and natural part order");
 Check(PublicationChapterOrdering.SortKey("7 Part 2") < PublicationChapterOrdering.SortKey("7 Part 10"),
     "Ordinal part order");
+foreach (var stem in new[] { "Ch.7a+Ch.7b", "Ch.7 Part 2+Ch.7 Part 10" })
+{
+    var parsed = ReleaseNameParser.ParseStem(stem);
+    Check(parsed.Diagnostics.Length == 0 && parsed.Claims.Length == 2, "Compound parts: " + stem);
+    Check(parsed.Claims.All(item => item.Part is not null), "Each list member retains its own part: " + stem);
+    Check(parsed.Claims[1].RawJoinBefore == "+", "Compound part delimiter: " + stem);
+    Check(ReleaseNameParser.CompoundTitle("Series " + stem) == "Series", "Compound part title: " + stem);
+}
+
 
 // P17/P27: named extras are typed, stable labels, not fabricated numbers.
 foreach (var (stem, kind, canonical) in new[]
@@ -300,6 +309,16 @@ foreach (var (stem, expectedCount) in new[]
 }
 var ordinary = ReleaseNameParser.ParseStem("Series Special Edition");
 Check(ordinary.Claims.Length == 0, "Named extra words in prose are not parsed");
+var multipleExtras = ReleaseNameParser.ParseStem("Ghost Sweeper Mikami v01 c01-08 + Special+SideStory");
+Check(multipleExtras.Claims.Count(item => item.Extra is not null) == 2 &&
+    multipleExtras.Claims.Where(item => item.Extra is not null).All(item => item.VolumeScope?.Value == "1"),
+    "Multiple named extras retain separate claims and volume scope");
+Check(ReleaseNameParser.ExplicitChapterRange(multipleExtras.OriginalStem)?.Length == 8,
+    "Multiple extras preserve the numeric range");
+var extraOrder = new[] { "Special", "Extra: Afterword", "Prologue", "Afterword" }
+    .OrderBy(PublicationChapterOrdering.SortKey, StringComparer.Ordinal).ToArray();
+Check(extraOrder.SequenceEqual(new[] { "Afterword", "Extra: Afterword", "Prologue", "Special" }),
+    "Named extras have deterministic fallback order");
 var malformedExtra = ReleaseNameParser.ParseStem("Ch.1-8 + Special Edition");
 Check(malformedExtra.Claims.All(item => item.Confidence == NumberingConfidence.Unresolved),
     "Unrecognized prose after a compound delimiter remains unresolved");
