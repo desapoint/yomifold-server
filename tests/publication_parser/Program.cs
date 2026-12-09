@@ -1,5 +1,7 @@
 using MangaOrganizer.Server;
 
+if (args.Contains("--audit-only", StringComparer.Ordinal)) { AuditRegression.Run(); return; }
+
 static void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
@@ -800,3 +802,5 @@ for (var index = 0; index < 64; index++)
         "Oversized input cannot create hints");
 }
 Console.WriteLine("T02 workload and bounded input assertions passed.");
+
+AuditRegression.Run();

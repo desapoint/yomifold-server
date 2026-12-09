@@ -13,5 +13,6 @@
     <Compile Include="../../src/MangaOrganizer.Server/PublicationStructure/Parsing/ReleaseNameParser.BareContext.cs" Link="ReleaseNameParser.BareContext.cs" />
     <Compile Include="../../src/MangaOrganizer.Server/PublicationStructure/Parsing/ReleaseNameParser.Coverage.cs" Link="ReleaseNameParser.Coverage.cs" />
     <Compile Include="../../src/MangaOrganizer.Server/PublicationStructure/Parsing/ReleaseNameParser.ArchiveFolder.cs" Link="ReleaseNameParser.ArchiveFolder.cs" />
+    <Compile Include="../../src/MangaOrganizer.Server/IntakeNaming.cs" Link="IntakeNaming.cs" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,34 @@
+name: T02 audit regression
+
+on:
+  pull_request:
+    paths: ['src/**', 'tests/publication_parser/**', '.github/workflows/t02-audit-regression.yml']
+  push:
+    branches: [main]
+    paths: ['src/**', 'tests/publication_parser/**', '.github/workflows/t02-audit-regression.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Execute all audit cases independently
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet run --project tests/publication_parser --configuration Release -- --audit-only | tee "$RUNNER_TEMP/t02-audit.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t02-audit-results
+          path: ${{ runner.temp }}/t02-audit.txt
