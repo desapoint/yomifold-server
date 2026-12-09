@@ -230,7 +230,8 @@ internal sealed partial class LibraryStore
                 ,
                 (SELECT json_array(tag.language, tag.color, tag.censorship, tag.edition_name, tag.group_name)
                     FROM release_tag tag WHERE tag.content_id = f.content_id) AS intake_release_tags,
-                """ + IntakeDestination + " AS intake_destination")
+                """ + IntakeDestination + " AS intake_destination, c.manual_volume AS naming_manual_volume, " +
+                InferredFileChapters + " AS naming_inferred_chapters")
             + ", c.archive_page_count AS archive_page_count, draft.volume AS draft_volume, draft.chapters, draft.whole_volume "
             + (suggestCoverage ? ", scan_evidence.volume_hint AS local_scan_volume, scan_evidence.chapter_hint AS local_scan_chapter, scan_evidence.scan_chapters AS local_scan_chapters " : "")
             + sources + " " + DraftCoverageJoin + scope + " ORDER BY " + ordering + ", f.id LIMIT $limit OFFSET $offset;";
@@ -242,6 +243,8 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         var releaseTagsColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_release_tags");
         var destinationColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_destination");
+        var namingManualColumn = namingBlocks is null ? -1 : rows.GetOrdinal("naming_manual_volume");
+        var namingInferredColumn = namingBlocks is null ? -1 : rows.GetOrdinal("naming_inferred_chapters");
         var draftColumn = rows.GetOrdinal("draft_volume");
         var pageCountColumn = rows.GetOrdinal("archive_page_count");
         var scanVolumeColumn = suggestCoverage ? rows.GetOrdinal("local_scan_volume") : -1;
@@ -258,8 +261,10 @@ internal sealed partial class LibraryStore
             var chapterHint = ReadText(rows, 9);
             var coverage = includeCoverage && verified ? FileCoverage(volumeHint, chapterHint, rows.GetBoolean(18), ReadText(rows, 20),
                 assigned, ReadText(rows, 22), ReadText(rows, 23)) : null;
-            if (view != "library" && DraftCoverage(rows, draftColumn, () => FileCoverage(volumeHint, chapterHint, rows.GetBoolean(18),
-                ReadText(rows, 20), [], null, includeCoverage ? ReadText(rows, 23) : null)) is { } draftCoverage)
+            var draftCoverage = view != "library" ? DraftCoverage(rows, draftColumn, () => FileCoverage(volumeHint, chapterHint, rows.GetBoolean(18),
+                ReadText(rows, 20), [], null, includeCoverage ? ReadText(rows, 23) :
+                    namingInferredColumn >= 0 ? ReadText(rows, namingInferredColumn) : null)) : null;
+            if (draftCoverage is not null)
             {
                 if (includeCoverage) coverage = draftCoverage;
                 volumeHint = draftCoverage.Volume;
@@ -288,9 +293,24 @@ internal sealed partial class LibraryStore
             if (namingBlocks is not null && confirmed && rows.GetBoolean(17) && title is not null)
             {
                 var fields = ReadText(rows, releaseTagsColumn) is { } json ? JsonSerializer.Deserialize<string?[]>(json)! : new string?[5];
+                var namingAssigned = assigned;
+                var namingManual = ReadText(rows, namingManualColumn);
+                var namingInferred = ReadText(rows, namingInferredColumn) is { } inferredJson
+                    ? JsonSerializer.Deserialize<string[]>(inferredJson) : null;
+                if (draftCoverage is not null)
+                {
+                    // A pending edit may replace or clear committed coverage.
+                    // Use its structured rows, never the display-only colon
+                    // labels or a stale committed assignment.
+                    namingAssigned = (JsonSerializer.Deserialize<SeriesChapter[]>(rows.GetString(draftColumn + 1)) ?? [])
+                        .Select(member => new[] { member.Volume ?? "", member.Chapter }).ToArray();
+                    namingManual = rows.GetBoolean(draftColumn + 2) ? ReadText(rows, draftColumn) : null;
+                    if (namingAssigned.Length > 0 || namingManual is not null) namingInferred = null;
+                }
                 intakePath = IntakeNaming.PathFor(path, title, ReadInt(rows, 19), volumeHint ?? ReadText(rows, 20),
-                    chapterHint, assigned, rows.GetBoolean(18), namingBlocks,
-                    new(fields[0], fields[1] ?? "unknown", fields[2] ?? "unknown", fields[3], fields[4], 0));
+                    chapterHint, namingAssigned, rows.GetBoolean(18), namingBlocks,
+                    new(fields[0], fields[1] ?? "unknown", fields[2] ?? "unknown", fields[3], fields[4], 0),
+                    namingInferred, namingManual);
             }
 
             // The stored assignment takes precedence over the scanned filename.

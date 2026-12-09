@@ -91,24 +91,60 @@ internal static partial class IntakeNaming
             blocks, new(null, "unknown", "unknown", null, null, 0)));
 
     public static string PathFor(string original, string title, int? year, string? volume, string? chapter,
-        IReadOnlyList<string[]> assigned, bool oneShot, IReadOnlyList<IntakeNamingBlock> blocks, ReleaseTags tags)
+        IReadOnlyList<string[]> assigned, bool oneShot, IReadOnlyList<IntakeNamingBlock> blocks, ReleaseTags tags,
+        string[]? inferredChapters = null, string? manualVolume = null)
     {
         title = SafeTitle(title);
         if (title.Length == 0) return original;
         var folder = year is > 0 ? $"{title} ({year})" : title;
-        var assignedVolumes = assigned.GroupBy(item => item[0]).ToArray();
-        if (assigned.Count > 0)
+        // Reviewed membership overrides scanned hints, including an explicit
+        // unscoped assignment or a whole-volume decision. Inferred members
+        // must be supplied independently of the inventory's coverage toggle.
+        var expected = assigned.Select(item => new PublicationCoverageMember(
+            item[0].Length == 0 ? null : item[0], item[1])).Distinct().ToArray();
+        if (expected.Length == 0 && manualVolume is not null)
         {
-            if (assignedVolumes is [var onlyVolume] && onlyVolume.Key.Length > 0) volume = onlyVolume.Key;
-            if (assigned.Count == 1) chapter = assigned[0][1];
-            else if (volume is null || chapter is not null)
-                chapter = string.Join("+", assigned.Select(item => item[1]).Distinct());
+            volume = manualVolume;
+            chapter = null;
         }
+        else if (expected.Length == 0 && !oneShot)
+        {
+            var declared = ReleaseNameParser.DeclaredCoverageForPath(original, title);
+            if (inferredChapters is { Length: > 0 })
+            {
+                expected = inferredChapters.Select(label => new PublicationCoverageMember(volume, label)).Distinct().ToArray();
+                // A conflicting declaration (including an extra absent from
+                // inferred coverage) must not be silently discarded.
+                if (declared is not null && !declared.ToHashSet().SetEquals(expected)) return original;
+            }
+            else if (declared is { Length: > 1 } && chapter is null)
+                expected = declared;
+            else if (chapter is null && ReleaseNameParser.ParsePathStem(original, title).Claims.Any(claim =>
+                claim.Kind == NumberingKind.Chapter && (claim.Interval is not null || claim.Confidence == NumberingConfidence.Unresolved)))
+                return original; // No exact member list for this declaration.
+        }
+        var assignedVolumes = expected.GroupBy(item => item.Volume).ToArray();
+        if (expected.Length > 0)
+        {
+            volume = assignedVolumes is [var onlyVolume] ? onlyVolume.Key : null;
+            chapter = expected is [var single] ? single.Chapter : null;
+            oneShot = false; // Explicit membership is not an implicit one-shot label.
+        }
+
         var originalStem = Path.GetFileNameWithoutExtension(original);
         var filename = string.Concat(blocks.Select(Render));
         var stem = SafeComponent(filename);
         var extension = Path.GetExtension(original);
-        return stem.Length > 0 && Encoding.UTF8.GetByteCount(stem + extension) <= 220 ? $"{folder}/{stem}{extension}" : original;
+        if (stem.Length == 0 || Encoding.UTF8.GetByteCount(stem + extension) > 220) return original;
+        var target = $"{folder}/{stem}{extension}";
+        // Single legacy numeric/whole-volume patterns remain customizable.
+        // Complex member sets and named labels must round-trip exactly; do
+        // not offer a misleading rename if a template cannot encode them.
+        if ((expected.Length > 1 || expected.Any(member => !char.IsAsciiDigit(member.Chapter[0]) ||
+                NumericPublicationLabel.Parse(member.Chapter) is null)) &&
+            (ReleaseNameParser.DeclaredCoverageForPath(target, title) is not { } roundTrip ||
+                !roundTrip.ToHashSet().SetEquals(expected))) return original;
+        return target;
 
         string Render(IntakeNamingBlock block)
         {
@@ -121,13 +157,12 @@ internal static partial class IntakeNaming
                 "group" => tags.Group,
                 "title" => title,
                 "numbering" => assignedVolumes.Length > 1
-                    ? string.Join(" + ", assignedVolumes.Select(part => string.Join(' ',
-                        new[] { VolumeLabel(part.Key, block), ChaptersLabel(part.Select(item => item[1]), block) }.Where(HasValue))))
+                    ? ScopedChapters(block)
                     : string.Join(' ', new[] { VolumeLabel(volume, block), Chapter(block) }.Where(HasValue)),
-                "volume" => assignedVolumes.Length > 1
-                    ? string.Join('+', assignedVolumes.Select(part => VolumeLabel(part.Key, block)).Where(HasValue))
-                    : VolumeLabel(volume, block),
-                "chapter" => Chapter(block),
+                // Split templates cannot separate qualified scopes without
+                // losing membership. The chapter block owns the full groups.
+                "volume" => assignedVolumes.Length > 1 ? null : VolumeLabel(volume, block),
+                "chapter" => assignedVolumes.Length > 1 ? ScopedChapters(block) : Chapter(block),
                 "language" => LanguageName(tags.Language),
                 "edition" => tags.Edition,
                 "color" => tags.Color == "unknown" ? null : tags.Color.Replace('-', ' '),
@@ -139,8 +174,14 @@ internal static partial class IntakeNaming
             return value is null || (value = SafeComponent(value)).Length == 0 ? "" : block.Prefix + value + block.Suffix;
         }
 
+        string ScopedChapters(IntakeNamingBlock block) =>
+            string.Join(" + ", assignedVolumes.Select(part => string.Join(' ',
+                new[] { VolumeLabel(part.Key, block.Field == "chapter" ? block with { VolumeLabel = "Vol." } : block),
+                    ChaptersLabel(part.Select(item => item.Chapter), block) }.Where(HasValue))));
+
         string? Chapter(IntakeNamingBlock block) =>
-            oneShot || chapter is null ? null : ChaptersLabel([chapter], block);
+            oneShot ? null : expected.Length > 0 ? ChaptersLabel(expected.Select(item => item.Chapter), block) :
+            chapter is null ? null : ChaptersLabel([chapter], block);
     }
 
     private static bool HasValue(string? value) => !string.IsNullOrEmpty(value);
@@ -148,9 +189,42 @@ internal static partial class IntakeNaming
     private static string? VolumeLabel(string? value, IntakeNamingBlock block) =>
         string.IsNullOrEmpty(value) ? null : (block.VolumeLabel ?? "") + Pad(value, block.VolumePadding);
 
-    private static string ChaptersLabel(IEnumerable<string> items, IntakeNamingBlock block) =>
-        string.Join('+', items.Where(item => item.Length > 0)
-            .Select(item => char.IsAsciiDigit(item[0]) ? (block.ChapterLabel ?? "") + Pad(item, block.ChapterPadding) : item));
+    private static string ChaptersLabel(IEnumerable<string> items, IntakeNamingBlock block)
+    {
+        var labels = items.Where(item => item.Length > 0).Distinct(StringComparer.Ordinal)
+            .OrderBy(PublicationChapterOrdering.SortKey, StringComparer.Ordinal).ToArray();
+        var result = new List<string>();
+        for (var index = 0; index < labels.Length; index++)
+        {
+            var label = labels[index];
+            var number = NumericPublicationLabel.Parse(label);
+            if (number is not null && !number.Value.Contains('.'))
+            {
+                var end = index;
+                var last = number.WholePart;
+                while (end + 1 < labels.Length && NumericPublicationLabel.Parse(labels[end + 1]) is { } next &&
+                    !next.Value.Contains('.') && next.WholePart == last + 1)
+                {
+                    end++;
+                    last++;
+                }
+                if (end > index)
+                {
+                    // Compress only complete contiguous integer membership.
+                    // Do not fill holes or collapse fractional/part labels.
+                    label += "-" + labels[end];
+                    index = end;
+                }
+            }
+            // The colon separating a named extra from its title is not legal
+            // on Windows. The shared lexer recognizes this safe spelling.
+            if (label.StartsWith("Extra: ", StringComparison.Ordinal))
+                label = "Extra - " + label[7..];
+            result.Add(char.IsAsciiDigit(label[0]) ?
+                (block.ChapterLabel ?? "") + Pad(label, block.ChapterPadding) : label);
+        }
+        return string.Join('+', result);
+    }
 
     private static string Pad(string value, int width) => width == 0 ? value : LeadingNumber().Replace(value,
         match => match.Groups[1].Value + match.Groups[2].Value.PadLeft(width, '0'));

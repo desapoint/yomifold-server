@@ -32,6 +32,21 @@ internal static partial class ReleaseNameParser
         try
         {
             var end = TitlePrefixEnd(stem, title);
+            if (end < 0)
+            {
+                // The default naming template may put a release group before
+                // the verified work title. Preserve original source offsets
+                // while matching the title after complete leading tags.
+                var prefix = 0;
+                foreach (System.Text.RegularExpressions.Match tag in Tag().Matches(stem))
+                {
+                    if (tag.Index != prefix) break;
+                    prefix = tag.Index + tag.Length;
+                    while (prefix < stem.Length && char.IsWhiteSpace(stem[prefix])) prefix++;
+                    var matched = TitlePrefixEnd(stem[prefix..], title);
+                    if (matched >= 0) { end = prefix + matched; break; }
+                }
+            }
             if (end < 0) return null;
             var start = SkipTitleSeparator(stem, end);
             var result = ParseCore(stem, basis, start, title);
