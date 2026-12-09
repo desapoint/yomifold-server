@@ -24,3 +24,13 @@ Scope: owner plan §3, §11.1 (P01–P27), and T02 acceptance in §13. F01–F05
 First slice fixture targets P01–P03, P06, P07, P12, P13, and bounded input in P25. Other P cases (including compound syntax/scope, edition, extras, alias and context, round trips) remain open. Test assertions are not execution results. A full rg impact matrix and platform qualification are still required; GitHub connector source inspection is not a local checkout.
 
 No new dependencies or upstream code; repository original-code license unchanged.
+
+## First-slice implementation checkpoint
+
+[Draft PR #157](https://github.com/desapoint/yomifold-server/pull/157). Production and tests at `d68d85ffe0c0f4f713b5b022cfd8ac0452c071d7` (initial implementation `14714aa`). See [progress.md](../progress.md) for baseline evidence, validation and remaining tasks.
+
+- `Models/PublicationNumber.cs`: normalized numeric value, shared numeric sort key, claim/interval/provenance/diagnostic contracts. Decimal equality does not use binary floating point or integer truncation. Raw labels are independent of normalized value equality.
+- `Parsing/ReleaseNameParser.cs`: bounded 4096-character component parser, 100 ms regex timeout, maximum 500 declared integer members; path compatibility bounded at 32768 characters. Existing marked-number boundary, exact raw text/UTF-16 positions, existing numeric-subtitle distinction, safe rejection of reversed/chained/oversized/unsupported compound expressions. Scope namespace is unknown for chapters and edition for volumes; full qualified membership/alias grammar is not implemented yet. Numeric subtitle candidate is raw suffix text (tag classification is later).
+- `Parsing/BookNumbers.cs`: delegates legacy hints, filename range expansion, numeric normalization and exact numeric sort key. Legacy reviewed manual range/part grammar and cover selection logic remain in place. No independent filename range classifier remains.
+- `tests/publication_parser/`: linked production parser smoke assertions. `foundation.yml` invokes the project in both native jobs. Existing `verify_numeric_chapter_subtitles` integrated smoke adds four synthetic cases for exact decimals, fractional interval, collection ancestor and aggregate volume. No test removals. All new runtime results pending.
+- Neither full T02 nor any later phase is complete; scope and blockers are tracked in progress.md.
