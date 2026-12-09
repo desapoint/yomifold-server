@@ -9,11 +9,6 @@ internal static partial class SeriesSuggestions
     private const RegexOptions MatchOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const string MarkedNumber = "(?:" + BookNumbers.VolumeMarker + "|" + BookNumbers.ChapterMarker +
         @"|pages?|pg|p)[\s._-]*\d+(?:\.\d+)?(?:[a-z]|#[0-9]{1,4}|\s+part\s+[0-9]{1,4})?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?";
-    private static readonly HashSet<string> GenericFolders = new(StringComparer.Ordinal)
-    {
-        "archive", "books", "chapters", "comics", "doujin", "doujinshi", "downloads", "import", "imports", "incoming",
-        "intake", "library", "manga", "mangas", "misc", "new", "series", "unsorted", "volumes",
-    };
 
     public static string? CandidateTitle(string relativePath, string rootPath)
     {
@@ -206,7 +201,7 @@ internal static partial class SeriesSuggestions
         var folderName = FolderYearRange().Replace(folder.Trim(), "");
         var title = DoujinFilename.Parse(folderName)?.Title ?? ParseTitle(folderName);
         var normalized = Normalize(title);
-        return normalized.Length == 0 || GenericFolders.Contains(normalized) || IsNumberOnlyRelease(title) ? null : title;
+        return normalized.Length == 0 || ReleaseNameParser.IsGenericSeriesFolder(title) || IsNumberOnlyRelease(title) ? null : title;
     }
 
     private static string TrimReleaseTags(string title) => TrailingTags().Replace(title.Trim(), "").Trim();

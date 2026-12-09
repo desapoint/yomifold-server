@@ -567,4 +567,9 @@ Check(ReleaseNameParser.BareSuffixCandidate("Harbor Epic 01-04")?.Claim.Interval
 Check(ReleaseNameParser.BareSuffixCandidate("Harbor Epic 2021-2022") is null, "Year range is not a sibling candidate");
 Check(ReleaseNameParser.BareSuffixCandidate("Harbor Epic 12 Years Later") is null, "Unknown title boundary remains unresolved");
 Check(ReleaseNameParser.ParseForTitle(new string('a', 5000), "Harbor Epic") is null, "Contextual input bound");
+// A generic intake/container directory is not independently observed work context.
+Hints("Incoming/Incoming 02.cbz", null, null);
+Hints("Manga/Manga 02.cbz", null, null);
+Check(ReleaseNameParser.ContextualChapter("Manga 02", "Manga") == "2",
+    "Explicit verified title can legitimately equal a generic folder name");
 Console.WriteLine("T02 contextual title and unmarked numbering smoke assertions passed.");

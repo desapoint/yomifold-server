@@ -5,6 +5,23 @@ namespace MangaOrganizer.Server;
 
 internal static partial class ReleaseNameParser
 {
+    private static readonly HashSet<string> GenericFolders = new(StringComparer.Ordinal)
+    {
+        "archive", "books", "chapters", "comics", "doujin", "doujinshi", "downloads", "import", "imports", "incoming",
+        "intake", "library", "manga", "mangas", "misc", "new", "series", "unsorted", "volumes",
+    };
+
+    internal static bool IsGenericSeriesFolder(string title)
+    {
+        if (title.Length > NumericPublicationLabel.MaxInputLength) return true;
+        try
+        {
+            var words = TitleWord().Matches(title.Normalize(NormalizationForm.FormKC));
+            return words.Count == 1 && GenericFolders.Contains(words[0].Value.ToLowerInvariant());
+        }
+        catch (RegexMatchTimeoutException) { return true; }
+    }
+
     // The title is supplied by the caller (reviewed title/alias or an
     // independently observed ancestor). Never manufacture it by stripping
     // an uncorroborated filename suffix and immediately trusting the result.
@@ -136,7 +153,8 @@ internal static partial class ReleaseNameParser
         for (var index = parts.Length - 2; index >= 0; index--)
         {
             var title = AncestorTitle(parts[index]);
-            if (title is null || (contextual?.SeriesTitleCandidate?.Length ?? -1) >= title.Length) continue;
+            if (title is null || IsGenericSeriesFolder(title) ||
+                (contextual?.SeriesTitleCandidate?.Length ?? -1) >= title.Length) continue;
             var candidate = ParseForTitle(stem, title);
             if (candidate is not null) contextual = candidate;
         }
