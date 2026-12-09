@@ -165,7 +165,7 @@ internal static partial class ReleaseNameParser
         var parts = path.Split('/');
         var stem = Path.GetFileNameWithoutExtension(parts[^1]);
         if (knownSeriesTitle is not null && ParseForTitle(stem, knownSeriesTitle) is { } known)
-            return known;
+            return ApplyAncestorVolumeContext(known, parts);
         ParsedReleaseName? contextual = null;
         for (var index = parts.Length - 2; index >= 0; index--)
         {
@@ -175,7 +175,38 @@ internal static partial class ReleaseNameParser
             var candidate = ParseForTitle(stem, title);
             if (candidate is not null) contextual = candidate;
         }
-        return contextual ?? ParseStem(stem);
+        return ApplyAncestorVolumeContext(contextual ?? ParseStem(stem), parts);
+    }
+
+    private static NumberingClaim[] NearestAncestorVolumeClaims(string[] parts)
+    {
+        for (var index = parts.Length - 2; index >= 0; index--)
+        {
+            var ancestor = ParseStem(parts[index], NumberingBasis.AncestorFolder);
+            if (CannotProject(ancestor) || ancestor.EditionContexts.Length > 0 ||
+                ancestor.Claims.Any(item => item.Kind == NumberingKind.EditionUnit)) break;
+            var claims = OfKind(ancestor, NumberingKind.Volume);
+            if (claims.Length != 0) return claims;
+        }
+        return [];
+    }
+
+    private static ParsedReleaseName ApplyAncestorVolumeContext(ParsedReleaseName parsed, string[] parts)
+    {
+        if (OfKind(parsed, NumberingKind.Volume) is not [{ IsContextualVolumeTag: true, Label: not null } suffix] ||
+            NearestAncestorVolumeClaims(parts) is not [{ Label: not null, Confidence: NumberingConfidence.Explicit } ancestor] ||
+            ancestor.Label == suffix.Label) return parsed;
+        // Retain both raw observations; prefer the parent only as a hint.
+        return parsed with
+        {
+            Claims = parsed.Claims.Where(c => c != suffix).Select(c => c.VolumeClaimOffset == suffix.Offset
+                ? c with { VolumeScope = null, VolumeClaimOffset = null } : c).ToArray(),
+            VolumeContextConflict = new(ancestor, suffix),
+            AmbiguousVolumeTags = [.. parsed.AmbiguousVolumeTags, new(suffix.RawText, suffix.Offset, suffix.Length, suffix.RawLabel)],
+            Diagnostics = [.. parsed.Diagnostics, new(ParseDiagnosticCode.ConflictingVolumeContext, suffix.Offset, suffix.Length)],
+            ReleaseAnnotations = [.. parsed.ReleaseAnnotations, new(ReleaseAnnotationKind.AmbiguousVolumeOrRevision,
+                suffix.RawText, suffix.Offset, suffix.Length, suffix.RawText[1..^1].Trim())]
+        };
     }
 
     private static string? AncestorTitle(string component)

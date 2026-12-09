@@ -103,7 +103,7 @@ internal static partial class DoujinPatterns
 
     public static string TrimTitle(string title) => DanglingSeparator().Replace(title.Trim(), "");
 
-    [GeneratedRegex(@"^\((?<event>C\d{2,4}|CR[\s-]*\d{1,4}|SC[\s-]*\d{1,4}(?:\s+[^()]+)?|Doujinshi|[^()]*\b(?:Comiket|Comitia|Doujinsai|COMIC1|Reitaisai|Sunshine Creation|Anime Expo|Puniket)(?:[\s-]*\d{1,4})?\b[^()]*)\)\s*", Options)]
+    [GeneratedRegex(ReleaseNameParser.ConventionEventPattern, Options)]
     internal static partial Regex Event();
 
     [GeneratedRegex(@"^\((?<event>[^()]+)\)\s*(?=\[)", Options)]

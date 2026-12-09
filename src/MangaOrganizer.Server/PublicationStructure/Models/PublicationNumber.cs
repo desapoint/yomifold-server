@@ -171,7 +171,7 @@ internal enum ParseDiagnosticCode
 {
     InputTooLong, TimedOut, InvalidLabel, AmbiguousNumericSuffix,
     ReversedOrEmptyRange, RangeTooLarge, ChainedRange, CompoundExpression, MultipleClaims, CompoundTooLarge, AmbiguousVolumeOrRevision,
-    AmbiguousSeasonEpisode
+    AmbiguousSeasonEpisode, AmbiguousVolumeMembership, ConflictingVolumeContext
 }
 
 internal sealed record PublicationNumberInterval(
@@ -227,6 +227,9 @@ internal sealed record ParseDiagnostic(ParseDiagnosticCode Code, int Offset, int
 
 internal sealed record AmbiguousVolumeTag(string RawText, int Offset, int Length, string RawLabel);
 
+// Independent path observations; neither is a verified canonical mapping.
+internal sealed record VolumeContextConflict(NumberingClaim Ancestor, NumberingClaim Filename);
+
 internal sealed record ReleaseOrdinal(string RawText, int Offset, int Length, NumericPublicationLabel Label);
 
 internal sealed record ParsedReleaseName(
@@ -240,6 +243,8 @@ internal sealed record ParsedReleaseName(
     public EditionContext[] EditionContexts { get; init; } = [];
     public ReleaseAnnotation[] ReleaseAnnotations { get; init; } = [];
     public string? VolumeTitleCandidate { get; init; }
+    public string? BundleTitleCandidate { get; init; }
+    public VolumeContextConflict? VolumeContextConflict { get; init; }
     public string? SeriesTitleCandidate { get; init; }
     public ReleaseOrdinal? LeadingOrdinal { get; init; }
 }

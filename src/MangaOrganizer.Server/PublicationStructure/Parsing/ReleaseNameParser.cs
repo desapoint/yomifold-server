@@ -12,6 +12,7 @@ internal static partial class ReleaseNameParser
     private const string Markers = "(?:(?<edition>" + EditionMarker + ")|(?<volume>" + VolumeMarker + ")|(?<chapter>" + ChapterMarker + "))";
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const int MatchTimeoutMs = 100;
+    internal const string ConventionEventPattern = @"^\((?<event>C\d{2,4}|CR[\s-]*\d{1,4}|SC[\s-]*\d{1,4}(?:\s+[^()]+)?|Doujinshi|[^()]*\b(?:Comiket|Comitia|Doujinsai|COMIC1|Reitaisai|Sunshine Creation|Anime Expo|Puniket)(?:[\s-]*\d{1,4})?\b[^()]*)\)\s*";
 
     public static ParsedReleaseName ParseStem(string stem, NumberingBasis basis = NumberingBasis.Filename) =>
         ParseCore(stem, basis, 0, null);
@@ -36,6 +37,16 @@ internal static partial class ReleaseNameParser
             var leadingOrdinal = ReadLeadingOrdinal(stem, start);
             if (leadingOrdinal is not null)
                 cursor = leadingOrdinal.Offset + leadingOrdinal.Length;
+
+            // Leading convention events are not chapter numbers. Reuse the
+            // doujin grammar; a standalone bracketed chapter stays valid.
+            if (start == 0)
+            {
+                var eventStart = ConventionReleaseOrder().Match(stem).Length;
+                var convention = ConventionEvent().Match(stem[eventStart..]);
+                if (convention.Success && eventStart + convention.Length < stem.Length)
+                    cursor = Math.Max(cursor, eventStart + convention.Length);
+            }
 
             while (cursor < stem.Length)
             {
@@ -96,6 +107,12 @@ internal static partial class ReleaseNameParser
                 var token = match.Groups["number"];
                 var alias = seasonAliases.FirstOrDefault(item =>
                     item.Offset <= match.Index && match.Index < item.Offset + item.Length);
+                // A lexical subtitle ends the number expression, even if
+                // its prose contains a later chapter or volume marker.
+                var nextOffset = alias?.Offset ?? tag?.Index ?? match.Index;
+                if (join is null && claims.LastOrDefault() is { Confidence: not NumberingConfidence.Unresolved } &&
+                    nextOffset > cursor && ReadSubtitle(stem, cursor, nextOffset) is not null)
+                    break;
                 if (alias is not null || (seasonAliases.Count > 0 && !bareContinuation &&
                     IsEpisodeMarker(match.Groups["chapter"].Value)))
                 {
@@ -131,6 +148,17 @@ internal static partial class ReleaseNameParser
 
                 var claim = ReadClaim(stem, match.Index, token, kind, basis, diagnostics, limit, out _);
                 var end = claim.Offset + claim.Length;
+                var tokenEnd = token.Index + token.Length;
+                if (kind == NumberingKind.Chapter && claim.Confidence != NumberingConfidence.Unresolved &&
+                    claim.Interval is null &&
+                    (part is null && LooksLikeExplicitPart(stem[tokenEnd..limit]) ||
+                     part is { } parsedPart && MalformedDecimalTail(stem.AsSpan(parsedPart.End, limit - parsedPart.End))))
+                {
+                    diagnostics.Add(new(ParseDiagnosticCode.AmbiguousNumericSuffix, match.Index, limit - match.Index));
+                    claim = claim with { Confidence = NumberingConfidence.Unresolved, Label = null,
+                        RawText = stem[match.Index..limit], Length = limit - match.Index };
+                    end = limit;
+                }
                 if (part is { } partMatch && claim.Interval is null &&
                     claim.Confidence != NumberingConfidence.Unresolved)
                 {
@@ -270,9 +298,13 @@ internal static partial class ReleaseNameParser
                 NumericPublicationLabel.Parse(stem) is { } bare)
                 claims.Add(new(NumberingKind.Chapter, NumberingNamespace.Unknown, basis,
                     NumberingConfidence.Explicit, stem, 0, stem.Length, stem, bare, null));
-            if (claims.Count == 0 && seriesTitle is null && basis == NumberingBasis.Filename &&
-                TryReadNamedExtra(stem, 0, basis, null, allowListJoin: false, out var standaloneExtra, out _))
-                claims.Add(standaloneExtra);
+            if (claims.Count == 0 && seriesTitle is null && basis is NumberingBasis.Filename or NumberingBasis.ArchiveFolder)
+            {
+                // Named folder observations do not enable physical spans.
+                var extraStart = basis == NumberingBasis.ArchiveFolder ? NamedChapterPrefix().Match(stem).Length : 0;
+                if (TryReadNamedExtra(stem, extraStart, basis, null, allowListJoin: false, out var standaloneExtra, out var extraEnd))
+                    claims.Add(standaloneExtra with { Offset = 0, Length = extraEnd, RawText = stem[..extraEnd] });
+            }
 
             var trailingTags = TrailingAnnotations(stem, tags);
             ClassifyEditionContext(stem, tags, trailingTags, claims, editionContexts);
@@ -299,6 +331,9 @@ internal static partial class ReleaseNameParser
             // Edition numbering is not original-volume membership.
             if (editionContexts.Count == 0 && !claims.Any(item => item.Kind == NumberingKind.EditionUnit))
                 AssignScopes(stem, claims);
+            if (HasUnscopedLeadingChapter(claims))
+                diagnostics.Add(new(ParseDiagnosticCode.AmbiguousVolumeMembership, claims[0].Offset,
+                    claims[^1].Offset + claims[^1].Length - claims[0].Offset));
             ReadTrailingAnnotations(trailingTags, claims, seasonAliases, editionContexts, ambiguousTags, annotations);
             var titleEnd = trailingTags.Length == 0 ? stem.Length : trailingTags[0].Index;
             var chapterTitle = ChapterSubtitle(stem, titleEnd, claims, seasonAliases);
@@ -311,6 +346,7 @@ internal static partial class ReleaseNameParser
                 EditionContexts = editionContexts.OrderBy(item => item.Offset).ToArray(),
                 ReleaseAnnotations = annotations.OrderBy(item => item.Offset).ToArray(),
                 VolumeTitleCandidate = volumeTitle,
+                BundleTitleCandidate = BundleSubtitle(stem, titleEnd, claims, seasonAliases),
                 SeriesTitleCandidate = seriesTitle,
                 LeadingOrdinal = leadingOrdinal
             };
@@ -341,9 +377,16 @@ internal static partial class ReleaseNameParser
         RejectKind(claims, claims[^1].Kind);
     }
 
+    private static bool HasUnscopedLeadingChapter(IReadOnlyList<NumberingClaim> claims)
+    {
+        var volumes = claims.Where(item => item.Kind == NumberingKind.Volume).ToArray();
+        return volumes is [var only] && only.RawJoinBefore is not null &&
+            claims.Any(item => item.Kind == NumberingKind.Chapter && item.Offset < only.Offset);
+    }
+
     private static void AssignScopes(string stem, List<NumberingClaim> claims)
     {
-        if (claims.Any(item => item.Confidence == NumberingConfidence.Unresolved)) return;
+        if (claims.Any(item => item.Confidence == NumberingConfidence.Unresolved) || HasUnscopedLeadingChapter(claims)) return;
         var volumes = claims.Where(item => item.Kind == NumberingKind.Volume).ToArray();
 
         void Scope(int index, NumberingClaim volume) => claims[index] = claims[index] with
@@ -478,6 +521,8 @@ internal static partial class ReleaseNameParser
         return !remainder.IsEmpty && char.IsAsciiDigit(remainder[0]);
     }
 
+    private static bool LooksLikeExplicitPart(string tail) => tail.StartsWith('#') || NumericPartPrefix().IsMatch(tail);
+
     private static PartMatch? ReadChapterPart(string stem, int start, int limit)
     {
         if (start >= limit) return null;
@@ -590,7 +635,7 @@ internal static partial class ReleaseNameParser
     {
         var parsed = ParseStem(stem);
         if (!IsComplex(parsed) && parsed.ChapterTitleCandidate is null && parsed.VolumeTitleCandidate is null &&
-                parsed.LeadingOrdinal is null) return null;
+                parsed.BundleTitleCandidate is null && parsed.LeadingOrdinal is null) return null;
         return parsed.SeriesTitleCandidate;
     }
 
@@ -611,7 +656,7 @@ internal static partial class ReleaseNameParser
         }
         var end = claims[^1].Offset + claims[^1].Length;
         if (!AnnotationsOnly().IsMatch(stem[end..]) &&
-            parsed.VolumeTitleCandidate is null && parsed.ChapterTitleCandidate is null)
+            parsed.VolumeTitleCandidate is null && parsed.ChapterTitleCandidate is null && parsed.BundleTitleCandidate is null)
             return null;
         var prefix = parsed.LeadingOrdinal is { } ordinal
             ? stem[(ordinal.Offset + ordinal.Length)..claims[0].Offset] : stem[..claims[0].Offset];
@@ -636,23 +681,13 @@ internal static partial class ReleaseNameParser
         var volumeClaims = OfKind(parsed, NumberingKind.Volume);
         var volume = Hint(volumeClaims, useRangeStart);
         var chapter = Hint(OfKind(parsed, NumberingKind.Chapter), useRangeStart);
+        if (HasUnscopedLeadingChapter(parsed.Claims)) return (null, chapter);
         if (parsed.EditionContexts.Length == 0 && !parsed.Claims.Any(item => item.Kind == NumberingKind.EditionUnit) &&
             (volumeClaims.Length == 0 || volumeClaims is [{ IsContextualVolumeTag: true }]))
         {
-            for (var index = parts.Length - 2; index >= 0; index--)
-            {
-                var ancestor = ParseStem(parts[index], NumberingBasis.AncestorFolder);
-                if (CannotProject(ancestor) || ancestor.EditionContexts.Length > 0 ||
-                    ancestor.Claims.Any(item => item.Kind == NumberingKind.EditionUnit)) break;
-                var claims = OfKind(ancestor, NumberingKind.Volume);
-                if (claims.Length == 0) continue;
-                // A directory interval/list is context, not every child's volume.
-                var inherited = Hint(claims, useRangeStart: false);
-                if (volumeClaims.Length == 0) volume = inherited;
-                else if (inherited is not null && inherited != volume)
-                    volume = null; // Padded tag conflicts with actual folder scope.
-                break;
-            }
+            var inherited = Hint(NearestAncestorVolumeClaims(parts), useRangeStart: false);
+            if (volumeClaims.Length == 0) volume = inherited;
+            // Conflicting contextual tags have already been demoted in ParsePathStem.
         }
         return (volume, chapter);
     }
@@ -676,7 +711,8 @@ internal static partial class ReleaseNameParser
         var volumes = OfKind(parsed, NumberingKind.Volume);
         var numbered = chapters.Where(chapter => chapter.Label is not null || chapter.Interval is not null).ToArray();
         var editionUnits = OfKind(parsed, NumberingKind.EditionUnit);
-        if (parsed.SeasonAliases.Length > 0 || editionUnits.Length > 1 ||
+        if (HasUnscopedLeadingChapter(parsed.Claims) || parsed.VolumeContextConflict is not null ||
+            parsed.SeasonAliases.Length > 0 || editionUnits.Length > 1 ||
             editionUnits.Any(unit => unit.Label is null || unit.Confidence == NumberingConfidence.Unresolved)) return null;
         // Named extras may accompany a numeric bundle but never become
         // fabricated integer members. Keep the existing single-range projection.
@@ -697,6 +733,18 @@ internal static partial class ReleaseNameParser
 
     [GeneratedRegex(@"\G\s*[,+&]\s*", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ListJoin();
+
+    [GeneratedRegex(ConventionEventPattern, Options, MatchTimeoutMs)]
+    private static partial Regex ConventionEvent();
+
+    [GeneratedRegex(@"^\d{1,3}[.)]\s*(?=[\[(])", Options, MatchTimeoutMs)]
+    private static partial Regex ConventionReleaseOrder();
+
+    [GeneratedRegex(@"^\s+part\s+[0-9]", Options, MatchTimeoutMs)]
+    private static partial Regex NumericPartPrefix();
+
+    [GeneratedRegex(@"^(?:chapter|chapitre|chap|ch)\.?\s+", Options, MatchTimeoutMs)]
+    private static partial Regex NamedChapterPrefix();
 
     [GeneratedRegex(@"^(?<raw>(?<letter>[a-z]))(?=$|[\s._\-\[\](),+&])", Options, MatchTimeoutMs)]
     private static partial Regex LetterPart();
