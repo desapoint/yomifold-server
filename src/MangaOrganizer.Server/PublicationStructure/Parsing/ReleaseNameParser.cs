@@ -28,6 +28,22 @@ internal static partial class ReleaseNameParser
 
             while (cursor < stem.Length)
             {
+                if (join is not null && TryReadNamedExtra(stem, cursor, basis, join, allowListJoin: true, out var extraClaim, out var extraEnd))
+                {
+                    claims.Add(extraClaim);
+                    cursor = extraEnd;
+                    join = null;
+                    var extraSeparator = ListJoin().Match(stem, cursor);
+                    if (extraSeparator.Success)
+                    {
+                        join = extraSeparator.Value;
+                        cursor += extraSeparator.Length;
+                        if (cursor == stem.Length)
+                            RejectContinuation(claims, diagnostics, cursor - join.Length, join.Length);
+                    }
+                    continue;
+                }
+
                 var match = MarkedNumber().Match(stem, cursor);
                 var tag = match.Success ? tags.FirstOrDefault(item =>
                     item.Index < match.Index && match.Index < item.Index + item.Length) : null;
@@ -53,7 +69,9 @@ internal static partial class ReleaseNameParser
 
                 var token = match.Groups["number"];
                 var limit = tag is null ? stem.Length : tag.Index + tag.Length - 1;
-                if (!IsBoundary(stem.AsSpan(token.Index + token.Length)) ||
+                var part = kind == NumberingKind.Chapter
+                    ? ReadChapterPart(stem, token.Index + token.Length, limit) : null;
+                if ((!IsBoundary(stem.AsSpan(token.Index + token.Length)) && part is null) ||
                     (tag is not null && !stem.AsSpan(tag.Index + 1, match.Index - tag.Index - 1).Trim().IsEmpty))
                 {
                     if (join is not null)
@@ -67,6 +85,31 @@ internal static partial class ReleaseNameParser
 
                 var claim = ReadClaim(stem, match.Index, token, kind, basis, diagnostics, limit, out var title);
                 var end = claim.Offset + claim.Length;
+                if (part is { } partMatch && claim.Interval is null &&
+                    claim.Confidence != NumberingConfidence.Unresolved)
+                {
+                    if (HasDashNumericTail(stem, partMatch.End, limit))
+                    {
+                        diagnostics.Add(new(ParseDiagnosticCode.AmbiguousNumericSuffix, match.Index, limit - match.Index));
+                        claim = claim with
+                        {
+                            Confidence = NumberingConfidence.Unresolved,
+                            RawText = stem[match.Index..limit],
+                            Length = limit - match.Index
+                        };
+                        end = limit;
+                    }
+                    else
+                    {
+                        claim = claim with
+                        {
+                            Part = partMatch.Part,
+                            RawText = stem[match.Index..partMatch.End],
+                            Length = partMatch.End - match.Index
+                        };
+                        end = partMatch.End;
+                    }
+                }
                 // Bare members need stronger boundaries than explicitly
                 // marked members. Do not turn a year or lexical title tail
                 // into a claimed chapter just because it follows a comma.
@@ -144,6 +187,9 @@ internal static partial class ReleaseNameParser
                 NumericPublicationLabel.Parse(stem) is { } bare)
                 claims.Add(new(NumberingKind.Chapter, NumberingNamespace.Unknown, basis,
                     NumberingConfidence.Explicit, stem, 0, stem.Length, stem, bare, null));
+            if (claims.Count == 0 && basis == NumberingBasis.Filename &&
+                TryReadNamedExtra(stem, 0, basis, null, allowListJoin: false, out var standaloneExtra, out _))
+                claims.Add(standaloneExtra);
 
             foreach (var kind in new[] { NumberingKind.Volume, NumberingKind.Chapter })
             {
@@ -310,11 +356,96 @@ internal static partial class ReleaseNameParser
         return next.Success && stem.AsSpan(end, next.Index - end).Trim().IsEmpty;
     }
 
+    private readonly record struct PartMatch(ChapterPart Part, int End);
+
+    private static bool HasDashNumericTail(string stem, int end, int limit)
+    {
+        var tail = stem.AsSpan(end, limit - end).TrimStart();
+        if (tail.IsEmpty || tail[0] is not ('-' or '–' or '—')) return false;
+        var remainder = tail[1..].TrimStart();
+        return !remainder.IsEmpty && char.IsAsciiDigit(remainder[0]);
+    }
+
+    private static PartMatch? ReadChapterPart(string stem, int start, int limit)
+    {
+        if (start >= limit) return null;
+        var suffix = stem[start..limit];
+        var letter = LetterPart().Match(suffix);
+        if (letter.Success)
+            return new(new(ChapterPartKind.Letter, letter.Groups["raw"].Value,
+                letter.Groups["letter"].Value.ToLowerInvariant(), null), start + letter.Length);
+
+        var ordinal = PartOrdinal().Match(suffix);
+        if (ordinal.Success && int.TryParse(ordinal.Groups["ordinal"].Value,
+                System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var part))
+            return new(new(ChapterPartKind.Ordinal, ordinal.Groups["raw"].Value,
+                part.ToString(System.Globalization.CultureInfo.InvariantCulture), part), start + ordinal.Length);
+
+        var hash = HashOrdinal().Match(suffix);
+        if (hash.Success && int.TryParse(hash.Groups["ordinal"].Value,
+                System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ordinalPart))
+            return new(new(ChapterPartKind.HashOrdinal, hash.Groups["raw"].Value,
+                ordinalPart.ToString(System.Globalization.CultureInfo.InvariantCulture), ordinalPart), start + hash.Length);
+        return null;
+    }
+
+    private static bool TryReadNamedExtra(string stem, int offset, NumberingBasis basis, string? join,
+        bool allowListJoin, out NumberingClaim claim, out int end)
+    {
+        claim = null!;
+        end = offset;
+        var match = NamedExtraStart().Match(stem, offset);
+        if (!match.Success) return false;
+        var raw = match.Groups["label"].Value.TrimEnd();
+        if (raw.Length == 0) return false;
+        end = offset + raw.Length;
+        if (!AnnotationsOnly().IsMatch(stem[end..]) &&
+            !(allowListJoin && ListJoin().Match(stem, end).Success)) return false;
+
+        NamedExtra extra;
+        if (ExtraPrefix().Match(raw) is { Success: true } extraPrefix)
+        {
+            var title = extraPrefix.Groups["title"].Value.Trim();
+            if (title.Length == 0) return false;
+            extra = new(NamedExtraKind.Extra, raw, "Extra: " + title, title);
+        }
+        else
+        {
+            var compact = new string(raw.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+            var kind = compact switch
+            {
+                "special" => NamedExtraKind.Special,
+                "prologue" => NamedExtraKind.Prologue,
+                "epilogue" => NamedExtraKind.Epilogue,
+                "bonus" => NamedExtraKind.Bonus,
+                "omake" => NamedExtraKind.Omake,
+                "sidestory" => NamedExtraKind.SideStory,
+                "oneshot" => NamedExtraKind.Oneshot,
+                "interlude" => NamedExtraKind.Interlude,
+                "afterword" => NamedExtraKind.Afterword,
+                _ => (NamedExtraKind?)null
+            };
+            if (kind is null) return false;
+            var canonical = kind.Value switch
+            {
+                NamedExtraKind.SideStory => "Side Story",
+                NamedExtraKind.Oneshot => "Oneshot",
+                _ => kind.Value.ToString()
+            };
+            extra = new(kind.Value, raw, canonical, null);
+        }
+
+        claim = new(NumberingKind.Chapter, NumberingNamespace.Unknown, basis,
+            NumberingConfidence.Explicit, raw, offset, raw.Length, raw, null, null)
+            { RawJoinBefore = join, Extra = extra };
+        return true;
+    }
+
     private static bool MalformedDecimalTail(ReadOnlySpan<char> value) =>
         value.Length > 1 && value[0] == '.' && (value[1] == '.' || char.IsAsciiDigit(value[1]));
 
     private static bool IsBoundary(ReadOnlySpan<char> value) => value.IsEmpty ||
-        char.IsWhiteSpace(value[0]) || value[0] is '.' or '[' or ']' or '(' or ')' or '_' or '-' or '–' or '—' or ',' or '+' or '&';
+        char.IsWhiteSpace(value[0]) || value[0] is '.' or '[' or ']' or '(' or ')' or '_' or '-' or '–' or '—' or ',' or '+' or '&' or '#';
 
     private static bool CannotProject(ParsedReleaseName result) => result.Diagnostics.Any(diagnostic =>
         diagnostic.Code is ParseDiagnosticCode.InputTooLong or ParseDiagnosticCode.TimedOut);
@@ -322,14 +453,18 @@ internal static partial class ReleaseNameParser
     private static NumberingClaim[] OfKind(ParsedReleaseName result, NumberingKind kind) =>
         result.Claims.Where(claim => claim.Kind == kind).ToArray();
 
-    private static string? Hint(NumberingClaim[] claims, bool useRangeStart) =>
-        claims.Length == 1 && claims[0].Confidence != NumberingConfidence.Unresolved
-            ? claims[0].Label?.Value ?? (useRangeStart ? claims[0].Interval?.First.Value : null)
-            : null;
+    private static string? Hint(NumberingClaim[] claims, bool useRangeStart)
+    {
+        if (claims.Length != 1 || claims[0].Confidence == NumberingConfidence.Unresolved) return null;
+        var claim = claims[0];
+        if (claim.Extra is { } extra) return extra.CanonicalLabel;
+        if (claim.Label is { } label) return label.Value + (claim.Part?.CanonicalSuffix ?? "");
+        return useRangeStart ? claim.Interval?.First.Value : null;
+    }
 
     private static bool IsComplex(ParsedReleaseName result) => CannotProject(result) ||
-        result.Claims.Any(claim => claim.Interval is not null || claim.RawJoinBefore is not null ||
-            claim.Confidence == NumberingConfidence.Unresolved) ||
+        result.Claims.Any(claim => claim.Interval is not null || claim.Part is not null || claim.Extra is not null ||
+            claim.RawJoinBefore is not null || claim.Confidence == NumberingConfidence.Unresolved) ||
         result.Claims.GroupBy(claim => claim.Kind).Any(group => group.Count() > 1);
 
     internal static bool BlocksBareChapter(string path) =>
@@ -394,11 +529,14 @@ internal static partial class ReleaseNameParser
         var parsed = ParseStem(stem);
         var chapters = OfKind(parsed, NumberingKind.Chapter);
         var volumes = OfKind(parsed, NumberingKind.Volume);
-        // Until durable compound evidence and naming round trips are ready,
-        // retain only the established simple range compatibility projection.
-        if (volumes.Length > 1 || volumes.Any(volume => volume.Label is null || volume.Confidence == NumberingConfidence.Unresolved) ||
-            chapters.Length != 1 || chapters[0].Confidence == NumberingConfidence.Unresolved ||
-            chapters[0].Interval is not { HasWholeNumberSyntax: true } range)
+        var numbered = chapters.Where(chapter => chapter.Label is not null || chapter.Interval is not null).ToArray();
+        // Named extras may accompany a numeric bundle but never become
+        // fabricated integer members. Keep the existing single-range projection.
+        if (chapters.Any(chapter => chapter.Extra is null && chapter.Label is null && chapter.Interval is null) ||
+            volumes.Length > 1 || volumes.Any(volume => volume.Label is null || volume.Confidence == NumberingConfidence.Unresolved) ||
+            numbered.Length != 1 || numbered[0].Part is not null ||
+            numbered[0].Confidence == NumberingConfidence.Unresolved ||
+            numbered[0].Interval is not { HasWholeNumberSyntax: true } range)
             return null;
         return range.DeclaredMembers().Select(label => label.Value).ToArray();
     }
@@ -411,6 +549,21 @@ internal static partial class ReleaseNameParser
 
     [GeneratedRegex(@"\G\s*[,+&]\s*", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ListJoin();
+
+    [GeneratedRegex(@"^(?<raw>(?<letter>[a-z]))(?=$|[\s._\-\[\](),+&])", Options, MatchTimeoutMs)]
+    private static partial Regex LetterPart();
+
+    [GeneratedRegex(@"^(?<raw>\s+part\s+(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\](),+&])", Options, MatchTimeoutMs)]
+    private static partial Regex PartOrdinal();
+
+    [GeneratedRegex(@"^(?<raw>#(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\](),+&])", Options, MatchTimeoutMs)]
+    private static partial Regex HashOrdinal();
+
+    [GeneratedRegex(@"\G(?<label>extra(?:\s*:\s*|\s+-\s+|\s+)[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|special|prologue|epilogue|bonus|omake|side[\s._-]*story|one[\s._-]*shot|interlude|afterword)(?=$|[\s._\[(,+&])", Options, MatchTimeoutMs)]
+    private static partial Regex NamedExtraStart();
+
+    [GeneratedRegex(@"^(?:extra\s*:\s*|extra\s+-\s+|extra\s+)(?<title>[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79})$", Options, MatchTimeoutMs)]
+    private static partial Regex ExtraPrefix();
 
     [GeneratedRegex(@"^(?:18|19|20|21)[0-9]{2}$", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ReleaseYear();

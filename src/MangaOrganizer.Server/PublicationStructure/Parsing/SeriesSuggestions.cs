@@ -8,7 +8,7 @@ internal static partial class SeriesSuggestions
 {
     private const RegexOptions MatchOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const string MarkedNumber = "(?:" + BookNumbers.VolumeMarker + "|" + BookNumbers.ChapterMarker +
-        @"|pages?|pg|p)[\s._-]*\d+(?:\.\d+)?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?";
+        @"|pages?|pg|p)[\s._-]*\d+(?:\.\d+)?(?:[a-z]|#[0-9]{1,4}|\s+part\s+[0-9]{1,4})?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?";
     private static readonly HashSet<string> GenericFolders = new(StringComparer.Ordinal)
     {
         "archive", "books", "chapters", "comics", "doujin", "doujinshi", "downloads", "import", "imports", "incoming",
