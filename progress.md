@@ -99,6 +99,12 @@
 - Add 0084 (do not change already-applied 0083): route page-count changes through the existing work invalidation event for both derived caches; clear only derived summary rows on upgrade. Exact base-to-candidate test now requires schema 84. New E15 assertion also checks that the first readable chapter does not advertise a known zero-page next release or falsely mark that label missing.
 - All additional tests and runtime correction require hosted CI. No merge or T02A until readiness verified.
 
+### Intake fixture contract clarification
+
+- Candidate `e1691197d1ddb76a235efd4527ee3e803744cae7`: [qualification](https://github.com/desapoint/yomifold-server/actions/runs/48199006141) same-database/rename step passed, focused catalog step pending at inspection. The first test-only head `89b8fbe` also passed the non-root Docker foundation and exact upgrade step; its focused catalog step failed, job log not yet available. Do not infer which assertion failed.
+- Source review: `StageImportCoverage` stores pending edits in `import_file_coverage`, and the coverage review API exposes them (existing import-evidence test); `GroupCoverage`/ordinary chapter catalog reads indexed/committed evidence. E17 fixture now explicitly checks staged label 42 via the real intake coverage API, raw indexed label 11 and intake details via the unpublished endpoints, and absence of both labels and staged metadata from the published catalog, summary and indexed filters. This tests the existing approved contract without promoting draft data or adding new import behavior. No production changes in this clarification.
+- Fresh hosted results remain required before readiness.
+
 ## Phase 0.1 — initial parsing and archive discovery relocation
 
 - Date: 2026-12-08.

@@ -550,10 +550,16 @@ def verify_catalog(executable, fixture, evidence):
             {"importRevision": folder["importRevision"], "draft": draft}, 200))
         assert read_json(owner, draft_url)[pending["key"]] == staged
         put(owner, pending_url + "/coverage", {"contentId": draft_file["contentId"], "volume": "1", "chapters": ["42"]})
-        draft_rows = read_json(owner, pending_url + "/chapters?published=false&limit=100")["items"]
-        assert any(row["chapter"] == "42" for row in draft_rows), draft_rows
+        # Intake review owns the uncommitted edit; the ordinary chapter catalog
+        # still reflects indexed evidence (raw chapter 11), not staged chapter 42.
+        draft_rows = read_json(owner, pending_url + "/coverage?" + urlencode({"contentId": draft_file["contentId"]}))
+        assert any(row["chapter"] == "42" and row.get("volume") == "1" for row in draft_rows), draft_rows
+        intake_catalog = read_json(owner, pending_url + "/chapters?published=false&limit=100")
+        assert any(row["chapter"] == "11" for row in intake_catalog["items"]), intake_catalog
+        intake_details = read_json(owner, pending_url + "/details?published=false")
+        assert intake_details["chapterSummary"]["ownedChapterCount"] == 11, intake_details
         assert summary(language) == published_before and chapter_state(language) == published_rows
-        assert catalog(language, "&search=42")["total"] == 0
+        assert catalog(language, "&search=42")["total"] == 0 and catalog(language, "&search=11")["total"] == 0
         filtered = {"view": "library", "seriesKey": published_key}
         for params, expected in (({"minAvailableChapters": 10, "maxAvailableChapters": 10}, 1),
                                  ({"minAvailableChapters": 11}, 0), ({"minTotalChapters": 99}, 0)):
@@ -565,7 +571,8 @@ def verify_catalog(executable, fixture, evidence):
         assert not any(row["relativePath"] == draft_file["relativePath"]
                        for row in owner.files(root, "?" + urlencode({**filtered, "limit": 100}))["items"])
         evidence["E17_draft"] = {"publishedBefore": published_before, "publishedAfter": summary(language),
-                                 "draftLabels": [row["chapter"] for row in draft_rows], "maintained": draft_counts}
+                                 "draftLabels": [row["chapter"] for row in draft_rows], "intakeCatalog": intake_catalog,
+                                 "intakeSummary": intake_details["chapterSummary"], "maintained": draft_counts}
         print("E17: staged import metadata and coverage excluded from published details, catalog and indexed filters", flush=True)
 
 
