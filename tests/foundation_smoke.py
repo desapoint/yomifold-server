@@ -3172,12 +3172,6 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
         "T02A Em dash range": [("Volume 2/Ch.5—10.cbz", "2", None, list(map(str, range(5, 11))))],
         "T02A Explicit volume range": [("Vol.2 Ch.5-10.cbz", "2", None, list(map(str, range(5, 11))))],
         "T02A Bundle title": [("Volume 2/Ch.5-10 - Reunion.cbz", "2", None, list(map(str, range(5, 11))))],
-        "T02A Invalid ranges": [
-            ("Volume 3/Ch.10-5.cbz", "3", None, []),
-            ("Volume 3/Ch.5-10-12.cbz", "3", None, []),
-            ("Volume 3/Ch.5 - 10-12.cbz", "3", None, []),
-            ("Volume 3/Ch.5-10 Years Later.cbz", "3", None, []),
-        ],
         "T02A Series 2": [
             ("T02A Series 2 Ch.006.50 (2021) [group].cbz", None, "6.5", ["6.5"]),
             ("T02A Series 2 Ch.7 (v2).cbz", None, "7", ["7"]),
@@ -3197,6 +3191,15 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
                 # different image bytes prevent accidental deduplication.
                 archive.writestr("01.png", synthetic_png(31, 70, ordinal + 30, width=19 + ordinal, height=33 + ordinal))
             ordinal += 1
+
+    # Do not require the old grouping heuristic to merge malformed releases.
+    # They must stay visible at their original paths with no invented chapter.
+    malformed = path / "T02A Invalid ranges" / "Volume 3"
+    malformed.mkdir(parents=True)
+    invalid_names = ("Ch.10-5.cbz", "Ch.5-10-12.cbz", "Ch.5 - 10-12.cbz", "Ch.5-10 Years Later.cbz")
+    for index, name in enumerate(invalid_names):
+        with ZipFile(malformed / name, "w") as archive:
+            archive.writestr("01.png", synthetic_png(31, 71, 80 + index))
 
     # Resolution tokens are not volume or chapter numbers.
     resolution = path / "T02A Resolution" / "T1.1920px.cbz"
@@ -3228,6 +3231,13 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
             assert details["availableChapters"] == len({(volume, label) for _, volume, _, labels in expected for label in labels}), details
             if title == "OshiNoKo":
                 assert webp_dimensions(owner.request(group_url + "/cover?localOnly=true", 200)) == (19, 33)
+        invalid_rows = owner.files(root_id, "?search=T02A+Invalid+ranges&includeCoverage=true")["items"]
+        assert {item["relativePath"] for item in invalid_rows} == {
+            "T02A Invalid ranges/Volume 3/" + name for name in invalid_names
+        }, invalid_rows
+        for item in invalid_rows:
+            assert item["volume"] == "3" and item["chapter"] is None and item["coverage"]["chapters"] == [], item
+            identities[item["relativePath"]] = (item["id"], item["contentId"], item["seriesKey"])
         (file,) = owner.files(root_id, "?search=T1.1920px")["items"]
         assert file["volume"] is None and file["chapter"] is None, file
         return identities
@@ -3238,7 +3248,7 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
     assert check() == initial
     owner.scan(root_id, full=True)
     assert check() == initial
-    for title in (*samples, "T02A Resolution"):
+    for title in (*samples, "T02A Invalid ranges", "T02A Resolution"):
         rmtree(path / title)
     owner.scan(root_id)
 
