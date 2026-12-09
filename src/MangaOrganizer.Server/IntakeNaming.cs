@@ -194,22 +194,28 @@ internal static partial class IntakeNaming
     private static bool PreservesNumberingEvidence(string original, string target, string title)
     {
         var source = ReleaseNameParser.ParsePathStem(original, title);
+        var hasPartsOrExtras = source.Claims.Any(c => c.Part is not null || c.Extra is not null);
+        var hasMultipleVolumes = source.Claims.Count(c => c.Kind == NumberingKind.Volume) > 1;
+        var sourceMembers = hasPartsOrExtras || hasMultipleVolumes
+            ? ReleaseNameParser.DeclaredCoverageForPath(original, title) : null;
+        // Explicitly qualified multi-volume sets may be rewritten as equivalent
+        // sorted/compressed ranges. Unqualified volume collections still need
+        // all their independent declarations preserved.
         var rich = source.SeasonAliases.Length > 0 || source.EditionContexts.Length > 0 ||
             source.AmbiguousVolumeTags.Length > 0 || source.VolumeContextConflict is not null ||
             source.ReleaseAnnotations.Any(a => a.Kind == ReleaseAnnotationKind.Revision && a.ChapterClaimOffset.HasValue) ||
             source.Claims.Any(c => c.Kind == NumberingKind.EditionUnit ||
                 c.Kind == NumberingKind.Volume && c.Interval is not null ||
                 c.Confidence == NumberingConfidence.Unresolved) ||
-            source.Claims.Count(c => c.Kind == NumberingKind.Volume) > 1 ||
+            hasMultipleVolumes && sourceMembers is null ||
             source.Diagnostics.Any(d => d.Code == ParseDiagnosticCode.AmbiguousVolumeMembership);
-        if (!rich && !source.Claims.Any(c => c.Part is not null || c.Extra is not null)) return true;
+        if (!rich && !hasPartsOrExtras && !hasMultipleVolumes) return true;
         if (source.VolumeContextConflict is not null || source.Claims.Any(c => c.Confidence == NumberingConfidence.Unresolved) ||
             source.Diagnostics.Any(d => d.Code == ParseDiagnosticCode.AmbiguousVolumeMembership)) return original == target;
-        if (source.Claims.Any(c => c.Part is not null || c.Extra is not null))
+        if (hasPartsOrExtras || hasMultipleVolumes && sourceMembers is not null)
         {
-            var members = ReleaseNameParser.DeclaredCoverageForPath(original, title);
             var roundTrip = ReleaseNameParser.DeclaredCoverageForPath(target, title);
-            if (members is null || roundTrip is null || !members.ToHashSet().SetEquals(roundTrip)) return false;
+            if (sourceMembers is null || roundTrip is null || !sourceMembers.ToHashSet().SetEquals(roundTrip)) return false;
         }
         if (!rich) return true;
         var candidate = ReleaseNameParser.ParsePathStem(target, title);

@@ -260,6 +260,10 @@ internal static class AuditRegression
         Hints("F01.08", "12. (C101) [Fixture Creator] Harbor Tale Ch.5.cbz", null, "5");
         Name("F02.17", "Vol.1-3", null, null, "{title} - {original}", Original("Harbor Tale - Vol.1-3"));
         Name("F02.18", "C37v2", null, "37", "{title} - {original}", Original("Harbor Tale - C37v2"));
+        Name("F02.19", "Vol.1 Ch.1+Ch.2 + Vol.2 Ch.3", null, null, defaultPattern,
+            Original("Harbor Tale - Vol.1 Ch.1-2 + Vol.2 Ch.3"));
+        Name("F02.20", "Vol.1 Ch.1+Ch.2 + Vol.2 Ch.3", null, null, "{title}",
+            Original("Vol.1 Ch.1+Ch.2 + Vol.2 Ch.3"));
         Case("F07.09", "Chapter Oneshot/", "named extra raw observation and no legacy physical member",
             () => ReleaseNameParser.ParseArchiveFolder("Chapter Oneshot").Claims is [{ RawText: "Chapter Oneshot", Offset: 0, Length: 15 }] &&
                 ReleaseNameParser.LegacyArchiveFolderMember("Chapter Oneshot") is null);
