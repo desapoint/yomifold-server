@@ -2858,9 +2858,19 @@ def verify_reader_continuation(owner, root_id, path):
     # E10: highest known label 7, reported count 8. No fabricated terminal chapter.
     owner.request(endpoints["Reading Decimal Tail"] + "/metadata", 200, method="PUT", token=owner.csrf(),
                   body={"title": "Reading Decimal Tail", "kind": "manga", "totalChapters": 8})
+    decimal_url = endpoints["Reading Decimal Tail"]
+    fractional_content = files["Reading Decimal Tail"]["Ch.06.5"]["contentId"]
+    owner.request(f"/api/reader/{fractional_content}/progress", 200, method="PUT", token=owner.csrf(),
+                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1, "completed": True})
+    (fractional,) = json.loads(owner.request(decimal_url + "/chapters?published=true&search=6.5", 200))["items"]
+    assert fractional["chapter"] == "6.5" and fractional["completed"]
+    assert json.loads(owner.request(decimal_url + "/details?published=true", 200))["chapterSummary"]["readChapterCount"] == 1
+    next_release("Reading Decimal Tail", "Ch.06.5", "Ch.07", chapter="7")
     tail = ending("Reading Decimal Tail", "Ch.07")
     assert tail["next"] is None and tail["coverageUnknown"] and tail["missingChapters"] == []
     assert tail["missingChapterLabels"] == [] and tail["possibleChapterGaps"] == []
+    next_release("Reading Decimal Tail", "Ch.07")
+    print("E10: previously read decimal chapter, next-file and unknown terminal assertions passed", flush=True)
     terminal_volume = ending("Reading Volumes", "Vol.04")
     assert terminal_volume["next"] is None and terminal_volume["missingVolumes"] == [{"first": 5, "last": 6}]
     assert ending("Reading Switch", "Ch.08")["coverageUnknown"]

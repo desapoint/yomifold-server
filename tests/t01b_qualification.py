@@ -288,6 +288,43 @@ def verify_upgrade(baseline, candidate, fixture, evidence):
                               (other_owner,)).fetchall() == [(1,)]
         print("E15/E18: offline/re-add and private synthetic owner state assertions passed", flush=True)
 
+        # E18: rename the only location of chapter 2, not a duplicate that
+        # could mask loss of the renamed asset. Keep the actual physical
+        # checkpoint as well as the canonical reference and reviewed volume.
+        second_id = next(row["contentId"] for row in owner.files(root, "?view=library&limit=100")["items"]
+                         if row["relativePath"] == second.name)
+        put(owner, f"/api/reader/{second_id}/progress",
+            {"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1}, 200)
+        second_before = content_snapshot(owner, second_id)
+        state_before = models(owner, url)
+        active_before = list_chapters(owner, url)
+        cache_before = assert_cached_summary(owner, root, url, data, summary(owner, url))
+        renamed = second.with_name(f"{title} Ch.02 [Renamed].cbz")
+        second.rename(renamed)
+        owner.scan(root)
+        files_after = owner.files(root, "?view=library&limit=100")["items"]
+        assert not any(row["relativePath"] == second.name for row in files_after), files_after
+        (renamed_file,) = [row for row in files_after if row["relativePath"] == renamed.name]
+        assert renamed_file["contentId"] == second_id, renamed_file
+        assert content_snapshot(owner, second_id) == second_before
+        assert content_snapshot(owner, english_id) == before_reader
+        assert {row["chapter"]: (row["chapterId"], row["completed"], row.get("volume"), row.get("preferredContentId"))
+                for row in list_chapters(owner, url)["items"]} == {
+                    row["chapter"]: (row["chapterId"], row["completed"], row.get("volume"), row.get("preferredContentId"))
+                    for row in active_before["items"]}
+        assert models(owner, url) == state_before
+        cache_after = assert_cached_summary(owner, root, url, data, summary(owner, url))
+        assert all(cache_after[column] == cache_before[column] for column in AVAILABILITY_FIELDS.values())
+        assert assert_cached_summary(owner, root, url, data, summary(owner, url)) == cache_after
+        owner.scan(root)
+        assert content_snapshot(owner, second_id) == second_before
+        assert models(owner, url) == state_before
+        assert_cached_summary(owner, root, url, data, summary(owner, url))
+        evidence["E18_rename"] = {"oldPath": second.name, "newPath": renamed.name, "contentId": second_id,
+                                  "beforeCatalog": active_before, "afterCatalog": list_chapters(owner, url),
+                                  "beforeAvailability": cache_before, "afterAvailability": cache_after}
+        print("E18: same-bytes rename, physical checkpoint, reviewed identity and cached summary assertions passed", flush=True)
+
 
 def verify_catalog(executable, fixture, evidence):
     """Focused E03/E06/E07: exact labels, release identity, and unresolved scope."""
@@ -306,6 +343,11 @@ def verify_catalog(executable, fixture, evidence):
         write_book(primary / f"Reset Evidence Vol.{volume:02}.cbz", 110 + volume)
     for number in (1, 2, 4, 5):
         write_book(primary / f"Gap Evidence Ch.{number:02}.cbz", 130 + number)
+    write_book(primary / "Unavailable Evidence Ch.01.cbz", 150)
+    # A valid archive with no supported image entries is deterministic on all
+    # platforms and exercises the existing scan's persisted zero page count.
+    with ZipFile(primary / "Unavailable Evidence Ch.02.cbz", "w") as archive:
+        archive.writestr("notes.txt", "No readable pages")
     password = uuid4().hex
     with start_app(executable, data, media, password) as address:
         wait_for_server(address)
@@ -383,6 +425,39 @@ def verify_catalog(executable, fixture, evidence):
                            "preferred": preferred}
         print("E06: duplicate locations and translations preserve preference and independent positions", flush=True)
 
+        # E08: ten numbered publications plus one explicitly work-scoped bonus.
+        # Compare every active canonical ID and owner state, not merely counts.
+        bonus = "Extra: Bonus"
+        declare_chapter(owner, language, bonus)
+        put(owner, language + "/chapter-progress?published=true", {"chapter": bonus, "completed": True})
+        put(owner, language + "/chapter-progress?published=true", {"chapter": "10", "completed": True})
+
+        def chapter_state(url):
+            rows = catalog(url)["items"]
+            return {row["chapter"]: {"id": row["chapterId"], "completed": row["completed"],
+                    "volume": row.get("volume"), "preferred": row.get("preferredContentId")} for row in rows}
+
+        exact_before = chapter_state(language)
+        assert len(exact_before) == 11 and set(exact_before) == {str(n) for n in range(1, 11)} | {bonus}
+        assert exact_before[bonus]["completed"] and exact_before[bonus]["volume"] is None
+        assert exact_before["1"]["preferred"] == preferred
+        assert sum(state["completed"] for state in exact_before.values()) == 3
+        bonus_summary = []
+        for reported in (10, 9, None):
+            put(owner, language + "/metadata?published=true", {"title": "Language Evidence", "kind": "manga",
+                "totalChapters": reported, "status": "RELEASING"}, 200)
+            current = summary(language)
+            assert current["reportedChapterCount"] == reported and current["reportedCountScope"] == "unknown", current
+            assert current["identifiedChapterCount"] == 11 and current["ownedChapterCount"] == 10, current
+            assert current["readChapterCount"] == 3 and current["knownMissingChapterCount"] == 1, current
+            assert current["countScope"] == "identified-including-extras" and current["verifiedFinalChapterLabel"] is None
+            assert chapter_state(language) == exact_before
+            assert read_json(owner, f"/api/reader/{preferred}")["progress"]["revision"] == 0
+            assert catalog(language, "&availability=missing")["items"][0]["chapterId"] == exact_before[bonus]["id"]
+            bonus_summary.append(current)
+        evidence["E08"] = {"chapters": exact_before, "reports": bonus_summary}
+        print("E08: ten numbered chapters plus named bonus, 10→9→null report, exact identities and owner state passed", flush=True)
+
         # E07: volume-local reset labels are distinct. A third unowned edition
         # claiming the same tuple is reviewable, not a third identified chapter.
         reset, files = register("Reset Evidence", 2, 2)
@@ -427,6 +502,66 @@ def verify_catalog(executable, fixture, evidence):
         assert final["next"] is None and final["missingChapters"] == [] and final["coverageUnknown"]
         evidence["E09"] = {"possible": possible, "confirmed": confirmed, "tail": final}
         print("E09: no count-generated missing or terminal labels", flush=True)
+
+        # E15: the scanner has explicit zero-page evidence, not a missing asset.
+        broken, files = register("Unavailable Evidence", 2)
+        unreadable = files["Unavailable Evidence Ch.02.cbz"]["contentId"]
+        assert unreadable is not None
+        owner.request(f"/api/reader/{unreadable}", 422)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+            assert db.execute("SELECT archive_page_count FROM library_content WHERE id=?", (unreadable,)).fetchone() == (0,)
+        unavailable = summary(broken)
+        assert unavailable["identifiedChapterCount"] == unavailable["ownedChapterCount"] == 2, unavailable
+        assert unavailable["readableChapterCount"] == 1 and unavailable["unavailableChapterCount"] == 1, unavailable
+        assert unavailable["knownMissingChapterCount"] == 0 and unavailable["catalogCompleteness"] == "unknown"
+        assert catalog(broken, "&availability=missing")["total"] == 0
+        (bad_row,) = catalog(broken, "&search=2")["items"]
+        assert bad_row["readableFiles"] == 0 and not bad_row["missing"], bad_row
+        broken_key = broken.rsplit("/", 1)[-1]
+        for availability, expected in (("unknown", 1), ("missing", 0), ("complete", 0)):
+            assert owner.series(root, "?" + urlencode({"view": "library", "seriesKey": broken_key,
+                "availability": availability}))["total"] == expected
+        evidence["E15_unreadable"] = unavailable
+        print("E15: known zero-page archive is owned but unavailable, not missing or complete", flush=True)
+
+        # E17: a real intake draft and reviewed file coverage in the same group
+        # must never leak into the published chapter catalog or persisted summary.
+        folder = next(item for item in owner.roots() if item["id"] == root)
+        put(owner, f"{LIBRARY_ROOTS}/{root}", {"path": folder["path"], "kind": "both"}, 200)
+        published_before = summary(language)
+        published_rows = chapter_state(language)
+        published_key = language.rsplit("/", 1)[-1]
+        write_book(primary / "Language Evidence Ch.11.cbz", 191)
+        owner.scan(root)
+        (pending,) = owner.series(root, "?" + urlencode({"view": "pending", "search": "Language Evidence"}))["items"]
+        pending_files = owner.files(root, "?" + urlencode({"view": "pending", "search": "Language Evidence"}))["items"]
+        (draft_file,) = [row for row in pending_files if row["relativePath"] == "Language Evidence Ch.11.cbz"]
+        pending_url = f"{LIBRARY_ROOTS}/{root}/series/{pending['key']}"
+        folder = next(item for item in owner.roots() if item["id"] == root)
+        draft = {"selected": "local", "drafts": {"local": {"values": {"title": "Draft title only",
+                    "kind": "manga", "totalChapters": 99}}}, "cover": {"kind": "automatic"}}
+        draft_url = f"{LIBRARY_ROOTS}/{root}/import-drafts"
+        staged = json.loads(put(owner, draft_url + "/" + pending["key"],
+            {"importRevision": folder["importRevision"], "draft": draft}, 200))
+        assert read_json(owner, draft_url)[pending["key"]] == staged
+        put(owner, pending_url + "/coverage", {"contentId": draft_file["contentId"], "volume": "1", "chapters": ["42"]})
+        draft_rows = read_json(owner, pending_url + "/chapters?published=false&limit=100")["items"]
+        assert any(row["chapter"] == "42" for row in draft_rows), draft_rows
+        assert summary(language) == published_before and chapter_state(language) == published_rows
+        assert catalog(language, "&search=42")["total"] == 0
+        filtered = {"view": "library", "seriesKey": published_key}
+        for params, expected in (({"minAvailableChapters": 10, "maxAvailableChapters": 10}, 1),
+                                 ({"minAvailableChapters": 11}, 0), ({"minTotalChapters": 99}, 0)):
+            query = "?" + urlencode({**filtered, **params})
+            assert owner.series(root, query)["total"] == expected
+            assert owner.files(root, query)["total"] == (40 if expected else 0)
+        draft_counts = assert_cached_summary(owner, root, language, data, published_before)
+        assert draft_counts["owned_count"] == 10 and draft_counts["identified_count"] == 11
+        assert not any(row["relativePath"] == draft_file["relativePath"]
+                       for row in owner.files(root, "?" + urlencode({**filtered, "limit": 100}))["items"])
+        evidence["E17_draft"] = {"publishedBefore": published_before, "publishedAfter": summary(language),
+                                 "draftLabels": [row["chapter"] for row in draft_rows], "maintained": draft_counts}
+        print("E17: staged import metadata and coverage excluded from published details, catalog and indexed filters", flush=True)
 
 
 def benchmark(executable, fixture, count, *, maintained=False):
