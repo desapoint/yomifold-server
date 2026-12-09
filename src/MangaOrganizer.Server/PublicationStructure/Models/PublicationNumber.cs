@@ -98,9 +98,12 @@ internal static class PublicationChapterOrdering
             return suffix.Length == 0 ? number.Value : number.Value + " " + suffix;
         }
 
-        var colon = normalized.IndexOf(':');
-        if (colon > 0 && normalized[..colon].Trim().Equals("extra", StringComparison.OrdinalIgnoreCase))
-            return "Extra: " + normalized[(colon + 1)..].Trim();
+        if (normalized.StartsWith("Extra:", StringComparison.OrdinalIgnoreCase))
+            return "Extra: " + normalized[6..].Trim();
+        if (normalized.StartsWith("Extra - ", StringComparison.OrdinalIgnoreCase))
+            return "Extra: " + normalized[8..].Trim();
+        if (normalized.StartsWith("Extra ", StringComparison.OrdinalIgnoreCase))
+            return "Extra: " + normalized[6..].Trim();
         var compact = new string(normalized.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
         return compact switch
         {

@@ -402,11 +402,10 @@ internal static partial class ReleaseNameParser
         if (!AnnotationsOnly().IsMatch(stem[end..]) &&
             !(allowListJoin && ListJoin().Match(stem, end).Success)) return false;
 
-        var colon = raw.IndexOf(':');
         NamedExtra extra;
-        if (colon > 0 && raw[..colon].Trim().Equals("extra", StringComparison.OrdinalIgnoreCase))
+        if (ExtraPrefix().Match(raw) is { Success: true } extraPrefix)
         {
-            var title = raw[(colon + 1)..].Trim();
+            var title = extraPrefix.Groups["title"].Value.Trim();
             if (title.Length == 0) return false;
             extra = new(NamedExtraKind.Extra, raw, "Extra: " + title, title);
         }
@@ -560,8 +559,11 @@ internal static partial class ReleaseNameParser
     [GeneratedRegex(@"^(?<raw>#(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\](),+&])", Options, MatchTimeoutMs)]
     private static partial Regex HashOrdinal();
 
-    [GeneratedRegex(@"\G(?<label>extra\s*:\s*[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|special|prologue|epilogue|bonus|omake|side[\s._-]*story|one[\s._-]*shot|interlude|afterword)(?=$|[\s._\[(,+&])", Options, MatchTimeoutMs)]
+    [GeneratedRegex(@"\G(?<label>extra(?:\s*:\s*|\s+-\s+|\s+)[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|special|prologue|epilogue|bonus|omake|side[\s._-]*story|one[\s._-]*shot|interlude|afterword)(?=$|[\s._\[(,+&])", Options, MatchTimeoutMs)]
     private static partial Regex NamedExtraStart();
+
+    [GeneratedRegex(@"^(?:extra\s*:\s*|extra\s+-\s+|extra\s+)(?<title>[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79})$", Options, MatchTimeoutMs)]
+    private static partial Regex ExtraPrefix();
 
     [GeneratedRegex(@"^(?:18|19|20|21)[0-9]{2}$", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ReleaseYear();

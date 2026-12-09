@@ -284,6 +284,7 @@ foreach (var (stem, kind, canonical) in new[]
     ("SideStory", NamedExtraKind.SideStory, "Side Story"),
     ("Side Story", NamedExtraKind.SideStory, "Side Story"),
     ("Extra: Afterword", NamedExtraKind.Extra, "Extra: Afterword"),
+    ("Extra - Afterword", NamedExtraKind.Extra, "Extra: Afterword"),
     ("Prologue", NamedExtraKind.Prologue, "Prologue"),
     ("Epilogue", NamedExtraKind.Epilogue, "Epilogue"),
     ("Bonus", NamedExtraKind.Bonus, "Bonus"),

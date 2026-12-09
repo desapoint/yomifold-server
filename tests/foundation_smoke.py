@@ -3224,7 +3224,7 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
             ("Ch.7.1 Part 2.cbz", None, "7.1 Part 2", ["7.1 Part 2"]),
         ],
         "T02D Named extras": [
-            ("Extra: Afterword.cbz", None, "Extra: Afterword", ["Extra: Afterword"]),
+            ("Extra - Afterword.cbz", None, "Extra: Afterword", ["Extra: Afterword"]),
             ("Prologue.cbz", None, "Prologue", ["Prologue"]),
         ],
         "T02D Range with named extra": [

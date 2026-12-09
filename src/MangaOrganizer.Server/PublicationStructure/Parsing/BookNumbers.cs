@@ -62,7 +62,7 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     public static string Canonical(string value) => NumericPublicationLabel.NormalizeUnchecked(value);
 
-    [GeneratedRegex(@"^(?:[0-9]{1,7}(?:\.[0-9]{1,6})?(?:[a-z]|#[0-9]{1,4}|\s+part\s+[0-9]{1,4})|(?:extra\s*:\s*[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|bonus|special|prologue|epilogue|interlude|side[\s._-]*story|afterword|omake|one[\s._-]*shot)(?:[ :.-][\p{L}\p{N} .’'&:()!-]*)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:[0-9]{1,7}(?:\.[0-9]{1,6})?(?:[a-z]|#[0-9]{1,4}|\s+part\s+[0-9]{1,4})|(?:extra(?:\s*:\s*|\s+-\s+|\s+)[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|bonus|special|prologue|epilogue|interlude|side[\s._-]*story|afterword|omake|one[\s._-]*shot)(?:[ :.-][\p{L}\p{N} .’'&:()!-]*)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NamedChapter();
 
     internal static string[]? ExplicitChapterRange(string name) => ReleaseNameParser.ExplicitChapterRange(name);
