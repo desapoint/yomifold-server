@@ -79,7 +79,8 @@ internal readonly record struct CoverOrder(decimal Number, decimal Chapter, stri
         var volume = Parse(numbers.Volume);
         var chapterLabel = numbers.Chapter ?? (seriesTitle is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, seriesTitle));
         var chapter = ParseChapter(chapterLabel);
-        return new(volume ?? chapter ?? decimal.MaxValue, volume.HasValue ? chapter ?? -1 : -1,
+        var editionUnit = Parse(ReleaseNameParser.EditionUnitForOrdering(path));
+        return new(volume ?? editionUnit ?? chapter ?? decimal.MaxValue, volume.HasValue || editionUnit.HasValue ? chapter ?? -1 : -1,
             chapterLabel is null ? "" : BookNumbers.SortKey(chapterLabel));
     }
 
@@ -106,6 +107,7 @@ internal readonly record struct CoverOrder(decimal Number, decimal Chapter, stri
 internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chapter, bool WholeVolume)
 {
     public string ChapterSortKey { get; init; } = "";
+    public decimal? EditionUnit { get; init; }
     public static ArchiveCoverOrder ForFile(string path, string? title, string? volumeHint, string? chapterHint,
         string? manualVolume, string[][] assigned, string? inferredVolume, string[] inferred)
     {
@@ -131,7 +133,10 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
             (volume.HasValue || title is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, title));
         var chapter = CoverOrder.ParseChapter(chapterLabel);
         return new(volume, chapter, volume.HasValue && chapter is null)
-            { ChapterSortKey = chapterLabel is null ? "" : BookNumbers.SortKey(chapterLabel) };
+        {
+            ChapterSortKey = chapterLabel is null ? "" : BookNumbers.SortKey(chapterLabel),
+            EditionUnit = volume is null ? CoverOrder.Parse(ReleaseNameParser.EditionUnitForOrdering(path)) : null
+        };
     }
 
     public static CoverSource? First(List<(CoverSource cover, ArchiveCoverOrder order)> choices)
@@ -141,9 +146,11 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
         return choices.OrderBy(choice =>
         {
             var order = choice.order;
-            return (order.WholeVolume && order.Volume == 1 ? 0 : 1,
+            return (order.WholeVolume && order.Volume == 1 ||
+                    order.Volume is null && order.Chapter is null && order.EditionUnit == 1 ? 0 : 1,
                 compareChapters && order.Chapter is null ? 1 : 0,
-                (compareChapters ? order.Chapter ?? order.Volume : order.Volume ?? order.Chapter) ?? decimal.MaxValue,
+                (compareChapters ? order.Chapter ?? order.Volume ?? order.EditionUnit :
+                    order.Volume ?? order.EditionUnit ?? order.Chapter) ?? decimal.MaxValue,
                 order.WholeVolume ? 0 : 1, order.Chapter ?? decimal.MaxValue);
         }).ThenBy(choice => choice.order.ChapterSortKey, StringComparer.Ordinal).First().cover;
     }

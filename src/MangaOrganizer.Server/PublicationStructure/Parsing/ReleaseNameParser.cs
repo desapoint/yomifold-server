@@ -8,7 +8,8 @@ internal static partial class ReleaseNameParser
     internal const string VolumeMarker = "volume|vol|v|tome|t";
     internal const string ChapterMarker = "chapter|chapitre|chap|ch|c|capítulo|capitulo|cap|kapitel|episode|ep";
     private const string NumericToken = @"[0-9]+(?:\.[0-9]+)*";
-    private const string Markers = "(?:(?<volume>" + VolumeMarker + ")|(?<chapter>" + ChapterMarker + "))";
+    private const string EditionMarker = @"omnibus(?:\s+edition)?|deluxe(?:\s+edition)?|collector['’]s\s+edition|compilation(?:\s+edition)?";
+    private const string Markers = "(?:(?<edition>" + EditionMarker + ")|(?<volume>" + VolumeMarker + ")|(?<chapter>" + ChapterMarker + "))";
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const int MatchTimeoutMs = 100;
 
@@ -22,7 +23,9 @@ internal static partial class ReleaseNameParser
             var diagnostics = new List<ParseDiagnostic>();
             var ambiguousTags = new List<AmbiguousVolumeTag>();
             var tags = Tag().Matches(stem).Cast<Match>().ToArray();
-            string? chapterTitle = null;
+            var seasonAliases = ReadSeasonAliases(stem, basis, tags, diagnostics);
+            var editionContexts = new List<EditionContext>();
+            var annotations = new List<ReleaseAnnotation>();
             string? join = null;
             var cursor = 0;
 
@@ -50,7 +53,8 @@ internal static partial class ReleaseNameParser
 
                 // A continuation must start exactly after the delimiter. It
                 // may repeat its marker or inherit the preceding member kind.
-                var kind = match.Groups["volume"].Success ? NumberingKind.Volume : NumberingKind.Chapter;
+                var kind = match.Groups["edition"].Success ? NumberingKind.EditionUnit :
+                    match.Groups["volume"].Success ? NumberingKind.Volume : NumberingKind.Chapter;
                 var bareContinuation = false;
                 if (join is not null && (!match.Success ||
                     (match.Index != cursor && tag?.Index != cursor)))
@@ -68,10 +72,30 @@ internal static partial class ReleaseNameParser
                 }
 
                 var token = match.Groups["number"];
+                var alias = seasonAliases.FirstOrDefault(item =>
+                    item.Offset <= match.Index && match.Index < item.Offset + item.Length);
+                if (alias is not null || (seasonAliases.Count > 0 && !bareContinuation &&
+                    IsEpisodeMarker(match.Groups["chapter"].Value)))
+                {
+                    // An episode in season syntax must not become a second,
+                    // unscoped chapter claim. Other episode markers in this
+                    // same expression have no safe absolute projection either.
+                    if (join is not null)
+                    {
+                        RejectContinuation(claims, diagnostics, cursor - join.Length, join.Length);
+                        join = null;
+                    }
+                    if (alias is null)
+                        diagnostics.Add(new(ParseDiagnosticCode.AmbiguousSeasonEpisode, match.Index, match.Length));
+                    cursor = alias is not null ? alias.Offset + alias.Length : token.Index + token.Length;
+                    continue;
+                }
                 var limit = tag is null ? stem.Length : tag.Index + tag.Length - 1;
                 var part = kind == NumberingKind.Chapter
                     ? ReadChapterPart(stem, token.Index + token.Length, limit) : null;
-                if ((!IsBoundary(stem.AsSpan(token.Index + token.Length)) && part is null) ||
+                var revision = kind == NumberingKind.Chapter && !bareContinuation && part is null
+                    ? AdjacentRevision().Match(stem[(token.Index + token.Length)..limit]) : null;
+                if ((!IsBoundary(stem.AsSpan(token.Index + token.Length)) && part is null && revision is not { Success: true }) ||
                     (tag is not null && !stem.AsSpan(tag.Index + 1, match.Index - tag.Index - 1).Trim().IsEmpty))
                 {
                     if (join is not null)
@@ -83,7 +107,7 @@ internal static partial class ReleaseNameParser
                     continue;
                 }
 
-                var claim = ReadClaim(stem, match.Index, token, kind, basis, diagnostics, limit, out var title);
+                var claim = ReadClaim(stem, match.Index, token, kind, basis, diagnostics, limit, out _);
                 var end = claim.Offset + claim.Length;
                 if (part is { } partMatch && claim.Interval is null &&
                     claim.Confidence != NumberingConfidence.Unresolved)
@@ -110,6 +134,19 @@ internal static partial class ReleaseNameParser
                         end = partMatch.End;
                     }
                 }
+                if (revision is { Success: true } suffixRevision &&
+                    claim.Label is not null && claim.Interval is null && claim.Confidence != NumberingConfidence.Unresolved)
+                {
+                    end = token.Index + token.Length + suffixRevision.Length;
+                    if (HasDashNumericTail(stem, end, limit) || RangeTail().IsMatch(stem[end..limit]))
+                    {
+                        diagnostics.Add(new(ParseDiagnosticCode.AmbiguousNumericSuffix, match.Index, limit - match.Index));
+                        claim = claim with { Confidence = NumberingConfidence.Unresolved };
+                        end = limit;
+                    }
+                    claim = claim with { RawText = stem[match.Index..end], Length = end - match.Index };
+                }
+
                 // Bare members need stronger boundaries than explicitly
                 // marked members. Do not turn a year or lexical title tail
                 // into a claimed chapter just because it follows a comma.
@@ -163,8 +200,19 @@ internal static partial class ReleaseNameParser
                     end = tag.Index + tag.Length;
                 }
 
+                if (kind == NumberingKind.EditionUnit && match.Groups["edition"] is { Success: true } edition)
+                {
+                    var editionKind = ReadEditionKind(edition.Value);
+                    editionContexts.Add(new(editionKind, edition.Value, edition.Index, edition.Length));
+                    claim = claim with { EditionKind = editionKind };
+                }
+                if (revision is { Success: true } revisionMatch && claim.Confidence != NumberingConfidence.Unresolved)
+                {
+                    var revisionOffset = token.Index + token.Length;
+                    annotations.Add(new(ReleaseAnnotationKind.Revision, revisionMatch.Value, revisionOffset,
+                        revisionMatch.Length, NumericPublicationLabel.NormalizeUnchecked(revisionMatch.Groups["revision"].Value), claim.Offset));
+                }
                 claims.Add(claim with { RawJoinBefore = join });
-                if (kind == NumberingKind.Chapter && title is not null) chapterTitle = title;
                 cursor = end;
                 join = null;
                 if (claim.Confidence == NumberingConfidence.Unresolved)
@@ -191,7 +239,11 @@ internal static partial class ReleaseNameParser
                 TryReadNamedExtra(stem, 0, basis, null, allowListJoin: false, out var standaloneExtra, out _))
                 claims.Add(standaloneExtra);
 
-            foreach (var kind in new[] { NumberingKind.Volume, NumberingKind.Chapter })
+            var trailingTags = TrailingAnnotations(stem, tags);
+            ClassifyEditionContext(stem, tags, trailingTags, claims, editionContexts);
+            LinkSeasonAliases(stem, claims, seasonAliases, diagnostics);
+
+            foreach (var kind in new[] { NumberingKind.Volume, NumberingKind.Chapter, NumberingKind.EditionUnit })
             {
                 var members = claims.Where(item => item.Kind == kind).ToArray();
                 if (members.Length == 0) continue;
@@ -207,12 +259,23 @@ internal static partial class ReleaseNameParser
                     !claims.Any(item => item.Kind != kind && item.RawJoinBefore?.Trim() == "+"))
                     diagnostics.Add(new(ParseDiagnosticCode.MultipleClaims, first.Offset, length));
 
-                if (kind == NumberingKind.Chapter && members.Length > 1) chapterTitle = null;
             }
 
-            AssignScopes(stem, claims);
+            // Edition numbering is not original-volume membership.
+            if (editionContexts.Count == 0 && !claims.Any(item => item.Kind == NumberingKind.EditionUnit))
+                AssignScopes(stem, claims);
+            ReadTrailingAnnotations(trailingTags, claims, seasonAliases, editionContexts, ambiguousTags, annotations);
+            var titleEnd = trailingTags.Length == 0 ? stem.Length : trailingTags[0].Index;
+            var chapterTitle = ChapterSubtitle(stem, titleEnd, claims, seasonAliases);
+            var volumeTitle = VolumeSubtitle(stem, titleEnd, claims, seasonAliases);
             return new(stem, claims.ToArray(), chapterTitle, diagnostics.ToArray())
-                { AmbiguousVolumeTags = ambiguousTags.ToArray() };
+            {
+                AmbiguousVolumeTags = ambiguousTags.ToArray(),
+                SeasonAliases = seasonAliases.ToArray(),
+                EditionContexts = editionContexts.OrderBy(item => item.Offset).ToArray(),
+                ReleaseAnnotations = annotations.OrderBy(item => item.Offset).ToArray(),
+                VolumeTitleCandidate = volumeTitle
+            };
         }
         catch (RegexMatchTimeoutException)
         {
@@ -292,7 +355,7 @@ internal static partial class ReleaseNameParser
         title = null;
         var tokenEnd = token.Index + token.Length;
         var suffix = stem[tokenEnd..limit];
-        var ns = kind == NumberingKind.Volume ? NumberingNamespace.Edition : NumberingNamespace.Unknown;
+        var ns = kind == NumberingKind.Chapter ? NumberingNamespace.Unknown : NumberingNamespace.Edition;
         NumberingClaim Claim(NumberingConfidence confidence, int end, NumericPublicationLabel? label = null,
             PublicationNumberInterval? interval = null) =>
             new(kind, ns, basis, confidence, stem[offset..end], offset, end - offset, token.Value, label, interval);
@@ -328,6 +391,7 @@ internal static partial class ReleaseNameParser
 
         if (!endpoint.Success) return Claim(NumberingConfidence.Explicit, tokenEnd, first);
         if ((endpoint.Groups["volume"].Success && kind != NumberingKind.Volume) ||
+            (endpoint.Groups["edition"].Success && kind != NumberingKind.EditionUnit) ||
             (endpoint.Groups["chapter"].Success && kind != NumberingKind.Chapter))
             return Unresolved(ParseDiagnosticCode.AmbiguousNumericSuffix, limit);
 
@@ -463,6 +527,8 @@ internal static partial class ReleaseNameParser
     }
 
     private static bool IsComplex(ParsedReleaseName result) => CannotProject(result) ||
+        result.SeasonAliases.Length > 0 || result.EditionContexts.Length > 0 ||
+        result.ReleaseAnnotations.Any(item => item.Kind == ReleaseAnnotationKind.Revision && item.ChapterClaimOffset.HasValue) ||
         result.Claims.Any(claim => claim.Interval is not null || claim.Part is not null || claim.Extra is not null ||
             claim.RawJoinBefore is not null || claim.Confidence == NumberingConfidence.Unresolved) ||
         result.Claims.GroupBy(claim => claim.Kind).Any(group => group.Count() > 1);
@@ -476,8 +542,10 @@ internal static partial class ReleaseNameParser
     {
         var parsed = ParseStem(stem);
         var claims = parsed.Claims;
-        if (claims.Length == 0 || !IsComplex(parsed) ||
-            claims.Any(item => item.Confidence == NumberingConfidence.Unresolved)) return null;
+        if (!IsComplex(parsed) || claims.Any(item => item.Confidence == NumberingConfidence.Unresolved)) return null;
+        if (parsed.SeasonAliases.Length > 0)
+            return SeasonAliasTitle(stem, parsed);
+        if (claims.Length == 0) return null;
         for (var index = 1; index < claims.Length; index++)
         {
             var previous = claims[index - 1];
@@ -487,8 +555,16 @@ internal static partial class ReleaseNameParser
                 return null;
         }
         var end = claims[^1].Offset + claims[^1].Length;
-        if (!AnnotationsOnly().IsMatch(stem[end..])) return null;
+        if (!AnnotationsOnly().IsMatch(stem[end..]) &&
+            !(parsed.EditionContexts.Length > 0 && parsed.VolumeTitleCandidate is not null) &&
+            !(parsed.ReleaseAnnotations.Any(item => item.ChapterClaimOffset.HasValue) && parsed.ChapterTitleCandidate is not null))
+            return null;
         var prefix = stem[..claims[0].Offset];
+        // An edition tag alone is not a work title. Do not discard a
+        // meaningful work prefix or its edition-specific title wording.
+        if (parsed.EditionContexts.Any(item => item.Offset == 0 && item.Length <= prefix.Length &&
+            string.IsNullOrWhiteSpace(prefix[item.Length..])))
+            return "";
         if (prefix.Length > 0 && !(char.IsWhiteSpace(prefix[^1]) || prefix[^1] is '.' or '_' or '-' or '–' or '—'))
             return null;
         return prefix.TrimEnd().TrimEnd('.', '_', '-', '–', '—').TrimEnd();
@@ -505,12 +581,14 @@ internal static partial class ReleaseNameParser
         var volumeClaims = OfKind(parsed, NumberingKind.Volume);
         var volume = Hint(volumeClaims, useRangeStart);
         var chapter = Hint(OfKind(parsed, NumberingKind.Chapter), useRangeStart);
-        if (volumeClaims.Length == 0 || volumeClaims is [{ IsContextualVolumeTag: true }])
+        if (parsed.EditionContexts.Length == 0 && !parsed.Claims.Any(item => item.Kind == NumberingKind.EditionUnit) &&
+            (volumeClaims.Length == 0 || volumeClaims is [{ IsContextualVolumeTag: true }]))
         {
             for (var index = parts.Length - 2; index >= 0; index--)
             {
                 var ancestor = ParseStem(parts[index], NumberingBasis.AncestorFolder);
-                if (CannotProject(ancestor)) break;
+                if (CannotProject(ancestor) || ancestor.EditionContexts.Length > 0 ||
+                    ancestor.Claims.Any(item => item.Kind == NumberingKind.EditionUnit)) break;
                 var claims = OfKind(ancestor, NumberingKind.Volume);
                 if (claims.Length == 0) continue;
                 // A directory interval/list is context, not every child's volume.
@@ -524,12 +602,23 @@ internal static partial class ReleaseNameParser
         return (volume, chapter);
     }
 
+    // Sorting an edition does not imply original-volume membership.
+    internal static string? EditionUnitForOrdering(string path)
+    {
+        if (path.Length > 32768) return null;
+        var parsed = ParseStem(Path.GetFileNameWithoutExtension(path.Split('/')[^1]));
+        return CannotProject(parsed) ? null : Hint(OfKind(parsed, NumberingKind.EditionUnit), useRangeStart: false);
+    }
+
     internal static string[]? ExplicitChapterRange(string stem)
     {
         var parsed = ParseStem(stem);
         var chapters = OfKind(parsed, NumberingKind.Chapter);
         var volumes = OfKind(parsed, NumberingKind.Volume);
         var numbered = chapters.Where(chapter => chapter.Label is not null || chapter.Interval is not null).ToArray();
+        var editionUnits = OfKind(parsed, NumberingKind.EditionUnit);
+        if (parsed.SeasonAliases.Length > 0 || editionUnits.Length > 1 ||
+            editionUnits.Any(unit => unit.Label is null || unit.Confidence == NumberingConfidence.Unresolved)) return null;
         // Named extras may accompany a numeric bundle but never become
         // fabricated integer members. Keep the existing single-range projection.
         if (chapters.Any(chapter => chapter.Extra is null && chapter.Label is null && chapter.Interval is null) ||

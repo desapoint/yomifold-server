@@ -141,14 +141,37 @@ internal static class PublicationChapterOrdering
     }
 }
 
-internal enum NumberingKind { Chapter, Volume }
-internal enum NumberingNamespace { Unknown, Edition }
+internal enum NumberingKind { Chapter, Volume, EditionUnit }
+internal enum NumberingNamespace { Unknown, Edition, Absolute, Season }
+internal enum EditionKind { Omnibus, Deluxe, Collector, Compilation }
+
+internal sealed record EditionContext(EditionKind Kind, string RawText, int Offset, int Length);
+
+internal enum ReleaseAnnotationKind
+{
+    Revision, AmbiguousVolumeOrRevision, Status, Year, Source, Language, Resolution, Unclassified
+}
+
+// Classification is filename evidence, not verified release metadata.
+internal sealed record ReleaseAnnotation(ReleaseAnnotationKind Kind, string RawText, int Offset, int Length,
+    string Value, int? ChapterClaimOffset = null);
+
+// Keep a season-relative reference separate from the absolute chapter label.
+// A link is evidence of the explicit paired syntax, not a global offset map.
+internal sealed record SeasonEpisodeAlias(string RawText, int Offset, int Length,
+    string RawSeason, NumericPublicationLabel? Season, string RawEpisode, NumericPublicationLabel? Episode,
+    NumberingBasis Basis, NumberingConfidence Confidence)
+{
+    public NumberingNamespace Namespace => NumberingNamespace.Season;
+    public int? AbsoluteChapterClaimOffset { get; init; }
+}
 internal enum NumberingBasis { Filename, AncestorFolder, ArchiveFolder }
 internal enum NumberingConfidence { Explicit, Declared, Unresolved }
 internal enum ParseDiagnosticCode
 {
     InputTooLong, TimedOut, InvalidLabel, AmbiguousNumericSuffix,
-    ReversedOrEmptyRange, RangeTooLarge, ChainedRange, CompoundExpression, MultipleClaims, CompoundTooLarge, AmbiguousVolumeOrRevision
+    ReversedOrEmptyRange, RangeTooLarge, ChainedRange, CompoundExpression, MultipleClaims, CompoundTooLarge, AmbiguousVolumeOrRevision,
+    AmbiguousSeasonEpisode
 }
 
 internal sealed record PublicationNumberInterval(
@@ -189,6 +212,7 @@ internal sealed record NumberingClaim(
 
     public ChapterPart? Part { get; init; }
     public NamedExtra? Extra { get; init; }
+    public EditionKind? EditionKind { get; init; }
 
     // Explicit single volume scope, not inferred edition membership. Keep
     // the originating volume claim's offset so duplicate labels stay distinct.
@@ -207,4 +231,8 @@ internal sealed record ParsedReleaseName(
     ParseDiagnostic[] Diagnostics)
 {
     public AmbiguousVolumeTag[] AmbiguousVolumeTags { get; init; } = [];
+    public SeasonEpisodeAlias[] SeasonAliases { get; init; } = [];
+    public EditionContext[] EditionContexts { get; init; } = [];
+    public ReleaseAnnotation[] ReleaseAnnotations { get; init; } = [];
+    public string? VolumeTitleCandidate { get; init; }
 }

@@ -21,7 +21,8 @@ internal static partial class SeriesSuggestions
         var fileName = Path.GetFileNameWithoutExtension(parts[^1]);
         var release = ReleasePrefix().Replace(fileName.Trim(), "");
         var doujin = DoujinFilename.Parse(release);
-        var title = ParseTitle(doujin?.Title ?? release);
+        // A leading season marker is not a creator prefix or a work title.
+        var title = ReleaseNameParser.CompoundTitle(release) == "" ? "" : ParseTitle(doujin?.Title ?? release);
         var folder = FindSeriesFolder(parts, rootPath);
         if (title.Length == 0 || IsNumberOnlyRelease(doujin?.Title ?? release))
         {
@@ -182,6 +183,7 @@ internal static partial class SeriesSuggestions
 
     private static string? SeriesFolderTitle(string folder)
     {
+        if (ReleaseNameParser.CompoundTitle(folder) == "") return null;
         var title = DoujinFilename.Parse(folder)?.Title ?? ParseTitle(folder);
         var normalized = Normalize(title);
         return normalized.Length == 0 || GenericFolders.Contains(normalized) || IsNumberOnlyRelease(title) ? null : title;
