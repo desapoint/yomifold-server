@@ -337,3 +337,128 @@ var malformedExtra = ReleaseNameParser.ParseStem("Ch.1-8 + Special Edition");
 Check(malformedExtra.Claims.All(item => item.Confidence == NumberingConfidence.Unresolved),
     "Unrecognized prose after a compound delimiter remains unresolved");
 Console.WriteLine("T02 chapter parts, named extras and ordering smoke assertions passed.");
+
+
+// P18: preserve the explicit absolute label and the independent season alias.
+foreach (var (stem, absolute, season, episode, subtitle) in new[]
+{
+    ("Tower of God Ch. 001 - [Season 1] Ep. 0", "1", "1", "0", (string?)null),
+    ("Tower of God Ch. 002 - [Season 1] Ep. 1 - 1F.Headon's Floor", "2", "1", "1", "1F.Headon's Floor"),
+    ("Series Ch.10 - Season 2 Episode 3 - Blood #74 [Fixed]", "10", "2", "3", "Blood #74"),
+})
+{
+    var parsed = ReleaseNameParser.ParseStem(stem);
+    var chapter = parsed.Claims.Single();
+    var alias = parsed.SeasonAliases.Single();
+    Check(chapter.Kind == NumberingKind.Chapter && chapter.Label?.Value == absolute &&
+        chapter.Namespace == NumberingNamespace.Absolute, "Absolute chapter: " + stem);
+    Check(alias.Season?.Value == season && alias.Episode?.Value == episode &&
+        alias.Namespace == NumberingNamespace.Season && alias.AbsoluteChapterClaimOffset == chapter.Offset,
+        "Season-relative alias and explicit link: " + stem);
+    Check(stem.Substring(alias.Offset, alias.Length) == alias.RawText, "Alias raw offset: " + stem);
+    Check(parsed.ChapterTitleCandidate == subtitle, "Season subtitle: " + stem);
+    Check(parsed.Diagnostics.Length == 0, "Valid season alias diagnostic: " + stem);
+    Hints(stem + ".cbz", null, absolute);
+    Check(ReleaseNameParser.CompoundTitle(stem) == (stem.StartsWith("Tower") ? "Tower of God" : "Series"),
+        "Season alias grouping: " + stem);
+}
+foreach (var stem in new[] { "[Season 2] Ep.0", "Season 02 Episode 000", "[Season 2 Ep.0]" })
+{
+    var parsed = ReleaseNameParser.ParseStem(stem);
+    var alias = parsed.SeasonAliases.Single();
+    Check(parsed.Claims.Length == 0 && alias.Season?.Value == "2" && alias.Episode?.Value == "0" &&
+        alias.AbsoluteChapterClaimOffset is null && alias.Confidence == NumberingConfidence.Explicit, "Season-only reference: " + stem);
+    Hints(stem + ".cbz", null, null);
+    Hints(stem + ".cbz", null, null, sort: true);
+    Check(ReleaseNameParser.BlocksBareChapter(stem + ".cbz"), "No season-to-absolute fallback");
+    Check(ReleaseNameParser.CompoundTitle(stem) == "", "Season-only label is not a work");
+}
+Hints("Series Ep.3.cbz", null, "3"); // Existing unscoped episode marker.
+var conflictingAliases = ReleaseNameParser.ParseStem("Ch.8 - [Season 1] Ep.0 - [Season 2] Ep.0");
+Check(conflictingAliases.SeasonAliases.Length == 2 &&
+    conflictingAliases.SeasonAliases.All(item => item.AbsoluteChapterClaimOffset is null) &&
+    conflictingAliases.Diagnostics.Any(item => item.Code == ParseDiagnosticCode.AmbiguousSeasonEpisode),
+    "Conflicting aliases remain unlinked");
+Hints(conflictingAliases.OriginalStem + ".cbz", null, "8");
+foreach (var stem in new[] { "Season 1 Ep.1a", "Season 1 Ep.1-3", "Season 1 Ep.999999999", "Season 1 Ep.1-Ep.3" })
+{
+    var parsed = ReleaseNameParser.ParseStem(stem);
+    Check(parsed.SeasonAliases.Single().Confidence == NumberingConfidence.Unresolved, "Invalid alias: " + stem);
+    Hints(stem + ".cbz", null, null);
+    Hints(stem + ".cbz", null, null, sort: true);
+}
+
+// P19/P20: edition numbering and volume titles are not chapters.
+const string volumeTitleStem = "A Chinese Fantasy v01 - The Dragon King's Daughter (2022) (Digital) (1r0n)";
+var volumeTitleResult = ReleaseNameParser.ParseStem(volumeTitleStem);
+Check(volumeTitleResult.VolumeTitleCandidate == "The Dragon King's Daughter" &&
+    volumeTitleResult.ChapterTitleCandidate is null, "Volume subtitle");
+Hints(volumeTitleStem + ".cbz", "1", null);
+foreach (var (stem, editionKind) in new[]
+{
+    ("Elfen Lied v01 (2019) (Omnibus Edition) (Digital) (danke-Empire)", EditionKind.Omnibus),
+    ("Series Omnibus 01", EditionKind.Omnibus),
+    ("Series v01 [Deluxe Edition]", EditionKind.Deluxe),
+    ("Series Vol.1 (Collector’s Edition)", EditionKind.Collector),
+    ("Series Compilation 01", EditionKind.Compilation),
+    ("Series [Omnibus Edition] v01", EditionKind.Omnibus),
+})
+{
+    var result = ReleaseNameParser.ParseStem(stem);
+    var unit = result.Claims.Single();
+    Check(unit.Kind == NumberingKind.EditionUnit && unit.Namespace == NumberingNamespace.Edition &&
+        unit.Label?.Value == "1" && unit.EditionKind == editionKind && unit.VolumeScope is null, "Edition unit: " + stem);
+    var context = result.EditionContexts.Single();
+    Check(context.Kind == editionKind && stem.Substring(context.Offset, context.Length) == context.RawText,
+        "Edition annotation offset: " + stem);
+    Hints(stem + ".cbz", null, null);
+    Hints(stem + ".cbz", null, null, sort: true);
+    Check(ReleaseNameParser.BlocksBareChapter(stem + ".cbz"), "No edition-to-chapter fallback");
+}
+Check(ReleaseNameParser.CompoundTitle("Series Omnibus 01") == "Series", "Edition grouping");
+Check(ReleaseNameParser.CompoundTitle("Omnibus 01") == "", "Edition unit is not work");
+Hints("Series/Vol.9/Omnibus 01/Ch.3.cbz", null, "3");
+Hints("Series/Vol.9/v01 (Omnibus Edition).cbz", null, null);
+var editionWithChapter = ReleaseNameParser.ParseStem("Series v01 Ch.3 (Omnibus Edition)");
+Check(editionWithChapter.Claims.Single(item => item.Kind == NumberingKind.Chapter).VolumeScope is null,
+    "Edition unit cannot establish original volume membership");
+Hints(editionWithChapter.OriginalStem + ".cbz", null, "3");
+Hints("The Deluxe Life.cbz", null, null);
+
+// A03/P22: a glued revision suffix is not a chapter part or volume.
+foreach (var stem in new[] { "C37v2", "[C37v2]", "[EHScans] - Dungeon Meshi C37v2", "Ch.6.5v02 [Digital]" })
+{
+    var result = ReleaseNameParser.ParseStem(stem, NumberingBasis.ArchiveFolder);
+    var claim = result.Claims.Single();
+    var revision = result.ReleaseAnnotations.Single(item => item.Kind == ReleaseAnnotationKind.Revision);
+    Check(claim.Label?.Value == (stem.StartsWith("Ch.") ? "6.5" : "37") && claim.Part is null &&
+        claim.VolumeScope is null && claim.Basis == NumberingBasis.ArchiveFolder, "Revision identity: " + stem);
+    Check(revision.Value == "2" && revision.ChapterClaimOffset == claim.Offset &&
+        stem.Substring(revision.Offset, revision.Length) == revision.RawText, "Revision raw observation: " + stem);
+    Hints(stem + ".cbz", null, claim.Label?.Value);
+}
+Check(ReleaseNameParser.CompoundTitle("Series C37v2") == "Series", "Revision grouping");
+Invalid("C37v2-40", ParseDiagnosticCode.AmbiguousNumericSuffix);
+var ambiguous = ReleaseNameParser.ParseStem("Ch.7 (v2)");
+Check(ambiguous.AmbiguousVolumeTags.Length == 1 &&
+    ambiguous.ReleaseAnnotations.Single().Kind == ReleaseAnnotationKind.AmbiguousVolumeOrRevision,
+    "Unresolved volume/revision tag remains ambiguous");
+Hints("c001-011 (v01).cbz", "1", null);
+
+// P24: classify trailing annotations separately; leave narrative text intact.
+const string annotated = "Manga Ch.6.5 - After the Battle [Fixed] (2024) [Group]";
+var annotatedResult = ReleaseNameParser.ParseStem(annotated);
+Check(annotatedResult.ChapterTitleCandidate == "After the Battle", "Subtitle without annotation suffix");
+Check(annotatedResult.ReleaseAnnotations.Select(item => item.Kind).SequenceEqual(
+    new[] { ReleaseAnnotationKind.Revision, ReleaseAnnotationKind.Year, ReleaseAnnotationKind.Unclassified }),
+    "Typed annotation classes");
+foreach (var tag in annotatedResult.ReleaseAnnotations)
+    Check(annotated.Substring(tag.Offset, tag.Length) == tag.RawText, "Annotation raw offsets");
+var releaseTags = ReleaseNameParser.ParseStem("Ch.5 - Happy End [End] (en) (Digital) [1920x1080]");
+Check(releaseTags.ChapterTitleCandidate == "Happy End" && releaseTags.ReleaseAnnotations.Select(item => item.Kind).SequenceEqual(
+    new[] { ReleaseAnnotationKind.Status, ReleaseAnnotationKind.Language, ReleaseAnnotationKind.Source, ReleaseAnnotationKind.Resolution }),
+    "Narrative words and status remain separate");
+Hints(annotated + ".cbz", null, "6.5");
+Hints("Series (2021-2022) [1920x1080].cbz", null, null);
+Check(ReleaseNameParser.ParseStem("Ch.1-10 - Collection Title").ChapterTitleCandidate is null, "No per-chapter bundle title");
+Console.WriteLine("T02 edition, revision and season alias smoke assertions passed.");

@@ -3236,6 +3236,21 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
             ("Ch.7 Part 2.cbz", None, "7 Part 2", ["7 Part 2"]),
             ("Ch.7a.cbz", None, "7a", ["7a"]),
         ],
+        "T02E Season aliases": [
+            ("Ch. 001 - [Season 1] Ep. 0.cbz", None, "1", ["1"]),
+            ("Ch. 002 - [Season 1] Ep. 1 - 1F.Headon's Floor.cbz", None, "2", ["2"]),
+            ("[Season 2] Ep.0.cbz", None, None, []),
+        ],
+        "T02E Edition units": [
+            ("v01 (2019) (Omnibus Edition) (Digital).cbz", None, None, []),
+            ("Omnibus 02.cbz", None, None, []),
+            ("Vol.9/Omnibus 03/Ch.3.cbz", None, "3", ["3"]),
+        ],
+        "T02E Revision and titles": [
+            ("C37v2.cbz", None, "37", ["37"]),
+            ("Ch.6.5 - After the Battle [Fixed] (2024) [Group].cbz", None, "6.5", ["6.5"]),
+            ("Vol.2 - The Dragon King's Daughter (Digital).cbz", "2", None, []),
+        ],
     }
     ordinal = 0
     first_cover_dimensions = {}

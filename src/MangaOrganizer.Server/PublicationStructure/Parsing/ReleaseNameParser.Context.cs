@@ -1,0 +1,235 @@
+using System.Text.RegularExpressions;
+
+namespace MangaOrganizer.Server;
+
+internal static partial class ReleaseNameParser
+{
+    // Season/episode syntax is recognized before the ordinary number lexer
+    // can mistake Ep.0 for a second absolute chapter.
+    private static List<SeasonEpisodeAlias> ReadSeasonAliases(string stem, NumberingBasis basis, Match[] tags,
+        List<ParseDiagnostic> diagnostics)
+    {
+        var aliases = new List<SeasonEpisodeAlias>();
+        foreach (Match match in SeasonEpisode().Matches(stem))
+        {
+            var start = match.Index;
+            var end = start + match.Length;
+            var containing = tags.FirstOrDefault(tag => tag.Index < start && start < tag.Index + tag.Length);
+            if (containing is not null)
+            {
+                // A complete enclosing tag is fine; arbitrary group prose is not.
+                if (!stem.AsSpan(containing.Index + 1, start - containing.Index - 1).Trim().IsEmpty ||
+                    end > containing.Index + containing.Length - 1 ||
+                    !stem.AsSpan(end, containing.Index + containing.Length - 1 - end).Trim().IsEmpty)
+                    continue;
+                start = containing.Index;
+                end = containing.Index + containing.Length;
+            }
+            else if (tags.Any(tag => tag.Index < end && end < tag.Index + tag.Length))
+                continue;
+
+            var seasonRaw = match.Groups["season"].Value;
+            var episodeRaw = match.Groups["episode"].Value;
+            var season = NumericPublicationLabel.Parse(seasonRaw);
+            var episode = NumericPublicationLabel.Parse(episodeRaw);
+            var tail = stem[end..];
+            var numericTitle = NumericTitleTail().Match(tail);
+            var rangeTail = RangeTail().IsMatch(tail) &&
+                !(numericTitle.Success && numericTitle.Groups["before"].Success && numericTitle.Groups["after"].Success);
+            var valid = season is not null && !seasonRaw.Contains('.') && episode is not null &&
+                IsBoundary(tail.AsSpan()) && !MalformedDecimalTail(tail.AsSpan()) &&
+                !rangeTail && ReadChapterPart(stem, end, stem.Length) is null &&
+                !AdjacentRevision().IsMatch(tail);
+            if (!valid)
+                diagnostics.Add(new(ParseDiagnosticCode.AmbiguousSeasonEpisode, start, end - start));
+            aliases.Add(new(stem[start..end], start, end - start, seasonRaw, season, episodeRaw, episode,
+                basis, valid ? NumberingConfidence.Explicit : NumberingConfidence.Unresolved));
+        }
+        return aliases;
+    }
+
+    private static bool IsEpisodeMarker(string marker) =>
+        marker.Equals("ep", StringComparison.OrdinalIgnoreCase) ||
+        marker.Equals("episode", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDirectGap(ReadOnlySpan<char> gap)
+    {
+        var trimmed = gap.Trim();
+        return trimmed.IsEmpty || (trimmed.Length == 1 && trimmed[0] is '-' or '–' or '—');
+    }
+
+    private static void LinkSeasonAliases(string stem, List<NumberingClaim> claims, List<SeasonEpisodeAlias> aliases,
+        List<ParseDiagnostic> diagnostics)
+    {
+        if (aliases.Count == 0) return;
+        if (aliases.Count > 1)
+        {
+            diagnostics.Add(new(ParseDiagnosticCode.AmbiguousSeasonEpisode, aliases[0].Offset,
+                aliases[^1].Offset + aliases[^1].Length - aliases[0].Offset));
+            return;
+        }
+        var alias = aliases[0];
+        if (alias.Confidence == NumberingConfidence.Unresolved) return;
+        var chapters = claims.Where(item => item.Kind == NumberingKind.Chapter).ToArray();
+        if (chapters is not [var chapter] || chapter.Label is null || chapter.Part is not null ||
+            chapter.Extra is not null || chapter.Confidence != NumberingConfidence.Explicit ||
+            chapter.Offset + chapter.Length > alias.Offset ||
+            !IsDirectGap(stem.AsSpan(chapter.Offset + chapter.Length, alias.Offset - chapter.Offset - chapter.Length)))
+            return;
+        // A plain marked chapter immediately followed by the explicit alias is
+        // absolute in this syntax. Never equate labels across other releases.
+        var index = claims.IndexOf(chapter);
+        claims[index] = chapter with { Namespace = NumberingNamespace.Absolute };
+        aliases[0] = alias with { AbsoluteChapterClaimOffset = chapter.Offset };
+    }
+
+    private static Match[] TrailingAnnotations(string stem, Match[] tags)
+    {
+        var start = stem.Length;
+        var result = new List<Match>();
+        for (var index = tags.Length - 1; index >= 0; index--)
+        {
+            var tag = tags[index];
+            var end = tag.Index + tag.Length;
+            if (end > start || !stem.AsSpan(end, start - end).Trim().IsEmpty) break;
+            result.Add(tag);
+            start = tag.Index;
+        }
+        result.Reverse();
+        return result.ToArray();
+    }
+
+    private static EditionKind ReadEditionKind(string marker) =>
+        marker.StartsWith("omnibus", StringComparison.OrdinalIgnoreCase) ? EditionKind.Omnibus :
+        marker.StartsWith("deluxe", StringComparison.OrdinalIgnoreCase) ? EditionKind.Deluxe :
+        marker.StartsWith("collector", StringComparison.OrdinalIgnoreCase) ? EditionKind.Collector :
+        EditionKind.Compilation;
+
+    private static void ClassifyEditionContext(string stem, Match[] tags, Match[] trailing,
+        List<NumberingClaim> claims, List<EditionContext> contexts)
+    {
+        foreach (var tag in tags)
+        {
+            var body = tag.Value[1..^1].Trim();
+            if (!ExactEdition().IsMatch(body)) continue;
+            var adjacent = claims.Any(claim => claim.Kind is NumberingKind.Volume or NumberingKind.EditionUnit &&
+                ((claim.Offset >= tag.Index + tag.Length &&
+                    IsDirectGap(stem.AsSpan(tag.Index + tag.Length, claim.Offset - tag.Index - tag.Length))) ||
+                 (claim.Offset + claim.Length <= tag.Index &&
+                    IsDirectGap(stem.AsSpan(claim.Offset + claim.Length, tag.Index - claim.Offset - claim.Length)))));
+            if (trailing.Contains(tag) || adjacent)
+                contexts.Add(new(ReadEditionKind(body), tag.Value, tag.Index, tag.Length));
+        }
+
+        if (contexts.Count == 0) return;
+        var kinds = contexts.Select(item => item.Kind).Distinct().ToArray();
+        for (var index = 0; index < claims.Count; index++)
+            if (claims[index].Kind == NumberingKind.Volume)
+                claims[index] = claims[index] with
+                {
+                    Kind = NumberingKind.EditionUnit,
+                    EditionKind = kinds.Length == 1 ? kinds[0] : null
+                };
+    }
+
+    private static void ReadTrailingAnnotations(Match[] tags, List<NumberingClaim> claims,
+        List<SeasonEpisodeAlias> aliases, List<EditionContext> editions, List<AmbiguousVolumeTag> ambiguous,
+        List<ReleaseAnnotation> annotations)
+    {
+        foreach (var tag in tags)
+        {
+            if (claims.Any(item => item.Offset <= tag.Index && tag.Index + tag.Length <= item.Offset + item.Length) ||
+                aliases.Any(item => item.Offset <= tag.Index && tag.Index + tag.Length <= item.Offset + item.Length) ||
+                editions.Any(item => item.Offset == tag.Index)) continue;
+            var body = tag.Value[1..^1].Trim();
+            var kind = ambiguous.Any(item => item.Offset == tag.Index) ? ReleaseAnnotationKind.AmbiguousVolumeOrRevision :
+                RevisionTag().IsMatch(body) ? ReleaseAnnotationKind.Revision :
+                StatusTag().IsMatch(body) ? ReleaseAnnotationKind.Status :
+                ReleaseYear().IsMatch(body) ? ReleaseAnnotationKind.Year :
+                SourceTag().IsMatch(body) ? ReleaseAnnotationKind.Source :
+                LanguageTag().IsMatch(body) ? ReleaseAnnotationKind.Language :
+                ResolutionTag().IsMatch(body) ? ReleaseAnnotationKind.Resolution : ReleaseAnnotationKind.Unclassified;
+            annotations.Add(new(kind, tag.Value, tag.Index, tag.Length, body));
+        }
+    }
+
+    // Only explicit, spaced subtitle delimiters are accepted in this slice.
+    // Do not promote arbitrary bare suffixes or assign a bundle title to
+    // every chapter in its range.
+    private static string? ReadSubtitle(string stem, int start, int end)
+    {
+        if (end <= start) return null;
+        var match = ExplicitSubtitle().Match(stem[start..end]);
+        return match.Success ? match.Groups["title"].Value.TrimEnd() : null;
+    }
+
+    private static string? ChapterSubtitle(string stem, int titleEnd, List<NumberingClaim> claims,
+        List<SeasonEpisodeAlias> aliases)
+    {
+        var chapters = claims.Where(item => item.Kind == NumberingKind.Chapter).ToArray();
+        if (aliases is [var alias] && alias.Confidence == NumberingConfidence.Explicit &&
+            ((chapters.Length == 0 && claims.Count == 0) ||
+             (chapters is [var chapter] && alias.AbsoluteChapterClaimOffset == chapter.Offset)) &&
+            claims.All(item => item.Offset + item.Length <= alias.Offset))
+            return ReadSubtitle(stem, alias.Offset + alias.Length, titleEnd);
+
+        if (aliases.Count != 0 || chapters is not [var single] || single.Label is null ||
+            single.Confidence != NumberingConfidence.Explicit ||
+            claims.Any(item => item.Offset > single.Offset)) return null;
+        return ReadSubtitle(stem, single.Offset + single.Length, titleEnd);
+    }
+
+    private static string? VolumeSubtitle(string stem, int titleEnd, List<NumberingClaim> claims,
+        List<SeasonEpisodeAlias> aliases)
+    {
+        if (aliases.Count != 0 || claims is not [var volume] ||
+            volume.Kind is not (NumberingKind.Volume or NumberingKind.EditionUnit) ||
+            volume.Label is null || volume.Confidence != NumberingConfidence.Explicit) return null;
+        return ReadSubtitle(stem, volume.Offset + volume.Length, titleEnd);
+    }
+
+    private static string? SeasonAliasTitle(string stem, ParsedReleaseName parsed)
+    {
+        if (parsed.SeasonAliases is not [var alias] || alias.Confidence != NumberingConfidence.Explicit) return null;
+        var start = alias.Offset;
+        if (parsed.Claims.Length > 0)
+        {
+            if (parsed.Claims is not [var chapter] || alias.AbsoluteChapterClaimOffset != chapter.Offset)
+                return null;
+            start = chapter.Offset;
+        }
+        if (!AnnotationsOnly().IsMatch(stem[(alias.Offset + alias.Length)..]) &&
+            parsed.ChapterTitleCandidate is null) return null;
+        var prefix = stem[..start];
+        if (prefix.Length > 0 && !(char.IsWhiteSpace(prefix[^1]) || prefix[^1] is '.' or '_' or '-' or '–' or '—'))
+            return null;
+        return prefix.TrimEnd().TrimEnd('.', '_', '-', '–', '—').TrimEnd();
+    }
+
+    [GeneratedRegex(@"(?<![^\s._–—\[(,+&-])(?:\[\s*season\s+(?<season>[0-9]+)\s*\]|\(\s*season\s+(?<season>[0-9]+)\s*\)|season\s+(?<season>[0-9]+))\s+(?:episode|ep)[\s._-]*(?<episode>" + NumericToken + ")", Options, MatchTimeoutMs)]
+    private static partial Regex SeasonEpisode();
+
+    [GeneratedRegex(@"^v(?<revision>[0-9]{1,4})(?=$|[\s._\[\](),+&–—-])", Options, MatchTimeoutMs)]
+    private static partial Regex AdjacentRevision();
+
+    [GeneratedRegex("^(?:" + EditionMarker + ")$", Options, MatchTimeoutMs)]
+    private static partial Regex ExactEdition();
+
+    [GeneratedRegex(@"^(?:fixed|revised|corrected)$", Options, MatchTimeoutMs)]
+    private static partial Regex RevisionTag();
+
+    [GeneratedRegex(@"^(?:end|fin|final|completed|ongoing|hiatus)$", Options, MatchTimeoutMs)]
+    private static partial Regex StatusTag();
+
+    [GeneratedRegex(@"^(?:digital|raw|scan|scanlation|web|print)$", Options, MatchTimeoutMs)]
+    private static partial Regex SourceTag();
+
+    [GeneratedRegex(@"^(?:en|ja|fr|es|de|ko|zh|pt|english|japanese|french|spanish|german|korean|chinese|portuguese)$", Options, MatchTimeoutMs)]
+    private static partial Regex LanguageTag();
+
+    [GeneratedRegex(@"^(?:[0-9]{3,5}\s*[x×]\s*[0-9]{3,5}|[0-9]{3,5}p)$", Options, MatchTimeoutMs)]
+    private static partial Regex ResolutionTag();
+
+    [GeneratedRegex(@"^\s+[-–—]\s+(?<title>\S.*)$", RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex ExplicitSubtitle();
+}
