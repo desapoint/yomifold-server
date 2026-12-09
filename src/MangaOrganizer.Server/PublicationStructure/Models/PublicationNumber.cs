@@ -58,6 +58,46 @@ internal sealed record NumericPublicationLabel : IComparable<NumericPublicationL
         other is null ? 1 : string.CompareOrdinal(SortKey, other.SortKey);
 }
 
+
+internal enum ChapterPartKind { Letter, Ordinal, HashOrdinal }
+
+internal sealed record ChapterPart(ChapterPartKind Kind, string RawText, string Value, int? Ordinal)
+{
+    public string CanonicalSuffix => Kind switch
+    {
+        ChapterPartKind.Letter => Value.ToLowerInvariant(),
+        ChapterPartKind.Ordinal => " Part " + Ordinal!.Value.ToString(CultureInfo.InvariantCulture),
+        ChapterPartKind.HashOrdinal => "#" + Ordinal!.Value.ToString(CultureInfo.InvariantCulture),
+        _ => RawText
+    };
+}
+
+internal enum NamedExtraKind { Extra, Special, Prologue, Epilogue, Bonus, Omake, SideStory, Oneshot, Interlude, Afterword }
+
+internal sealed record NamedExtra(NamedExtraKind Kind, string RawText, string CanonicalLabel, string? Title);
+
+internal static class PublicationChapterOrdering
+{
+    // Numeric base first; suffix parts are compared without coercing them to
+    // decimals. Unknown named extras use a stable ordinal fallback.
+    public static string SortKey(string label)
+    {
+        var end = 0;
+        while (end < label.Length && (char.IsAsciiDigit(label[end]) || label[end] == '.')) end++;
+        var number = end == 0 ? null : NumericPublicationLabel.Parse(label[..end]);
+        if (number is null) return "2" + label.ToUpperInvariant();
+
+        var suffix = label[end..].Trim().ToUpperInvariant();
+        if (suffix.StartsWith("PART ", StringComparison.Ordinal) &&
+            int.TryParse(suffix[5..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var part))
+            suffix = "PART " + part.ToString("D4", CultureInfo.InvariantCulture);
+        else if (suffix.StartsWith('#') &&
+            int.TryParse(suffix[1..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var ordinal))
+            suffix = "#" + ordinal.ToString("D4", CultureInfo.InvariantCulture);
+        return "1" + number.SortKey + "." + suffix;
+    }
+}
+
 internal enum NumberingKind { Chapter, Volume }
 internal enum NumberingNamespace { Unknown, Edition }
 internal enum NumberingBasis { Filename, AncestorFolder, ArchiveFolder }
@@ -103,6 +143,9 @@ internal sealed record NumberingClaim(
     public string? RawJoinBefore { get; init; }
 
     public bool IsContextualVolumeTag { get; init; }
+
+    public ChapterPart? Part { get; init; }
+    public NamedExtra? Extra { get; init; }
 
     // Explicit single volume scope, not inferred edition membership. Keep
     // the originating volume claim's offset so duplicate labels stay distinct.

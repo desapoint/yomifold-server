@@ -227,3 +227,78 @@ Invalid("Ch.1, 2021", ParseDiagnosticCode.CompoundExpression);
 Hints("Ch.1, 3.2px.cbz", null, null);
 Hints("Ch.1-Vol.3.cbz", null, null);
 Console.WriteLine("T02 compound numbering and qualified scope smoke assertions passed.");
+
+
+// P16/P27: a part is a separate typed identity, never a decimal suffix.
+foreach (var (stem, baseLabel, partKind, canonical, rawPart) in new[]
+{
+    ("Ch.7a", "7", ChapterPartKind.Letter, "a", "a"),
+    ("Ch.7b", "7", ChapterPartKind.Letter, "b", "b"),
+    ("Ch.7 Part 02", "7", ChapterPartKind.Ordinal, " Part 2", " Part 02"),
+    ("Ch.7 Part 10", "7", ChapterPartKind.Ordinal, " Part 10", " Part 10"),
+    ("Ch.020#1", "20", ChapterPartKind.HashOrdinal, "#1", "#1"),
+    ("Ch.7.1 Part 2", "7.1", ChapterPartKind.Ordinal, " Part 2", " Part 2"),
+})
+{
+    var claim = Claim(stem);
+    Check(claim.Label?.Value == baseLabel && claim.Part?.Kind == partKind, "Separate part identity: " + stem);
+    Check(claim.Part?.CanonicalSuffix == canonical && claim.Part.RawText == rawPart, "Part spelling: " + stem);
+    Check(stem.Substring(claim.Offset, claim.Length) == claim.RawText, "Part raw offset: " + stem);
+    Hints(stem + ".cbz", null, baseLabel + canonical);
+    Check(ReleaseNameParser.BlocksBareChapter(stem + ".cbz"), "Part blocks bare chapter fallback");
+    Check(ReleaseNameParser.CompoundTitle("Series " + stem) == "Series", "Part title extraction");
+}
+var partOrder = new[] { "7 Part 10", "7.1 Part 10", "7b", "7.1", "7 Part 2", "7a", "7", "7#1", "7.1 Part 2" }
+    .OrderBy(PublicationChapterOrdering.SortKey, StringComparer.Ordinal).ToArray();
+Check(partOrder.SequenceEqual(new[] { "7", "7#1", "7a", "7b", "7 Part 2", "7 Part 10", "7.1", "7.1 Part 2", "7.1 Part 10" }),
+    "Exact decimal and natural part order");
+Check(PublicationChapterOrdering.SortKey("7 Part 2") < PublicationChapterOrdering.SortKey("7 Part 10"),
+    "Ordinal part order");
+
+// P17/P27: named extras are typed, stable labels, not fabricated numbers.
+foreach (var (stem, kind, canonical) in new[]
+{
+    ("Special", NamedExtraKind.Special, "Special"),
+    ("SideStory", NamedExtraKind.SideStory, "Side Story"),
+    ("Side Story", NamedExtraKind.SideStory, "Side Story"),
+    ("Extra: Afterword", NamedExtraKind.Extra, "Extra: Afterword"),
+    ("Prologue", NamedExtraKind.Prologue, "Prologue"),
+    ("Epilogue", NamedExtraKind.Epilogue, "Epilogue"),
+    ("Bonus", NamedExtraKind.Bonus, "Bonus"),
+    ("Omake", NamedExtraKind.Omake, "Omake"),
+    ("Oneshot", NamedExtraKind.Oneshot, "Oneshot"),
+    ("Interlude", NamedExtraKind.Interlude, "Interlude"),
+    ("Afterword", NamedExtraKind.Afterword, "Afterword"),
+})
+{
+    var parsed = ReleaseNameParser.ParseStem(stem);
+    var claim = parsed.Claims.Single();
+    Check(claim.Extra?.Kind == kind && claim.Extra.CanonicalLabel == canonical, "Named extra: " + stem);
+    Check(claim.Label is null && claim.Interval is null, "Extra is not a numeric chapter");
+    Check(stem.Substring(claim.Offset, claim.Length) == claim.RawText, "Extra raw offset: " + stem);
+    Hints(stem + ".cbz", null, canonical);
+    Check(ReleaseNameParser.BlocksBareChapter(stem + ".cbz"), "Extra blocks guessed chapter one");
+    Check(ReleaseNameParser.CompoundTitle("Series " + stem) == "Series", "Extra title extraction");
+}
+foreach (var stem in new[]
+{
+    "Ghost Sweeper Mikami v01 c01-08 + Special",
+    "Ghost Sweeper Mikami v39 c383-389 + SideStory",
+})
+{
+    var parsed = ReleaseNameParser.ParseStem(stem);
+    var extra = parsed.Claims.Single(item => item.Extra is not null);
+    var chapter = parsed.Claims.Single(item => item.Interval is not null);
+    Check(extra.RawJoinBefore == " + " && extra.VolumeScope?.Value == parsed.Claims.First(item => item.Kind == NumberingKind.Volume).Label?.Value,
+        "Extra follows and inherits the explicit volume scope: " + stem);
+    Check(chapter.Interval!.DeclaredMembers().Length == 8, "Bundle range remains intact: " + stem);
+    Check(ReleaseNameParser.ExplicitChapterRange(stem)?.Length == 8, "Named extra does not suppress numeric range: " + stem);
+    Check(ReleaseNameParser.CompoundTitle(stem) == "Ghost Sweeper Mikami", "Bundle title prefix: " + stem);
+    Hints(stem + ".cbz", parsed.Claims.First(item => item.Kind == NumberingKind.Volume).Label?.Value, null);
+}
+var ordinary = ReleaseNameParser.ParseStem("Series Special Edition");
+Check(ordinary.Claims.Length == 0, "Named extra words in prose are not parsed");
+var malformedExtra = ReleaseNameParser.ParseStem("Ch.1-8 + Special Edition");
+Check(malformedExtra.Claims.All(item => item.Confidence == NumberingConfidence.Unresolved),
+    "Unrecognized prose after a compound delimiter remains unresolved");
+Console.WriteLine("T02 chapter parts, named extras and ordering smoke assertions passed.");

@@ -3216,6 +3216,26 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
         "T02C Localized collection": [
             ("T01 à T03/Ch.5.cbz", None, "5", ["5"]),
         ],
+        "T02D Chapter parts": [
+            ("Ch.7a.cbz", None, "7a", ["7a"]),
+            ("Ch.7b.cbz", None, "7b", ["7b"]),
+            ("Ch.7 Part 2.cbz", None, "7 Part 2", ["7 Part 2"]),
+            ("Ch.7 Part 10.cbz", None, "7 Part 10", ["7 Part 10"]),
+            ("Ch.7.1 Part 2.cbz", None, "7.1 Part 2", ["7.1 Part 2"]),
+        ],
+        "T02D Named extras": [
+            ("Extra: Afterword.cbz", None, "Extra: Afterword", ["Extra: Afterword"]),
+            ("Prologue.cbz", None, "Prologue", ["Prologue"]),
+        ],
+        "T02D Range with named extra": [
+            ("v01 c01-08 + Special.cbz", "1", None, list(map(str, range(1, 9)))),
+        ],
+        "T02D Part cover order": [
+            ("Ch.7 Part 10.cbz", None, "7 Part 10", ["7 Part 10"]),
+            ("Ch.7b.cbz", None, "7b", ["7b"]),
+            ("Ch.7 Part 2.cbz", None, "7 Part 2", ["7 Part 2"]),
+            ("Ch.7a.cbz", None, "7a", ["7a"]),
+        ],
     }
     ordinal = 0
     first_cover_dimensions = {}
@@ -3267,7 +3287,7 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
                 identities[item["relativePath"]] = (item["id"], item["contentId"], item["seriesKey"])
             details = json.loads(owner.request(group_url + "/details", 200))
             assert details["availableChapters"] == len({(volume, label) for _, volume, _, labels in expected for label in labels}), details
-            if title in ("OshiNoKo", "T02A Unscoped range cover"):
+            if title in ("OshiNoKo", "T02A Unscoped range cover", "T02D Part cover order"):
                 assert webp_dimensions(owner.request(group_url + "/cover?localOnly=true", 200)) == first_cover_dimensions[title]
         invalid_rows = owner.files(root_id, "?search=T02A+Invalid+ranges&includeCoverage=true")["items"]
         assert {item["relativePath"] for item in invalid_rows} == {

@@ -18,23 +18,13 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     public static bool IsNumber(string value) => NumericPublicationLabel.Parse(value) is not null;
 
-    public static bool IsChapter(string value) => IsNumber(value) || value.Length <= 80 && NamedChapter().IsMatch(value)
+    public static bool IsChapter(string value) => IsNumber(value) || value.Length <= 100 && NamedChapter().IsMatch(value)
         && !value.Any(char.IsControl);
 
     public static string ChapterLabel(string value) => IsNumber(value) ? Canonical(value) :
         string.Join(' ', value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    public static string SortKey(string label)
-    {
-        var end = 0;
-        while (end < label.Length && (char.IsAsciiDigit(label[end]) || label[end] == '.')) end++;
-        var number = end == 0 ? null : NumericPublicationLabel.Parse(label[..end]);
-        if (number is null) return "2" + label.ToUpperInvariant();
-        var part = label[end..].Trim().ToUpperInvariant();
-        if (part.StartsWith("PART ", StringComparison.Ordinal))
-            part = "PART " + part[5..].PadLeft(4, '0');
-        return "1" + number.SortKey + "." + part;
-    }
+    public static string SortKey(string label) => PublicationChapterOrdering.SortKey(label);
 
     public static string[]? ExpandChapters(string[]? values)
     {
@@ -73,7 +63,7 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     public static string Canonical(string value) => NumericPublicationLabel.NormalizeUnchecked(value);
 
-    [GeneratedRegex(@"^(?:[0-9]{1,7}(?:\.[0-9]{1,6})?(?:[a-z]|\s+part\s+[0-9]{1,4})|(?:extra|bonus|special|prologue|epilogue|interlude|side story|afterword)(?:[ :.-][\p{L}\p{N} .’'&:()!-]*)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:[0-9]{1,7}(?:\.[0-9]{1,6})?(?:[a-z]|#[0-9]{1,4}|\s+part\s+[0-9]{1,4})|(?:extra\s*:\s*[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|bonus|special|prologue|epilogue|interlude|side[\s._-]*story|afterword|omake|one[\s._-]*shot)(?:[ :.-][\p{L}\p{N} .’'&:()!-]*)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NamedChapter();
 
     internal static string[]? ExplicitChapterRange(string name) => ReleaseNameParser.ExplicitChapterRange(name);
@@ -82,28 +72,41 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
     private static partial Regex WholeNumberRange();
 }
 
-internal readonly record struct CoverOrder(decimal Number, decimal Chapter) : IComparable<CoverOrder>
+internal readonly record struct CoverOrder(decimal Number, decimal Chapter, string ChapterSortKey = "") : IComparable<CoverOrder>
 {
     public static CoverOrder ForFile(string path, string? seriesTitle)
     {
         var numbers = BookNumbers.FromPath(path, useRangeStart: true);
         var volume = Parse(numbers.Volume);
-        var chapter = Parse(numbers.Chapter ?? (seriesTitle is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, seriesTitle)));
-        return new(volume ?? chapter ?? decimal.MaxValue, volume.HasValue ? chapter ?? -1 : -1);
+        var chapterLabel = numbers.Chapter ?? (seriesTitle is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, seriesTitle));
+        var chapter = ParseChapter(chapterLabel);
+        return new(volume ?? chapter ?? decimal.MaxValue, volume.HasValue ? chapter ?? -1 : -1,
+            chapterLabel is null ? "" : BookNumbers.SortKey(chapterLabel));
     }
 
     public int CompareTo(CoverOrder other)
     {
         var number = Number.CompareTo(other.Number);
-        return number != 0 ? number : Chapter.CompareTo(other.Chapter);
+        if (number != 0) return number;
+        var chapter = Chapter.CompareTo(other.Chapter);
+        return chapter != 0 ? chapter : string.CompareOrdinal(ChapterSortKey, other.ChapterSortKey);
     }
 
     internal static decimal? Parse(string? number) =>
         decimal.TryParse(number, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) ? value : null;
+
+    internal static decimal? ParseChapter(string? label)
+    {
+        if (label is null) return null;
+        var end = 0;
+        while (end < label.Length && (char.IsAsciiDigit(label[end]) || label[end] == '.')) end++;
+        return end == 0 ? null : Parse(label[..end]);
+    }
 }
 
 internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chapter, bool WholeVolume)
 {
+    public string ChapterSortKey { get; init; } = "";
     public static ArchiveCoverOrder ForFile(string path, string? title, string? volumeHint, string? chapterHint,
         string? manualVolume, string[][] assigned, string? inferredVolume, string[] inferred)
     {
@@ -111,29 +114,38 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
         var volume = CoverOrder.Parse(manualVolume ?? volumeHint ?? filename.Volume);
         if (assigned.Length > 0)
         {
+            var assignedChapter = assigned.Select(pair => pair[1]).Where(label => !string.IsNullOrEmpty(label))
+                .OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).FirstOrDefault();
             return new(assigned.Select(pair => CoverOrder.Parse(pair[0])).Min() ?? volume,
-                assigned.Select(pair => CoverOrder.Parse(pair[1])).Min(),
-                assigned.Length > 1 || volume.HasValue && filename.Chapter is null && chapterHint is null);
+                CoverOrder.ParseChapter(assignedChapter),
+                assigned.Length > 1 || volume.HasValue && filename.Chapter is null && chapterHint is null)
+                { ChapterSortKey = assignedChapter is null ? "" : BookNumbers.SortKey(assignedChapter) };
         }
         if (manualVolume is not null) return new(volume, null, true);
         if (inferred.Length > 0)
-            return new(CoverOrder.Parse(inferredVolume) ?? volume, inferred.Select(CoverOrder.Parse).Min(), true);
-        var chapter = CoverOrder.Parse(chapterHint ?? filename.Chapter ??
-            (volume.HasValue || title is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, title)));
-        return new(volume, chapter, volume.HasValue && chapter is null);
+        {
+            var inferredChapter = inferred.OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).First();
+            return new(CoverOrder.Parse(inferredVolume) ?? volume, CoverOrder.ParseChapter(inferredChapter), true)
+                { ChapterSortKey = BookNumbers.SortKey(inferredChapter) };
+        }
+        var chapterLabel = chapterHint ?? filename.Chapter ??
+            (volume.HasValue || title is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, title));
+        var chapter = CoverOrder.ParseChapter(chapterLabel);
+        return new(volume, chapter, volume.HasValue && chapter is null)
+            { ChapterSortKey = chapterLabel is null ? "" : BookNumbers.SortKey(chapterLabel) };
     }
 
     public static CoverSource? First(List<(CoverSource cover, ArchiveCoverOrder order)> choices)
     {
         if (choices.Count == 0) return null;
         var compareChapters = choices.Any(choice => choice.order.Volume is null && choice.order.Chapter.HasValue);
-        return choices.MinBy(choice =>
+        return choices.OrderBy(choice =>
         {
             var order = choice.order;
             return (order.WholeVolume && order.Volume == 1 ? 0 : 1,
                 compareChapters && order.Chapter is null ? 1 : 0,
                 (compareChapters ? order.Chapter ?? order.Volume : order.Volume ?? order.Chapter) ?? decimal.MaxValue,
                 order.WholeVolume ? 0 : 1, order.Chapter ?? decimal.MaxValue);
-        }).cover;
+        }).ThenBy(choice => choice.order.ChapterSortKey, StringComparer.Ordinal).First().cover;
     }
 }
