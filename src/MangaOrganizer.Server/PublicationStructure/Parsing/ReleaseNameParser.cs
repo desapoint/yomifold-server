@@ -73,7 +73,8 @@ internal static partial class ReleaseNameParser
                 if (bareContinuation && claim.Confidence != NumberingConfidence.Unresolved &&
                     (ReleaseYear().IsMatch(claim.RawLabel) || !ValidBareContinuationTail(stem, end)))
                 {
-                    RejectContinuation(claims, diagnostics, cursor - join!.Length, stem.Length - cursor + join.Length);
+                    var joinLength = join!.Length;
+                    RejectContinuation(claims, diagnostics, cursor - joinLength, stem.Length - cursor + joinLength);
                     break;
                 }
                 if (tag is not null)
