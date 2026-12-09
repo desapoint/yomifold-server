@@ -80,3 +80,13 @@ Base main `c218c2ae316ba8d8b4915c5409b3076a7c4613b7`, exact qualified #160 tree.
 - Preserve work title digits, exact chapter decimals, zero, raw part labels, and declared intervals; retain explicit marker precedence and independent ancestor volume/collection scope. Support lexical chapter subtitles without mandatory dash and preserve narrative punctuation, not release annotations.
 - Stop scan-time automatic first-chapter assignment for unnumbered releases; explicit reviewed corrections and review-only suggestions remain distinct. Update existing tests to assert absence of invented coverage and add positive/negative contextual cases. No data migration, API change, media writes or persisted evidence version change.
 - Intake naming/coverage round trips, full P01–P27 and applicable EA qualification, consumer/regression/performance audit remain the next three T02 slices. Archive discovery and persisted evidence remain later phases. Do not claim T02 complete.
+
+
+## Sixth slice — intake naming and coverage round-trip
+
+Base main `21541bd69612c0628e963164ff93f2ba6c81cab0`, qualified #161 merge. Plan §3.3 and P11/P26/P27. Keep explicit interval declarations, reviewed membership and page evidence separate.
+
+- Route exact reviewed numeric range/list and qualified scope expressions through the existing typed lexer; preserve legacy named labels and numeric `volume:chapter` edit form. Bound expansion; reject reversed, oversized, fractional-interval and incomplete expressions instead of guessing membership.
+- Render naming from actual reviewed chapter–volume pairs, with inferred same-volume members when no review overrides them, not merely the compatibility single chapter hint. Preserve parts and named extras using path-safe grammar, and preserve qualified scope groups rather than independent aggregate volume and chapter lists.
+- For complex membership, verify generated names against the shared parser; do not offer a misleading rename when a template, unsafe title or length limit cannot encode the exact pairs. Existing reviewed decisions remain in their current tables and travel with content identity. Complex filename declarations may supply review-only coverage suggestions; no new automatic chapter identities or physical page ranges.
+- Test exact typed round trips, same-volume bundles, qualified multiple volumes, named extras, stale/invalid edits, legacy templates, review/rename/rescan, and inventory previews. Subsequent full acceptance and consumer/performance qualification remain separate; no persisted evidence schema change.

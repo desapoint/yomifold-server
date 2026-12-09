@@ -39,7 +39,17 @@ internal static partial class ReleaseNameParser
 
             while (cursor < stem.Length)
             {
-                if (join is not null && TryReadNamedExtra(stem, cursor, basis, join, allowListJoin: true, out var extraClaim, out var extraEnd))
+                // Named extras may start an explicitly contextual expression or
+                // follow a single volume token, as well as a list delimiter.
+                // Never reinterpret arbitrary title prose as an extra.
+                var extraOffset = cursor;
+                var afterVolume = join is null && claims.LastOrDefault() is
+                    { Kind: NumberingKind.Volume, Label: not null, Confidence: not NumberingConfidence.Unresolved };
+                if (afterVolume)
+                    while (extraOffset < stem.Length && char.IsWhiteSpace(stem[extraOffset])) extraOffset++;
+                if ((join is not null || seriesTitle is not null && claims.Count == 0 && cursor == start ||
+                        afterVolume && extraOffset > cursor) &&
+                    TryReadNamedExtra(stem, extraOffset, basis, join, allowListJoin: true, out var extraClaim, out var extraEnd))
                 {
                     claims.Add(extraClaim);
                     cursor = extraEnd;

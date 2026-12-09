@@ -20,7 +20,9 @@ export function coverageTarget(file: CoverageFile): CoverageTarget | null {
   return { fileId: file.id, contentId: file.contentId, seriesKey: file.seriesKey, revision: file.coverage.revision };
 }
 
+// The server owns the numbering grammar. Preserve comma-delimited groups
+// intact so a volume's scope is not lost before server-side validation.
 export function coverageChange(target: CoverageTarget, fields: CoverageFields): CoverageChange {
   return { fileId: target.fileId, contentId: target.contentId, seriesKey: target.seriesKey, revision: target.revision,
-    volume: fields.volume.trim(), chapters: fields.chapters.split(/[,\n]/).map(value => value.trim()).filter(Boolean) };
+    volume: fields.volume.trim(), chapters: fields.chapters.split(/\r?\n/).map(value => value.trim()).filter(Boolean) };
 }

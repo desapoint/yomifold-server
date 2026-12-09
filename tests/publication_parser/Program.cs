@@ -573,3 +573,54 @@ Hints("Manga/Manga 02.cbz", null, null);
 Check(ReleaseNameParser.ContextualChapter("Manga 02", "Manga") == "2",
     "Explicit verified title can legitimately equal a generic folder name");
 Console.WriteLine("T02 contextual title and unmarked numbering smoke assertions passed.");
+
+
+// Sixth T02 slice: exact review input and filename declarations share a
+// typed scope/member interpretation, not a separate range-only grammar.
+static void CoverageMembers(string expression, params (string? Volume, string Chapter)[] expected)
+{
+    var parsed = ReleaseNameParser.ParseCoverageExpression(expression);
+    Check(parsed is not null && parsed.Select(member => (member.Volume, member.Chapter)).SequenceEqual(expected),
+        "Reviewed member expression: " + expression);
+}
+CoverageMembers("1-3+5.5", (null, "1"), (null, "2"), (null, "3"), (null, "5.5"));
+CoverageMembers("006.050, 6.1, 6.5", (null, "6.05"), (null, "6.1"), (null, "6.5"));
+CoverageMembers("020#1", (null, "20#1"));
+CoverageMembers("007.10 Part 10", (null, "7.1 Part 10"));
+CoverageMembers("Ch.0+Ch.7a+Ch.7b+Ch.7 Part 2+Ch.7 Part 10+Extra - Afterword",
+    (null, "0"), (null, "7a"), (null, "7b"), (null, "7 Part 2"), (null, "7 Part 10"), (null, "Extra: Afterword"));
+CoverageMembers("Vol.1 Ch.1-3 + Vol.2 Ch.4, 6.05 + Extra - Afterword",
+    ("1", "1"), ("1", "2"), ("1", "3"), ("2", "4"), ("2", "6.05"), ("2", "Extra: Afterword"));
+CoverageMembers("Vol.2 Extra - Afterword", ("2", "Extra: Afterword"));
+CoverageMembers("Extra: Afterword", (null, "Extra: Afterword"));
+CoverageMembers("Vol.2 Ch.1-3+Ch.5.5+Ch.7 Part 2+Extra - Afterword",
+    ("2", "1"), ("2", "2"), ("2", "3"), ("2", "5.5"), ("2", "7 Part 2"), ("2", "Extra: Afterword"));
+foreach (var expression in new[] { "5-2", "1-501", "1-3-5", "2.5-5", "Ch.1-3,",
+    "Ch.5 - 10 Years Later", "Ch.7 (Digital)", "Vol.1-3 Ch.1-30",
+    "Vol.1 + Vol.2 Ch.1-3", "Ch.1+Vol.2", "Ch.1+Vol.2 Ch.3", "Ch.1-500+Ch.501", "1.2.3",
+    "Vol.1 Ch.1 Vol.2 Ch.2", "Ch.7v2", "[Season 2] Ep.3", new string('0', 5000) })
+{
+    Check(ReleaseNameParser.ParseCoverageExpression(expression) is null, "Reject incomplete/ambiguous coverage: " + expression);
+}
+var expectedMembers = ReleaseNameParser.ParseCoverageExpression("Vol.1 Ch.1-3 + Vol.2 Ch.4+Ch.6.05+Extra - Afterword")!;
+var declaredMembers = ReleaseNameParser.DeclaredCoverageForPath(
+    "Harbor Epic/[Fixture Group] Harbor Epic - Vol.1 Ch.1-3 + Vol.2 Ch.4+Ch.6.05+Extra - Afterword (English).cbz", "Harbor Epic");
+Check(declaredMembers is not null && declaredMembers.ToHashSet().SetEquals(expectedMembers), "P11/P26 named qualified round trip");
+var namedOnly = ReleaseNameParser.DeclaredCoverageForPath(
+    "Harbor Epic/[Fixture Group] Harbor Epic - Extra - Afterword (English).cbz", "Harbor Epic");
+Check(namedOnly is [ { Volume: null, Chapter: "Extra: Afterword" } ], "Path-safe standalone extra");
+Check(ReleaseNameParser.DeclaredCoverageForPath("Harbor Epic/Vol.2/Harbor Epic 01-04.cbz")?.Length == 4,
+    "Corroborated ancestor range remains declared members");
+Check(ReleaseNameParser.DeclaredCoverageForPath("Harbor Epic/Vol.1-3 Ch.1-30.cbz") is null,
+    "No invented aggregate membership");
+Check(ReleaseNameParser.DeclaredCoverageForPath("Harbor Epic/Vol.1 Ch.5.5-10.cbz") is null,
+    "No invented fractional interval members");
+var aliasPath = "Harbor Serial 01-04.cbz";
+var verifiedAlias = ReleaseNameParser.MatchingVerifiedTitle(aliasPath, "Harbor Chronicles", ["Harbor Serial"]);
+Check(verifiedAlias == "Harbor Serial" && ReleaseNameParser.DeclaredCoverageForPath(aliasPath, verifiedAlias)?.Length == 4,
+    "Verified alternate title supplies bare range context");
+var exactWorkPath = "Harbor Serial 8.cbz";
+var exactWork = ReleaseNameParser.MatchingVerifiedTitle(exactWorkPath, "Harbor Serial 8", ["Harbor Serial"]);
+Check(exactWork == "Harbor Serial 8" && ReleaseNameParser.DeclaredCoverageForPath(exactWorkPath, exactWork) is null,
+    "Longer verified title protects meaningful final digits");
+Console.WriteLine("T02 intake coverage and qualified naming grammar smoke assertions passed.");

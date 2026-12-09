@@ -42,20 +42,19 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
         {
             if (value is null) return null;
             var label = value.Trim();
-            if (IsChapter(label))
+            // Keep legacy reviewed named labels (some have custom titles).
+            // Numeric and compound expressions must use the shared bounded
+            // parser instead of a second range grammar.
+            if (label.Length == 0) return null;
+            if (!char.IsAsciiDigit(label[0]) && IsChapter(label))
             {
                 if (!Add(ChapterLabel(label))) return null;
                 continue;
             }
-            var range = WholeNumberRange().Match(label);
-            if (!range.Success) return null;
-            var first = int.Parse(range.Groups[1].Value, CultureInfo.InvariantCulture);
-            var last = int.Parse(range.Groups[2].Value, CultureInfo.InvariantCulture);
-            if (last < first || last - first + 1 > limit) return null;
-            for (var number = first; number <= last; number++)
-            {
-                if (!Add(number.ToString(CultureInfo.InvariantCulture))) return null;
-            }
+            if (ReleaseNameParser.ParseCoverageExpression(label) is not { } members ||
+                members.Any(member => member.Volume is not null)) return null;
+            foreach (var member in members)
+                if (!Add(member.Chapter)) return null;
         }
         return chapters.ToArray();
     }
@@ -67,8 +66,6 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     internal static string[]? ExplicitChapterRange(string name) => ReleaseNameParser.ExplicitChapterRange(name);
 
-    [GeneratedRegex("^(" + WholeNumber + @")\s*[-–—]\s*(" + WholeNumber + ")$", RegexOptions.CultureInvariant)]
-    private static partial Regex WholeNumberRange();
 }
 
 internal readonly record struct CoverOrder(decimal Number, decimal Chapter, string ChapterSortKey = "") : IComparable<CoverOrder>
