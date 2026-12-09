@@ -255,6 +255,16 @@ Check(partOrder.SequenceEqual(new[] { "7", "7#1", "7a", "7b", "7 Part 2", "7 Par
     "Exact decimal and natural part order");
 Check(PublicationChapterOrdering.SortKey("7 Part 2") < PublicationChapterOrdering.SortKey("7 Part 10"),
     "Ordinal part order");
+foreach (var (raw, canonical) in new[]
+{
+    ("007.50 Part 02", "7.5 Part 2"),
+    ("020#01", "20#1"),
+    ("007.50A", "7.5a"),
+    ("SideStory", "Side Story"),
+    ("One Shot", "Oneshot"),
+    ("Extra: Afterword", "Extra: Afterword"),
+})
+    Check(PublicationChapterOrdering.CanonicalLabel(raw) == canonical, "Canonical chapter label: " + raw);
 Invalid("Ch.7a-8", ParseDiagnosticCode.AmbiguousNumericSuffix);
 Invalid("Ch.7 Part 2-8", ParseDiagnosticCode.AmbiguousNumericSuffix);
 foreach (var stem in new[] { "Ch.7a+Ch.7b", "Ch.7 Part 2+Ch.7 Part 10" })

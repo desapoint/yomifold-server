@@ -21,8 +21,7 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
     public static bool IsChapter(string value) => IsNumber(value) || value.Length <= 100 && NamedChapter().IsMatch(value)
         && !value.Any(char.IsControl);
 
-    public static string ChapterLabel(string value) => IsNumber(value) ? Canonical(value) :
-        string.Join(' ', value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    public static string ChapterLabel(string value) => PublicationChapterOrdering.CanonicalLabel(value);
 
     public static string SortKey(string label) => PublicationChapterOrdering.SortKey(label);
 
