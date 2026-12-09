@@ -20,10 +20,13 @@ jobs:
         include:
           - os: windows-2025
             executable: MangaOrganizer.Server.exe
+            timeout: 20
           - os: ubuntu-24.04
             executable: MangaOrganizer.Server
+            timeout: 12
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    # Windows setup plus the full smoke suite can exceed twelve minutes.
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@v6
         with:
