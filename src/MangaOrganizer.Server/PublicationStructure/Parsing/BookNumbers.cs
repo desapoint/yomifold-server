@@ -5,29 +5,18 @@ namespace MangaOrganizer.Server;
 
 internal readonly partial record struct BookNumbers(string? Volume, string? Chapter)
 {
-    internal const string VolumeMarker = "volume|vol|v|tome|t";
-    internal const string ChapterMarker = "chapter|chapitre|chap|ch|c|capítulo|capitulo|cap|kapitel|episode|ep";
-    internal const string WholeNumber = "0*[0-9]{1,6}";
-    internal const string Number = WholeNumber + @"(?:\.[0-9]{1,6})?";
+    internal const string VolumeMarker = ReleaseNameParser.VolumeMarker;
+    internal const string ChapterMarker = ReleaseNameParser.ChapterMarker;
+    internal const string WholeNumber = NumericPublicationLabel.WholeNumber;
+    internal const string Number = NumericPublicationLabel.Number;
 
     public static BookNumbers FromPath(string path, bool useRangeStart = false)
     {
-        var parts = path.Split('/');
-        var stem = Path.GetFileNameWithoutExtension(parts[^1]);
-        var volume = Find(Volumes(), stem, useRangeStart);
-        var chapter = FindChapter(stem, useRangeStart);
-        if (volume is null && chapter is null && IsNumber(stem))
-        {
-            chapter = Canonical(stem);
-        }
-        for (var index = parts.Length - 2; volume is null && index >= 0; index--)
-        {
-            volume = Find(Volumes(), parts[index], useRangeStart);
-        }
-        return new(volume, chapter);
+        var hints = ReleaseNameParser.CompatibilityHints(path, useRangeStart);
+        return new(hints.Volume, hints.Chapter);
     }
 
-    public static bool IsNumber(string value) => PlainNumber().IsMatch(value);
+    public static bool IsNumber(string value) => NumericPublicationLabel.Parse(value) is not null;
 
     public static bool IsChapter(string value) => IsNumber(value) || value.Length <= 80 && NamedChapter().IsMatch(value)
         && !value.Any(char.IsControl);
@@ -51,7 +40,7 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     public static string[]? ExpandChapters(string[]? values)
     {
-        const int limit = 500;
+        const int limit = NumericPublicationLabel.MaxDeclaredMembers;
         if (values is null || values.Length > limit) return null;
         var chapters = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -84,98 +73,12 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
         return chapters.ToArray();
     }
 
-    public static string Canonical(string value)
-    {
-        var parts = value.Split('.', 2);
-        var whole = parts[0].TrimStart('0');
-        if (whole.Length == 0) whole = "0";
-        var fraction = parts.Length == 2 ? parts[1].TrimEnd('0') : "";
-        return fraction.Length == 0 ? whole : whole + "." + fraction;
-    }
+    public static string Canonical(string value) => NumericPublicationLabel.NormalizeUnchecked(value);
 
     [GeneratedRegex(@"^(?:[0-9]{1,7}(?:\.[0-9]{1,6})?(?:[a-z]|\s+part\s+[0-9]{1,4})|(?:extra|bonus|special|prologue|epilogue|interlude|side story|afterword)(?:[ :.-][\p{L}\p{N} .’'&:()!-]*)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NamedChapter();
 
-    private static string? Find(Regex pattern, string value, bool useRangeStart)
-    {
-        var match = pattern.Match(value);
-        if (!match.Success) return null;
-        var remainder = value.AsSpan(match.Index + match.Length).TrimStart();
-        if (!useRangeStart && !remainder.IsEmpty && remainder[0] is '-' or '–' or '—')
-        {
-            var end = remainder[1..].TrimStart();
-            if (!end.IsEmpty && char.IsAsciiDigit(end[0])) return null;
-        }
-        return Canonical(match.Groups[1].Value);
-    }
-
-    // The first marked label is still the compatibility hint. Classify the suffix
-    // once for both that hint and archive filename coverage.
-    private static string? FindChapter(string name, bool useRangeStart)
-    {
-        var match = Chapters().Match(name);
-        if (!match.Success) return null;
-        var claim = ChapterClaim(name, match);
-        return claim.Single ?? (useRangeStart && claim.Range is { } range ? range.First : null);
-    }
-
-    internal static string[]? ExplicitChapterRange(string name)
-    {
-        var matches = Chapters().Matches(name);
-        if (matches.Count != 1 || ChapterClaim(name, matches[0]).Range is not { } range) return null;
-        var start = int.Parse(range.First, CultureInfo.InvariantCulture);
-        var end = int.Parse(range.Last, CultureInfo.InvariantCulture);
-        return Enumerable.Range(start, end - start + 1)
-            .Select(number => number.ToString(CultureInfo.InvariantCulture)).ToArray();
-    }
-
-    private static (string? Single, (string First, string Last)? Range) ChapterClaim(string name, Match match)
-    {
-        var first = Canonical(match.Groups[1].Value);
-        var suffix = name[(match.Index + match.Length)..];
-        var trimmed = suffix.AsSpan().TrimStart();
-        if (trimmed.IsEmpty || trimmed[0] is not ('-' or '–' or '—')) return (first, null);
-        var afterDash = trimmed[1..].TrimStart();
-        if (afterDash.IsEmpty || !char.IsAsciiDigit(afterDash[0])) return (first, null);
-
-        // A spaced subtitle separator and a numeric word/phrase are strong title
-        // evidence. A compact numeric dash is not that separator. Keep ambiguous
-        // unseparated numeric text unresolved rather than inventing coverage.
-        var text = NumericTitleTail().Match(suffix);
-        if (text.Success)
-        {
-            var body = text.Groups["text"].Value;
-            if (!Chapters().IsMatch(body) && !Volumes().IsMatch(body))
-                return text.Groups["before"].Success && text.Groups["after"].Success ? (first, null) : (null, null);
-            return (null, null);
-        }
-
-        var endpoint = ChapterRangeTail().Match(suffix);
-        if (!endpoint.Success || match.Groups[1].Value.Contains('.') ||
-            !int.TryParse(first, NumberStyles.None, CultureInfo.InvariantCulture, out var start) ||
-            !int.TryParse(endpoint.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var end) ||
-            end - start + 1 is < 2 or > 500) return (null, null);
-        return (null, (first, Canonical(endpoint.Groups[1].Value)));
-    }
-
-    [GeneratedRegex(@"^(?<before>\s+)?[-–—](?<after>\s+)?[0-9]+(?:\.[0-9]+)?(?:\s+|[-–—])(?<text>\p{L}.*)$",
-        RegexOptions.CultureInvariant)]
-    private static partial Regex NumericTitleTail();
-
-    [GeneratedRegex(@"^\s*[-–—]\s*(" + WholeNumber + @")(?![0-9]|\.[0-9]|\s*[-–—]\s*[0-9])(?=$|[\s.\[()_–—-])",
-        RegexOptions.CultureInvariant)]
-    private static partial Regex ChapterRangeTail();
-
-    [GeneratedRegex(@"(?:^|[\s._–—-])(?:" + VolumeMarker + @")[\s._-]*(" + Number + @")(?![0-9]|\.[0-9])(?=$|[\s.\[()_–—-])",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Volumes();
-
-    [GeneratedRegex(@"(?:^|[\s._–—-])(?:" + ChapterMarker + @")[\s._-]*(" + Number + @")(?![0-9]|\.[0-9])(?=$|[\s.\[()_–—-])",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Chapters();
-
-    [GeneratedRegex("^" + Number + "$", RegexOptions.CultureInvariant)]
-    private static partial Regex PlainNumber();
+    internal static string[]? ExplicitChapterRange(string name) => ReleaseNameParser.ExplicitChapterRange(name);
 
     [GeneratedRegex("^(" + WholeNumber + @")\s*[-–—]\s*(" + WholeNumber + ")$", RegexOptions.CultureInvariant)]
     private static partial Regex WholeNumberRange();
