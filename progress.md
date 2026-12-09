@@ -1,6 +1,14 @@
 # Publication structure implementation progress
 
-## T02A — narrow numeric-subtitle grammar (draft implementation)
+## T02A — narrow numeric-subtitle grammar (qualified source; draft PR)
+
+### Hosted qualification
+
+- Exact tested PR #156 head: `6b3aaa2e66149862558656f48b713fa125d0cd5c`; base main `cc185ccfeda4e8b11949217ed5646fe91e100ed5`. All applicable workflows completed successfully: [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48212592449), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48212592437), [development release](https://github.com/desapoint/yomifold-server/actions/runs/48212592454). Verified job and step conclusions: 12 successful applicable jobs, no failures. Release publication and structural/T01B-specific workflows skipped as intended.
+- Foundation smoke steps passed on [Linux](https://github.com/desapoint/yomifold-server/actions/runs/48212592449/job/147992292000), [Windows](https://github.com/desapoint/yomifold-server/actions/runs/48212592449/job/147992292339), and [non-root Docker](https://github.com/desapoint/yomifold-server/actions/runs/48212592449/job/147992292370). Includes the new E19–E23 synthetic fixture in the existing full smoke sequence: raw paths and numeric labels, range coverage, catalog counts, automatic cover, quick/full rescan identity, invalid claims and intake naming roundtrip. Existing foundation tests retained. No separate real-library or Android-device qualification.
+- Migration smoke passed Windows and Linux. Release packaging passed Windows ZIP and installer smoke, Linux x64/arm64 archive smoke, Docker amd64/arm64 packaging and WebUI build/tests.
+- This ledger-only follow-up does not modify implementation or tests. Fresh checks on the documentation head must be distinguished from the qualified source revision. PR #156 remains draft and unmerged; await explicit owner authorization. Next after qualified merge: T02 typed publication parser.
+
 
 - Base: main `cc185ccfeda4e8b11949217ed5646fe91e100ed5`; PR #155 was owner-authorized and merged after exact head `490435d5325531bcc85ae2cec722f4badf5ddaf6` passed [foundation](https://github.com/desapoint/yomifold-server/actions/runs/48208358869), [migrations](https://github.com/desapoint/yomifold-server/actions/runs/48208358868), [consumer audit](https://github.com/desapoint/yomifold-server/actions/runs/48208358861), [upgrade/filter qualification](https://github.com/desapoint/yomifold-server/actions/runs/48208358998) and [development release](https://github.com/desapoint/yomifold-server/actions/runs/48208358852). Structural parity intentionally skipped. Merge confirmed on main. Fresh main push workflows not reported by connector at inspection.
 - [Draft PR #156](https://github.com/desapoint/yomifold-server/pull/156), branch `fix/t02a-numeric-subtitles`, direct from main. Owner plan §7.0.3 and E19–E23, approved repository instructions and existing scan/cover/intake/persistence consumers reviewed. [Impact and acceptance ledger](docs/T02A-NUMERIC-SUBTITLES.md).
