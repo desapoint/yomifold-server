@@ -302,6 +302,7 @@ internal static partial class ReleaseNameParser
             ReadTrailingAnnotations(trailingTags, claims, seasonAliases, editionContexts, ambiguousTags, annotations);
             var titleEnd = trailingTags.Length == 0 ? stem.Length : trailingTags[0].Index;
             var chapterTitle = ChapterSubtitle(stem, titleEnd, claims, seasonAliases);
+            chapterTitle = ReadSubtitlePartAnnotations(stem, trailingTags, claims, annotations, chapterTitle);
             var volumeTitle = VolumeSubtitle(stem, titleEnd, claims, seasonAliases);
             var parsed = new ParsedReleaseName(stem, claims.ToArray(), chapterTitle, diagnostics.ToArray())
             {

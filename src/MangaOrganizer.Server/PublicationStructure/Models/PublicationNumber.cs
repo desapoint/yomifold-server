@@ -149,7 +149,7 @@ internal sealed record EditionContext(EditionKind Kind, string RawText, int Offs
 
 internal enum ReleaseAnnotationKind
 {
-    Revision, AmbiguousVolumeOrRevision, Status, Year, Source, Language, Resolution, Unclassified
+    Revision, AmbiguousVolumeOrRevision, Status, Year, Source, Language, Resolution, Unclassified, SubtitlePart
 }
 
 // Classification is filename evidence, not verified release metadata.

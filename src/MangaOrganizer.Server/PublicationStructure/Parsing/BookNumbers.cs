@@ -18,8 +18,14 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     public static bool IsNumber(string value) => NumericPublicationLabel.Parse(value) is not null;
 
-    public static bool IsChapter(string value) => IsNumber(value) || value.Length <= 100 && NamedChapter().IsMatch(value)
-        && !value.Any(char.IsControl);
+    public static bool IsChapter(string value)
+    {
+        if (IsNumber(value)) return true;
+        if (value.Length is 0 or > 100 || value.Any(char.IsControl)) return false;
+        return char.IsAsciiDigit(value[0])
+            ? ReleaseNameParser.IsBareChapterPartLabel(value)
+            : NamedChapter().IsMatch(value);
+    }
 
     public static string ChapterLabel(string value) => PublicationChapterOrdering.CanonicalLabel(value);
 
@@ -61,7 +67,7 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     public static string Canonical(string value) => NumericPublicationLabel.NormalizeUnchecked(value);
 
-    [GeneratedRegex(@"^(?:[0-9]{1,7}(?:\.[0-9]{1,6})?(?:[a-z]|#[0-9]{1,4}|\s+part\s+[0-9]{1,4})|(?:extra(?:\s*:\s*|\s+-\s+|\s+)[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|bonus|special|prologue|epilogue|interlude|side[\s._-]*story|afterword|omake|one[\s._-]*shot)(?:[ :.-][\p{L}\p{N} .’'&:()!-]*)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:(?:extra(?:\s*:\s*|\s+-\s+|\s+)[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|bonus|special|prologue|epilogue|interlude|side[\s._-]*story|afterword|omake|one[\s._-]*shot)(?:[ :.-][\p{L}\p{N} .’'&:()!-]*)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NamedChapter();
 
     internal static string[]? ExplicitChapterRange(string name) => ReleaseNameParser.ExplicitChapterRange(name);
