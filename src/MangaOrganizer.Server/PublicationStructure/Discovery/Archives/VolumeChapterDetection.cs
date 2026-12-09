@@ -1,15 +1,13 @@
-using System.Text.RegularExpressions;
-
 namespace MangaOrganizer.Server;
 
 internal sealed record ArchiveChapterRange(string Chapter, int FirstPage, int LastPage);
 
 internal sealed record DetectedVolumeChapters(string[] Chapters, string Source);
 
-internal static partial class VolumeChapterDetection
+internal static class VolumeChapterDetection
 {
-    private const int MaxChapters = 500;
-    private const RegexOptions Parsing = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
+    private const int MaxChapters = NumericPublicationLabel.MaxDeclaredMembers;
+    private const int MaxCachedComponents = 1024;
 
     public static DetectedVolumeChapters? Read(Stream file, string relativePath, CancellationToken cancellationToken)
     {
@@ -34,12 +32,15 @@ internal static partial class VolumeChapterDetection
         if (volume is null) return [];
         var ranges = new List<ArchiveChapterRange>();
         var folders = new HashSet<string>(StringComparer.Ordinal);
+        // Many pages share a directory. Reuse typed component decisions
+        // within this read; bound the cache for adversarial archive layouts.
+        var parsedComponents = new Dictionary<string, PublicationCoverageMember?>(StringComparer.Ordinal);
         var index = 0;
         string? previous = null;
         foreach (var name in names)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var folder = ReadChapterFolder(name, volume, out var chapter);
+            var folder = ReadChapterFolder(name, volume, out var chapter, parsedComponents);
             if (folder is null)
             {
                 if ((scan || index == 0) && CoverArt.IsNamedCover(Path.GetFileName(name)))
@@ -62,28 +63,30 @@ internal static partial class VolumeChapterDetection
         return ranges;
     }
 
-    internal static string? ReadChapterFolder(string path, string? volume, out string? chapter)
+    internal static string? ReadChapterFolder(string path, string? volume, out string? chapter,
+        Dictionary<string, PublicationCoverageMember?>? parsedComponents = null)
     {
         chapter = null;
+        if (path.Length > 32768) return null;
         string? folder = null;
         var start = 0;
         for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', start))
         {
-            var match = ChapterFolder().Match(path[start..slash]);
+            var component = path[start..slash];
             start = slash + 1;
-            if (!match.Success) continue;
-            var label = BookNumbers.Canonical(match.Groups["chapter"].Value);
-            var volumeText = match.Groups["volume"];
-            if ((volumeText.Success && volume is not null && BookNumbers.Canonical(volumeText.Value) != volume) ||
-                (chapter is not null && chapter != label)) return null;
-            chapter = label;
+            if (parsedComponents is null || !parsedComponents.TryGetValue(component, out var member))
+            {
+                member = ReleaseNameParser.LegacyArchiveFolderMember(component);
+                if (parsedComponents is not null && parsedComponents.Count < MaxCachedComponents)
+                    parsedComponents[component] = member;
+            }
+            if (member is null) continue;
+            if ((member.Volume is not null && volume is not null && member.Volume != volume) ||
+                (chapter is not null && chapter != member.Chapter)) return null;
+            chapter = member.Chapter;
             folder ??= path[..slash];
         }
         return folder;
     }
 
-    [GeneratedRegex(@"^(?:(?:" + BookNumbers.VolumeMarker + @")[\s._-]*(?<volume>" + BookNumbers.Number +
-        @")[\s._-]+)?(?:" + BookNumbers.ChapterMarker + @")[\s._-]*(?<chapter>" + BookNumbers.Number +
-        @")(?:\s+[-–—]\s+\S.*)?$", Parsing)]
-    private static partial Regex ChapterFolder();
 }

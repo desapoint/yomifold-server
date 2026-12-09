@@ -3587,7 +3587,8 @@ def verify_bulk_file_coverage(owner, root, series_key, first, later):
     original = rows()
     edits = [edit(original[first], "08", ["1–12", "005.50", "8"]), edit(original[later], "9", [])]
     owner.request(endpoint, 400, method="PUT", body={"changes": edits})
-    for invalid_chapters in (["5-2"], ["2.5-5"], ["1-501"], ["1-500", "5.5"]):
+    for invalid_chapters in (["5-2"], ["2.5-5"], ["1-501"], ["1-500", "5.5"],
+                             ["1000000a"], ["7.1234567a"], ["7#12345"], ["7 Part 12345"]):
         owner.request(endpoint, 400, method="PUT", token=owner.csrf(),
                       body={"changes": [edits[0], {**edits[1], "chapters": invalid_chapters}]})
     owner.request(endpoint, 409, method="PUT", token=owner.csrf(),
@@ -7411,6 +7412,30 @@ def verify_archive_chapter_folders(executable, fixture):
     with ZipFile(primary / incomplete_name, "w") as archive:
         for folder in ("Vol.2 Ch.1 - Start", "Vol.3 Ch.2 - Wrong Volume"):
             archive.writestr(f"{folder}/001.png", synthetic_png(38, 30, 40))
+    # EA11: flat declared 1–11 with 239 generated pages; a declaration
+    # alone must not yield virtual per-chapter page boundaries.
+    flat_name = "Flat Declaration c001-011 (v01).cbz"
+    with ZipFile(primary / flat_name, "w") as archive:
+        for page in range(239):
+            archive.writestr(f"{page:03}.png", synthetic_png(41, 30, page, width=3, height=4))
+    # EA01/EA04/EA07: rich folder claims are understood by the typed
+    # parser, but new physical layouts are not enabled in T02.
+    rich_name = "Rich Folder Evidence Vol.02.cbz"
+    with ZipFile(primary / rich_name, "w") as archive:
+        for number, folder in enumerate(("C07.5a Shopping Special [Fixture]", "C07.5b Omake [Fixture]",
+                                         "15", "Vol.02 Ch.0008.5 - Arrival (Part 2) (en) [Fixture]")):
+            archive.writestr(f"{folder}/001.png", synthetic_png(43, 30, number))
+    # P23/EA10/EA11: title-only archive with real child-folder evidence,
+    # next to an explicitly numbered release. No fabricated chapter 1.
+    collection = primary / "Unnumbered Collection"
+    collection.mkdir()
+    collection_name = "Unnumbered Collection/Unnumbered Collection.cbz"
+    sibling_name = "Unnumbered Collection/Unnumbered Collection Ch.2.cbz"
+    with ZipFile(primary / collection_name, "w") as archive:
+        for number, folder in enumerate(("Ch. 1", "Ch. 2", "Ch. Extra/Ch. 1.5", "Ch. Extra/Ch. 3.5", "#")):
+            archive.writestr(f"{folder}/001.png", synthetic_png(44, 30, number))
+    with ZipFile(primary / sibling_name, "w") as archive:
+        archive.writestr("001.png", synthetic_png(45, 30, 1))
     password = uuid4().hex
     with start_app(executable, fixture / "folder-chapters-data", primary.parent, password) as url:
         wait_for_server(url)
@@ -7420,7 +7445,24 @@ def verify_archive_chapter_folders(executable, fixture):
         owner.scan(root, full=True)
         inventory = owner.files(root, "?view=all&includeCoverage=true")["items"]
         by_path = {entry["relativePath"]: entry for entry in inventory}
-        assert set(by_path) == {f"Folder Chapters/{volume_name}", incomplete_name, "Loose Pages/Chapter 1"}, by_path
+        assert set(by_path) == {f"Folder Chapters/{volume_name}", incomplete_name, "Loose Pages/Chapter 1",
+                                flat_name, rich_name, collection_name, sibling_name}, by_path
+        flat = by_path[flat_name]
+        assert flat["volume"] == "1" and flat["chapter"] is None
+        assert flat["coverage"]["chapters"] == list(map(str, range(1, 12))), flat
+        rich = by_path[rich_name]
+        assert rich["volume"] == "2" and rich["chapter"] is None and rich["coverage"]["chapters"] == [], rich
+        unnumbered = by_path[collection_name]
+        sibling = by_path[sibling_name]
+        assert unnumbered["chapter"] is None and unnumbered["coverage"]["chapters"] == [], unnumbered
+        assert sibling["chapter"] == "2" and sibling["coverage"]["chapters"] == ["2"], sibling
+        for release, title, pages in ((flat, "Flat Declaration", 239), (rich, "Rich Folder Evidence", 4)):
+            group_key = release["seriesKey"]
+            owner.request(f"{LIBRARY_ROOTS}/{root}/series/{group_key}/metadata", 200, method="PUT",
+                          token=owner.csrf(), body={"title": title, "kind": "manga"})
+            yomi_fallback = json.loads(owner.request(f"/api/yomi/v1/series/{root}/{group_key}", 200))["chapters"]
+            assert [entry["contentId"] for entry in yomi_fallback] == [release["contentId"]], yomi_fallback
+            assert json.loads(owner.request(f"/api/reader/{release['contentId']}", 200))["pageCount"] == pages
         file = by_path[f"Folder Chapters/{volume_name}"]
         assert file["coverage"]["chapters"] == [str(number) for number in range(1, 10)], file
         key = file["seriesKey"]

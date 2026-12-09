@@ -20,6 +20,7 @@ internal static partial class ReleaseNameParser
             return words.Count == 1 && GenericFolders.Contains(words[0].Value.ToLowerInvariant());
         }
         catch (RegexMatchTimeoutException) { return true; }
+        catch (ArgumentException) { return true; } // Invalid UTF-16 cannot corroborate a title.
     }
 
     // The title is supplied by the caller (reviewed title/alias or an
@@ -57,6 +58,7 @@ internal static partial class ReleaseNameParser
             return firstOffset == start || result.LeadingOrdinal?.Offset == start ? result : null;
         }
         catch (RegexMatchTimeoutException) { return null; }
+        catch (ArgumentException) { return null; } // Invalid UTF-16 comparison input.
     }
 
     private static int TitlePrefixEnd(string stem, string title)

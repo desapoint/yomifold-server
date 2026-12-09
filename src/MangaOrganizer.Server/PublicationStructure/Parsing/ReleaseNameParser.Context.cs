@@ -169,6 +169,45 @@ internal static partial class ReleaseNameParser
         }
     }
 
+    // A title-level "(Part 1)" is source evidence about the subtitle, not
+    // a replacement for the numeric label or its explicit identity suffix.
+    // Keep the narrative tag in the displayed title when it precedes release
+    // metadata, and retain the exact raw observation independently.
+    private static string? ReadSubtitlePartAnnotations(string stem, Match[] tags, List<NumberingClaim> claims,
+        List<ReleaseAnnotation> annotations, string? title)
+    {
+        if (title is null || claims.Where(item => item.Kind == NumberingKind.Chapter).ToArray() is not [var chapter] ||
+            chapter.Label is null || chapter.Confidence != NumberingConfidence.Explicit) return title;
+        var atTitle = true;
+        foreach (var tag in tags)
+        {
+            var body = " " + tag.Value[1..^1].Trim();
+            var part = ReadChapterPart(body, 0, body.Length);
+            if (part is not { Part.Kind: ChapterPartKind.Ordinal } observed || observed.End != body.Length)
+            {
+                atTitle = false;
+                continue;
+            }
+            var index = annotations.FindIndex(annotation => annotation.Offset == tag.Index);
+            if (index < 0 || annotations[index].Kind != ReleaseAnnotationKind.Unclassified)
+            {
+                atTitle = false;
+                continue;
+            }
+            annotations[index] = new(ReleaseAnnotationKind.SubtitlePart, tag.Value, tag.Index, tag.Length,
+                observed.Part.Value, chapter.Offset);
+            if (atTitle)
+            {
+                // Preserve the source gap and punctuation, rather than
+                // inventing a new title spelling from the part number.
+                var previousEnd = tag.Index;
+                while (previousEnd > 0 && char.IsWhiteSpace(stem[previousEnd - 1])) previousEnd--;
+                title += stem[previousEnd..(tag.Index + tag.Length)];
+            }
+        }
+        return title;
+    }
+
     // A valid single numbering expression may be followed by lexical
     // title text without a dash. Terminal tags have already been separated.
     // A naked status/revision token is release evidence, not a subtitle.

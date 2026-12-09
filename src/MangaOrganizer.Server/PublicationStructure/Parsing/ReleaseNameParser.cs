@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 internal static partial class ReleaseNameParser
 {
     internal const string VolumeMarker = "volume|vol|v|tome|t";
-    internal const string ChapterMarker = "chapter|chapitre|chap|ch|c|capítulo|capitulo|cap|kapitel|episode|ep";
+    internal const string ChapterMarker = "chapters?|chapitres?|chap|ch|c|capítulo|capitulo|cap|kapitel|episode|ep";
     private const string NumericToken = @"[0-9]+(?:\.[0-9]+)*";
     private const string EditionMarker = @"omnibus(?:\s+edition)?|deluxe(?:\s+edition)?|collector['’]s\s+edition|compilation(?:\s+edition)?";
     private const string Markers = "(?:(?<edition>" + EditionMarker + ")|(?<volume>" + VolumeMarker + ")|(?<chapter>" + ChapterMarker + "))";
@@ -302,6 +302,7 @@ internal static partial class ReleaseNameParser
             ReadTrailingAnnotations(trailingTags, claims, seasonAliases, editionContexts, ambiguousTags, annotations);
             var titleEnd = trailingTags.Length == 0 ? stem.Length : trailingTags[0].Index;
             var chapterTitle = ChapterSubtitle(stem, titleEnd, claims, seasonAliases);
+            chapterTitle = ReadSubtitlePartAnnotations(stem, trailingTags, claims, annotations, chapterTitle);
             var volumeTitle = VolumeSubtitle(stem, titleEnd, claims, seasonAliases);
             var parsed = new ParsedReleaseName(stem, claims.ToArray(), chapterTitle, diagnostics.ToArray())
             {
@@ -408,6 +409,15 @@ internal static partial class ReleaseNameParser
 
         var trimmed = suffix.AsSpan().TrimStart();
         var endpoint = RangeTail().Match(suffix);
+        // Preserve the existing archive-folder separator form Vol_02-Ch_0000.
+        // A volume followed by a dash and an explicit chapter marker is a
+        // new scoped chapter expression, not a mixed-kind range endpoint.
+        // The reverse order (Ch.1-Vol.3) remains ambiguous, as do localized
+        // range words connecting different kinds.
+        if (kind == NumberingKind.Volume && endpoint.Success &&
+            endpoint.Groups["chapter"].Success &&
+            !trimmed.IsEmpty && trimmed[0] is '-' or '–' or '—')
+            return Claim(NumberingConfidence.Explicit, tokenEnd, first);
         // A complete chained numeric expression must never be misclassified
         // as a numeric-start subtitle merely because the connector is a word.
         if (endpoint.Success && RangeTail().IsMatch(suffix[endpoint.Length..]))
