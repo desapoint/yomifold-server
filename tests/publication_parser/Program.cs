@@ -380,7 +380,7 @@ Check(conflictingAliases.SeasonAliases.Length == 2 &&
     conflictingAliases.Diagnostics.Any(item => item.Code == ParseDiagnosticCode.AmbiguousSeasonEpisode),
     "Conflicting aliases remain unlinked");
 Hints(conflictingAliases.OriginalStem + ".cbz", null, "8");
-foreach (var stem in new[] { "Season 1 Ep.1a", "Season 1 Ep.1-3", "Season 1 Ep.999999999", "Season 1 Ep.1-Ep.3" })
+foreach (var stem in new[] { "Season 1 Ep.1a", "Season 1 Ep.1-3", "Season 1 Ep.999999999", "Season 1 Ep.1-Ep.3", "[Season 1.5] Ep.0", "Season 1 Ep.1 + 2" })
 {
     var parsed = ReleaseNameParser.ParseStem(stem);
     Check(parsed.SeasonAliases.Single().Confidence == NumberingConfidence.Unresolved, "Invalid alias: " + stem);
@@ -402,6 +402,8 @@ foreach (var (stem, editionKind) in new[]
     ("Series Vol.1 (Collector’s Edition)", EditionKind.Collector),
     ("Series Compilation 01", EditionKind.Compilation),
     ("Series [Omnibus Edition] v01", EditionKind.Omnibus),
+    ("Maison Ikkoku Collector's Edition v01 (2020) (Digital) (1r0n)", EditionKind.Collector),
+    ("Arachnid v01 (Digital-Compilation) (Square Enix)", EditionKind.Compilation),
 })
 {
     var result = ReleaseNameParser.ParseStem(stem);
@@ -417,6 +419,13 @@ foreach (var (stem, editionKind) in new[]
 }
 Check(ReleaseNameParser.CompoundTitle("Series Omnibus 01") == "Series", "Edition grouping");
 Check(ReleaseNameParser.CompoundTitle("Omnibus 01") == "", "Edition unit is not work");
+Check(ReleaseNameParser.CompoundTitle("[Omnibus Edition] v01") == "", "Edition annotation alone is not work");
+Check(ReleaseNameParser.EditionUnitForOrdering("Series v02 (Omnibus Edition).cbz") == "2",
+    "Edition unit retains independent cover order");
+Check(ReleaseNameParser.EditionUnitForOrdering("Omnibus 01-03.cbz") is null,
+    "Aggregate edition interval is not a single ordering unit");
+Check(ReleaseNameParser.ExplicitChapterRange("Omnibus 01-03 Ch.1-30") is null,
+    "No flattening across multiple edition units");
 Hints("Series/Vol.9/Omnibus 01/Ch.3.cbz", null, "3");
 Hints("Series/Vol.9/v01 (Omnibus Edition).cbz", null, null);
 var editionWithChapter = ReleaseNameParser.ParseStem("Series v01 Ch.3 (Omnibus Edition)");

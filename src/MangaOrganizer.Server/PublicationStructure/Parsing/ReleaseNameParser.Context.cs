@@ -38,7 +38,7 @@ internal static partial class ReleaseNameParser
                 !(numericTitle.Success && numericTitle.Groups["before"].Success && numericTitle.Groups["after"].Success);
             var valid = season is not null && !seasonRaw.Contains('.') && episode is not null &&
                 IsBoundary(tail.AsSpan()) && !MalformedDecimalTail(tail.AsSpan()) &&
-                !rangeTail && ReadChapterPart(stem, end, stem.Length) is null &&
+                !rangeTail && !ListJoin().IsMatch(stem, end) && ReadChapterPart(stem, end, stem.Length) is null &&
                 !AdjacentRevision().IsMatch(tail);
             if (!valid)
                 diagnostics.Add(new(ParseDiagnosticCode.AmbiguousSeasonEpisode, start, end - start));
@@ -119,6 +119,17 @@ internal static partial class ReleaseNameParser
                     IsDirectGap(stem.AsSpan(claim.Offset + claim.Length, tag.Index - claim.Offset - claim.Length)))));
             if (trailing.Contains(tag) || adjacent)
                 contexts.Add(new(ReadEditionKind(body), tag.Value, tag.Index, tag.Length));
+        }
+
+        foreach (var volume in claims.Where(item => item.Kind == NumberingKind.Volume))
+        {
+            var prefix = EditionBeforeVolume().Match(stem[..volume.Offset]);
+            if (prefix.Success)
+            {
+                var marker = prefix.Groups["edition"];
+                if (!contexts.Any(item => item.Offset == marker.Index))
+                    contexts.Add(new(ReadEditionKind(marker.Value), marker.Value, marker.Index, marker.Length));
+            }
         }
 
         if (contexts.Count == 0) return;
@@ -206,14 +217,17 @@ internal static partial class ReleaseNameParser
         return prefix.TrimEnd().TrimEnd('.', '_', '-', '–', '—').TrimEnd();
     }
 
-    [GeneratedRegex(@"(?<![^\s._–—\[(,+&-])(?:\[\s*season\s+(?<season>[0-9]+)\s*\]|\(\s*season\s+(?<season>[0-9]+)\s*\)|season\s+(?<season>[0-9]+))\s+(?:episode|ep)[\s._-]*(?<episode>" + NumericToken + ")", Options, MatchTimeoutMs)]
+    [GeneratedRegex(@"(?<![^\s._–—\[(,+&-])(?:\[\s*season\s+(?<season>" + NumericToken + ")\s*\]|\(\s*season\s+(?<season>" + NumericToken + ")\s*\)|season\s+(?<season>" + NumericToken + "))\s+(?:episode|ep)[\s._-]*(?<episode>" + NumericToken + ")", Options, MatchTimeoutMs)]
     private static partial Regex SeasonEpisode();
 
     [GeneratedRegex(@"^v(?<revision>[0-9]{1,4})(?=$|[\s._\[\](),+&–—-])", Options, MatchTimeoutMs)]
     private static partial Regex AdjacentRevision();
 
-    [GeneratedRegex("^(?:" + EditionMarker + ")$", Options, MatchTimeoutMs)]
+    [GeneratedRegex("^(?:" + EditionMarker + @"|digital[\s_-]+compilation)$", Options, MatchTimeoutMs)]
     private static partial Regex ExactEdition();
+
+    [GeneratedRegex(@"(?<![^\s._–—-])(?<edition>" + EditionMarker + @")\s+$", Options, MatchTimeoutMs)]
+    private static partial Regex EditionBeforeVolume();
 
     [GeneratedRegex(@"^(?:fixed|revised|corrected)$", Options, MatchTimeoutMs)]
     private static partial Regex RevisionTag();

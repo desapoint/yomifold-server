@@ -560,6 +560,11 @@ internal static partial class ReleaseNameParser
             !(parsed.ReleaseAnnotations.Any(item => item.ChapterClaimOffset.HasValue) && parsed.ChapterTitleCandidate is not null))
             return null;
         var prefix = stem[..claims[0].Offset];
+        // An edition tag alone is not a work title. Do not discard a
+        // meaningful work prefix or its edition-specific title wording.
+        if (parsed.EditionContexts.Any(item => item.Offset == 0 && item.Length <= prefix.Length &&
+            string.IsNullOrWhiteSpace(prefix[item.Length..])))
+            return "";
         if (prefix.Length > 0 && !(char.IsWhiteSpace(prefix[^1]) || prefix[^1] is '.' or '_' or '-' or '–' or '—'))
             return null;
         return prefix.TrimEnd().TrimEnd('.', '_', '-', '–', '—').TrimEnd();
@@ -597,13 +602,23 @@ internal static partial class ReleaseNameParser
         return (volume, chapter);
     }
 
+    // Sorting an edition does not imply original-volume membership.
+    internal static string? EditionUnitForOrdering(string path)
+    {
+        if (path.Length > 32768) return null;
+        var parsed = ParseStem(Path.GetFileNameWithoutExtension(path.Split('/')[^1]));
+        return CannotProject(parsed) ? null : Hint(OfKind(parsed, NumberingKind.EditionUnit), useRangeStart: false);
+    }
+
     internal static string[]? ExplicitChapterRange(string stem)
     {
         var parsed = ParseStem(stem);
         var chapters = OfKind(parsed, NumberingKind.Chapter);
         var volumes = OfKind(parsed, NumberingKind.Volume);
         var numbered = chapters.Where(chapter => chapter.Label is not null || chapter.Interval is not null).ToArray();
-        if (parsed.SeasonAliases.Length > 0) return null;
+        var editionUnits = OfKind(parsed, NumberingKind.EditionUnit);
+        if (parsed.SeasonAliases.Length > 0 || editionUnits.Length > 1 ||
+            editionUnits.Any(unit => unit.Label is null || unit.Confidence == NumberingConfidence.Unresolved)) return null;
         // Named extras may accompany a numeric bundle but never become
         // fabricated integer members. Keep the existing single-range projection.
         if (chapters.Any(chapter => chapter.Extra is null && chapter.Label is null && chapter.Interval is null) ||
