@@ -6,7 +6,7 @@ internal static class AuditRegression
     {
         var failed = 0;
         var total = 0;
-        void Case(string id, string input, string expected, Func<bool> assertion)
+        void Case(string id, string input, string expected, Func<bool> assertion, Func<string>? observe = null)
         {
             total++;
             try
@@ -18,6 +18,15 @@ internal static class AuditRegression
             {
                 failed++;
                 Console.WriteLine($"FAIL {id} | {input} | {expected} | {error.Message}");
+            }
+            // Reporting only: never change the assertion outcome or expected result.
+            try
+            {
+                Console.WriteLine($"ACTUAL {id} | {observe?.Invoke() ?? Describe(id, input)}");
+            }
+            catch (Exception error)
+            {
+                Console.WriteLine($"ACTUAL {id} | observation unavailable: {error.Message}");
             }
         }
 
@@ -44,9 +53,11 @@ internal static class AuditRegression
             string[][]? reviewed = null, string? manualVolume = null)
         {
             var original = title + "/" + stem + ".cbz";
+            string Destination() => IntakeNaming.PathFor(original, title, null, volume, chapter, reviewed ?? [], false,
+                IntakeNaming.ReadBlocks(pattern), tags, manualVolume: manualVolume);
             Case(id, original + " | " + pattern, expected,
-                () => IntakeNaming.PathFor(original, title, null, volume, chapter, reviewed ?? [], false,
-                    IntakeNaming.ReadBlocks(pattern), tags, manualVolume: manualVolume) == expected);
+                () => Destination() == expected,
+                () => System.Text.Json.JsonSerializer.Serialize(new { destination = Destination() }));
         }
         const string defaultPattern = IntakeNaming.DefaultPattern;
         string Original(string stem) => title + "/" + stem + ".cbz";
@@ -222,5 +233,52 @@ internal static class AuditRegression
 
         Console.WriteLine($"T02 audit regression: {total - failed}/{total} passed, {failed} failed.");
         if (failed != 0) throw new InvalidOperationException($"{failed} audit regression cases failed");
+    }
+
+    private static string Describe(string id, string input)
+    {
+        var archive = id.StartsWith("F07.", StringComparison.Ordinal);
+        var path = input.EndsWith(".cbz", StringComparison.OrdinalIgnoreCase) ? input : input + ".cbz";
+        var component = archive ? input.TrimEnd('/') : Path.GetFileNameWithoutExtension(path);
+        var parsed = archive ? ReleaseNameParser.ParseArchiveFolder(component) : ReleaseNameParser.ParsePathStem(path);
+        var hints = archive ? default : ReleaseNameParser.CompatibilityHints(path, false);
+        var sorting = archive ? default : ReleaseNameParser.CompatibilityHints(path, true);
+        var bundleProperty = typeof(ParsedReleaseName).GetProperty("BundleTitleCandidate");
+        var snapshot = new
+        {
+            source = archive ? "archive-folder" : "filename/path",
+            hints = archive ? null : new { volume = hints.Volume, chapter = hints.Chapter },
+            sorting = archive ? null : new { volume = sorting.Volume, chapter = sorting.Chapter },
+            claims = parsed.Claims.Select(c => new
+            {
+                kind = c.Kind.ToString(),
+                label = c.Label?.Value,
+                range = c.Interval is { } interval ? interval.First.Value + ".." + interval.Last.Value : null,
+                part = c.Part?.CanonicalSuffix,
+                extra = c.Extra?.CanonicalLabel,
+                edition = c.EditionKind?.ToString(),
+                scope = c.VolumeScope?.Value,
+                confidence = c.Confidence.ToString(),
+                basis = c.Basis.ToString(),
+                raw = c.RawText
+            }),
+            titles = new
+            {
+                work = parsed.SeriesTitleCandidate,
+                chapter = parsed.ChapterTitleCandidate,
+                volume = parsed.VolumeTitleCandidate,
+                bundle = bundleProperty?.GetValue(parsed) as string,
+                bundleSupported = bundleProperty is not null
+            },
+            diagnostics = parsed.Diagnostics.Select(d => d.Code.ToString()),
+            ambiguous = parsed.AmbiguousVolumeTags.Select(t => t.RawText),
+            aliases = parsed.SeasonAliases.Select(a => new { season = a.Season?.Value, episode = a.Episode?.Value, absoluteOffset = a.AbsoluteChapterClaimOffset }),
+            annotations = parsed.ReleaseAnnotations.Select(a => new { kind = a.Kind.ToString(), raw = a.RawText, value = a.Value }),
+            declaredCoverage = archive ? null : ReleaseNameParser.DeclaredCoverageForPath(path),
+            explicitRange = archive ? null : ReleaseNameParser.ExplicitChapterRange(component),
+            reviewedCoverage = id.StartsWith("F03.", StringComparison.Ordinal) ? ReleaseNameParser.ParseCoverageExpression(component) : null,
+            legacyPhysical = archive ? ReleaseNameParser.LegacyArchiveFolderMember(component) : null
+        };
+        return System.Text.Json.JsonSerializer.Serialize(snapshot);
     }
 }
