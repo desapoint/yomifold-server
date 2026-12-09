@@ -65,7 +65,7 @@ internal enum NumberingConfidence { Explicit, Declared, Unresolved }
 internal enum ParseDiagnosticCode
 {
     InputTooLong, TimedOut, InvalidLabel, AmbiguousNumericSuffix,
-    ReversedOrEmptyRange, RangeTooLarge, ChainedRange, CompoundExpression, MultipleClaims
+    ReversedOrEmptyRange, RangeTooLarge, ChainedRange, CompoundExpression, MultipleClaims, CompoundTooLarge, AmbiguousVolumeOrRevision
 }
 
 internal sealed record PublicationNumberInterval(
@@ -96,12 +96,27 @@ internal sealed record NumberingClaim(
     int Length,
     string RawLabel,
     NumericPublicationLabel? Label,
-    PublicationNumberInterval? Interval);
+    PublicationNumberInterval? Interval)
+{
+    // The exact join belongs to the following member. The original stem and
+    // offsets retain its position without normalizing punctuation or spacing.
+    public string? RawJoinBefore { get; init; }
+
+    // Explicit single volume scope, not inferred edition membership. Keep
+    // the originating volume claim's offset so duplicate labels stay distinct.
+    public NumericPublicationLabel? VolumeScope { get; init; }
+    public int? VolumeClaimOffset { get; init; }
+}
 
 internal sealed record ParseDiagnostic(ParseDiagnosticCode Code, int Offset, int Length);
+
+internal sealed record AmbiguousVolumeTag(string RawText, int Offset, int Length, string RawLabel);
 
 internal sealed record ParsedReleaseName(
     string OriginalStem,
     NumberingClaim[] Claims,
     string? ChapterTitleCandidate,
-    ParseDiagnostic[] Diagnostics);
+    ParseDiagnostic[] Diagnostics)
+{
+    public AmbiguousVolumeTag[] AmbiguousVolumeTags { get; init; } = [];
+}

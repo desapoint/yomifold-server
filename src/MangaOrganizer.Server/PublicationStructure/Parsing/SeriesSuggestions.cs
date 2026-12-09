@@ -50,6 +50,7 @@ internal static partial class SeriesSuggestions
 
     public static (string Key, string Title, string Chapter)? NumberedCreatorRelease(string relativePath)
     {
+        if (ReleaseNameParser.BlocksBareChapter(relativePath)) return null;
         var stem = Path.GetFileNameWithoutExtension(relativePath);
         var prefix = CreatorPrefix().Match(stem);
         if (!prefix.Success) return null;
@@ -73,6 +74,8 @@ internal static partial class SeriesSuggestions
 
     public static (string Stem, string Title, string? BareChapter)? FolderChapterName(string path, BookNumbers hints)
     {
+        // A compound or unresolved expression is not an unnumbered first release.
+        if (ReleaseNameParser.BlocksBareChapter(path)) return null;
         var stem = ChapterReleaseStem(path);
         var number = BareNumberSuffix().Match(stem);
         string? chapter = null;
@@ -94,6 +97,7 @@ internal static partial class SeriesSuggestions
 
     public static string? ChapterForSelectedTitle(string path, string title)
     {
+        if (ReleaseNameParser.BlocksBareChapter(path)) return null;
         if (NumberedCreatorRelease(path) is { } release && Normalize(release.Title) == Normalize(title))
             return release.Chapter;
         var number = BareChapter(path, title);
@@ -105,6 +109,7 @@ internal static partial class SeriesSuggestions
     {
         var stem = DoujinFilename.Parse(Path.GetFileNameWithoutExtension(path))?.Title ?? ChapterReleaseStem(path);
         var expected = Normalize(DoujinFilename.Parse(title)?.Title ?? CleanReleaseStem(title));
+        if (ReleaseNameParser.BlocksBareChapter(path)) return (null, false);
         if (Normalize(stem) == expected) return (null, true);
 
         if (ChapterForSelectedTitle(path, title) is { } trailing) return (trailing, false);
@@ -150,7 +155,8 @@ internal static partial class SeriesSuggestions
     public static bool IsNumberOnlyRelease(string stem)
     {
         var title = CleanReleaseStem(stem);
-        return NumberOnly().IsMatch(title) || OnlyMarkedNumbers().IsMatch(title);
+        return NumberOnly().IsMatch(title) || OnlyMarkedNumbers().IsMatch(title) ||
+            ReleaseNameParser.CompoundTitle(title) == "";
     }
 
     private static string CleanReleaseStem(string stem)
@@ -186,6 +192,7 @@ internal static partial class SeriesSuggestions
     private static string ParseTitle(string name)
     {
         var title = ReleasePrefix().Replace(name.Trim(), "");
+        if (ReleaseNameParser.CompoundTitle(title) is { } compoundTitle) return compoundTitle;
         if (NumberedSubtitle().IsMatch(title)) return "";
         if (NumberedRelease().Match(title) is { Success: true } releaseNumber)
         {

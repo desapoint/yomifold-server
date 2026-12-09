@@ -84,8 +84,8 @@ Invalid("Ch.1.2.3", ParseDiagnosticCode.InvalidLabel);
 Invalid("Ch.1..2", ParseDiagnosticCode.InvalidLabel);
 Invalid("Ch.1.1234567", ParseDiagnosticCode.InvalidLabel);
 Invalid("Ch.5-10 Years Later", ParseDiagnosticCode.AmbiguousNumericSuffix);
-Invalid("Ch.1 & 2", ParseDiagnosticCode.CompoundExpression);
-Invalid("Ch.1-10, 13", ParseDiagnosticCode.CompoundExpression);
+Invalid("Ch.1 & unknown", ParseDiagnosticCode.CompoundExpression);
+Invalid("Ch.1-10,", ParseDiagnosticCode.CompoundExpression);
 Hints("Vol.1 Ch.1 Ch.2.cbz", "1", null);
 Hints("Vol.1 Vol.2 Ch.3.cbz", null, "3");
 Hints("Series/Vol.1-3/Ch.4.cbz", null, "4");
@@ -124,3 +124,100 @@ var oversized = new string('0', 5000);
 Check(ReleaseNameParser.ParseStem("Ch." + oversized).Diagnostics.Single().Code == ParseDiagnosticCode.InputTooLong, "Bounded input");
 Hints("Vol.2/Ch." + oversized + ".cbz", null, null);
 Console.WriteLine("T02 first-slice typed parser and compatibility smoke assertions passed.");
+
+// P04/P05: a complete, padded parenthesized volume token is contextual;
+// short revision tags are not silently promoted to edition volumes.
+foreach (var (stem, volume, chapter) in new[]
+{
+    ("c001-011 (v01)", "1", (string?)null),
+    ("c001-008 (v01)", "1", (string?)null),
+    ("c007 (v02)", "2", "7"),
+    ("Ch.5 [Volume 3]", "3", "5"),
+    ("[Ch.4]", (string?)null, "4"),
+})
+{
+    Hints("Series/" + stem + ".cbz", volume, chapter);
+    var result = ReleaseNameParser.ParseStem(stem);
+    foreach (var item in result.Claims)
+        Check(stem.Substring(item.Offset, item.Length) == item.RawText, "Enclosed raw offset: " + stem);
+    if (volume is not null)
+    {
+        var scoped = result.Claims.Single(item => item.Kind == NumberingKind.Chapter);
+        Check(scoped.VolumeScope?.Value == volume && scoped.VolumeClaimOffset.HasValue, "Contextual volume scope");
+    }
+}
+Check(ReleaseNameParser.ExplicitChapterRange("c001-011 (v01)")?.Length == 11, "P04 legacy range");
+foreach (var stem in new[] { "Ch.7 (v2)", "Ch.7 [v2]", "Ch.7 [v02]", "Vol.3 Ch.7 (v02)" })
+{
+    var result = ReleaseNameParser.ParseStem(stem);
+    Check(result.AmbiguousVolumeTags.Length == 1 &&
+        result.Diagnostics.Any(item => item.Code == ParseDiagnosticCode.AmbiguousVolumeOrRevision), "Revision ambiguity");
+}
+Hints("Series/Vol.4/Ch.7 (v2).cbz", "4", "7");
+Hints("Vol.3 Ch.7 (v02).cbz", "3", "7");
+Hints("Series [Group Ch.9].cbz", null, null);
+Hints("Series [Vol.2 Digital].cbz", null, null);
+
+// P08: retain each compound member and its exact delimiter, without
+// expanding missing labels or exposing a first/last-only compatibility hint.
+foreach (var (stem, expected, separators) in new[]
+{
+    ("Ch.1-10, 13", new[] { "1","2","3","4","5","6","7","8","9","10","13" }, new[] { ", " }),
+    ("Ch.1+Ch.3+Ch.3.5", new[] { "1","3","3.5" }, new[] { "+","+" }),
+    ("Ch.1 & 2", new[] { "1","2" }, new[] { " & " }),
+    ("Ch.1, 3-5", new[] { "1","3","4","5" }, new[] { ", " }),
+})
+{
+    var result = ReleaseNameParser.ParseStem(stem);
+    Check(result.Diagnostics.Length == 0, "Valid list diagnostic: " + stem);
+    var labels = result.Claims.SelectMany(item => item.Interval?.DeclaredMembers() ??
+        (item.Label is { } value ? new[] { value } : [])).Select(item => item.Value);
+    Check(labels.SequenceEqual(expected), "Compound members: " + stem);
+    Check(result.Claims.Skip(1).Select(item => item.RawJoinBefore).SequenceEqual(separators), "Raw list joins: " + stem);
+    foreach (var item in result.Claims)
+        Check(stem.Substring(item.Offset, item.Length) == item.RawText, "Member raw offset: " + stem);
+    Hints(stem + ".cbz", null, null);
+    Hints(stem + ".cbz", null, null, sort: true);
+    Check(ReleaseNameParser.ExplicitChapterRange(stem) is null, "Compound is not one legacy interval");
+    Check(ReleaseNameParser.BlocksBareChapter("Series " + stem + ".cbz"), "No bare fallback");
+    Check(ReleaseNameParser.CompoundTitle("Series " + stem + " [Group]") == "Series", "Compound grouping prefix");
+}
+
+foreach (var stem in new[] { "Vol.1-3", "v01-v03", "T01 à T03", "T01 to T03" })
+{
+    var interval = Claim(stem, NumberingKind.Volume).Interval!;
+    Check(interval.First.Value == "1" && interval.Last.Value == "3", "Repeated/localized range: " + stem);
+    Hints(stem + ".cbz", null, null);
+    Hints(stem + ".cbz", "1", null, sort: true);
+    Hints(stem + "/Ch.5.cbz", null, "5");
+    Check(ReleaseNameParser.CompoundTitle(stem) == "", "Collection folder, not title");
+}
+var volumeList = ReleaseNameParser.ParseStem("Vol.1+Vol.3");
+Check(volumeList.Claims.Select(item => item.Label?.Value).SequenceEqual(new[] { "1", "3" }), "Independent volumes");
+Hints("Vol.1+Vol.3.cbz", null, null);
+Hints("Vol.1+Vol.3/Ch.4.cbz", null, "4");
+foreach (var stem in new[] { "Vol.1-3 Ch.1-30", "Vol.1+Vol.3 Ch.1-30", "Vol.1 Ch.1 Vol.2 Ch.3" })
+{
+    var parsed = ReleaseNameParser.ParseStem(stem);
+    Check(parsed.Claims.Where(item => item.Kind == NumberingKind.Chapter).All(item => item.VolumeScope is null),
+        "Aggregate claims are not scoped: " + stem);
+    Check(ReleaseNameParser.ExplicitChapterRange(stem) is null, "No aggregate filename expansion");
+}
+var qualified = ReleaseNameParser.ParseStem("Vol.1 Ch.1-6 + Vol.2 Ch.7-12");
+var scopedChapters = qualified.Claims.Where(item => item.Kind == NumberingKind.Chapter).ToArray();
+Check(scopedChapters.Length == 2 && scopedChapters[0].VolumeScope?.Value == "1" &&
+    scopedChapters[1].VolumeScope?.Value == "2", "P11 distinct scopes");
+foreach (var item in scopedChapters)
+    Check(qualified.Claims.Any(volume => volume.Kind == NumberingKind.Volume && volume.Offset == item.VolumeClaimOffset),
+        "Scope links to original volume observation");
+Hints(qualified.OriginalStem + ".cbz", null, null);
+Hints(qualified.OriginalStem + ".cbz", null, null, sort: true);
+Check(ReleaseNameParser.ExplicitChapterRange(qualified.OriginalStem) is null, "No flattened multivolume map");
+Check(ReleaseNameParser.CompoundTitle("Series " + qualified.OriginalStem) == "Series", "Qualified grouping prefix");
+var bounded = ReleaseNameParser.ParseStem("Ch.1-500, 501");
+Check(bounded.Diagnostics.Any(item => item.Code == ParseDiagnosticCode.CompoundTooLarge), "Total list expansion bound");
+Check(bounded.Claims.All(item => item.Confidence == NumberingConfidence.Unresolved), "No partial over-limit claim");
+Hints("Ch.1-500, 501.cbz", null, null);
+Hints("Ch.1+Ch.3-2.cbz", null, null);
+Hints("Ch.1-Vol.3.cbz", null, null);
+Console.WriteLine("T02 compound numbering and qualified scope smoke assertions passed.");

@@ -3203,6 +3203,19 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
         "T02B Aggregate volume": [
             ("Vol.1-3 Ch.1-30.cbz", None, None, []),
         ],
+        "T02C Parenthetical scope": [
+            ("c001-003 (v01).cbz", "1", None, ["1", "2", "3"]),
+            ("c007 (v02).cbz", "2", "7", ["7"]),
+        ],
+        "T02C Compound list": [
+            ("Ch.1-3, 5.cbz", None, None, []),
+        ],
+        "T02C Qualified scopes": [
+            ("Vol.1 Ch.1-3 + Vol.2 Ch.4-6.cbz", None, None, []),
+        ],
+        "T02C Localized collection": [
+            ("T01 à T03/Ch.5.cbz", None, "5", ["5"]),
+        ],
     }
     ordinal = 0
     first_cover_dimensions = {}
