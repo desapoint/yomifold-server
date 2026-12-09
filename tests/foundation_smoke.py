@@ -4665,14 +4665,12 @@ def verify_group_numbering_review(owner, root, path):
             first = grouped[names[0]]["coverage"]
             assert first["chapters"] == [] and first["evidence"]["chapters"] == [], first
             assert first["suggestion"]["chapters"] == ["1"], first
-            # Re-fetch revision-bound rows after the group change.
-            reviewed = [{"fileId": row["id"], "contentId": row["contentId"], "seriesKey": row["seriesKey"]}
-                        for row in grouped.values()]
-            group = {"seriesKeys": [key], "reviewFiles": reviewed, "title": title}
-            preview = json.loads(owner.request(route, 200, method="POST", token=owner.csrf(),
-                                               body={**group, "previewNumbering": True}))
-            edits = [{field: row[field] for field in ("fileId", "revision", "volume", "chapter")} for row in preview]
-            owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": edits})
+            # Apply explicitly reviewed proposals through the coverage API,
+            # using current revisions after the group change.
+            edits = [{"fileId": row["id"], "contentId": row["contentId"], "seriesKey": key,
+                      "revision": row["coverage"]["revision"], "chapters": row["coverage"]["suggestion"]["chapters"],
+                      "volume": None} for row in grouped.values() if row["coverage"].get("suggestion")]
+            owner.request(f"{LIBRARY_ROOTS}/{root}/file-coverage", 204, method="PUT", token=owner.csrf(), body={"changes": edits})
         elif title == "Journal of the Bay":
             owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": []})
             key = inventory(title)[names[0]]["seriesKey"]

@@ -520,3 +520,5 @@ T01A structural implementation and PR qualification complete. Next: T01B catalog
 - Documented exact consumer findings and test scope in docs/T02-CONSUMERS.md. Final T02 qualification requires the combined tree and actual CI evidence; no T03 work.
 
 - Implemented independent exact coverage/edition/first-unread/cover ordering, review-only inferred-first separation, shared client label presentation order, regression assertions, and synthetic 10,870-name parser workload. Candidate CI pending; no qualification claim. Final merged-tree parity and reviewed consumer inventory required.
+
+- Added dedicated hosted consumer inventory, parser workload, indexed upgrade/page-byte/checkpoint parity and 240-archive scan timing/reuse regression. This does not claim Q01/Q02 full physical extraction/performance qualification. No local .NET or Docker available; hosted evidence required.
