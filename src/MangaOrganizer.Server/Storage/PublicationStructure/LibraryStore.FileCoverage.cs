@@ -85,8 +85,22 @@ internal sealed partial class LibraryStore
     private static FileCoverageSuggestion? SuggestFileCoverage(string path, FileCoverageState current,
         string? savedTitle, string[] alternateTitles, string? scannedTitle, string? groupedChapter)
     {
-        var numbers = BookNumbers.FromPath(path);
+        var numbers = BookNumbers.FromPath(path, knownSeriesTitle: savedTitle);
         var volume = current.Volume ?? numbers.Volume;
+        // A compound filename can offer an exact set of declared members for
+        // review, but does not write coverage or manufacture a volume hint.
+        if (current.Chapters.Length == 0)
+        {
+            var declared = ReleaseNameParser.DeclaredCoverageForPath(path, savedTitle);
+            if (declared is { Length: > 1 } && (current.Volume is null ||
+                declared.All(member => member.Volume == current.Volume)))
+            {
+                var scopes = declared.Select(member => member.Volume).Distinct(StringComparer.Ordinal).ToArray();
+                var singleVolume = scopes is [var single] ? single : null;
+                return new(singleVolume, declared.Select(member => scopes.Length > 1 && member.Volume is not null
+                    ? member.Volume + ":" + member.Chapter : member.Chapter).ToArray());
+            }
+        }
         var chapter = current.Chapters.Length == 0
             ? numbers.Chapter ?? groupedChapter ?? SeriesSuggestions.ChapterForKnownTitles(path, savedTitle, alternateTitles, scannedTitle)
             : null;

@@ -330,11 +330,24 @@ internal static class MetadataEndpoints
             var pieces = entry.Split(':', 2, StringSplitOptions.TrimEntries);
             var hasVolume = pieces.Length == 2 && BookNumbers.IsNumber(pieces[0]);
             var assignedVolume = hasVolume ? BookNumbers.Canonical(pieces[0]) : volume;
-            if (BookNumbers.ExpandChapters([hasVolume ? pieces[1] : entry]) is not { } expanded) return null;
-            foreach (var label in expanded)
+            if (BookNumbers.ExpandChapters([hasVolume ? pieces[1] : entry]) is { } expanded)
             {
-                assignments.Add(new(assignedVolume, label));
-                if (assignments.Count > 500) return null;
+                foreach (var label in expanded)
+                {
+                    assignments.Add(new(assignedVolume, label));
+                    if (assignments.Count > NumericPublicationLabel.MaxDeclaredMembers) return null;
+                }
+                continue;
+            }
+            // Explicit qualified groups use the same lexer as filenames.
+            // A legacy numeric colon prefix cannot be combined with a second
+            // independent scope expression.
+            if (hasVolume || ReleaseNameParser.ParseCoverageExpression(entry) is not { } scoped ||
+                scoped.Any(member => member.Volume is null)) return null;
+            foreach (var member in scoped)
+            {
+                assignments.Add(new(member.Volume, member.Chapter));
+                if (assignments.Count > NumericPublicationLabel.MaxDeclaredMembers) return null;
             }
         }
         return (volume, assignments.ToArray());
