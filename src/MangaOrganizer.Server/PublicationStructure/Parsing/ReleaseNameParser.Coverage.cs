@@ -35,7 +35,9 @@ internal static partial class ReleaseNameParser
         {
             var previous = parsed.Claims[index - 1];
             var item = parsed.Claims[index];
-            var gap = stem[(previous.Offset + previous.Length)..item.Offset];
+            var previousEnd = previous.Offset + previous.Length;
+            if (previousEnd > item.Offset) return null;
+            var gap = stem[previousEnd..item.Offset];
             if (item.RawJoinBefore is { } delimiter)
             {
                 if (gap != delimiter) return null;

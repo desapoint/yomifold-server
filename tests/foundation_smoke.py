@@ -3396,6 +3396,164 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
     owner.scan(root_id)
 
 
+
+def verify_intake_coverage_roundtrip(owner, root, path):
+    # P11/P26/P27: exercise the real edit, naming, association and scan APIs
+    # using generated files only. No private archive or media bytes.
+    cases = [
+        ("T02G Same volume", "Vol.02", "2",
+         ["1-3+5.5", "007 Part 2", "Extra: Afterword"],
+         "Vol.2 Ch.1-3+Ch.5.5+Ch.7 Part 2+Extra - Afterword",
+         {("2", label) for label in ("1", "2", "3", "5.5", "7 Part 2", "Extra: Afterword")}),
+        ("T02G Multiple scopes", "Vol.01", "",
+         ["Vol.1 Ch.1-3 + Vol.2 Ch.4, 6.05 + Extra - Afterword"],
+         "Vol.1 Ch.1-3 + Vol.2 Ch.4+Ch.6.05+Extra - Afterword",
+         {("1", label) for label in ("1", "2", "3")} | {("2", label) for label in ("4", "6.05", "Extra: Afterword")}),
+        ("T02G Named extra", "Ch.9", "", ["Extra: Afterword"],
+         "Extra - Afterword", {("", "Extra: Afterword")}),
+        ("T02G Part identity", "Ch.9", "", ["007.10 Part 10"],
+         "Ch.7.1 Part 10", {("", "7.1 Part 10")}),
+    ]
+    inferred_title = "T02G Inferred range"
+    inferred_name = inferred_title + "/Vol.02 Ch.1-4.cbz"
+    sources = {}
+    for index, (title, stem, *_rest) in enumerate(cases):
+        directory = path / title
+        directory.mkdir()
+        relative = title + "/" + stem + ".cbz"
+        with ZipFile(path / relative, "w") as archive:
+            for page in range(2):
+                archive.writestr(f"{page:03}.png", synthetic_png(125 + index, 40 + page, 62))
+        sources[title] = relative
+    (path / inferred_title).mkdir()
+    with ZipFile(path / inferred_name, "w") as archive:
+        archive.writestr("01.png", synthetic_png(135, 41, 62))
+    owner.scan(root)
+
+    def file_for(title, *, coverage=True, suggest=False):
+        query = urlencode({"search": title, "view": "all", "includeCoverage": str(coverage).lower(),
+                           "suggestCoverage": str(suggest).lower()})
+        (file,) = owner.files(root, "?" + query)["items"]
+        return file
+
+    def review_title(title):
+        file = file_for(title)
+        url = f"{LIBRARY_ROOTS}/{root}/series/{file['seriesKey']}"
+        owner.request(url + "/metadata", 200, method="PUT", token=owner.csrf(),
+                      body={"title": title, "kind": "manga"})
+        return url
+
+    def member_pairs(file):
+        coverage = file["coverage"]
+        result = set()
+        for label in coverage["chapters"]:
+            prefix, colon, rest = label.partition(":")
+            if coverage["multipleVolumes"] and colon and prefix.replace(".", "", 1).isdigit():
+                result.add((prefix, rest))
+            else:
+                result.add((coverage["volume"] or "", label))
+        return result
+
+    def edit(file, volume, chapters):
+        return {"fileId": file["id"], "contentId": file["contentId"], "seriesKey": file["seriesKey"],
+                "revision": file["coverage"]["revision"], "volume": volume, "chapters": chapters}
+
+    endpoint = f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true"
+    naming = f"{LIBRARY_ROOTS}/{root}/intake-naming"
+    settings = json.loads(owner.request(naming, 200))
+    urls = {title: review_title(title) for title, *_rest in cases}
+    review_title(inferred_title)
+    inferred = file_for(inferred_title)
+    assert inferred["coverage"]["chapters"] == ["1", "2", "3", "4"], inferred
+    assert inferred["intakePath"] == inferred_title + "/" + inferred_title + " - Vol.2 Ch.1-4.cbz", inferred
+    assert file_for(inferred_title, coverage=False)["intakePath"] == inferred["intakePath"]
+
+    originals = {title: file_for(title) for title, *_rest in cases}
+    changes = [edit(originals[title], volume, labels) for title, _, volume, labels, _, _ in cases]
+    for bad in ("Vol.1-3 Ch.1-30", "1-3-5", "2.5-5", "Ch.7v2"):
+        owner.request(endpoint, 400, method="PUT", token=owner.csrf(),
+                      body={"changes": [changes[0], {**changes[1], "chapters": [bad]}]})
+    owner.request(endpoint, 409, method="PUT", token=owner.csrf(),
+                  body={"changes": [changes[0], {**changes[1], "revision": "0" * 64}]})
+    assert {title: file_for(title)["coverage"] for title in originals} == {
+        title: file["coverage"] for title, file in originals.items()}
+    owner.request(endpoint, 204, method="PUT", token=owner.csrf(), body={"changes": changes})
+
+    # A named extra with a real saved group/language exercises the default
+    # filename prefix/suffix and Windows-safe extra spelling.
+    extra_title = cases[2][0]
+    extra_file = file_for(extra_title)
+    owner.request(f"/api/versions/{root}/files/{extra_file['id']}", 204, method="PUT", token=owner.csrf(),
+                  body={"contentId": extra_file["contentId"], "revision": 0, "language": "en", "group": "Fixture Group"})
+
+    expected_paths = {}
+    before = {}
+    for title, _, _, _, stem, members in cases:
+        file = file_for(title, suggest=True)
+        prefix = "[Fixture Group] " if title == extra_title else ""
+        suffix = " (English)" if title == extra_title else ""
+        target = f"{title}/{prefix}{title} - {stem}{suffix}.cbz"
+        assert member_pairs(file) == members and file["coverage"]["reviewed"], file
+        assert file["intakePath"] == target, file
+        assert file_for(title, coverage=False)["intakePath"] == target
+        assert file["contentId"] == originals[title]["contentId"]
+        expected_paths[title] = target
+        before[title] = file
+
+    # A template lacking a numbering field must not emit an apparently
+    # valid but lossy destination for a compound assignment.
+    owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"pattern": "{title}"})
+    assert file_for(cases[0][0])["intakePath"] == sources[cases[0][0]]
+    assert file_for(cases[1][0])["intakePath"] == sources[cases[1][0]]
+    owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"pattern": "{title}{volume}{chapter}"})
+    split_target = file_for(cases[1][0])["intakePath"]
+    assert split_target == cases[1][0] + "/" + cases[1][0] + " " + cases[1][4] + ".cbz", split_target
+    owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"blocks": settings["defaultBlocks"]})
+
+    # Reviewed chapter identity and reading state must survive the filename
+    # change. Capture canonical IDs and actual reading progress before rename.
+    def references(title):
+        rows = json.loads(owner.request(urls[title] + "/chapter-model?published=true", 200))["items"]
+        return {row["id"]: row["canonicalId"] for row in rows}
+    ids_before = {title: references(title) for title in before}
+    assert all(ids_before.values()), ids_before
+    first_title = cases[0][0]
+    book_url = "/api/reader/" + before[first_title]["contentId"]
+    owner.request(book_url + "/progress", 200, method="PUT", token=owner.csrf(),
+                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1, "completed": False})
+    reading_before = json.loads(owner.request(urls[first_title] + "/details?published=true", 200))["reading"]
+    tag_before = json.loads(owner.request(f"/api/versions/{root}/files/{before[extra_title]['id']}", 200))["tags"]
+    for title, target in expected_paths.items():
+        (path / sources[title]).rename(path / target)
+    owner.scan(root)
+    owner.scan(root, full=True)
+    for title, _, _, _, _, members in cases:
+        renamed = file_for(title, suggest=True)
+        assert renamed["relativePath"] == expected_paths[title] and renamed["contentId"] == before[title]["contentId"], renamed
+        assert renamed["seriesKey"] == before[title]["seriesKey"] and member_pairs(renamed) == members, renamed
+        assert renamed["coverage"]["reviewed"] and renamed["intakePath"] == expected_paths[title], renamed
+        assert all(references(title).get(reference) == canonical for reference, canonical in ids_before[title].items()), title
+    reading_after = json.loads(owner.request(urls[first_title] + "/details?published=true", 200))["reading"]
+    assert reading_before["contentId"] == reading_after["contentId"] and reading_before["pageIndex"] == reading_after["pageIndex"] == 1
+    renamed_extra = file_for(extra_title)
+    assert json.loads(owner.request(f"/api/versions/{root}/files/{renamed_extra['id']}", 200))["tags"] == tag_before
+
+    # A different content at a generated qualified name remains a declaration
+    # for review: do not promote it to confirmed manual membership.
+    copy_title = "T02G Declaration review"
+    copy_dir = path / copy_title
+    copy_dir.mkdir()
+    with ZipFile(copy_dir / (copy_title + " - " + cases[1][4] + ".cbz"), "w") as archive:
+        archive.writestr("01.png", synthetic_png(145, 41, 62))
+    owner.scan(root)
+    proposed = file_for(copy_title, suggest=True)
+    assert proposed["coverage"]["chapters"] == [] and not proposed["coverage"].get("reviewed"), proposed
+    assert set(proposed["coverage"]["suggestion"]["chapters"]) == {"1:1", "1:2", "1:3", "2:4", "2:6.05", "2:Extra: Afterword"}, proposed
+    for title in (*sources, inferred_title, copy_title):
+        rmtree(path / title)
+    owner.scan(root)
+
+
 def verify_bulk_file_coverage(owner, root, series_key, first, later):
     endpoint = f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true"
 
@@ -4793,6 +4951,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         verify_reader_formats(first, roots[-1]["id"], media / "intake")
         verify_volume_chapters(first, roots[-1]["id"], media / "intake")
         verify_numeric_chapter_subtitles(first, roots[-1]["id"], media / "intake")
+        verify_intake_coverage_roundtrip(first, roots[-1]["id"], media / "intake")
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
         verify_yomi_reading(first, roots[-1]["id"], media / "intake")
         verify_chapter_crosswalk(first, second, roots[-1]["id"], media / "intake")

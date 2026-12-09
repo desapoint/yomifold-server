@@ -123,7 +123,10 @@ internal static partial class IntakeNaming
                 claim.Kind == NumberingKind.Chapter && (claim.Interval is not null || claim.Confidence == NumberingConfidence.Unresolved)))
                 return original; // No exact member list for this declaration.
         }
-        var assignedVolumes = expected.GroupBy(item => item.Volume).ToArray();
+        var assignedVolumes = expected.GroupBy(item => item.Volume)
+            .OrderBy(part => part.Key is null ? "" : NumericPublicationLabel.Parse(part.Key)?.SortKey ?? part.Key,
+                StringComparer.Ordinal).ToArray();
+        var splitVolumeBlock = blocks.FirstOrDefault(block => block.Field == "volume");
         if (expected.Length > 0)
         {
             volume = assignedVolumes is [var onlyVolume] ? onlyVolume.Key : null;
@@ -176,7 +179,7 @@ internal static partial class IntakeNaming
 
         string ScopedChapters(IntakeNamingBlock block) =>
             string.Join(" + ", assignedVolumes.Select(part => string.Join(' ',
-                new[] { VolumeLabel(part.Key, block.Field == "chapter" ? block with { VolumeLabel = "Vol." } : block),
+                new[] { VolumeLabel(part.Key, block.Field == "chapter" ? splitVolumeBlock ?? block with { VolumeLabel = "Vol." } : block),
                     ChaptersLabel(part.Select(item => item.Chapter), block) }.Where(HasValue))));
 
         string? Chapter(IntakeNamingBlock block) =>
