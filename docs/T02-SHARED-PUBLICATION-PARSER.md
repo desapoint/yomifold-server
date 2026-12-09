@@ -70,3 +70,13 @@ Base main `5cfd4cdf90d49a63cac39de59ad4d2644b1f350a`, after qualified PRs #158/#
 - Retain explicit spaced-dash chapter/volume subtitles, including the subtitle after a linked season alias, stripping only terminal annotation runs; preserve raw stem, punctuation and Unicode. Do not apply a bundle title to each chapter. Keep broad contextual title recognition/bare suffixes for the next slice.
 - Extend typed grouping guard for edition/season/revision expressions and use complete recognized suffixes to recover work prefixes. No schema, persisted-evidence, media, mapping, API or Android changes. No naming/coverage-edit round-trip changes here.
 - Test P18/P19/P20/P22/P24 and A03 revision parsing, alias nonprojection, conflicts, offsets, tags, scoped-only and omnibus ancestor guards, exact subtitles and existing numeric/compound compatibility; extend synthetic full-server scan/coverage/rescan tests without real media. Qualify hosted Windows/Linux/Docker foundation, migrations and release before requesting merge.
+
+
+## Fifth slice — contextual title extraction and bare numbering
+
+Base main `c218c2ae316ba8d8b4915c5409b3076a7c4613b7`, exact qualified #160 tree. Owner plan §3.2 and P13–P16, P21–P25; parser-level EA01/EA05/EA08/EA09/EA11.
+
+- Treat a verified title prefix or a corroborated series folder as context; interpret subsequent unmarked numeric tokens with the existing typed number/range/part lexer. Sibling candidates remain provisional until corroborated, never create a chapter solely by removing the final number of an otherwise unverified title.
+- Preserve work title digits, exact chapter decimals, zero, raw part labels, and declared intervals; retain explicit marker precedence and independent ancestor volume/collection scope. Support lexical chapter subtitles without mandatory dash and preserve narrative punctuation, not release annotations.
+- Stop scan-time automatic first-chapter assignment for unnumbered releases; explicit reviewed corrections and review-only suggestions remain distinct. Update existing tests to assert absence of invented coverage and add positive/negative contextual cases. No data migration, API change, media writes or persisted evidence version change.
+- Intake naming/coverage round trips, full P01–P27 and applicable EA qualification, consumer/regression/performance audit remain the next three T02 slices. Archive discovery and persisted evidence remain later phases. Do not claim T02 complete.
