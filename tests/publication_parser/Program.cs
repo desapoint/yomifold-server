@@ -505,7 +505,7 @@ Check(hashPart.Claims.Single().Label?.Value == "20" &&
 Hints("Harbor Epic/Harbor Epic 020#1 (2021) (Digital).cbz", null, "20#1");
 Hints("Harbor Epic 020#1 (2021) (Digital).cbz", null, null);
 Check(ReleaseNameParser.ContextualChapter("Harbor Epic 020#1", "Harbor Epic") == "20#1", "Selected title uses typed part");
-foreach (var (stem, label, subtitle) in new[]
+foreach (var (stem, expectedChapterLabel, subtitle) in new[]
 {
     ("Chapter 001 Step 1 Komura-San", "1", "Step 1 Komura-San"),
     ("C07.5a Shopping Special [Fixture]", "7.5a", "Shopping Special"),
@@ -518,7 +518,7 @@ foreach (var (stem, label, subtitle) in new[]
 {
     var parsed = ReleaseNameParser.ParseStem(stem, NumberingBasis.ArchiveFolder);
     var claim = parsed.Claims.Single(item => item.Kind == NumberingKind.Chapter);
-    Check(claim.Label?.Value + (claim.Part?.CanonicalSuffix ?? "") == label &&
+    Check(claim.Label?.Value + (claim.Part?.CanonicalSuffix ?? "") == expectedChapterLabel &&
         parsed.ChapterTitleCandidate == subtitle && parsed.SeriesTitleCandidate == "",
         "EA01/EA05/EA08 lexical subtitle: " + stem);
 }
