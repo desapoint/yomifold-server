@@ -4459,6 +4459,33 @@ def verify_web_paths(browser, html):
         browser.request(path, 404)
 
 
+def assert_root_snapshot_preserved(before, after):
+    # Root configuration, scan state, revisions, inventory and ordering must
+    # survive unchanged. Metadata lookup progress is a live worker projection,
+    # not a frozen root setting; it can advance between clients or on restart.
+    assert len(after) == len(before), (before, after)
+    for previous, current in zip(before, after):
+        previous_settings = {k: v for k, v in previous.items() if k != "metadataProgress"}
+        current_settings = {k: v for k, v in current.items() if k != "metadataProgress"}
+        assert current_settings == previous_settings, (
+            "root persisted fields changed",
+            {k: (previous_settings.get(k), current_settings.get(k))
+             for k in previous_settings.keys() | current_settings.keys()
+             if k not in previous_settings or k not in current_settings
+             or previous_settings[k] != current_settings[k]})
+        old, new = previous.get("metadataProgress"), current.get("metadataProgress")
+        if old is None or new is None:
+            assert old == new, ("metadata lookup cohort changed", old, new)
+            continue
+        assert old["total"] == new["total"], ("metadata lookup cohort changed", old, new)
+        assert 0 <= old["completed"] <= new["completed"] <= new["total"], (
+            "metadata lookup progress regressed", old, new)
+        assert 0 <= old.get("failed", 0) <= old["completed"], old
+        assert 0 <= new.get("failed", 0) <= new["completed"], new
+        if old != new:
+            print(f"Root {current['id']} metadata lookup progress advanced: {old} -> {new}", flush=True)
+
+
 def smoke(start, media, *, readonly=False, data_directory=None):
     password = uuid4().hex
     with start(password) as url:
@@ -4537,7 +4564,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         roots = first.roots()
         inventory = first.files(roots[0]["id"], "?limit=100")
         series = first.series(roots[-1]["id"])
-        assert second.roots() == roots
+        assert_root_snapshot_preserved(roots, second.roots())
         first.request("/api/session", 400, method="DELETE")
         first.request("/api/session", 204, method="DELETE", token=first.csrf())
         first.request("/api/server", 401)
@@ -4551,7 +4578,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         assert browser.server_id() == server_id
         browser.sign_in(password)
         assert browser.server_id() == server_id
-        assert browser.roots() == roots
+        assert_root_snapshot_preserved(roots, browser.roots())
         assert browser.files(roots[0]["id"], "?limit=100") == inventory
         assert browser.series(roots[-1]["id"]) == series
 

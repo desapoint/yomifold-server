@@ -663,9 +663,27 @@ def benchmark(executable, fixture, count, *, maintained=False):
             results["metadataUpdateSeconds"] = time.perf_counter() - start
             unchanged = {k: v for k, v in before.items() if k != key}
             assert availability_rows(data) == unchanged, "metadata update invalidated unrelated summaries"
+            def persisted_one(query, expected):
+                # Save() deliberately declines to install a snapshot if another
+                # connection committed meanwhile (or the writer is busy). The
+                # HTTP response must still be correct on every attempt. Only an
+                # absent selected row may be retried; never tolerate rewriting
+                # unrelated rows, stale values, or a permanently missing row.
+                for retry in range(4):
+                    rows = availability_rows(data)
+                    assert {k: v for k, v in rows.items() if k != key} == unchanged, (
+                        "unrelated summary changed", sorted(set(unchanged) - set(rows)),
+                        [k for k in unchanged if k in rows and rows[k] != unchanged[k]])
+                    if key in rows:
+                        assert len(rows) == count
+                        return rows, retry
+                    if retry < 3:
+                        timed(owner, root, query, expected)
+                raise AssertionError(("selected summary was not persisted after four correct responses", key))
+
             results["oneDirtySeconds"] = timed(owner, root, broad, count)
-            refreshed = availability_rows(data)
-            assert len(refreshed) == count and {k: v for k, v in refreshed.items() if k != key} == unchanged
+            refreshed, retries = persisted_one(broad, count)
+            results["oneDirtyPersistenceRetries"] = retries
             assert refreshed[key]["identified_count"] == 1 and refreshed[key]["missing_count"] == 0
             timed(owner, root, complete, count - 1)
             timed(owner, root, unknown, 1)
@@ -684,6 +702,8 @@ def benchmark(executable, fixture, count, *, maintained=False):
             declare_chapter(owner, url, "2", active=False)
             assert availability_rows(data) == unchanged
             timed(owner, root, missing, 0)
+            withdrawn, _ = persisted_one(missing, 0)
+            assert withdrawn[key]["identified_count"] == 1 and withdrawn[key]["missing_count"] == 0
             assert read_json(owner, url + "/details?published=true")["chapterSummary"]["readChapterCount"] == 1
             # Page-count discovery is a separate invalidation dependency. Use
             # the real DB write trigger and verify the original page-ratio rule.
@@ -691,8 +711,10 @@ def benchmark(executable, fixture, count, *, maintained=False):
             with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
                 db.execute("UPDATE library_content SET archive_page_count=12 WHERE id=?", (file["contentId"],))
             assert availability_rows(data) == unchanged, "page update did not invalidate exactly one work"
-            timed(owner, root, broad + "&minPagesPerChapter=6&maxPagesPerChapter=6", 1)
-            assert availability_rows(data)[key]["page_sum"] == 12
+            page_query = broad + "&minPagesPerChapter=6&maxPagesPerChapter=6"
+            timed(owner, root, page_query, 1)
+            paged, _ = persisted_one(page_query, 1)
+            assert paged[key]["page_sum"] == 12
             # Rewarm every candidate if the last selective call left a miss,
             # then compare persisted state across an actual server restart.
             timed(owner, root, broad, count)
