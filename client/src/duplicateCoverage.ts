@@ -1,3 +1,5 @@
+import { comparePublicationLabels } from './publicationLabelOrder.ts';
+
 export type Chapter = { volume: string | null; chapter: string; source?: string };
 export type CoverageFile = {
   rootId: string; fileId: string; seriesKey?: string; relativePath: string; fullPath: string; format: string; size: number;
@@ -13,7 +15,6 @@ export const coverageLabels: Record<CoverageState, string> = {
   matching: 'Same indexed bytes', multiple: 'Different releases', single: 'One indexed file', missing: 'No indexed file',
 };
 
-const chapterNumber = new Intl.Collator(undefined, { numeric: true });
 const coveragePalette = [
   [61, 0.23, 275], [87, 0.18, 95], [64, 0.22, 28], [75, 0.15, 215],
   [81, 0.20, 134], [72, 0.23, 335], [75, 0.18, 57], [51, 0.17, 252],
@@ -61,8 +62,8 @@ export function chapterCoverage(files: CoverageFile[], expected: Chapter[]): Cov
   }
   return [...map].map(([key, entry]): CoverageChapter => ({ ...entry.chapter, kind: 'chapter', key, files: entry.files,
     state: cellState(entry.files),
-  })).sort((a, b) => Number(a.chapter) - Number(b.chapter) || chapterNumber.compare(a.chapter, b.chapter) ||
-    Number(a.volume) - Number(b.volume) || chapterNumber.compare(a.volume ?? '', b.volume ?? ''));
+  })).sort((a, b) => comparePublicationLabels(a.chapter, b.chapter) ||
+    comparePublicationLabels(a.volume ?? '', b.volume ?? ''));
 }
 
 function indexedVolumes(file: CoverageFile) {
@@ -88,7 +89,7 @@ export function volumeCoverage(files: CoverageFile[], expected: Chapter[]): Cove
   }
   return [...byVolume].map(([volume, matches]): CoverageVolume => ({
     kind: 'volume', volume, key: volumeKey(volume), files: matches, state: cellState(matches),
-  })).sort((a, b) => Number(a.volume) - Number(b.volume) || chapterNumber.compare(a.volume, b.volume));
+  })).sort((a, b) => comparePublicationLabels(a.volume, b.volume));
 }
 
 function coverageColor(index: number) {

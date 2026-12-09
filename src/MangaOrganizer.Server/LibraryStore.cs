@@ -272,13 +272,14 @@ internal sealed partial class LibraryStore
             }
             if (suggestCoverage && coverage is not null)
             {
-                var groupedChapter = groupedChapters?.GetValueOrDefault(rows.GetString(0));
+                var grouped = groupedChapters?.GetValueOrDefault(rows.GetString(0));
+                var groupedChapter = grouped?.Chapter;
                 var scannedChapters = ReadText(rows, scanChaptersColumn);
                 var evidence = FileCoverage(ReadText(rows, scanVolumeColumn), ReadText(rows, scanChapterColumn), rows.GetBoolean(18),
                     scannedChapters is not null ? ReadText(rows, scanVolumeColumn) : ReadText(rows, 20),
                     [], null, scannedChapters ?? ReadText(rows, 23));
                 var suggestedEvidence = SuggestFileCoverage(path, evidence,
-                    ReadText(rows, 24), ReadAlternateTitles(rows, 25), ReadText(rows, 26), groupedChapter);
+                    ReadText(rows, 24), ReadAlternateTitles(rows, 25), ReadText(rows, 26), grouped?.Inferred == true ? null : groupedChapter);
                 coverage = coverage with
                 {
                     Evidence = suggestedEvidence ?? new(evidence.Volume, evidence.Chapters),

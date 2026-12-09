@@ -58,7 +58,7 @@ internal sealed partial class LibraryStore
             ? candidate.Row with { Chapter = "1", Inferred = true } : candidate.Row).ToArray();
     }
 
-    private static Dictionary<string, string> ReadGroupedChapterSuggestions(SqliteConnection database, SqliteTransaction transaction,
+    private static Dictionary<string, IntakeNumberingRow> ReadGroupedChapterSuggestions(SqliteConnection database, SqliteTransaction transaction,
         Guid root, string seriesKey)
     {
         using var command = database.CreateCommand();
@@ -78,7 +78,7 @@ internal sealed partial class LibraryStore
             ids = JsonSerializer.Deserialize<string[]>(rows.GetString(1)) ?? [];
         }
         return title is null ? [] : ReadIntakeNumbering(database, transaction, root, title, ids)
-            .Where(row => row.Chapter is not null).ToDictionary(row => row.FileId, row => row.Chapter!, StringComparer.Ordinal);
+            .Where(row => row.Chapter is not null).ToDictionary(row => row.FileId, StringComparer.Ordinal);
     }
 
     private static void WriteIntakeNumbering(SqliteConnection database, SqliteTransaction transaction, Guid root, IntakeNumberingEdit[] edits,

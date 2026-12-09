@@ -1,0 +1,74 @@
+name: T02 consumer qualification
+
+on:
+  pull_request:
+    paths: ['src/**', 'client/**', 'tests/**', 'extensions/**', 'docs/T02-CONSUMERS.md', '.github/workflows/t02-consumer-qualification.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  consumers:
+    if: startsWith(github.head_ref, 'feat/t02-consumer-qualification')
+    name: T02 inventory, exact parser workload and indexed upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==12.2.0
+      - name: Generate consumer inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          pattern='FromPath|ExpandChapters|ChapterForSelectedTitle|GroupedChapter|volume_hint|chapter_hint|chapter_sort|SortKey|useRangeStart|DeclaredCoverage|ExplicitChapterRange|EditionUnitForOrdering|ReadFolders|CAST\([^)]*(chapter|volume)[^)]*AS (REAL|INTEGER)|parseFloat|toFloatOrNull|Number\([^)]*(chapter|volume)|localeCompare'
+          git grep -n -E "$pattern" -- src client/src tests extensions > "$RUNNER_TEMP/t02-consumers.txt"
+          wc -l "$RUNNER_TEMP/t02-consumers.txt"
+          cut -d: -f1 "$RUNNER_TEMP/t02-consumers.txt" | sort | uniq -c
+      - name: Publish baseline
+        working-directory: baseline
+        run: |
+          (cd client && npm ci && npm run build)
+          dotnet restore src/MangaOrganizer.Server --locked-mode
+          dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish
+      - name: Publish candidate
+        run: |
+          (cd client && npm ci && npm run build)
+          dotnet restore src/MangaOrganizer.Server --locked-mode
+          dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish
+      - name: Measure exact parser workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project tests/publication_parser/PublicationParserSmoke.csproj --configuration Release | tee "$RUNNER_TEMP/t02-parser.txt"
+      - name: Verify client projections
+        run: node --test tests/file_coverage.test.mjs tests/series_chapter_map.test.mjs
+      - name: Verify indexed upgrade and scan reuse
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tests/t02_consumer_qualification.py --baseline baseline/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server | tee "$RUNNER_TEMP/t02-upgrade.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t02-consumer-qualification
+          path: |
+            ${{ runner.temp }}/t02-consumers.txt
+            ${{ runner.temp }}/t02-parser.txt
+            ${{ runner.temp }}/t02-upgrade.txt

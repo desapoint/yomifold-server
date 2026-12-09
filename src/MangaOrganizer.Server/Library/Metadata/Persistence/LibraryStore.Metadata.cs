@@ -333,11 +333,14 @@ internal sealed partial class LibraryStore
                 UNION
                 SELECT c.content_id, c.chapter, catalog.completed FROM coverage c JOIN catalog USING (volume, chapter)
                 WHERE catalog.canonical_id IS NULL
+            ), file_chapter_order AS (
+                SELECT content_id, chapter, completed,
+                    ROW_NUMBER() OVER (PARTITION BY content_id ORDER BY completed, chapter_sort(chapter), chapter) AS position
+                FROM file_chapter_rows
             ), file_chapters AS (
                 SELECT content_id, MIN(completed) AS completed,
-                    MIN(CASE WHEN NOT completed AND chapter GLOB '[0-9]*' AND chapter NOT GLOB '*[^0-9.]*'
-                        THEN CAST(chapter AS REAL) END) AS next_chapter
-                FROM file_chapter_rows GROUP BY content_id
+                    MAX(CASE WHEN NOT completed AND position = 1 THEN chapter END) AS next_chapter
+                FROM file_chapter_order GROUP BY content_id
             ), file_volumes AS (
                 SELECT a.content_id, MIN(v.completed) AS completed
                 FROM archives_by_volume a JOIN volume_status v USING(volume) GROUP BY a.content_id
@@ -376,8 +379,10 @@ internal sealed partial class LibraryStore
             }
             var path = rows.GetString(1);
             if (!rows.IsDBNull(3)) return new(rows.GetString(0), path, rows.GetInt32(3), rows.GetInt32(4), finishedFile);
-            var order = rows.IsDBNull(6) ? CoverOrder.ForFile(path, ReadText(rows, 2))
-                : new CoverOrder(Convert.ToDecimal(rows.GetDouble(6)), rows.GetBoolean(7) ? 0 : -1);
+            var nextChapter = ReadText(rows, 6);
+            var order = nextChapter is null ? CoverOrder.ForFile(path, ReadText(rows, 2))
+                : new CoverOrder(CoverOrder.ParseChapter(nextChapter) ?? decimal.MaxValue,
+                    rows.GetBoolean(7) ? 0 : -1, BookNumbers.SortKey(nextChapter));
             if (first is not null && order.CompareTo(firstOrder) >= 0) continue;
             firstOrder = order;
             first = new(rows.GetString(0), path, null, null, false);

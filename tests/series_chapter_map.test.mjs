@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { chapterCoverage, volumeCoverage } from '../client/src/duplicateCoverage.ts';
+import { comparePublicationLabels } from '../client/src/publicationLabelOrder.ts';
 import { buildSeriesStructure } from '../client/src/seriesStructure.ts';
 
 const structure = (options = {}) => buildSeriesStructure({ reviewed: [], editions: [], files: [], indexedVolumes: [], totalVolumes: null, ...options });
@@ -44,4 +46,17 @@ test('volume-only archives, collections, and unknown files retain distinct cover
   assert.deepEqual([...result.volumes[0].files].sort(), ['collection', 'volume']);
   assert.equal(result.volumes[1].chapters[0].label, '4.5');
   assert.deepEqual([...result.unassignedFiles], ['unknown']);
+});
+
+test('exact decimal and part order agrees across structure and duplicate displays', () => {
+  const labels = ['Extra: Afterword', '7.1 Part 10', '7b', '6.5', '7.025', '7#1', '6.1', '7.1 Part 2', '7a', '6.05', '0', '7'];
+  const ordered = ['0', '6.05', '6.1', '6.5', '7', '7#1', '7a', '7b', '7.025', '7.1 Part 2', '7.1 Part 10', 'Extra: Afterword'];
+  assert.deepEqual([...labels].sort(comparePublicationLabels), ordered);
+  const result = structure({ files: [file('a', labels, '1')] });
+  assert.equal(result.knownChapterLabels, labels.length);
+  assert.deepEqual(result.volumes[0].chapters.map(chapter => chapter.label), ordered);
+  const expected = labels.map(chapter => ({ volume: '1', chapter }));
+  assert.deepEqual(chapterCoverage([], expected).map(row => row.chapter), ordered);
+  assert.deepEqual(volumeCoverage([], ['6.5', '6.05', '6.1', '7'].map(volume => ({ volume, chapter: '1' }))).map(row => row.volume),
+    ['6.05', '6.1', '6.5', '7']);
 });
