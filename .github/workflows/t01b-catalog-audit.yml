@@ -33,7 +33,7 @@ jobs:
           rg -l --color never -e "$pattern" src/MangaOrganizer.Server client/src tests extensions/mihon
           wc -l "$RUNNER_TEMP/t01b-consumers.txt"
           cat "$RUNNER_TEMP/t01b-consumers.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: t01b-baseline-consumers
           path: ${{ runner.temp }}/t01b-consumers.txt

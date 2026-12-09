@@ -102,6 +102,7 @@ internal static partial class IntakeNaming
         // must be supplied independently of the inventory's coverage toggle.
         var expected = assigned.Select(item => new PublicationCoverageMember(
             item[0].Length == 0 ? null : item[0], item[1])).Distinct().ToArray();
+        var unreviewed = expected.Length == 0 && manualVolume is null;
         if (expected.Length == 0 && manualVolume is not null)
         {
             volume = manualVolume;
@@ -147,6 +148,7 @@ internal static partial class IntakeNaming
                 NumericPublicationLabel.Parse(member.Chapter) is null)) &&
             (ReleaseNameParser.DeclaredCoverageForPath(target, title) is not { } roundTrip ||
                 !roundTrip.ToHashSet().SetEquals(expected))) return original;
+        if (unreviewed && !PreservesNumberingEvidence(original, target, title)) return original;
         return target;
 
         string Render(IntakeNamingBlock block)
@@ -185,6 +187,45 @@ internal static partial class IntakeNaming
         string? Chapter(IntakeNamingBlock block) =>
             oneShot ? null : expected.Length > 0 ? ChaptersLabel(expected.Select(item => item.Chapter), block) :
             chapter is null ? null : ChaptersLabel([chapter], block);
+    }
+
+    // Preserve rich unreviewed declarations before offering a rename.
+    // Reviewed assignments and simple legacy custom templates stay authoritative.
+    private static bool PreservesNumberingEvidence(string original, string target, string title)
+    {
+        var source = ReleaseNameParser.ParsePathStem(original, title);
+        var rich = source.SeasonAliases.Length > 0 || source.EditionContexts.Length > 0 ||
+            source.AmbiguousVolumeTags.Length > 0 || source.VolumeContextConflict is not null ||
+            source.ReleaseAnnotations.Any(a => a.Kind == ReleaseAnnotationKind.Revision && a.ChapterClaimOffset.HasValue) ||
+            source.Claims.Any(c => c.Kind == NumberingKind.EditionUnit ||
+                c.Kind == NumberingKind.Volume && c.Interval is not null ||
+                c.Confidence == NumberingConfidence.Unresolved) ||
+            source.Claims.Count(c => c.Kind == NumberingKind.Volume) > 1 ||
+            source.Diagnostics.Any(d => d.Code == ParseDiagnosticCode.AmbiguousVolumeMembership);
+        if (!rich && !source.Claims.Any(c => c.Part is not null || c.Extra is not null)) return true;
+        if (source.VolumeContextConflict is not null || source.Claims.Any(c => c.Confidence == NumberingConfidence.Unresolved) ||
+            source.Diagnostics.Any(d => d.Code == ParseDiagnosticCode.AmbiguousVolumeMembership)) return original == target;
+        if (source.Claims.Any(c => c.Part is not null || c.Extra is not null))
+        {
+            var members = ReleaseNameParser.DeclaredCoverageForPath(original, title);
+            var roundTrip = ReleaseNameParser.DeclaredCoverageForPath(target, title);
+            if (members is null || roundTrip is null || !members.ToHashSet().SetEquals(roundTrip)) return false;
+        }
+        if (!rich) return true;
+        var candidate = ReleaseNameParser.ParsePathStem(target, title);
+        return source.Claims.Select(ClaimKey).SequenceEqual(candidate.Claims.Select(ClaimKey)) &&
+            source.EditionContexts.Select(c => c.Kind).SequenceEqual(candidate.EditionContexts.Select(c => c.Kind)) &&
+            source.SeasonAliases.Select(AliasKey).SequenceEqual(candidate.SeasonAliases.Select(AliasKey)) &&
+            source.AmbiguousVolumeTags.Select(t => t.RawLabel).SequenceEqual(candidate.AmbiguousVolumeTags.Select(t => t.RawLabel)) &&
+            source.ReleaseAnnotations.Where(a => a.Kind == ReleaseAnnotationKind.Revision && a.ChapterClaimOffset.HasValue)
+                .Select(a => a.Value).SequenceEqual(candidate.ReleaseAnnotations.Where(a => a.Kind == ReleaseAnnotationKind.Revision &&
+                    a.ChapterClaimOffset.HasValue).Select(a => a.Value));
+
+        static object ClaimKey(NumberingClaim c) => (c.Kind, c.Namespace, c.Confidence, c.Label?.Value,
+            c.Interval?.First.Value, c.Interval?.Last.Value, c.Interval?.HasWholeNumberSyntax,
+            c.Part?.CanonicalSuffix, c.Extra?.CanonicalLabel, c.EditionKind, c.VolumeScope?.Value);
+        static object AliasKey(SeasonEpisodeAlias a) => (a.Season?.Value, a.Episode?.Value, a.Confidence,
+            a.AbsoluteChapterClaimOffset.HasValue);
     }
 
     private static bool HasValue(string? value) => !string.IsNullOrEmpty(value);

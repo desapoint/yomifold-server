@@ -157,10 +157,7 @@ internal static class AuditRegression
             Case(id, stem, $"declared chapters 5..10; bundle title={expectedTitle}; work={expectedWork}; no single chapter or volume",
                 () => {
                     var parsed = ReleaseNameParser.ParseStem(stem);
-                    // Reflection is intentionally limited to the red baseline:
-                    // the model does not yet expose this required observation.
-                    var bundleTitle = typeof(ParsedReleaseName).GetProperty("BundleTitleCandidate")?.GetValue(parsed) as string;
-                    return bundleTitle == expectedTitle && parsed.ChapterTitleCandidate is null &&
+                    return parsed.BundleTitleCandidate == expectedTitle && parsed.ChapterTitleCandidate is null &&
                         parsed.VolumeTitleCandidate is null && parsed.SeriesTitleCandidate == expectedWork &&
                         ReleaseNameParser.CompatibilityHints(stem + ".cbz", false) == (null, null) &&
                         ReleaseNameParser.ExplicitChapterRange(stem)?.SequenceEqual(new[] { "5", "6", "7", "8", "9", "10" }) == true;
@@ -198,7 +195,18 @@ internal static class AuditRegression
         Hints("A06", "Omnibus 01.cbz", null, null);
         Hints("A07", "Vol.1-3 Ch.1-30.cbz", null, null);
         Hints("A08", "Vol.1-3/Ch.4.cbz", null, "4");
-        Hints("A09", "Vol.3/Ch.7 (v02).cbz", null, "7");
+        Case("A09", "Vol.3/Ch.7 (v02).cbz", "volume=3 provisional; chapter=7; retain competing volume=2; no resolved membership",
+            () => {
+                const string path = "Vol.3/Ch.7 (v02).cbz";
+                var parsed = ReleaseNameParser.ParsePathStem(path);
+                return ReleaseNameParser.CompatibilityHints(path, false) == ("3", "7") &&
+                    ReleaseNameParser.CompatibilityHints(path, true) == ("3", "7") &&
+                    parsed.VolumeContextConflict is { Ancestor.Label.Value: "3", Filename.Label.Value: "2" } &&
+                    parsed.AmbiguousVolumeTags.Single().RawText == "(v02)" &&
+                    parsed.Diagnostics.Any(d => d.Code == ParseDiagnosticCode.ConflictingVolumeContext) &&
+                    parsed.Claims is [{ Kind: NumberingKind.Chapter, Namespace: NumberingNamespace.Unknown, VolumeScope: null }] &&
+                    ReleaseNameParser.DeclaredCoverageForPath(path) is null;
+            });
         Hints("A10", "Ch.7 (v2).cbz", null, "7");
         Hints("A11", "Ch.10-5.cbz", null, null);
         Hints("A12", "Ch.5-10-12.cbz", null, null);
@@ -230,6 +238,31 @@ internal static class AuditRegression
         Case("A26", "Ch.1+Ch.3", "explicit sparse members 1 and 3; never fill hole 2",
             () => ReleaseNameParser.DeclaredCoverageForPath("Ch.1+Ch.3.cbz")?.SequenceEqual(
                 new[] { new PublicationCoverageMember(null, "1"), new(null, "3") }) == true);
+
+        // Keep observed labels separate from the numbering scheme. The
+        // owner's reset/continuation heuristic requires later archive and
+        // sibling evidence and manual validation (T04–T06).
+        foreach (var (id, stem, v, label) in new[] {
+            ("N01", "Vol.1 Ch.1", "1", "1"),
+            ("N02", "Vol.2 Ch.1", "2", "1"),
+            ("N03", "Vol.2 Ch.12", "2", "12"),
+            ("N04", "Vol.3 Ch.1", "3", "1"),
+            ("N05", "Vol.3 Ch.25", "3", "25")
+        })
+            Case(id, stem, $"volume={v}; observed chapter={label}; no inferred absolute/local namespace",
+                () => ReleaseNameParser.ParseStem(stem).Claims.Single(c => c.Kind == NumberingKind.Chapter) is
+                    { Namespace: NumberingNamespace.Unknown } claim && claim.Label?.Value == label && claim.VolumeScope?.Value == v);
+        Case("N06", "Vol.2/Ch.1.cbz", "parent volume=2, observed chapter=1, scheme unresolved",
+            () => ReleaseNameParser.CompatibilityHints("Vol.2/Ch.1.cbz", false) == ("2", "1") &&
+                ReleaseNameParser.ParsePathStem("Vol.2/Ch.1.cbz").Claims.Single().Namespace == NumberingNamespace.Unknown);
+        Case("N07", "Vol.2 Ch.1 - [Season 2] Ep.0", "explicit absolute alias remains distinct from ordinary volume scope",
+            () => ReleaseNameParser.ParseStem("Vol.2 Ch.1 - [Season 2] Ep.0").Claims.Single(c => c.Kind == NumberingKind.Chapter).Namespace == NumberingNamespace.Absolute);
+        Hints("F01.08", "12. (C101) [Fixture Creator] Harbor Tale Ch.5.cbz", null, "5");
+        Name("F02.17", "Vol.1-3", null, null, "{title} - {original}", Original("Harbor Tale - Vol.1-3"));
+        Name("F02.18", "C37v2", null, "37", "{title} - {original}", Original("Harbor Tale - C37v2"));
+        Case("F07.09", "Chapter Oneshot/", "named extra raw observation and no legacy physical member",
+            () => ReleaseNameParser.ParseArchiveFolder("Chapter Oneshot").Claims is [{ RawText: "Chapter Oneshot", Offset: 0, Length: 15 }] &&
+                ReleaseNameParser.LegacyArchiveFolderMember("Chapter Oneshot") is null);
 
         Console.WriteLine($"T02 audit regression: {total - failed}/{total} passed, {failed} failed.");
         if (failed != 0) throw new InvalidOperationException($"{failed} audit regression cases failed");
@@ -272,6 +305,8 @@ internal static class AuditRegression
             },
             diagnostics = parsed.Diagnostics.Select(d => d.Code.ToString()),
             ambiguous = parsed.AmbiguousVolumeTags.Select(t => t.RawText),
+            volumeConflict = parsed.VolumeContextConflict is { } conflict ? new { parent = conflict.Ancestor.RawText,
+                suffix = conflict.Filename.RawText } : null,
             aliases = parsed.SeasonAliases.Select(a => new { season = a.Season?.Value, episode = a.Episode?.Value, absoluteOffset = a.AbsoluteChapterClaimOffset }),
             annotations = parsed.ReleaseAnnotations.Select(a => new { kind = a.Kind.ToString(), raw = a.RawText, value = a.Value }),
             declaredCoverage = archive ? null : ReleaseNameParser.DeclaredCoverageForPath(path),

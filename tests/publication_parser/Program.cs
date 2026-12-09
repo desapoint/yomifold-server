@@ -157,7 +157,8 @@ foreach (var stem in new[] { "Ch.7 (v2)", "Ch.7 [v2]", "Ch.7 [v02]", "Vol.3 Ch.7
 }
 Hints("Series/Vol.4/Ch.7 (v2).cbz", "4", "7");
 Hints("Vol.3 Ch.7 (v02).cbz", "3", "7");
-Hints("Series/Vol.3/Ch.7 (v02).cbz", null, "7");
+// Owner-approved A09: explicit parent is a provisional hint, not a verified mapping.
+Hints("Series/Vol.3/Ch.7 (v02).cbz", "3", "7");
 Hints("Series/Vol.2/Ch.7 (v02).cbz", "2", "7");
 Hints("Series [Group Ch.9].cbz", null, null);
 Hints("Series [Vol.2 Digital].cbz", null, null);

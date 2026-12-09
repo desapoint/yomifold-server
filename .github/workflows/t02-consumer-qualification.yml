@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   consumers:
-    if: startsWith(github.head_ref, 'feat/t02-consumer-qualification')
+    if: startsWith(github.head_ref, 'feat/t02-consumer-qualification') || startsWith(github.head_ref, 'feat/t02-audit-remediation')
     name: T02 inventory, exact parser workload and indexed upgrade
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -64,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           python tests/t02_consumer_qualification.py --baseline baseline/publish/MangaOrganizer.Server --candidate publish/MangaOrganizer.Server | tee "$RUNNER_TEMP/t02-upgrade.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: t02-consumer-qualification

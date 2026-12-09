@@ -27,7 +27,7 @@ jobs:
         run: |
           set -o pipefail
           dotnet run --project tests/publication_parser --configuration Release -- --audit-only | tee "$RUNNER_TEMP/t02-audit.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: t02-audit-results
