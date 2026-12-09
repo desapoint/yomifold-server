@@ -512,3 +512,9 @@ T01A structural implementation and PR qualification complete. Next: T01B catalog
 - Draft [PR #163](https://github.com/desapoint/yomifold-server/pull/163) opened; initial head `e696b525417adcc63e229264e1236d33da7b84ef`. Source review of the replaced legacy folder grammar identified the supported `Vol_02-Ch_0000` form: the shared range lexer would otherwise interpret the explicit chapter marker as a mixed-kind endpoint. Preserve the forward volume-to-chapter dash separator as a separate scoped claim (including a following chapter range); retain the reverse mixed-kind rejection. Added exact hint and declared-scope tests; prior assertions unchanged. Exact candidate CI required.
 
 - [Initial seventh-slice Linux parser job](https://github.com/desapoint/yomifold-server/actions/runs/48395141166/job/148629373265) passed the previous six suites, then failed EA03 at Program.cs:669 (no claim for prefixed plural `Chapters 36-40`). Actual audit A03 uses this plural spelling. Add bounded English/French plural chapter markers to the shared lexer; keep newly recognized plural wrappers out of the legacy single-folder physical adapter. Original EA03 assertion retained; added localized plural and nonprojection tests. Requalify exact corrected head.
+
+### T02 — independent final consumer slice started (2026-12-09)
+
+- Qualified baseline: #162 merge `8383ebc496b33ad49857eacc4ebc3ba27d5baa1f`; fresh main foundation and migrations pass, release packages passed at last inspection (publication running).
+- Archive/parser acceptance #163 remains in qualification. This independent slice starts from qualified main, not the pending #163 head, and does not require its implementation. Keep both unmerged; integrate in dependency order and preserve both progress histories.
+- Documented exact consumer findings and test scope in docs/T02-CONSUMERS.md. Final T02 qualification requires the combined tree and actual CI evidence; no T03 work.
