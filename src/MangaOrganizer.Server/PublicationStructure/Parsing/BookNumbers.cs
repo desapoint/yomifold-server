@@ -28,14 +28,12 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
     {
         var end = 0;
         while (end < label.Length && (char.IsAsciiDigit(label[end]) || label[end] == '.')) end++;
-        if (end == 0 || !IsNumber(label[..end])) return "2" + label.ToUpperInvariant();
-        var digits = Canonical(label[..end]).Split('.', 2);
-        var whole = digits[0];
-        var fraction = digits.Length == 2 ? digits[1] : "";
+        var number = end == 0 ? null : NumericPublicationLabel.Parse(label[..end]);
+        if (number is null) return "2" + label.ToUpperInvariant();
         var part = label[end..].Trim().ToUpperInvariant();
         if (part.StartsWith("PART ", StringComparison.Ordinal))
             part = "PART " + part[5..].PadLeft(4, '0');
-        return "1" + whole.PadLeft(7, '0') + "." + fraction.PadRight(6, '0') + "." + part;
+        return "1" + number.SortKey + "." + part;
     }
 
     public static string[]? ExpandChapters(string[]? values)

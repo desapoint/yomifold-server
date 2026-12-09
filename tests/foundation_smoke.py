@@ -3186,6 +3186,23 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
             ("T02A Bare suffix.cbz", None, "1", ["1"]),
             ("T02A Bare suffix 3.cbz", None, "3", ["3"]),
         ],
+        # T02 first typed-parser slice: verify the actual scan/coverage/catalog
+        # projections as well as the pure parser's richer in-memory result.
+        "T02B Exact labels": [
+            ("Ch.6.05.cbz", None, "6.05", ["6.05"]),
+            ("Ch.6.1.cbz", None, "6.1", ["6.1"]),
+            ("Ch.006.50.cbz", None, "6.5", ["6.5"]),
+            ("Ch.7.cbz", None, "7", ["7"]),
+        ],
+        "T02B Fractional interval": [
+            ("Volume 2/Ch.5.5-10.cbz", "2", None, []),
+        ],
+        "T02B Collection context": [
+            ("Vol.1-3/Ch.4.cbz", None, "4", ["4"]),
+        ],
+        "T02B Aggregate volume": [
+            ("Vol.1-3 Ch.1-30.cbz", None, None, []),
+        ],
     }
     ordinal = 0
     first_cover_dimensions = {}

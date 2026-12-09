@@ -43,19 +43,19 @@ internal sealed record NumericPublicationLabel : IComparable<NumericPublicationL
 
     internal int WholePart => int.Parse(Value.Split('.', 2)[0], CultureInfo.InvariantCulture);
 
-    public int CompareTo(NumericPublicationLabel? other)
+    // Match the legacy BookNumbers ordering exactly for numeric labels.
+    internal string SortKey
     {
-        if (other is null) return 1;
-        var left = Value.Split('.', 2);
-        var right = other.Value.Split('.', 2);
-        var length = left[0].Length.CompareTo(right[0].Length);
-        if (length != 0) return length;
-        var whole = string.CompareOrdinal(left[0], right[0]);
-        if (whole != 0) return whole;
-        return string.CompareOrdinal(
-            (left.Length == 2 ? left[1] : "").PadRight(6, '0'),
-            (right.Length == 2 ? right[1] : "").PadRight(6, '0'));
+        get
+        {
+            var digits = Value.Split('.', 2);
+            return digits[0].PadLeft(7, '0') + "." +
+                (digits.Length == 2 ? digits[1] : "").PadRight(6, '0');
+        }
     }
+
+    public int CompareTo(NumericPublicationLabel? other) =>
+        other is null ? 1 : string.CompareOrdinal(SortKey, other.SortKey);
 }
 
 internal enum NumberingKind { Chapter, Volume }
