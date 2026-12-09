@@ -3172,6 +3172,12 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
         "T02A Em dash range": [("Volume 2/Ch.5—10.cbz", "2", None, list(map(str, range(5, 11))))],
         "T02A Explicit volume range": [("Vol.2 Ch.5-10.cbz", "2", None, list(map(str, range(5, 11))))],
         "T02A Bundle title": [("Volume 2/Ch.5-10 - Reunion.cbz", "2", None, list(map(str, range(5, 11))))],
+        # Unscoped bundle evidence is not published as volume coverage yet.
+        # Its valid range start must nevertheless beat a later chapter for cover.
+        "T02A Unscoped range cover": [
+            ("Ch.5-10.cbz", None, None, []),
+            ("Ch.11.cbz", None, "11", ["11"]),
+        ],
         "T02A Series 2": [
             ("T02A Series 2 Ch.006.50 (2021) [group].cbz", None, "6.5", ["6.5"]),
             ("T02A Series 2 Ch.7 (v2).cbz", None, "7", ["7"]),
@@ -3182,7 +3188,9 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
         ],
     }
     ordinal = 0
+    first_cover_dimensions = {}
     for title, files in samples.items():
+        first_cover_dimensions[title] = (19 + ordinal, 33 + ordinal)
         for relative, _, _, _ in files:
             target = path / title / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -3229,8 +3237,8 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
                 identities[item["relativePath"]] = (item["id"], item["contentId"], item["seriesKey"])
             details = json.loads(owner.request(group_url + "/details", 200))
             assert details["availableChapters"] == len({(volume, label) for _, volume, _, labels in expected for label in labels}), details
-            if title == "OshiNoKo":
-                assert webp_dimensions(owner.request(group_url + "/cover?localOnly=true", 200)) == (19, 33)
+            if title in ("OshiNoKo", "T02A Unscoped range cover"):
+                assert webp_dimensions(owner.request(group_url + "/cover?localOnly=true", 200)) == first_cover_dimensions[title]
         invalid_rows = owner.files(root_id, "?search=T02A+Invalid+ranges&includeCoverage=true")["items"]
         assert {item["relativePath"] for item in invalid_rows} == {
             "T02A Invalid ranges/Volume 3/" + name for name in invalid_names
