@@ -3413,6 +3413,8 @@ def verify_intake_coverage_roundtrip(owner, root, path):
          "Extra - Afterword", {("", "Extra: Afterword")}),
         ("T02G Part identity", "Ch.9", "", ["007.10 Part 10"],
          "Ch.7.1 Part 10", {("", "7.1 Part 10")}),
+        ("T02G Legacy scopes", "Vol.01", "", ["2:7, 3:8, 3:Extra: Afterword"],
+         "Vol.2 Ch.7 + Vol.3 Ch.8+Extra - Afterword", {("2", "7"), ("3", "8"), ("3", "Extra: Afterword")}),
     ]
     inferred_title = "T02G Inferred range"
     inferred_name = inferred_title + "/Vol.02 Ch.1-4.cbz"
@@ -3526,6 +3528,7 @@ def verify_intake_coverage_roundtrip(owner, root, path):
     tag_before = json.loads(owner.request(f"/api/versions/{root}/files/{before[extra_title]['id']}", 200))["tags"]
     for title, target in expected_paths.items():
         (path / sources[title]).rename(path / target)
+    (path / inferred_name).rename(path / inferred["intakePath"])
     owner.scan(root)
     owner.scan(root, full=True)
     for title, _, _, _, _, members in cases:
@@ -3534,6 +3537,9 @@ def verify_intake_coverage_roundtrip(owner, root, path):
         assert renamed["seriesKey"] == before[title]["seriesKey"] and member_pairs(renamed) == members, renamed
         assert renamed["coverage"]["reviewed"] and renamed["intakePath"] == expected_paths[title], renamed
         assert all(references(title).get(reference) == canonical for reference, canonical in ids_before[title].items()), title
+    inferred_after = file_for(inferred_title, suggest=True)
+    assert inferred_after["contentId"] == inferred["contentId"] and inferred_after["relativePath"] == inferred["intakePath"]
+    assert inferred_after["coverage"]["chapters"] == ["1", "2", "3", "4"] and not inferred_after["coverage"].get("reviewed"), inferred_after
     reading_after = json.loads(owner.request(urls[first_title] + "/details?published=true", 200))["reading"]
     assert reading_before["contentId"] == reading_after["contentId"] and reading_before["pageIndex"] == reading_after["pageIndex"] == 1
     renamed_extra = file_for(extra_title)
@@ -3550,6 +3556,18 @@ def verify_intake_coverage_roundtrip(owner, root, path):
     proposed = file_for(copy_title, suggest=True)
     assert proposed["coverage"]["chapters"] == [] and not proposed["coverage"].get("reviewed"), proposed
     assert set(proposed["coverage"]["suggestion"]["chapters"]) == {"1:1", "1:2", "1:3", "2:4", "2:6.05", "2:Extra: Afterword"}, proposed
+    alias_name = "T02G Harbor Serial 01-04.cbz"
+    with ZipFile(path / alias_name, "w") as archive:
+        archive.writestr("01.png", synthetic_png(146, 41, 62))
+    owner.scan(root)
+    alias_file = file_for("T02G Harbor Serial")
+    assert alias_file["coverage"]["chapters"] == [], alias_file
+    owner.request(f"{LIBRARY_ROOTS}/{root}/series/{alias_file['seriesKey']}/metadata", 200,
+                  method="PUT", token=owner.csrf(), body={"title": "T02G Verified Harbor",
+                      "alternateTitles": ["T02G Harbor Serial"], "kind": "manga"})
+    alias_review = file_for("T02G Verified Harbor", suggest=True)
+    assert alias_review["coverage"]["chapters"] == [] and alias_review["coverage"]["suggestion"]["chapters"] == ["1", "2", "3", "4"], alias_review
+    (path / alias_name).unlink()
     for title in (*sources, inferred_title, copy_title):
         rmtree(path / title)
     owner.scan(root)

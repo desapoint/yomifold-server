@@ -615,4 +615,12 @@ Check(ReleaseNameParser.DeclaredCoverageForPath("Harbor Epic/Vol.1-3 Ch.1-30.cbz
     "No invented aggregate membership");
 Check(ReleaseNameParser.DeclaredCoverageForPath("Harbor Epic/Vol.1 Ch.5.5-10.cbz") is null,
     "No invented fractional interval members");
+var aliasPath = "Harbor Serial 01-04.cbz";
+var verifiedAlias = ReleaseNameParser.MatchingVerifiedTitle(aliasPath, "Harbor Chronicles", ["Harbor Serial"]);
+Check(verifiedAlias == "Harbor Serial" && ReleaseNameParser.DeclaredCoverageForPath(aliasPath, verifiedAlias)?.Length == 4,
+    "Verified alternate title supplies bare range context");
+var exactWorkPath = "Harbor Serial 8.cbz";
+var exactWork = ReleaseNameParser.MatchingVerifiedTitle(exactWorkPath, "Harbor Serial 8", ["Harbor Serial"]);
+Check(exactWork == "Harbor Serial 8" && ReleaseNameParser.DeclaredCoverageForPath(exactWorkPath, exactWork) is null,
+    "Longer verified title protects meaningful final digits");
 Console.WriteLine("T02 intake coverage and qualified naming grammar smoke assertions passed.");

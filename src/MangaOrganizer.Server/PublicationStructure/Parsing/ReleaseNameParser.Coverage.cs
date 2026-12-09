@@ -6,6 +6,18 @@ internal sealed record PublicationCoverageMember(string? Volume, string Chapter)
 
 internal static partial class ReleaseNameParser
 {
+    internal static string? MatchingVerifiedTitle(string path, string? savedTitle, IEnumerable<string> alternateTitles)
+    {
+        if (path.Length > 32768) return null;
+        var stem = Path.GetFileNameWithoutExtension(path.Split('/')[^1]);
+        // Prefer the longest complete verified prefix, even if its numeric
+        // expression is unresolved. Never fall through to a shorter alias
+        // that would reinterpret digits in the actual work title.
+        return alternateTitles.Prepend(savedTitle).OfType<string>()
+            .OrderByDescending(title => title.Length)
+            .FirstOrDefault(title => ParseForTitle(stem, title) is not null);
+    }
+
     internal static PublicationCoverageMember[]? DeclaredCoverageForPath(string path, string? knownSeriesTitle = null)
     {
         if (path.Length > 32768) return null;
