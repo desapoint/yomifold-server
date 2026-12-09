@@ -88,13 +88,27 @@ internal static partial class ReleaseNameParser
                 if (part is { } partMatch && claim.Interval is null &&
                     claim.Confidence != NumberingConfidence.Unresolved)
                 {
-                    claim = claim with
+                    if (HasDashNumericTail(stem, partMatch.End, limit))
                     {
-                        Part = partMatch.Part,
-                        RawText = stem[match.Index..partMatch.End],
-                        Length = partMatch.End - match.Index
-                    };
-                    end = partMatch.End;
+                        diagnostics.Add(new(ParseDiagnosticCode.AmbiguousNumericSuffix, match.Index, limit - match.Index));
+                        claim = claim with
+                        {
+                            Confidence = NumberingConfidence.Unresolved,
+                            RawText = stem[match.Index..limit],
+                            Length = limit - match.Index
+                        };
+                        end = limit;
+                    }
+                    else
+                    {
+                        claim = claim with
+                        {
+                            Part = partMatch.Part,
+                            RawText = stem[match.Index..partMatch.End],
+                            Length = partMatch.End - match.Index
+                        };
+                        end = partMatch.End;
+                    }
                 }
                 // Bare members need stronger boundaries than explicitly
                 // marked members. Do not turn a year or lexical title tail
@@ -343,6 +357,14 @@ internal static partial class ReleaseNameParser
     }
 
     private readonly record struct PartMatch(ChapterPart Part, int End);
+
+    private static bool HasDashNumericTail(string stem, int end, int limit)
+    {
+        var tail = stem.AsSpan(end, limit - end).TrimStart();
+        if (tail.IsEmpty || tail[0] is not ('-' or '–' or '—')) return false;
+        var remainder = tail[1..].TrimStart();
+        return !remainder.IsEmpty && char.IsAsciiDigit(remainder[0]);
+    }
 
     private static PartMatch? ReadChapterPart(string stem, int start, int limit)
     {
