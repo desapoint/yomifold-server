@@ -670,6 +670,9 @@ Check(rangeWrapper.Claims.Single().Interval?.DeclaredMembers().Select(item => it
     .SequenceEqual(new[] { "36", "37", "38", "39", "40" }) == true &&
     ReleaseNameParser.LegacyArchiveFolderMember(rangeWrapper.OriginalStem) is null,
     "EA03 wrapper declaration does not become physical chapter");
+Check(ReleaseNameParser.ParseArchiveFolder("Chapitres 0-107").Claims.Single().Interval?.Last.Value == "107" &&
+    ReleaseNameParser.LegacyArchiveFolderMember("Chapters 1") is null,
+    "Plural chapter markers retain wrapper declarations without widening legacy spans");
 var revisedFolder = ReleaseNameParser.ParseArchiveFolder("[Fixture Group] - Harbor Epic C37v2");
 Check(revisedFolder.Claims.Single().Label?.Value == "37" &&
     revisedFolder.ReleaseAnnotations.Single(item => item.Kind == ReleaseAnnotationKind.Revision).Value == "2",

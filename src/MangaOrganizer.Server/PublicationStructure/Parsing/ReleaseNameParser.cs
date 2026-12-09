@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 internal static partial class ReleaseNameParser
 {
     internal const string VolumeMarker = "volume|vol|v|tome|t";
-    internal const string ChapterMarker = "chapter|chapitre|chap|ch|c|capítulo|capitulo|cap|kapitel|episode|ep";
+    internal const string ChapterMarker = "chapters?|chapitres?|chap|ch|c|capítulo|capitulo|cap|kapitel|episode|ep";
     private const string NumericToken = @"[0-9]+(?:\.[0-9]+)*";
     private const string EditionMarker = @"omnibus(?:\s+edition)?|deluxe(?:\s+edition)?|collector['’]s\s+edition|compilation(?:\s+edition)?";
     private const string Markers = "(?:(?<edition>" + EditionMarker + ")|(?<volume>" + VolumeMarker + ")|(?<chapter>" + ChapterMarker + "))";

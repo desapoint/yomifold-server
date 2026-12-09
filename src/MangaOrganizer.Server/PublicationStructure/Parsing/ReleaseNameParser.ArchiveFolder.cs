@@ -70,5 +70,10 @@ internal static partial class ReleaseNameParser
         claim.Part is null && claim.Extra is null && claim.Interval is null &&
         claim.RawJoinBefore is null && !claim.IsContextualBare && !claim.IsContextualVolumeTag &&
         claim.RawText.Length > claim.RawLabel.Length &&
-        char.IsLetter(claim.RawText[0]) && claim.RawText.EndsWith(claim.RawLabel, StringComparison.Ordinal);
+        char.IsLetter(claim.RawText[0]) &&
+        // The newly recognized plural wrapper syntax is declaration evidence,
+        // not new physical eligibility for the legacy reader.
+        !claim.RawText.StartsWith("chapters", StringComparison.OrdinalIgnoreCase) &&
+        !claim.RawText.StartsWith("chapitres", StringComparison.OrdinalIgnoreCase) &&
+        claim.RawText.EndsWith(claim.RawLabel, StringComparison.Ordinal);
 }
