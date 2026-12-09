@@ -78,10 +78,50 @@ internal sealed record NamedExtra(NamedExtraKind Kind, string RawText, string Ca
 
 internal static class PublicationChapterOrdering
 {
+    public static string CanonicalLabel(string label)
+    {
+        var normalized = string.Join(' ', label.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var end = 0;
+        while (end < normalized.Length && (char.IsAsciiDigit(normalized[end]) || normalized[end] == '.')) end++;
+        var number = end == 0 ? null : NumericPublicationLabel.Parse(normalized[..end]);
+        if (number is not null)
+        {
+            var suffix = normalized[end..].Trim();
+            if (suffix.Length == 1 && char.IsAsciiLetter(suffix[0]))
+                return number.Value + suffix.ToLowerInvariant();
+            if (suffix.StartsWith('#') &&
+                int.TryParse(suffix[1..], NumberStyles.None, CultureInfo.InvariantCulture, out var hashOrdinal))
+                return number.Value + "#" + hashOrdinal.ToString(CultureInfo.InvariantCulture);
+            if (suffix.StartsWith("PART ", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(suffix[5..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var part))
+                return number.Value + " Part " + part.ToString(CultureInfo.InvariantCulture);
+            return suffix.Length == 0 ? number.Value : number.Value + " " + suffix;
+        }
+
+        var colon = normalized.IndexOf(':');
+        if (colon > 0 && normalized[..colon].Trim().Equals("extra", StringComparison.OrdinalIgnoreCase))
+            return "Extra: " + normalized[(colon + 1)..].Trim();
+        var compact = new string(normalized.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        return compact switch
+        {
+            "special" => "Special",
+            "prologue" => "Prologue",
+            "epilogue" => "Epilogue",
+            "bonus" => "Bonus",
+            "omake" => "Omake",
+            "sidestory" => "Side Story",
+            "oneshot" => "Oneshot",
+            "interlude" => "Interlude",
+            "afterword" => "Afterword",
+            _ => normalized
+        };
+    }
+
     // Numeric base first; suffix parts are compared without coercing them to
     // decimals. Unknown named extras use a stable ordinal fallback.
     public static string SortKey(string label)
     {
+        label = CanonicalLabel(label);
         var end = 0;
         while (end < label.Length && (char.IsAsciiDigit(label[end]) || label[end] == '.')) end++;
         var number = end == 0 ? null : NumericPublicationLabel.Parse(label[..end]);
