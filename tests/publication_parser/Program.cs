@@ -253,8 +253,8 @@ var partOrder = new[] { "7 Part 10", "7.1 Part 10", "7b", "7.1", "7 Part 2", "7a
     .OrderBy(PublicationChapterOrdering.SortKey, StringComparer.Ordinal).ToArray();
 Check(partOrder.SequenceEqual(new[] { "7", "7#1", "7a", "7b", "7 Part 2", "7 Part 10", "7.1", "7.1 Part 2", "7.1 Part 10" }),
     "Exact decimal and natural part order");
-Check(PublicationChapterOrdering.SortKey("7 Part 2") < PublicationChapterOrdering.SortKey("7 Part 10"),
-    "Ordinal part order");
+Check(string.CompareOrdinal(PublicationChapterOrdering.SortKey("7 Part 2"),
+    PublicationChapterOrdering.SortKey("7 Part 10")) < 0, "Ordinal part order");
 foreach (var (raw, canonical) in new[]
 {
     ("007.50 Part 02", "7.5 Part 2"),
