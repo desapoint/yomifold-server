@@ -38,7 +38,7 @@ class Release:
 # accidentally hiding a false parse. Controls use matching explicit syntax.
 AUDIT_RELEASES = (
     Release("F01.01", "AuditFixture Convention", "(C101) [Fixture Creator] Harbor Tale.cbz", None, None),
-    Release("F01.02", "AuditFixture Convention Chapter", "(C101) [Fixture Creator] Harbor Tale Ch.5.cbz", None, "5", ("5",)),
+    Release("F01.02", "AuditFixture Convention Chapter", "(C101) [Fixture Artist] Ocean Tale Ch.5.cbz", None, "5", ("5",)),
     Release("F01.03", "AuditFixture Explicit Chapter", "[Ch.101].cbz", None, "101", ("101",)),
     Release("F02.01", "AuditFixture Volume Interval", "Vol.1-3.cbz", None, None, preserve_name=True),
     Release("F02.02", "AuditFixture Volume List", "Vol.1+Vol.3.cbz", None, None, preserve_name=True),
@@ -205,8 +205,17 @@ def verify_audit_fixtures(owner, root, path, png, library_roots):
     try:
         owner.scan(root)
         rows = inventory(owner, root, entries)
+        failures = []
         for case in cases:
-            assert_projection(case, rows[case.path])
+            row = rows[case.path]
+            print("T02 INITIAL", case.case, json.dumps({"path": case.path, **observed(row),
+                  "seriesKey": row["seriesKey"]}), flush=True)
+            try:
+                assert_projection(case, row)
+            except AssertionError as error:
+                failures.append(error.args)
+        assert not failures, failures
+        for case in cases:
             base = group_url(library_roots, root, rows[case.path])
             if case.work in work_urls:
                 assert work_urls[case.work] == base, (case.path, base, work_urls[case.work])
@@ -405,14 +414,36 @@ def verify_historical_corrections(baseline, candidate, fixture):
     print(f"T02 historical corrections: {len(HISTORICAL)} real archives, preserved IDs/content/page bytes/resume, corrected full rescan passed.", flush=True)
 
 
+def verify_fresh_fixtures(candidate, fixture):
+    # Fast independent execution on a newly published candidate, in addition
+    # to the same test being invoked inside each full foundation smoke.
+    from foundation_smoke import Browser, LIBRARY_ROOTS, start_app, wait_for_server, synthetic_png
+    media, data = fixture / "fixture-media", fixture / "fixture-data"
+    for name in ("primary", "archive", "intake"):
+        (media / name).mkdir(parents=True)
+    password = uuid4().hex
+    with start_app(candidate, data, media, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        added = json.loads(owner.request(LIBRARY_ROOTS, 200, method="POST", token=owner.csrf(),
+                         body={"path": str(media / "intake"), "name": "Audit intake", "kind": "both"}))
+        verify_audit_fixtures(owner, added["id"], media / "intake", synthetic_png, LIBRARY_ROOTS)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", required=True, type=Path)
+    parser.add_argument("--baseline", type=Path)
     parser.add_argument("--candidate", required=True, type=Path)
     args = parser.parse_args()
+    candidate = str(args.candidate.resolve())
+    if args.baseline is None:
+        with tempfile.TemporaryDirectory() as directory:
+            verify_fresh_fixtures(candidate, Path(directory))
+        return
     from foundation_smoke import verify_scan_checkpoints
     from publication_structure_parity import verify_indexed_library
-    baseline, candidate = str(args.baseline.resolve()), str(args.candidate.resolve())
+    baseline = str(args.baseline.resolve())
     with tempfile.TemporaryDirectory() as directory:
         fixture = Path(directory)
         # Reuse existing strict same-database state and checkpoint assertions;

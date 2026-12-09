@@ -52,6 +52,11 @@ jobs:
           (cd client && npm ci && npm run build)
           dotnet restore src/MangaOrganizer.Server --locked-mode
           dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish
+      - name: Verify fresh real audit fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tests/t02_audit_fixtures.py --candidate publish/MangaOrganizer.Server | tee "$RUNNER_TEMP/t02-fixtures.txt"
       - name: Measure exact parser workload
         shell: bash
         run: |
@@ -70,6 +75,7 @@ jobs:
           name: t02-consumer-qualification
           path: |
             ${{ runner.temp }}/t02-consumers.txt
+            ${{ runner.temp }}/t02-fixtures.txt
             ${{ runner.temp }}/t02-parser.txt
             ${{ runner.temp }}/t02-upgrade.txt
 
