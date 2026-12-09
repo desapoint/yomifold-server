@@ -759,3 +759,44 @@ _ = ReleaseNameParser.ParseForTitle("Harbor \ud800 001", "Harbor \ud800"); // Mu
 Check(ReleaseNameParser.ParseForTitle("Harbor \ud800 001", "Harbor") is null,
     "Invalid UTF-16 cannot establish contextual numbering");
 Console.WriteLine("T02 P01-P27 and applicable EA component acceptance assertions passed.");
+
+ 
+// T02 workload qualification: synthetic filenames only, no private listing.
+const int workloadSize = 10870;
+var workloadTimer = System.Diagnostics.Stopwatch.StartNew();
+var allocationStart = GC.GetAllocatedBytesForCurrentThread();
+for (var index = 0; index < workloadSize; index++)
+{
+    var title = "Fixture " + index;
+    var (path, expectedVolume, expectedChapter) = (index % 10) switch
+    {
+        0 => (title + "/Vol.02/Ch.006.050 - 15-Year Lie.cbz", "2", "6.05"),
+        1 => (title + "/Ch.7 Part 10.cbz", (string?)null, "7 Part 10"),
+        2 => (title + "/c001-011 (v01).cbz", "1", (string?)null),
+        3 => (title + "/" + title + " 020#1.cbz", null, "20#1"),
+        4 => (title + "/Vol.1-3 Ch.1-30.cbz", null, null),
+        5 => (title + "/Ch.5-2.cbz", null, null),
+        6 => (title + "/Ch.0.cbz", null, "0"),
+        7 => (title + "/Ch.001 - [Season 1] Ep.0.cbz", null, "1"),
+        8 => (title + "/" + title + ".cbz", null, null),
+        _ => (title + "/Ch.7.025.cbz", null, "7.025")
+    };
+    var first = ReleaseNameParser.CompatibilityHints(path, false, title);
+    Check(first == (expectedVolume, expectedChapter), "T02 workload semantic projection: " + path);
+    Check(ReleaseNameParser.CompatibilityHints(path, false, title) == first, "T02 deterministic projection: " + path);
+}
+var workloadAllocated = GC.GetAllocatedBytesForCurrentThread() - allocationStart;
+workloadTimer.Stop();
+Console.WriteLine($"T02 parser workload: {workloadSize} names, two passes, {workloadTimer.ElapsedMilliseconds} ms, {workloadAllocated} allocated bytes.");
+// Oversized and malformed numeric expressions are diagnostic, never expanded
+// without a bound. Do not impose an environment-dependent microbenchmark SLA.
+for (var index = 0; index < 64; index++)
+{
+    var malformed = "Ch.1-" + new string('9', 5000 + index);
+    var result = ReleaseNameParser.ParseStem(malformed);
+    Check(result.Claims.Length == 0 && result.Diagnostics.Any(item => item.Code == ParseDiagnosticCode.InputTooLong),
+        "Oversized input bound");
+    Check(ReleaseNameParser.CompatibilityHints(malformed + ".cbz", false) == (null, null),
+        "Oversized input cannot create hints");
+}
+Console.WriteLine("T02 workload and bounded input assertions passed.");

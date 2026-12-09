@@ -229,7 +229,7 @@ internal sealed partial class LibraryStore
             FROM edition_volume_manifest m WHERE m.work_key IN (
             """ + " " + GroupWorkKeys + """
             )
-            ORDER BY CAST(m.volume AS REAL), m.edition, m.id;
+            ORDER BY chapter_sort(m.volume), m.volume, m.edition, m.id;
             """;
         using var rows = command.ExecuteReader();
         var volumes = new List<EditionVolume>();
@@ -238,7 +238,7 @@ internal sealed partial class LibraryStore
             var chapters = JsonSerializer.Deserialize<string[]>(rows.GetString(3))!;
             var ids = JsonSerializer.Deserialize<string[]>(rows.GetString(4))!;
             var available = JsonSerializer.Deserialize<string[]>(rows.GetString(5))!.Intersect(chapters, StringComparer.Ordinal)
-                .OrderBy(Numeric).ToArray();
+                .OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).ToArray();
             var state = available.Length == chapters.Length ? "complete"
                 : ids.Length == 0 || rows.GetBoolean(6) ? "unknown" : available.Length == 0 ? "missing" : "partial";
             volumes.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), chapters, ids, available, state, rows.GetBoolean(7)));

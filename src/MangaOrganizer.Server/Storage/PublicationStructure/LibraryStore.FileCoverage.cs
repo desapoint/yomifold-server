@@ -29,7 +29,7 @@ internal sealed partial class LibraryStore
 
     private const string AssignedFileChapters = """
         (SELECT json_group_array(json_array(chapter.volume, chapter.chapter)
-            ORDER BY CAST(chapter.chapter AS REAL), chapter.chapter, chapter.volume)
+            ORDER BY chapter_sort(chapter.chapter), chapter_sort(chapter.volume), chapter.chapter, chapter.volume)
          FROM content_chapter chapter WHERE chapter.content_id = f.content_id)
         """;
 

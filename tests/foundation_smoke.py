@@ -3600,6 +3600,12 @@ def verify_bulk_file_coverage(owner, root, series_key, first, later):
     assert applied[first]["coverage"]["chapters"] == ["1", "2", "3", "4", "5", "5.5", "6", "7", "8", "9", "10", "11", "12"]
     assert applied[later]["coverage"]["volume"] == "9" and applied[later]["coverage"]["chapters"] == []
     owner.request(endpoint, 409, method="PUT", token=owner.csrf(), body={"changes": edits})
+    part_labels = ["Extra: Afterword", "7 Part 10", "7b", "7.025", "7 Part 2", "6.5", "6.05", "6.1", "7a", "7"]
+    ordered = ["6.05", "6.1", "6.5", "7", "7a", "7b", "7 Part 2", "7 Part 10", "7.025", "Extra: Afterword"]
+    owner.request(endpoint, 204, method="PUT", token=owner.csrf(),
+                  body={"changes": [edit(applied[first], "8", part_labels)]})
+    applied = rows()
+    assert applied[first]["coverage"]["chapters"] == ordered, applied[first]
     owner.request(endpoint, 204, method="PUT", token=owner.csrf(),
                   body={"changes": [edit(applied[first], "", []), edit(applied[later], "", [])]})
     assert rows() == original
@@ -4649,7 +4655,25 @@ def verify_group_numbering_review(owner, root, path):
         edits = [{key: row[key] for key in ("fileId", "revision", "volume", "chapter")} for row in preview]
         stale = [{**edits[0], "revision": "0" * 64}, *edits[1:]]
         owner.request(route, 409, method="POST", token=owner.csrf(), body={**group, "numbering": stale})
-        if title == "Journal of the Bay":
+        if title == "Eastern Lights City Lanterns":
+            # Grouping without applying proposed numbering must never turn
+            # the guessed first release into local evidence.
+            owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": []})
+            key = inventory(title)[names[0]]["seriesKey"]
+            query = urlencode({"seriesKey": key, "view": "all", "includeCoverage": "true", "suggestCoverage": "true"})
+            grouped = {row["relativePath"]: row for row in owner.files(root, "?" + query)["items"]}
+            first = grouped[names[0]]["coverage"]
+            assert first["chapters"] == [] and first["evidence"]["chapters"] == [], first
+            assert first["suggestion"]["chapters"] == ["1"], first
+            # Re-fetch revision-bound rows after the group change.
+            reviewed = [{"fileId": row["id"], "contentId": row["contentId"], "seriesKey": row["seriesKey"]}
+                        for row in grouped.values()]
+            group = {"seriesKeys": [key], "reviewFiles": reviewed, "title": title}
+            preview = json.loads(owner.request(route, 200, method="POST", token=owner.csrf(),
+                                               body={**group, "previewNumbering": True}))
+            edits = [{field: row[field] for field in ("fileId", "revision", "volume", "chapter")} for row in preview]
+            owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": edits})
+        elif title == "Journal of the Bay":
             owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": []})
             key = inventory(title)[names[0]]["seriesKey"]
             suggestion_query = urlencode({"seriesKey": key, "view": "all", "includeCoverage": "true", "suggestCoverage": "true"})

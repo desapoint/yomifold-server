@@ -518,3 +518,5 @@ T01A structural implementation and PR qualification complete. Next: T01B catalog
 - Qualified baseline: #162 merge `8383ebc496b33ad49857eacc4ebc3ba27d5baa1f`; fresh main foundation and migrations pass, release packages passed at last inspection (publication running).
 - Archive/parser acceptance #163 remains in qualification. This independent slice starts from qualified main, not the pending #163 head, and does not require its implementation. Keep both unmerged; integrate in dependency order and preserve both progress histories.
 - Documented exact consumer findings and test scope in docs/T02-CONSUMERS.md. Final T02 qualification requires the combined tree and actual CI evidence; no T03 work.
+
+- Implemented independent exact coverage/edition/first-unread/cover ordering, review-only inferred-first separation, shared client label presentation order, regression assertions, and synthetic 10,870-name parser workload. Candidate CI pending; no qualification claim. Final merged-tree parity and reviewed consumer inventory required.

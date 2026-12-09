@@ -2,6 +2,7 @@ import { BookOpen, Check, Files, Layers, Link2, ListOrdered, Pencil, Plus } from
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
+import { comparePublicationLabels } from './publicationLabelOrder.ts';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { DeleteSelectionAction } from './DeleteSelection';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
@@ -199,7 +200,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
   const [marking, setMarking] = useState(false);
   const [error, setError] = useState('');
   const released = Array.from({ length: details.metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1));
-  const volumes = [...new Set([...details.volumes, ...released])].sort((a, b) => Number(a) - Number(b));
+  const volumes = [...new Set([...details.volumes, ...released])].sort(comparePublicationLabels);
   const readings = new Map(details.volumeReading.map(item => [item.volume, item]));
   const ownedVolumes = new Set(details.ownedVolumes);
   const items = volumes.map(volume => {

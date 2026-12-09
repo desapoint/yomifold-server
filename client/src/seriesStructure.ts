@@ -1,4 +1,5 @@
 import type { CoverageFile, CoverageNumbers } from './fileCoverage';
+import { canonicalNumericLabel as number, comparePublicationLabels as compare } from './publicationLabelOrder.ts';
 
 export type MapFile = CoverageFile & { pageCount: number | null };
 export type ChapterVolume = { chapter: string; volume: string };
@@ -12,17 +13,7 @@ export type StructureVolume = {
   files: Set<string>; editions: StructureEdition[];
 };
 
-function number(label: string | null) {
-  return label && /^0*\d{1,6}(\.\d{1,6})?$/.test(label.trim()) ? String(Number(label)) : null;
-}
 function key(label: string) { return number(label) ?? label.trim().toLowerCase(); }
-function compare(left: string, right: string) {
-  const a = number(left), b = number(right);
-  if (a !== null && b !== null) return Number(a) - Number(b);
-  if (a !== null) return -1;
-  if (b !== null) return 1;
-  return left.localeCompare(right, undefined, { numeric: true });
-}
 
 export function localEvidence(file: MapFile): CoverageNumbers {
   return file.coverage?.evidence ?? file.coverage?.suggestion ?? file.coverage ?? { volume: null, chapters: [] };

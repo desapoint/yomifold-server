@@ -78,11 +78,11 @@ internal readonly record struct CoverOrder(decimal Number, decimal Chapter, stri
 {
     public static CoverOrder ForFile(string path, string? seriesTitle)
     {
-        var numbers = BookNumbers.FromPath(path, useRangeStart: true);
+        var numbers = BookNumbers.FromPath(path, useRangeStart: true, knownSeriesTitle: seriesTitle);
         var volume = Parse(numbers.Volume);
         var chapterLabel = numbers.Chapter ?? (seriesTitle is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, seriesTitle));
         var chapter = ParseChapter(chapterLabel);
-        var editionUnit = Parse(ReleaseNameParser.EditionUnitForOrdering(path));
+        var editionUnit = Parse(ReleaseNameParser.EditionUnitForOrdering(path, seriesTitle));
         return new(volume ?? editionUnit ?? chapter ?? decimal.MaxValue, volume.HasValue || editionUnit.HasValue ? chapter ?? -1 : -1,
             chapterLabel is null ? "" : BookNumbers.SortKey(chapterLabel));
     }
@@ -114,7 +114,7 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
     public static ArchiveCoverOrder ForFile(string path, string? title, string? volumeHint, string? chapterHint,
         string? manualVolume, string[][] assigned, string? inferredVolume, string[] inferred)
     {
-        var filename = BookNumbers.FromPath(path, useRangeStart: true);
+        var filename = BookNumbers.FromPath(path, useRangeStart: true, knownSeriesTitle: title);
         var volume = CoverOrder.Parse(manualVolume ?? volumeHint ?? filename.Volume);
         if (assigned.Length > 0)
         {
@@ -138,7 +138,7 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
         return new(volume, chapter, volume.HasValue && chapter is null)
         {
             ChapterSortKey = chapterLabel is null ? "" : BookNumbers.SortKey(chapterLabel),
-            EditionUnit = volume is null ? CoverOrder.Parse(ReleaseNameParser.EditionUnitForOrdering(path)) : null
+            EditionUnit = volume is null ? CoverOrder.Parse(ReleaseNameParser.EditionUnitForOrdering(path, title)) : null
         };
     }
 

@@ -658,10 +658,10 @@ internal static partial class ReleaseNameParser
     }
 
     // Sorting an edition does not imply original-volume membership.
-    internal static string? EditionUnitForOrdering(string path)
+    internal static string? EditionUnitForOrdering(string path, string? knownSeriesTitle = null)
     {
         if (path.Length > 32768) return null;
-        var parsed = ParseStem(Path.GetFileNameWithoutExtension(path.Split('/')[^1]));
+        var parsed = ParsePathStem(path, knownSeriesTitle);
         return CannotProject(parsed) ? null : Hint(OfKind(parsed, NumberingKind.EditionUnit), useRangeStart: false);
     }
 
