@@ -4930,6 +4930,51 @@ def assert_root_snapshot_preserved(before, after):
             print(f"Root {current['id']} metadata lookup progress advanced: {old} -> {new}", flush=True)
 
 
+def verify_appearance_contention(first, second, data_directory):
+    """Disjoint appearance updates must commit, even under short read contention."""
+    endpoint = "/api/appearance"
+    before = json.loads(first.request(endpoint, 200))
+    tokens = first.csrf(), second.csrf()
+    gate = threading.Barrier(3)
+
+    def update(browser, token, change):
+        gate.wait(timeout=5)
+        return json.loads(browser.request(endpoint, 200, method="PUT", token=token, body=change))
+
+    def submit(executor):
+        theme = executor.submit(update, first, tokens[0], {"theme": "ink"})
+        accent = executor.submit(update, second, tokens[1], {"accent": "coral"})
+        gate.wait(timeout=5)
+        return theme, accent
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        if data_directory is not None:
+            # Native runs can hold an actual read transaction on the same
+            # database. In rollback-journal mode this prevents a writer
+            # from committing until the reader is released. WAL also
+            # exercises independent concurrent readers/writers safely.
+            with closing(sqlite3.connect(data_directory / "organizer.sqlite")) as reader:
+                reader.execute("BEGIN")
+                assert reader.execute("SELECT theme, accent FROM library_settings WHERE singleton = 1").fetchone() == (
+                    before["theme"], before["accent"])
+                try:
+                    theme, accent = submit(executor)
+                    # Give both authenticated requests a contention window;
+                    # no timing-dependent pass criterion or client retry.
+                    time.sleep(0.25)
+                finally:
+                    reader.rollback()
+        else:
+            # Non-root Docker does not expose its private data directory.
+            theme, accent = submit(executor)
+        assert theme.result()["theme"] == "ink"
+        assert accent.result()["accent"] == "coral"
+
+    assert json.loads(first.request(endpoint, 200)) == {"theme": "ink", "accent": "coral"}
+    assert json.loads(first.request(endpoint, 200, method="PUT", token=first.csrf(), body=before)) == before
+    assert json.loads(second.request(endpoint, 200)) == before
+
+
 def smoke(start, media, *, readonly=False, data_directory=None):
     password = uuid4().hex
     with start(password) as url:
@@ -4986,6 +5031,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         saved_appearance = {"theme": "paper", "accent": "mint"}
         assert json.loads(got) == saved_appearance
         assert json.loads(first.request(appearance_url, 200)) == saved_appearance
+        verify_appearance_contention(first, second, data_directory)
         scan_library(first, media)
         verify_file_identity(first, media)
         roots = verify_folder_settings(first, media, data_directory)

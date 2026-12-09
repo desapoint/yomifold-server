@@ -23,16 +23,32 @@ internal sealed partial class LibraryStore
     public ServerAppearance SaveAppearance(AppearanceChange change)
     {
         using var database = OpenDatabase();
+        // Acquire the writer lock before the update. In an implicit
+        // UPDATE ... RETURNING transaction, a reader being disposed can
+        // also have to commit the write while another reader holds a lock.
+        // Use the normal command/transaction busy handling at explicit
+        // commit, not an implicit commit during reader disposal.
+        using var transaction = database.BeginTransaction(deferred: false);
         using var command = database.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             UPDATE library_settings SET theme = COALESCE($theme, theme), accent = COALESCE($accent, accent)
-            WHERE singleton = 1 RETURNING theme, accent;
+            WHERE singleton = 1;
             """;
         command.Parameters.AddWithValue("$theme", (object?)change.Theme ?? DBNull.Value);
         command.Parameters.AddWithValue("$accent", (object?)change.Accent ?? DBNull.Value);
-        using var row = command.ExecuteReader();
-        row.Read();
-        return new(row.GetString(0), row.GetString(1));
+        command.ExecuteNonQuery();
+
+        command.Parameters.Clear();
+        command.CommandText = "SELECT theme, accent FROM library_settings WHERE singleton = 1;";
+        ServerAppearance saved;
+        using (var row = command.ExecuteReader())
+        {
+            row.Read();
+            saved = new(row.GetString(0), row.GetString(1));
+        }
+        transaction.Commit();
+        return saved;
     }
 
     internal string ReadUpdateChannel()

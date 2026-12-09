@@ -21,3 +21,7 @@ Add a reproducible parser workload of 10,870 synthetic names reflecting the acce
 Status: implementation/CI pending.
 
 The dedicated `T02 consumer qualification` workflow inventories source consumers, publishes baseline and candidate, runs the exact-label parser workload and JS assertions, and reuses the existing indexed-library/page-byte/checkpoint parity harness. A 240-archive generated mixed-name workload records real baseline/candidate full and unchanged scan durations, bytes read, hashed/reused counts, and verifies identical indexed projections and IDs; full Q01/Q02 remain T13. The workflow uploads evidence even on failure. CI has not yet run.
+
+## Combined qualification after #163
+
+PR #163 is owner-authorized and merged at `dc93e190a0aec9a54761671d0135c7af62b7b550`. All 12 applicable jobs passed on its identical source tree. The three consumer commits were replayed on this tree, preserving both complete histories and both parser test sets; exact combined-head CI required. The independent pre-rebase consumer job passed with 251 source matches, 21,740 parser interpretations in 669 ms, and full scan/reuse/checkpoint parity. These are provisional; inspect newly generated evidence. One prior Windows release smoke failed on SQLite contention in SaveAppearance (not changed by original T02 work). The focused follow-up uses an explicit write transaction and adds concurrency regression coverage; do not declare the failure resolved until hosted qualification completes.
