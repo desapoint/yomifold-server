@@ -409,6 +409,15 @@ internal static partial class ReleaseNameParser
 
         var trimmed = suffix.AsSpan().TrimStart();
         var endpoint = RangeTail().Match(suffix);
+        // Preserve the existing archive-folder separator form Vol_02-Ch_0000.
+        // A volume followed by a dash and an explicit chapter marker is a
+        // new scoped chapter expression, not a mixed-kind range endpoint.
+        // The reverse order (Ch.1-Vol.3) remains ambiguous, as do localized
+        // range words connecting different kinds.
+        if (kind == NumberingKind.Volume && endpoint.Success &&
+            endpoint.Groups["chapter"].Success &&
+            !trimmed.IsEmpty && trimmed[0] is '-' or '–' or '—')
+            return Claim(NumberingConfidence.Explicit, tokenEnd, first);
         // A complete chained numeric expression must never be misclassified
         // as a numeric-start subtitle merely because the connector is a word.
         if (endpoint.Success && RangeTail().IsMatch(suffix[endpoint.Length..]))

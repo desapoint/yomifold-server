@@ -727,6 +727,12 @@ Check(flatMembers?.Length == 11 && flatMembers.All(member => member.Volume == "1
 Check(ReleaseNameParser.ParseArchiveFolder("Harbor Epic").Claims.Length == 0, "EA11 unnumbered collection");
 Check(ReleaseNameParser.ParseArchiveFolder("Vol. 2 Ch. 10 - Title").Claims.Single(item => item.Kind == NumberingKind.Chapter).Label?.Value == "10",
     "EA09 explicit chapter remains independent from leading ordinal");
+Hints("Vol_02-Ch_0000.cbz", "2", "0");
+Hints("Vol.1-Ch.2-3.cbz", "1", null);
+Check(ReleaseNameParser.DeclaredCoverageForPath("Vol.1-Ch.2-3.cbz")?.SequenceEqual(
+    new[] { new PublicationCoverageMember("1", "2"), new PublicationCoverageMember("1", "3") }) == true,
+    "Explicit dash-separated scope with chapter range");
+Hints("Ch.1-Vol.3.cbz", null, null);
 foreach (var (folderName, expectedVolume, expectedChapter) in new[]
 {
     ("Chapter 6 - Beginnings", (string?)null, "6"),
