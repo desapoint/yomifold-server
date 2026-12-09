@@ -3256,6 +3256,30 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
     assert check() == initial
     owner.scan(root_id, full=True)
     assert check() == initial
+
+    # E23: exercise the real intake naming API, then scan a distinct synthetic
+    # release at its generated destination name without moving original bytes.
+    title = "T02A Numeric titles"
+    original_path = title + "/Volume 2/Ch.6.5 - 2 Years Later.cbz"
+    file_id, content_id, series_key = initial[original_path]
+    group_url = f"{LIBRARY_ROOTS}/{root_id}/series/{series_key}"
+    owner.request(group_url + "/metadata", 200, method="PUT", token=owner.csrf(),
+                  body={"title": title, "kind": "manga"})
+    rows = owner.files(root_id, "?" + urlencode({"seriesKey": series_key, "view": "all"}))["items"]
+    original = next(row for row in rows if row["id"] == file_id)
+    generated = original["intakePath"]
+    assert generated == title + "/" + title + " - Vol.2 Ch.6.5.cbz", original
+    with ZipFile(path / generated, "w") as archive:
+        archive.writestr("01.png", synthetic_png(31, 72, 100))
+    owner.scan(root_id)
+    rows = owner.files(root_id, "?" + urlencode({"seriesKey": series_key, "view": "all", "includeCoverage": "true"}))["items"]
+    original = next(row for row in rows if row["relativePath"] == original_path)
+    roundtrip = next(row for row in rows if row["relativePath"] == generated)
+    assert original["id"] == file_id and original["contentId"] == content_id
+    assert roundtrip["contentId"] != content_id and roundtrip["seriesKey"] == series_key
+    assert roundtrip["volume"] == "2" and roundtrip["chapter"] == "6.5", roundtrip
+    assert roundtrip["coverage"]["chapters"] == ["6.5"], roundtrip
+
     for title in (*samples, "T02A Invalid ranges", "T02A Resolution"):
         rmtree(path / title)
     owner.scan(root_id)
