@@ -528,7 +528,7 @@ internal static partial class ReleaseNameParser
     [GeneratedRegex(@"\G\s*[,+&]\s*", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ListJoin();
 
-    [GeneratedRegex(@"^(?<raw>[a-z])(?=$|[\s._\-\[\]()])", Options, MatchTimeoutMs)]
+    [GeneratedRegex(@"^(?<raw>(?<letter>[a-z]))(?=$|[\s._\-\[\]()])", Options, MatchTimeoutMs)]
     private static partial Regex LetterPart();
 
     [GeneratedRegex(@"^(?<raw>\s+part\s+(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\]()])", Options, MatchTimeoutMs)]

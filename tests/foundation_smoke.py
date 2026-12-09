@@ -3241,6 +3241,7 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
     first_cover_dimensions = {}
     for title, files in samples.items():
         first_cover_dimensions[title] = (19 + ordinal, 33 + ordinal)
+        first_ordinal = ordinal
         for relative, _, _, _ in files:
             target = path / title / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -3249,6 +3250,9 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
                 # different image bytes prevent accidental deduplication.
                 archive.writestr("01.png", synthetic_png(31, 70, ordinal + 30, width=19 + ordinal, height=33 + ordinal))
             ordinal += 1
+        if title == "T02D Part cover order":
+            # The first filename is deliberately not the expected first cover.
+            first_cover_dimensions[title] = (22 + first_ordinal, 36 + first_ordinal)
 
     # Do not require the old grouping heuristic to merge malformed releases.
     # They must stay visible at their original paths with no invented chapter.

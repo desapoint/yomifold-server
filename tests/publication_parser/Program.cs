@@ -242,7 +242,8 @@ foreach (var (stem, baseLabel, partKind, canonical, rawPart) in new[]
 {
     var claim = Claim(stem);
     Check(claim.Label?.Value == baseLabel && claim.Part?.Kind == partKind, "Separate part identity: " + stem);
-    Check(claim.Part?.CanonicalSuffix == canonical && claim.Part.RawText == rawPart, "Part spelling: " + stem);
+    var part = claim.Part ?? throw new InvalidOperationException("Missing part: " + stem);
+    Check(part.CanonicalSuffix == canonical && part.RawText == rawPart, "Part spelling: " + stem);
     Check(stem.Substring(claim.Offset, claim.Length) == claim.RawText, "Part raw offset: " + stem);
     Hints(stem + ".cbz", null, baseLabel + canonical);
     Check(ReleaseNameParser.BlocksBareChapter(stem + ".cbz"), "Part blocks bare chapter fallback");
@@ -273,17 +274,18 @@ foreach (var (stem, kind, canonical) in new[]
 {
     var parsed = ReleaseNameParser.ParseStem(stem);
     var claim = parsed.Claims.Single();
-    Check(claim.Extra?.Kind == kind && claim.Extra.CanonicalLabel == canonical, "Named extra: " + stem);
+    var extraLabel = claim.Extra ?? throw new InvalidOperationException("Missing named extra: " + stem);
+    Check(extraLabel.Kind == kind && extraLabel.CanonicalLabel == canonical, "Named extra: " + stem);
     Check(claim.Label is null && claim.Interval is null, "Extra is not a numeric chapter");
     Check(stem.Substring(claim.Offset, claim.Length) == claim.RawText, "Extra raw offset: " + stem);
     Hints(stem + ".cbz", null, canonical);
     Check(ReleaseNameParser.BlocksBareChapter(stem + ".cbz"), "Extra blocks guessed chapter one");
-    Check(ReleaseNameParser.CompoundTitle("Series " + stem) == "Series", "Extra title extraction");
+    Check(ReleaseNameParser.CompoundTitle(stem) == "", "Standalone extra is not a work title");
 }
-foreach (var stem in new[]
+foreach (var (stem, expectedCount) in new[]
 {
-    "Ghost Sweeper Mikami v01 c01-08 + Special",
-    "Ghost Sweeper Mikami v39 c383-389 + SideStory",
+    ("Ghost Sweeper Mikami v01 c01-08 + Special", 8),
+    ("Ghost Sweeper Mikami v39 c383-389 + SideStory", 7),
 })
 {
     var parsed = ReleaseNameParser.ParseStem(stem);
@@ -291,8 +293,8 @@ foreach (var stem in new[]
     var chapter = parsed.Claims.Single(item => item.Interval is not null);
     Check(extra.RawJoinBefore == " + " && extra.VolumeScope?.Value == parsed.Claims.First(item => item.Kind == NumberingKind.Volume).Label?.Value,
         "Extra follows and inherits the explicit volume scope: " + stem);
-    Check(chapter.Interval!.DeclaredMembers().Length == 8, "Bundle range remains intact: " + stem);
-    Check(ReleaseNameParser.ExplicitChapterRange(stem)?.Length == 8, "Named extra does not suppress numeric range: " + stem);
+    Check(chapter.Interval!.DeclaredMembers().Length == expectedCount, "Bundle range remains intact: " + stem);
+    Check(ReleaseNameParser.ExplicitChapterRange(stem)?.Length == expectedCount, "Named extra does not suppress numeric range: " + stem);
     Check(ReleaseNameParser.CompoundTitle(stem) == "Ghost Sweeper Mikami", "Bundle title prefix: " + stem);
     Hints(stem + ".cbz", parsed.Claims.First(item => item.Kind == NumberingKind.Volume).Label?.Value, null);
 }
