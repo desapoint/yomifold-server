@@ -604,13 +604,13 @@ def verify_folder_chapters(owner, root, path):
     folder = path / "Numbered editions"
     folder.mkdir()
     names = [
-        ("[Studio (Artist)] Streaming Series (x3200) [Publisher].zip", "1"),
+        ("[Studio (Artist)] Streaming Series (x3200) [Publisher].zip", None),
         ("[Studio (Artist)] Streaming Series 2 (x3200) [Publisher].zip", "2"),
         ("[Studio (Artist)] With Explicit First (x3200) [Publisher].zip", None),
         ("[Studio (Artist)] With Explicit First 2 (x3200) [Publisher].zip", "2"),
         ("[Studio (Artist)] With Explicit First Ch.01 (x3200) [Publisher].zip", "1"),
         ("Unrelated Title 7.cbz", None),
-        ("Plain Release.cbz", "1"),
+        ("Plain Release.cbz", None),
         ("Plain Release 3.cbz", "3"),
         ("Plain Release T.2.cbz", None),
     ]
@@ -3183,7 +3183,7 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
             ("T02A Series 2 Ch.7 (v2).cbz", None, "7", ["7"]),
         ],
         "T02A Bare suffix": [
-            ("T02A Bare suffix.cbz", None, "1", ["1"]),
+            ("T02A Bare suffix.cbz", None, None, []),
             ("T02A Bare suffix 3.cbz", None, "3", ["3"]),
         ],
         # T02 first typed-parser slice: verify the actual scan/coverage/catalog
@@ -3255,6 +3255,41 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
             ("Ch.6.5 - After the Battle [Fixed] (2024) [Group].cbz", None, "6.5", ["6.5"]),
             ("Vol.2 - The Dragon King's Daughter (Digital).cbz", "2", None, []),
         ],
+        # P14-P16 / EA01/EA05/EA08/EA09: sanitized audit-shaped names,
+        # real generated pages, independently corroborated series context.
+        "T02F Bare zero": [
+            ("T02F Bare zero - 000 - Prologue (Digital) (Fixture).cbz", None, "0", ["0"]),
+            ("T02F Bare zero 001 (Digital).cbz", None, "1", ["1"]),
+        ],
+        "T02F Bare decimal and range": [
+            ("T02F Bare decimal and range 01-04 [Fixture].cbz", None, None, []),
+            ("T02F Bare decimal and range 5.5 [Fixture].cbz", None, "5.5", ["5.5"]),
+        ],
+        "T02F Scoped bare range": [
+            ("Volume 2/T02F Scoped bare range 01-04.cbz", "2", None, ["1", "2", "3", "4"]),
+            ("Volume 2/T02F Scoped bare range 5.5.cbz", "2", "5.5", ["5.5"]),
+        ],
+        "T02F Bare part": [
+            ("T02F Bare part 020#1 (2021) (Digital) (Fixture).cbz", None, "20#1", ["20#1"]),
+            ("T02F Bare part 021 (2021) (Digital) (Fixture).cbz", None, "21", ["21"]),
+        ],
+        "T02F Lexical title": [
+            ("Chapter 001 Step 1 Komura-San.cbz", None, "1", ["1"]),
+            ("C07.5a Shopping Special.cbz", None, "7.5a", ["7.5a"]),
+            ("Volume 2/11 - Vol. 2 Ch. 10 - Title.cbz", "2", "10", ["10"]),
+        ],
+        "T02F Title 8": [
+            ("T02F Title 8 (2024) (Digital).cbz", None, None, []),
+            ("T02F Title 8 001 (2024) (Digital).cbz", None, "1", ["1"]),
+        ],
+        "T02F Collection context": [
+            ("Vol.01-18/Ch.0.cbz", None, "0", ["0"]),
+            ("Vol.01-18/Ch.2.cbz", None, "2", ["2"]),
+        ],
+        "T02F Unnumbered collection": [
+            ("T02F Unnumbered collection.cbz", None, None, []),
+            ("Ch.2.cbz", None, "2", ["2"]),
+        ],
     }
     ordinal = 0
     first_cover_dimensions = {}
@@ -3312,7 +3347,8 @@ def verify_numeric_chapter_subtitles(owner, root_id, path):
                 identities[item["relativePath"]] = (item["id"], item["contentId"], item["seriesKey"])
             details = json.loads(owner.request(group_url + "/details", 200))
             assert details["availableChapters"] == len({(volume, label) for _, volume, _, labels in expected for label in labels}), details
-            if title in ("OshiNoKo", "T02A Unscoped range cover", "T02D Part cover order", "T02E Edition cover order"):
+            if title in ("OshiNoKo", "T02A Unscoped range cover", "T02D Part cover order", "T02E Edition cover order",
+                          "T02F Bare zero", "T02F Bare decimal and range", "T02F Bare part"):
                 assert webp_dimensions(owner.request(group_url + "/cover?localOnly=true", 200)) == first_cover_dimensions[title]
         invalid_rows = owner.files(root_id, "?search=T02A+Invalid+ranges&includeCoverage=true")["items"]
         assert {item["relativePath"] for item in invalid_rows} == {

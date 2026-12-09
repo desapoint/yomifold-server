@@ -471,3 +471,95 @@ Hints(annotated + ".cbz", null, "6.5");
 Hints("Series (2021-2022) [1920x1080].cbz", null, null);
 Check(ReleaseNameParser.ParseStem("Ch.1-10 - Collection Title").ChapterTitleCandidate is null, "No per-chapter bundle title");
 Console.WriteLine("T02 edition, revision and season alias smoke assertions passed.");
+
+
+// Fifth T02 slice: one shared lexer for independently supplied work context.
+const string zeroStem = "Harbor Epic - 000 - Prologue (Digital) (Fixture)";
+var zero = ReleaseNameParser.ParseForTitle(zeroStem, "Harbor Epic")!;
+var zeroClaim = zero.Claims.Single();
+Check(zero.SeriesTitleCandidate == "Harbor Epic" && zero.ChapterTitleCandidate == "Prologue" &&
+    zeroClaim.IsContextualBare && zeroClaim.RawLabel == "000" && zeroClaim.Label?.Value == "0" &&
+    zeroStem.Substring(zeroClaim.Offset, zeroClaim.Length) == "000", "P14 contextual chapter zero and raw title");
+Check(ReleaseNameParser.ParseStem(zeroStem).Claims.Length == 0, "No uncorroborated bare zero");
+Hints("Harbor Epic (Digital)/" + zeroStem + ".cbz", null, "0");
+
+const string rangeStem = "Harbor Epic 01-04 [Fixture Group]";
+var bareRange = ReleaseNameParser.ParseForTitle(rangeStem, "Harbor Epic")!;
+var intervalClaim = bareRange.Claims.Single();
+Check(intervalClaim.IsContextualBare && intervalClaim.Confidence == NumberingConfidence.Declared &&
+    intervalClaim.Interval?.DeclaredMembers().Select(label => label.Value).SequenceEqual(new[] { "1", "2", "3", "4" }) == true &&
+    rangeStem.Substring(intervalClaim.Offset, intervalClaim.Length) == "01-04" &&
+    bareRange.ChapterTitleCandidate is null, "P15 bare range declaration, not a single chapter");
+Hints("Harbor Epic/" + rangeStem + ".rar", null, null);
+Hints("Harbor Epic/" + rangeStem + ".rar", null, "1", sort: true);
+Check(ReleaseNameParser.ExplicitChapterRangeForPath("Harbor Epic/Vol.2/" + rangeStem + ".rar")!
+    .SequenceEqual(new[] { "1", "2", "3", "4" }), "Contextual range reused by filename coverage");
+Check(ReleaseNameParser.ExplicitChapterRange(rangeStem) is null, "No context-free bare range");
+Hints("Harbor Epic/Harbor Epic 5.5 [Fixture Group].rar", null, "5.5");
+Hints("Harbor Epic/Harbor Epic 006.050 [Fixture Group].rar", null, "6.05");
+
+var hashPart = ReleaseNameParser.ParseForTitle("Harbor Epic 020#1 (2021) (Digital) [Fixture]", "Harbor Epic")!;
+Check(hashPart.Claims.Single().Label?.Value == "20" &&
+    hashPart.Claims.Single().Part is { Kind: ChapterPartKind.HashOrdinal, RawText: "#1", Ordinal: 1 } &&
+    hashPart.Claims.Single().RawText == "020#1", "P16 unmarked part, never decimal");
+Hints("Harbor Epic/Harbor Epic 020#1 (2021) (Digital).cbz", null, "20#1");
+Hints("Harbor Epic 020#1 (2021) (Digital).cbz", null, null);
+Check(ReleaseNameParser.ContextualChapter("Harbor Epic 020#1", "Harbor Epic") == "20#1", "Selected title uses typed part");
+foreach (var (stem, label, subtitle) in new[]
+{
+    ("Chapter 001 Step 1 Komura-San", "1", "Step 1 Komura-San"),
+    ("C07.5a Shopping Special [Fixture]", "7.5a", "Shopping Special"),
+    ("C07.5b Omake [Fixture]", "7.5b", "Omake"),
+    ("Vol.01 Ch.0000 - Prologue (en) [Fixture]", "0", "Prologue"),
+    ("Chapter 074 - Blood #74 [Fixture]", "74", "Blood #74"),
+    ("Chapter 154 - 15-Year Lie", "154", "15-Year Lie"),
+    ("Ch.2 — 日本語 Étoiles [Fixture]", "2", "日本語 Étoiles"),
+})
+{
+    var parsed = ReleaseNameParser.ParseStem(stem, NumberingBasis.ArchiveFolder);
+    var claim = parsed.Claims.Single(item => item.Kind == NumberingKind.Chapter);
+    Check(claim.Label?.Value + (claim.Part?.CanonicalSuffix ?? "") == label &&
+        parsed.ChapterTitleCandidate == subtitle && parsed.SeriesTitleCandidate == "",
+        "EA01/EA05/EA08 lexical subtitle: " + stem);
+}
+Check(ReleaseNameParser.ParseStem("Ch.7 (en) [Fixture]").ChapterTitleCandidate is null, "No title from tags alone");
+Check(ReleaseNameParser.ParseStem("Ch.7 Fixed").ChapterTitleCandidate is null, "Naked revision not a title");
+Check(ReleaseNameParser.ParseStem("Ch.7 - Happy End [End]").ChapterTitleCandidate == "Happy End", "Narrative words survive");
+Check(ReleaseNameParser.ParseStem("Vol.2 - The King's Daughter (Digital)").VolumeTitleCandidate == "The King's Daughter", "Volume subtitle separate");
+var ordinalFolder = ReleaseNameParser.ParseStem("11 - Vol. 2 Ch. 10 - Title", NumberingBasis.ArchiveFolder);
+Check(ordinalFolder.LeadingOrdinal is { Label.Value: "11", Offset: 0 } &&
+    ordinalFolder.Claims.Single(item => item.Kind == NumberingKind.Chapter).Label?.Value == "10" &&
+    ordinalFolder.Claims.Single(item => item.Kind == NumberingKind.Chapter).VolumeScope?.Value == "2" &&
+    ordinalFolder.ChapterTitleCandidate == "Title", "EA09 ordering ordinal is not the chapter");
+Hints("Harbor Epic/Vol.02/11 - Vol. 2 Ch. 10 - Title.cbz", "2", "10");
+
+foreach (var title in new[] { "Kaiju No. 8", "12 Years Apart", "2.5 Dimensional Seduction", "The 100 Girlfriends", "Series Chapter 7" })
+{
+    var stem = title + " (2024) (Digital)";
+    var parsed = ReleaseNameParser.ParseForTitle(stem, title)!;
+    Check(parsed.Claims.Length == 0, "P22 verified title digits: " + stem);
+    Hints(title + "/" + stem + ".cbz", null, null);
+    Check(ReleaseNameParser.ContextualChapter(title + " 001 (2024)", title) == "1", "Number after verified title: " + title);
+}
+Hints("12 Years Apart (2021-2022)/12 Years Apart 001 (2021) (Digital).cbz", null, "1");
+Hints("Radiant T01 à T14/Radiant T05.cbz", "5", null);
+Hints("Black Haze Chapitre 0-107/Ch.12.cbz", null, "12");
+Hints("Harbor Epic/Volume 16/Harbor Epic 154 - 15-Year Lie.cbz", "16", "154");
+Hints("Harbor Epic/Vol.1-3/Harbor Epic 5.5.cbz", null, "5.5");
+Hints("Harbor Epic/Harbor Epic.cbz", null, null);
+foreach (var suffix in new[] { "10-5", "1-3-5", "2021-2022", "5.1920px", "5#12345", "1.2.3", "1-99999999" })
+{
+    var stem = "Harbor Epic " + suffix;
+    var parsed = ReleaseNameParser.ParseForTitle(stem, "Harbor Epic");
+    Check(parsed is null || parsed.Claims.All(item => item.Confidence == NumberingConfidence.Unresolved),
+        "Unsafe bare contextual suffix: " + stem);
+    Hints("Harbor Epic/" + stem + ".cbz", null, null);
+}
+Check(ReleaseNameParser.BareSuffixCandidate("Harbor Epic 020#1") is { Claim.Part.Kind: ChapterPartKind.HashOrdinal },
+    "Sibling candidate reuses typed part");
+Check(ReleaseNameParser.BareSuffixCandidate("Harbor Epic 01-04")?.Claim.Interval is not null,
+    "Sibling candidate retains interval");
+Check(ReleaseNameParser.BareSuffixCandidate("Harbor Epic 2021-2022") is null, "Year range is not a sibling candidate");
+Check(ReleaseNameParser.BareSuffixCandidate("Harbor Epic 12 Years Later") is null, "Unknown title boundary remains unresolved");
+Check(ReleaseNameParser.ParseForTitle(new string('a', 5000), "Harbor Epic") is null, "Contextual input bound");
+Console.WriteLine("T02 contextual title and unmarked numbering smoke assertions passed.");

@@ -152,7 +152,7 @@ internal static partial class ReleaseNameParser
             if (CannotProject(parsed) || parsed.Claims.Any(claim => claim.Confidence == NumberingConfidence.Unresolved)) return null;
             if (parsed.Claims.Length > 0 || parsed.SeasonAliases.Length > 0)
             {
-                var prefix = CompoundTitle(component);
+                var prefix = parsed.SeriesTitleCandidate;
                 if (prefix is null && parsed.Claims.Length == 1)
                     prefix = component[..parsed.Claims[0].Offset].TrimEnd().TrimEnd('-', '–', '—', '_').TrimEnd();
                 return string.IsNullOrWhiteSpace(prefix) ? null : prefix;

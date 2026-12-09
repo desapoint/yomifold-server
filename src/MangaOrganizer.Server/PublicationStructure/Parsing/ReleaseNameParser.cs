@@ -293,7 +293,7 @@ internal static partial class ReleaseNameParser
             var titleEnd = trailingTags.Length == 0 ? stem.Length : trailingTags[0].Index;
             var chapterTitle = ChapterSubtitle(stem, titleEnd, claims, seasonAliases);
             var volumeTitle = VolumeSubtitle(stem, titleEnd, claims, seasonAliases);
-            return new(stem, claims.ToArray(), chapterTitle, diagnostics.ToArray())
+            var parsed = new ParsedReleaseName(stem, claims.ToArray(), chapterTitle, diagnostics.ToArray())
             {
                 AmbiguousVolumeTags = ambiguousTags.ToArray(),
                 SeasonAliases = seasonAliases.ToArray(),
@@ -303,6 +303,7 @@ internal static partial class ReleaseNameParser
                 SeriesTitleCandidate = seriesTitle,
                 LeadingOrdinal = leadingOrdinal
             };
+            return parsed with { SeriesTitleCandidate = seriesTitle ?? WorkPrefix(stem, parsed) };
         }
         catch (RegexMatchTimeoutException)
         {
@@ -568,9 +569,15 @@ internal static partial class ReleaseNameParser
     internal static string? CompoundTitle(string stem)
     {
         var parsed = ParseStem(stem);
+        if (!IsComplex(parsed) && parsed.ChapterTitleCandidate is null && parsed.VolumeTitleCandidate is null &&
+                parsed.LeadingOrdinal is null) return null;
+        return parsed.SeriesTitleCandidate;
+    }
+
+    private static string? WorkPrefix(string stem, ParsedReleaseName parsed)
+    {
         var claims = parsed.Claims;
-        if ((!IsComplex(parsed) && parsed.ChapterTitleCandidate is null && parsed.VolumeTitleCandidate is null &&
-                parsed.LeadingOrdinal is null) || claims.Any(item => item.Confidence == NumberingConfidence.Unresolved)) return null;
+        if (CannotProject(parsed) || claims.Any(item => item.Confidence == NumberingConfidence.Unresolved)) return null;
         if (parsed.SeasonAliases.Length > 0)
             return SeasonAliasTitle(stem, parsed);
         if (claims.Length == 0) return null;

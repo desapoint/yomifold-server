@@ -138,10 +138,13 @@ internal static partial class SeriesSuggestions
     public static string? ChapterForKnownTitles(string path, string? savedTitle, IReadOnlyList<string> alternateTitles, string? scannedTitle)
     {
         var titles = alternateTitles.Prepend(savedTitle).OfType<string>().ToArray();
-        var release = Normalize(ChapterReleaseStem(path));
-        if (titles.Any(title => Normalize(title) == release)) return null;
-        return titles.Append(scannedTitle).OfType<string>().Select(title => ChapterForSelectedTitle(path, title))
-            .FirstOrDefault(chapter => chapter is not null);
+        var stem = ChapterReleaseStem(path);
+        var release = Normalize(DoujinFilename.Parse(stem)?.Title ?? stem);
+        // A complete verified title (including meaningful final digits)
+        // overrides a shorter scanned candidate or another prefix alias.
+        if (titles.Any(title => Normalize(DoujinFilename.Parse(title)?.Title ?? title) == release)) return null;
+        return titles.OrderByDescending(title => Normalize(title).Length).Append(scannedTitle).OfType<string>()
+            .Select(title => ChapterForSelectedTitle(path, title)).FirstOrDefault(chapter => chapter is not null);
     }
 
     [GeneratedRegex(@"^\[(?<name>[^\[\]]+)\]\s*", MatchOptions)]
@@ -197,7 +200,11 @@ internal static partial class SeriesSuggestions
     private static string? SeriesFolderTitle(string folder)
     {
         if (ReleaseNameParser.CompoundTitle(folder) == "") return null;
-        var title = DoujinFilename.Parse(folder)?.Title ?? ParseTitle(folder);
+        // Collection folder date ranges are release context, not work-title
+        // suffixes or publication numbering. Preserve ordinary parenthetical
+        // title wording (the filename parser still has the raw component).
+        var folderName = FolderYearRange().Replace(folder.Trim(), "");
+        var title = DoujinFilename.Parse(folderName)?.Title ?? ParseTitle(folderName);
         var normalized = Normalize(title);
         return normalized.Length == 0 || GenericFolders.Contains(normalized) || IsNumberOnlyRelease(title) ? null : title;
     }
@@ -233,7 +240,7 @@ internal static partial class SeriesSuggestions
                 // A year and Digital tag do not establish a chapter by
                 // themselves. Sibling or independently known title context
                 // must corroborate any unmarked number.
-                return stem;
+                if (hasReleaseTag) return stem;
             }
         }
 
@@ -271,6 +278,9 @@ internal static partial class SeriesSuggestions
 
     [GeneratedRegex(@"^\s*(?:18|19|20|21)[0-9]{2}\s*$", RegexOptions.CultureInvariant)]
     private static partial Regex ReleaseYear();
+
+    [GeneratedRegex(@"\s*\((?:18|19|20|21)[0-9]{2}\s*[-–—]\s*(?:18|19|20|21)[0-9]{2}\)$", RegexOptions.CultureInvariant)]
+    private static partial Regex FolderYearRange();
 
     [GeneratedRegex(@"^[\s._-]*#?\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?[\s._-]*$", MatchOptions)]
     private static partial Regex NumberOnly();
