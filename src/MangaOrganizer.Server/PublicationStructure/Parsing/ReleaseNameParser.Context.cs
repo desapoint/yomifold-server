@@ -34,8 +34,13 @@ internal static partial class ReleaseNameParser
             var episode = NumericPublicationLabel.Parse(episodeRaw);
             var tail = stem[end..];
             var numericTitle = NumericTitleTail().Match(tail);
-            var rangeTail = RangeTail().IsMatch(tail) &&
-                !(numericTitle.Success && numericTitle.Groups["before"].Success && numericTitle.Groups["after"].Success);
+            // The observed season subtitle "1F.Headon's Floor" starts
+            // with a floor designation, not a second numeric endpoint.
+            // Require the explicit spaced separator and a lexical title
+            // after the floor token; tight/malformed ranges stay unresolved.
+            var numericSubtitle = (numericTitle.Success && numericTitle.Groups["before"].Success &&
+                numericTitle.Groups["after"].Success) || FloorSubtitle().IsMatch(tail);
+            var rangeTail = RangeTail().IsMatch(tail) && !numericSubtitle;
             var valid = season is not null && !seasonRaw.Contains('.') && episode is not null &&
                 IsBoundary(tail.AsSpan()) && !MalformedDecimalTail(tail.AsSpan()) &&
                 !rangeTail && !ListJoin().IsMatch(stem, end) && ReadChapterPart(stem, end, stem.Length) is null &&
@@ -243,6 +248,9 @@ internal static partial class ReleaseNameParser
 
     [GeneratedRegex(@"^(?:[0-9]{3,5}\s*[x×]\s*[0-9]{3,5}|[0-9]{3,5}p)$", Options, MatchTimeoutMs)]
     private static partial Regex ResolutionTag();
+
+    [GeneratedRegex(@"^\s+[-–—]\s+[0-9]{1,6}F\.\s*\p{L}.*$", Options, MatchTimeoutMs)]
+    private static partial Regex FloorSubtitle();
 
     [GeneratedRegex(@"^\s+[-–—]\s+(?<title>\S.*)$", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ExplicitSubtitle();

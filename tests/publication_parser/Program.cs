@@ -380,7 +380,7 @@ Check(conflictingAliases.SeasonAliases.Length == 2 &&
     conflictingAliases.Diagnostics.Any(item => item.Code == ParseDiagnosticCode.AmbiguousSeasonEpisode),
     "Conflicting aliases remain unlinked");
 Hints(conflictingAliases.OriginalStem + ".cbz", null, "8");
-foreach (var stem in new[] { "Season 1 Ep.1a", "Season 1 Ep.1-3", "Season 1 Ep.999999999", "Season 1 Ep.1-Ep.3", "[Season 1.5] Ep.0", "Season 1 Ep.1 + 2" })
+foreach (var stem in new[] { "Season 1 Ep.1a", "Season 1 Ep.1-3", "Season 1 Ep.999999999", "Season 1 Ep.1-Ep.3", "[Season 1.5] Ep.0", "Season 1 Ep.1 + 2", "Season 1 Ep.1-1F.Headon's Floor", "Season 1 Ep.1 - 3a" })
 {
     var parsed = ReleaseNameParser.ParseStem(stem);
     Check(parsed.SeasonAliases.Single().Confidence == NumberingConfidence.Unresolved, "Invalid alias: " + stem);
