@@ -538,7 +538,12 @@ foreach (var title in new[] { "Kaiju No. 8", "12 Years Apart", "2.5 Dimensional 
     var stem = title + " (2024) (Digital)";
     var parsed = ReleaseNameParser.ParseForTitle(stem, title)!;
     Check(parsed.Claims.Length == 0, "P22 verified title digits: " + stem);
-    Hints(title + "/" + stem + ".cbz", null, null);
+    // A folder whose spelling itself contains an explicit chapter marker
+    // is not by itself a verified work title. Test that case through the
+    // explicit known-title input, not by suppressing genuine folder claims.
+    Check(ReleaseNameParser.CompatibilityHints(stem + ".cbz", false, title) == (null, null),
+        "Verified exact title suppresses false numbering: " + title);
+    if (title != "Series Chapter 7") Hints(title + "/" + stem + ".cbz", null, null);
     Check(ReleaseNameParser.ContextualChapter(title + " 001 (2024)", title) == "1", "Number after verified title: " + title);
 }
 Hints("12 Years Apart (2021-2022)/12 Years Apart 001 (2021) (Digital).cbz", null, "1");
