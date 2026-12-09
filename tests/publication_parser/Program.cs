@@ -597,7 +597,7 @@ CoverageMembers("Vol.2 Ch.1-3+Ch.5.5+Ch.7 Part 2+Extra - Afterword",
     ("2", "1"), ("2", "2"), ("2", "3"), ("2", "5.5"), ("2", "7 Part 2"), ("2", "Extra: Afterword"));
 foreach (var expression in new[] { "5-2", "1-501", "1-3-5", "2.5-5", "Ch.1-3,",
     "Ch.5 - 10 Years Later", "Ch.7 (Digital)", "Vol.1-3 Ch.1-30",
-    "Vol.1 + Vol.2 Ch.1-3", "Ch.1+Vol.2", "Ch.1-500+Ch.501", "1.2.3",
+    "Vol.1 + Vol.2 Ch.1-3", "Ch.1+Vol.2", "Ch.1+Vol.2 Ch.3", "Ch.1-500+Ch.501", "1.2.3",
     "Vol.1 Ch.1 Vol.2 Ch.2", "Ch.7v2", "[Season 2] Ep.3", new string('0', 5000) })
 {
     Check(ReleaseNameParser.ParseCoverageExpression(expression) is null, "Reject incomplete/ambiguous coverage: " + expression);

@@ -326,30 +326,55 @@ internal static class MetadataEndpoints
         var assignments = new HashSet<SeriesChapter>();
         foreach (var entry in chapters)
         {
-            if (entry is null) return null;
-            var pieces = entry.Split(':', 2, StringSplitOptions.TrimEntries);
-            var hasVolume = pieces.Length == 2 && BookNumbers.IsNumber(pieces[0]);
-            var assignedVolume = hasVolume ? BookNumbers.Canonical(pieces[0]) : volume;
-            if (BookNumbers.ExpandChapters([hasVolume ? pieces[1] : entry]) is { } expanded)
+            if (entry is null || entry.Length > 7500) return null;
+            var members = ReadEntry(entry, allowQualified: true);
+            if (members is not null)
             {
-                foreach (var label in expanded)
-                {
-                    assignments.Add(new(assignedVolume, label));
-                    if (assignments.Count > NumericPublicationLabel.MaxDeclaredMembers) return null;
-                }
+                if (!Add(members)) return null;
                 continue;
             }
-            // Explicit qualified groups use the same lexer as filenames.
-            // A legacy numeric colon prefix cannot be combined with a second
-            // independent scope expression.
-            if (hasVolume || ReleaseNameParser.ParseCoverageExpression(entry) is not { } scoped ||
-                scoped.Any(member => member.Volume is null)) return null;
-            foreach (var member in scoped)
+
+            // Existing comma-separated legacy labels and numeric colon
+            // scopes still work. A marked volume expression must parse as a
+            // complete group, never as partially accepted comma fragments.
+            if (!entry.Contains(',')) return null;
+            var legacy = entry.Split(',', StringSplitOptions.TrimEntries);
+            if (legacy.Length > NumericPublicationLabel.MaxDeclaredMembers) return null;
+            foreach (var piece in legacy)
             {
-                assignments.Add(new(member.Volume, member.Chapter));
-                if (assignments.Count > NumericPublicationLabel.MaxDeclaredMembers) return null;
+                if (ReadEntry(piece, allowQualified: false) is not { } labels || !Add(labels))
+                    return null;
             }
         }
+
+        bool Add(IEnumerable<SeriesChapter> members)
+        {
+            foreach (var member in members)
+            {
+                assignments.Add(member);
+                if (assignments.Count > NumericPublicationLabel.MaxDeclaredMembers) return false;
+            }
+            return true;
+        }
+
+        SeriesChapter[]? ReadEntry(string entry, bool allowQualified)
+        {
+            var pieces = entry.Split(':', 2, StringSplitOptions.TrimEntries);
+            var hasVolume = pieces.Length == 2 && BookNumbers.IsNumber(pieces[0]);
+            // Commas in the old colon notation separated independent
+            // assignments. Keep that behavior instead of extending the
+            // first volume across the entire line.
+            if (hasVolume && entry.Contains(',')) return null;
+            var assignedVolume = hasVolume ? BookNumbers.Canonical(pieces[0]) : volume;
+            if (BookNumbers.ExpandChapters([hasVolume ? pieces[1] : entry]) is { } expanded)
+                return expanded.Select(label => new SeriesChapter(assignedVolume, label)).ToArray();
+
+            if (!allowQualified || hasVolume ||
+                ReleaseNameParser.ParseCoverageExpression(entry) is not { } scoped ||
+                scoped.Any(member => member.Volume is null)) return null;
+            return scoped.Select(member => new SeriesChapter(member.Volume, member.Chapter)).ToArray();
+        }
+
         return (volume, assignments.ToArray());
     }
 

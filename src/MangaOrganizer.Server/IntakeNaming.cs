@@ -107,7 +107,7 @@ internal static partial class IntakeNaming
             volume = manualVolume;
             chapter = null;
         }
-        else if (expected.Length == 0 && !oneShot)
+        else if (expected.Length == 0 && !oneShot && (chapter is null || inferredChapters is { Length: > 0 }))
         {
             var declared = ReleaseNameParser.DeclaredCoverageForPath(original, title);
             if (inferredChapters is { Length: > 0 })

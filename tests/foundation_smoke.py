@@ -3402,7 +3402,7 @@ def verify_intake_coverage_roundtrip(owner, root, path):
     # using generated files only. No private archive or media bytes.
     cases = [
         ("T02G Same volume", "Vol.02", "2",
-         ["1-3+5.5", "007 Part 2", "Extra: Afterword"],
+         ["1-3+5.5, 007 Part 2, Extra: Afterword"],
          "Vol.2 Ch.1-3+Ch.5.5+Ch.7 Part 2+Extra - Afterword",
          {("2", label) for label in ("1", "2", "3", "5.5", "7 Part 2", "Extra: Afterword")}),
         ("T02G Multiple scopes", "Vol.01", "",
@@ -3470,7 +3470,8 @@ def verify_intake_coverage_roundtrip(owner, root, path):
 
     originals = {title: file_for(title) for title, *_rest in cases}
     changes = [edit(originals[title], volume, labels) for title, _, volume, labels, _, _ in cases]
-    for bad in ("Vol.1-3 Ch.1-30", "1-3-5", "2.5-5", "Ch.7v2"):
+    for bad in ("Vol.1-3 Ch.1-30", "1-3-5", "2.5-5", "Ch.7v2", "Ch.1+Vol.2",
+                "Ch.1+Vol.2 Ch.3", "Vol.1 Ch.1-3, unknown, 6.5"):
         owner.request(endpoint, 400, method="PUT", token=owner.csrf(),
                       body={"changes": [changes[0], {**changes[1], "chapters": [bad]}]})
     owner.request(endpoint, 409, method="PUT", token=owner.csrf(),

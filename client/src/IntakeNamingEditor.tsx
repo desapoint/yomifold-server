@@ -160,6 +160,7 @@ export function IntakeNamingEditor({ rootId, title, onSignedOut, onClose, onSave
             className="grid gap-3 rounded-xl border border-line bg-inset p-3.5
               md:col-start-2 md:row-start-2 md:max-h-full md:self-start md:overflow-y-auto md:overscroll-contain">
             <h3 className="m-0 text-sm font-semibold">Destination preview</h3>
+            <p className="m-0 text-sm text-muted">A release with multiple chapter or volume assignments keeps its original path if the pattern cannot preserve its exact numbering.</p>
             <div aria-live="polite" className="grid gap-3">
               {currentPreview?.examples ? <>
                 <div className="grid gap-1">

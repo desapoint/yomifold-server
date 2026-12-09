@@ -59,6 +59,10 @@ internal static partial class ReleaseNameParser
         var chapters = OfKind(parsed, NumberingKind.Chapter);
         var volumes = OfKind(parsed, NumberingKind.Volume);
         if (chapters.Length == 0 || volumes.Any(item => item.Label is null) ||
+            // A trailing volume joined as a separate member is not a
+            // contextual suffix. Do not scope earlier chapters to it.
+            volumes.Length == 1 && volumes[0].RawJoinBefore is not null &&
+                chapters.Any(item => item.Offset < volumes[0].Offset) ||
             volumes.Length > 0 && (chapters.Any(item => item.VolumeScope is null) ||
                 volumes.Any(volume => !chapters.Any(chapter => chapter.VolumeClaimOffset == volume.Offset))))
             return null; // Aggregate claims do not establish membership.
