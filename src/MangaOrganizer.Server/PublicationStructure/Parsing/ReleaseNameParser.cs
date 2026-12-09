@@ -28,7 +28,7 @@ internal static partial class ReleaseNameParser
 
             while (cursor < stem.Length)
             {
-                if (join is not null && TryReadNamedExtra(stem, cursor, basis, join, out var extraClaim, out var extraEnd))
+                if (join is not null && TryReadNamedExtra(stem, cursor, basis, join, allowListJoin: true, out var extraClaim, out var extraEnd))
                 {
                     claims.Add(extraClaim);
                     cursor = extraEnd;
@@ -174,7 +174,7 @@ internal static partial class ReleaseNameParser
                 claims.Add(new(NumberingKind.Chapter, NumberingNamespace.Unknown, basis,
                     NumberingConfidence.Explicit, stem, 0, stem.Length, stem, bare, null));
             if (claims.Count == 0 && basis == NumberingBasis.Filename &&
-                TryReadNamedExtra(stem, 0, basis, null, out var standaloneExtra, out _))
+                TryReadNamedExtra(stem, 0, basis, null, allowListJoin: false, out var standaloneExtra, out _))
                 claims.Add(standaloneExtra);
 
             foreach (var kind in new[] { NumberingKind.Volume, NumberingKind.Chapter })
@@ -368,7 +368,7 @@ internal static partial class ReleaseNameParser
     }
 
     private static bool TryReadNamedExtra(string stem, int offset, NumberingBasis basis, string? join,
-        out NumberingClaim claim, out int end)
+        bool allowListJoin, out NumberingClaim claim, out int end)
     {
         claim = null!;
         end = offset;
@@ -377,7 +377,8 @@ internal static partial class ReleaseNameParser
         var raw = match.Groups["label"].Value.TrimEnd();
         if (raw.Length == 0) return false;
         end = offset + raw.Length;
-        if (!AnnotationsOnly().IsMatch(stem[end..])) return false;
+        if (!AnnotationsOnly().IsMatch(stem[end..]) &&
+            !(allowListJoin && ListJoin().Match(stem, end).Success)) return false;
 
         var colon = raw.IndexOf(':');
         NamedExtra extra;
@@ -528,7 +529,7 @@ internal static partial class ReleaseNameParser
     [GeneratedRegex(@"\G\s*[,+&]\s*", RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ListJoin();
 
-    [GeneratedRegex(@"^(?<raw>(?<letter>[a-z]))(?=$|[\s._\-\[\]()])", Options, MatchTimeoutMs)]
+    [GeneratedRegex(@"^(?<raw>(?<letter>[a-z]))(?=$|[\s._\-\[\](),+&])", Options, MatchTimeoutMs)]
     private static partial Regex LetterPart();
 
     [GeneratedRegex(@"^(?<raw>\s+part\s+(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\]()])", Options, MatchTimeoutMs)]
@@ -537,7 +538,7 @@ internal static partial class ReleaseNameParser
     [GeneratedRegex(@"^(?<raw>#(?<ordinal>[0-9]{1,4}))(?=$|[\s._\-\[\]()])", Options, MatchTimeoutMs)]
     private static partial Regex HashOrdinal();
 
-    [GeneratedRegex(@"\G(?<label>extra\s*:\s*[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|special|prologue|epilogue|bonus|omake|side[\s._-]*story|one[\s._-]*shot|interlude|afterword)(?=$|[\s._\[(])", Options, MatchTimeoutMs)]
+    [GeneratedRegex(@"\G(?<label>extra\s*:\s*[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .’'&:-]{0,79}|special|prologue|epilogue|bonus|omake|side[\s._-]*story|one[\s._-]*shot|interlude|afterword)(?=$|[\s._\[(,+&])", Options, MatchTimeoutMs)]
     private static partial Regex NamedExtraStart();
 
     [GeneratedRegex(@"^(?:18|19|20|21)[0-9]{2}$", RegexOptions.CultureInvariant, MatchTimeoutMs)]
