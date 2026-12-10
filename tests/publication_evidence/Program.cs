@@ -14,6 +14,7 @@ try
     db.Open();
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE canonical_chapter_title;
         ALTER TABLE series_release_metadata DROP COLUMN title_source;
         DROP VIEW existing_chapter_labels;
         CREATE VIEW existing_chapter_labels AS

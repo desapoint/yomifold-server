@@ -112,7 +112,7 @@ type ReleaseLabel = { volume?: string | null; chapter?: string };
 type ChapterTitleSource = { kind: string; releasePath: string; memberPath: string | null; language: string | null };
 type ChapterTitleOption = { title: string; sources: ChapterTitleSource[] };
 type ReleaseMetadata = {
-  title: string | null; summary: string | null; titleSources?: ChapterTitleSource[];
+  title: string | null; summary: string | null; titleSources?: ChapterTitleSource[]; chapterId?: string;
   titleReview?: { revision: string; options: ChapterTitleOption[]; incomplete: boolean };
 };
 const releaseLabel = ({ volume, chapter }: ReleaseLabel) => chapter ? `chapter ${chapter}${volume ? ` (volume ${volume})` : ''}` : `volume ${volume}`;
@@ -138,6 +138,8 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const review = current?.titleReview;
+  const titleChanged = (draft?.title?.trim() || null) !== (current?.title ?? null);
+  const summaryChanged = (draft?.summary?.trim() || null) !== (current?.summary ?? null);
   useEffect(() => {
     const request = new AbortController();
     void (async () => {
@@ -156,13 +158,20 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft) return;
+    if (!draft || !current || busy) return;
+    const titleSelection = selected !== null && review ? { revision: review.revision, option: selected } : undefined;
+    if (!titleSelection && !titleChanged && !summaryChanged) return;
     setBusy(true);
     setError('');
     try {
-      await saveSeries(path, selected !== null && review
-        ? { summary: draft.summary, titleSelection: { revision: review.revision, option: selected } }
-        : { title: draft.title, summary: draft.summary }, onSignedOut);
+      await saveSeries(path, {
+        titleSelection,
+        edits: {
+          chapterId: current.chapterId,
+          title: !titleSelection && titleChanged ? { value: draft.title, expected: current.title } : undefined,
+          summary: summaryChanged ? { value: draft.summary, expected: current.summary } : undefined,
+        },
+      }, onSignedOut);
       onChange();
       onClose();
     } catch (reason) {
@@ -213,7 +222,7 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
           onChange={event => setDraft({ ...draft, summary: event.target.value })} />
       </label>
       <ModalFooter>
-        <Button type="submit" form={detailsForm} disabled={busy}>Save details</Button>
+        <Button type="submit" form={detailsForm} disabled={busy || selected === null && !titleChanged && !summaryChanged}>Save details</Button>
       </ModalFooter>
     </form>}
   </Modal>;

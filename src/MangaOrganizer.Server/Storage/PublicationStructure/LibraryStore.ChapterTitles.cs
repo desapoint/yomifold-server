@@ -9,16 +9,23 @@ internal sealed partial class LibraryStore
     private const int TitleOptionLimit = 32;
     private const int TitleSourcesPerOption = 8;
 
-    private static ChapterTitleReview? ReadChapterTitleReview(SqliteCommand command, Guid root, Guid owner, ReleaseMetadata metadata)
+    private static string? ResolveReleaseChapter(SqliteCommand command, Guid root, Guid owner, string chapter)
     {
+        if (chapter.Length == 0) return null;
         AddWorkKey(command, root);
         command.Parameters.AddWithValue("$owner", owner);
+        command.CommandText = "WITH " + ChapterStateQueries + " SELECT canonical_id FROM chapter_tuples WHERE volume = $volume AND label = $chapter;";
+        return command.ExecuteScalar() as string;
+    }
+
+    private static ChapterTitleReview ReadChapterTitleReview(SqliteCommand command, string canonical, ReleaseMetadata metadata)
+    {
+        command.Parameters.AddWithValue("$titleChapter", canonical);
         command.Parameters.AddWithValue("$limit", TitleReleaseLimit + 1);
         command.CommandText = ChapterCatalog(published: true) + $$"""
-            , target AS (SELECT canonical_id FROM catalog WHERE volume = $volume AND chapter = $chapter AND canonical_id IS NOT NULL),
-            covered AS (
+            , covered AS (
                 SELECT content_id, volume, chapter FROM coverage
-                UNION SELECT content_id, volume, label FROM edition_assets JOIN target USING (canonical_id)
+                UNION SELECT content_id, volume, label FROM edition_assets WHERE canonical_id = $titleChapter
             ), sources AS (
                 SELECT f.id, f.relative_path, f.series_title, tag.language, f.content_id,
                     NOT EXISTS (SELECT 1 FROM volume_archives volume WHERE volume.content_id = asset.content_id)
@@ -35,24 +42,16 @@ internal sealed partial class LibraryStore
                     AND {{GroupSeriesKeys}}{{SeriesVisibility(true)}}
                 ORDER BY f.relative_path, f.id LIMIT $limit
             )
-            SELECT target.canonical_id, sources.relative_path, sources.series_title, sources.language, sources.content_id,
-                sources.id, sources.standalone, sources.multiple_volumes
-            FROM target LEFT JOIN sources ON 1 ORDER BY sources.relative_path, sources.id;
+            SELECT relative_path, series_title, language, content_id, id, standalone, multiple_volumes
+            FROM sources ORDER BY relative_path, id;
             """;
-        string canonical;
         var files = new List<(string Path, string? SeriesTitle, string? Language, string Content, string Id,
             bool Standalone, bool MultipleVolumes)>();
         using (var rows = command.ExecuteReader())
         {
-            if (!rows.Read()) return null;
-            canonical = rows.GetString(0);
-            if (!rows.IsDBNull(1))
-            {
-                do
-                    files.Add((rows.GetString(1), ReadText(rows, 2), ReadText(rows, 3), rows.GetString(4), rows.GetString(5),
-                        rows.GetBoolean(6), rows.GetBoolean(7)));
-                while (rows.Read());
-            }
+            while (rows.Read())
+                files.Add((rows.GetString(0), ReadText(rows, 1), ReadText(rows, 2), rows.GetString(3), rows.GetString(4),
+                    rows.GetBoolean(5), rows.GetBoolean(6)));
         }
 
         using var extraction = command.Connection!.CreateCommand();
@@ -84,7 +83,7 @@ internal sealed partial class LibraryStore
         var displayed = options.Take(TitleOptionLimit).ToArray();
         var revision = LegacyEvidenceRevision(JsonSerializer.Serialize(new
         {
-            root, Work = command.Parameters["$id"].Value, volume, chapter, canonical, metadata,
+            Root = command.Parameters["$root"].Value, Work = command.Parameters["$id"].Value, volume, chapter, canonical, metadata,
             Files = files.Select(file => new { file.Id, file.Path, file.Content, file.Standalone, file.MultipleVolumes }),
             Options = displayed, incomplete,
         }));

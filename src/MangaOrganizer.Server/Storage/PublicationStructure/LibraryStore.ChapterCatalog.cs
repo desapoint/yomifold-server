@@ -62,7 +62,9 @@ internal sealed partial class LibraryStore
                 COUNT(asset.content_id) = 0 AS missing,
                 COALESCE({{ChapterCompletionOverride}}, MAX(COALESCE(p.completed, 0))) AS completed,
                 {{(includeManualCompletion ? ChapterCompletionOverride + " AS manual_completed," : "")}}
-                MAX(CASE WHEN readable.content_id = state.preference THEN readable.content_id END) AS preferred, metadata.title,
+                MAX(CASE WHEN readable.content_id = state.preference THEN readable.content_id END) AS preferred,
+                CASE WHEN chapter_title.chapter_id IS NOT NULL THEN chapter_title.title
+                    WHEN metadata.title_source IS NULL THEN metadata.title END AS title,
                 EXISTS(SELECT 1 FROM chapter_refs ref WHERE ref.canonical_id = tuple.canonical_id AND (
                     ref.id <> ref.canonical_id AND ref.resolution <> 'legacy alias')) AS mapped,
                 CASE WHEN COUNT(readable.content_id) = 1 THEN MAX(COALESCE(p.page_count, content.archive_page_count)) END AS page_count,
@@ -70,6 +72,7 @@ internal sealed partial class LibraryStore
                 MAX(p.page_index) AS page_index, tuple.canonical_id
             FROM labels label
             LEFT JOIN chapter_tuples tuple ON tuple.volume = label.volume AND tuple.label = label.chapter
+            LEFT JOIN canonical_chapter_title chapter_title ON chapter_title.chapter_id = tuple.canonical_id
             LEFT JOIN chapter_state state ON state.canonical_id = tuple.canonical_id
             LEFT JOIN matching_assets asset ON asset.volume = label.volume AND asset.chapter = label.chapter
             LEFT JOIN volume_marks volume_mark ON volume_mark.volume = label.volume

@@ -82,7 +82,7 @@ internal sealed partial class LibraryStore
         return command;
     }
 
-    public ReaderSeries? ReadReaderSeries(ReaderSource source, string contentId)
+    public ReaderSeries? ReadReaderSeries(ReaderSource source, string contentId, Guid owner)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
@@ -114,12 +114,19 @@ internal sealed partial class LibraryStore
         if (metadata is not null && !coverage.MultipleVolumes && (coverage.Volume is not null || coverage.Chapters.Length == 1))
         {
             command.Parameters.AddWithValue("$volume", coverage.Volume ?? "");
-            command.Parameters.AddWithValue("$chapter", coverage.Chapters is [var chapter] ? chapter : "");
+            var chapter = coverage.Chapters is [var single] ? single : "";
+            command.Parameters.AddWithValue("$chapter", chapter);
+            var chapterId = ResolveReleaseChapter(command, source.RootId, owner, chapter);
+            command.Parameters.AddWithValue("$chapterIdentity", (object?)chapterId ?? DBNull.Value);
             command.CommandText = """
-                SELECT title FROM series_release_metadata
-                WHERE volume = $volume AND (chapter = $chapter OR chapter = '' AND $volume <> '') AND title IS NOT NULL
-                    AND series_id =
-                """ + " " + MetadataIdForGroup + " ORDER BY chapter = $chapter DESC LIMIT 1;";
+                WITH chosen AS (SELECT title FROM canonical_chapter_title WHERE chapter_id = $chapterIdentity),
+                candidates AS (
+                    SELECT title, 2 AS priority FROM chosen
+                    UNION ALL
+                    SELECT title, chapter <> '' FROM series_release_metadata
+                    WHERE volume = $volume AND (chapter = '' AND $volume <> '' OR chapter = $chapter AND NOT EXISTS (SELECT 1 FROM chosen))
+                        AND title_source IS NULL AND series_id =
+                """ + " " + MetadataIdForGroup + " ) SELECT title FROM candidates WHERE title IS NOT NULL ORDER BY priority DESC LIMIT 1;";
             releaseTitle = command.ExecuteScalar() as string;
         }
         return new(metadata?.Title ?? title, releaseTitle, coverage.Volume, coverage.Chapters, metadata, volumeArchive || coverage.Chapters.Length > 1);
@@ -127,7 +134,7 @@ internal sealed partial class LibraryStore
 
     public ReaderReleases ReadReaderReleases(ReaderSource source, string contentId, Guid owner, string? volume, string? chapter, bool published)
     {
-        if (volume is null && chapter is null && ReadReaderSeries(source, contentId) is { } reading)
+        if (volume is null && chapter is null && ReadReaderSeries(source, contentId, owner) is { } reading)
         {
             volume = reading.Volume;
             if (!reading.VolumeArchive && reading.Chapters is [var single]) chapter = single;
