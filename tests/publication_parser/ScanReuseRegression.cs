@@ -69,6 +69,7 @@ internal static class ScanReuseRegression
         string[] paths =
         [
             "Harbor Tale.cbz", "Harbor Tale 001.cbz", "Harbor Tale/Harbor Tale 001.cbz",
+            "Harbor Tale 1-3.cbz", "Harbor Tale 020#1.cbz",
             "[Fixture Creator] Harbor Tale 2.cbz", "[Fixture Creator (Alias)] Harbor Tale 3.cbz",
             "(C101) [Fixture Creator] Harbor Tale.cbz", "[Group] [Group] Harbor Tale Ch.1.cbz",
             "Harbor Tale/Vol.02/Ch.006.050 - 15-Year Lie.cbz", "Vol.9/Ch.7 (v02).cbz",
@@ -123,13 +124,17 @@ internal static class ScanReuseRegression
         }
         Console.WriteLine($"Parser reuse parity: {checkedNames} scan projections, {checkedCovers} cover projections passed.");
 
-        // Distinct, generated names; no private media or path inventory.
-        // Exclude deliberately oversized inputs from the timing workload.
+        // Generated names; no private media or path inventory. Preserve
+        // the original nesting and root contexts, including flat/no-title
+        // cases. Exclude deliberately oversized inputs from timing.
         const int count = 10870;
         var normalPaths = paths[..^2];
         var workload = Enumerable.Range(0, count).Select(i =>
-            (Path: "Fixture " + i / normalPaths.Length + "/" + normalPaths[i % normalPaths.Length],
-             Root: roots[i % roots.Length])).ToArray();
+        {
+            var title = "Harbor Tale Fixture " + i / normalPaths.Length;
+            return (Path: normalPaths[i % normalPaths.Length].Replace("Harbor Tale", title, StringComparison.Ordinal),
+                Root: roots[i % roots.Length].Replace("Harbor Tale", title, StringComparison.Ordinal));
+        }).ToArray();
 
         (double Milliseconds, long Bytes, int Checksum) Measure(bool reuse)
         {
