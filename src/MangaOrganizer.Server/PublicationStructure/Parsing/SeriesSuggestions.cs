@@ -10,7 +10,10 @@ internal static partial class SeriesSuggestions
     private const string MarkedNumber = "(?:" + BookNumbers.VolumeMarker + "|" + BookNumbers.ChapterMarker +
         @"|pages?|pg|p)[\s._-]*\d+(?:\.\d+)?(?:[a-z]|#[0-9]{1,4}|\s+part\s+[0-9]{1,4})?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?";
 
-    public static string? CandidateTitle(string relativePath, string rootPath)
+    public static string? CandidateTitle(string relativePath, string rootPath) =>
+        CandidateTitle(relativePath, rootPath, out _);
+
+    private static string? CandidateTitle(string relativePath, string rootPath, out string? folder)
     {
         var parts = relativePath.Split('/');
         var fileName = Path.GetFileNameWithoutExtension(parts[^1]);
@@ -18,7 +21,7 @@ internal static partial class SeriesSuggestions
         var doujin = DoujinFilename.Parse(release);
         // A leading season marker is not a creator prefix or a work title.
         var title = ReleaseNameParser.CompoundTitle(release) == "" ? "" : ParseTitle(doujin?.Title ?? release);
-        var folder = FindSeriesFolder(parts, rootPath);
+        folder = FindSeriesFolder(parts, rootPath);
         if (title.Length == 0 || IsNumberOnlyRelease(doujin?.Title ?? release))
         {
             return folder;
@@ -39,15 +42,42 @@ internal static partial class SeriesSuggestions
         return normalized.Length > 0 ? title : null;
     }
 
+    // Preserve the exact scan staging projections while sharing only results
+    // from the same path and interpretation context within this operation.
+    internal static (string Key, string? Title, string? Volume, string? Chapter,
+        (string Key, string Title, string Chapter)? CreatorRelease,
+        (string Stem, string Title, string? BareChapter)? LocalName) ScanName(string namingPath, string rootPath)
+    {
+        var title = CandidateTitle(namingPath, rootPath, out var folderContext);
+        var key = Key(namingPath, title);
+        var hints = BookNumbers.FromPath(namingPath, out var parsed, knownSeriesTitle: folderContext);
+        // These guards historically use the context-free interpretation,
+        // not the compatibility result with a selected title.
+        var blocksBareChapter = folderContext is null
+            ? ReleaseNameParser.BlocksBareChapter(parsed)
+            : ReleaseNameParser.BlocksBareChapter(namingPath);
+        var sameFolderTitle = hints.Chapter is null && folderContext is not null && title is not null &&
+            Normalize(title) == Normalize(folderContext);
+        var creatorRelease = hints.Volume is null && hints.Chapter is null && !sameFolderTitle
+            ? NumberedCreatorRelease(namingPath, blocksBareChapter) : null;
+        var chapter = hints.Chapter ?? (creatorRelease is null && sameFolderTitle
+            ? ChapterForSelectedTitle(namingPath, folderContext!) : null);
+        var localName = FolderChapterName(namingPath, hints, folderContext, blocksBareChapter);
+        return (key, title, hints.Volume, chapter, creatorRelease, localName);
+    }
+
     public static string Key(string relativePath, string? candidateTitle)
     {
         var input = string.IsNullOrEmpty(candidateTitle) ? "file\0" + relativePath : "series\0" + Normalize(candidateTitle);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
     }
 
-    public static (string Key, string Title, string Chapter)? NumberedCreatorRelease(string relativePath)
+    public static (string Key, string Title, string Chapter)? NumberedCreatorRelease(string relativePath) =>
+        NumberedCreatorRelease(relativePath, ReleaseNameParser.BlocksBareChapter(relativePath));
+
+    private static (string Key, string Title, string Chapter)? NumberedCreatorRelease(string relativePath, bool blocksBareChapter)
     {
-        if (ReleaseNameParser.BlocksBareChapter(relativePath)) return null;
+        if (blocksBareChapter) return null;
         var stem = Path.GetFileNameWithoutExtension(relativePath);
         var prefix = CreatorPrefix().Match(stem);
         if (!prefix.Success) return null;
@@ -69,10 +99,14 @@ internal static partial class SeriesSuggestions
     }
 
     public static (string Stem, string Title, string? BareChapter)? FolderChapterName(string path, BookNumbers hints,
-        string? corroboratedTitle = null)
+        string? corroboratedTitle = null) =>
+        FolderChapterName(path, hints, corroboratedTitle, ReleaseNameParser.BlocksBareChapter(path));
+
+    private static (string Stem, string Title, string? BareChapter)? FolderChapterName(string path, BookNumbers hints,
+        string? corroboratedTitle, bool blocksBareChapter)
     {
         // A compound or unresolved expression is not an unnumbered first release.
-        if (ReleaseNameParser.BlocksBareChapter(path)) return null;
+        if (blocksBareChapter) return null;
         var stem = ChapterReleaseStem(path);
         string? chapter = null;
         if (corroboratedTitle is not null &&

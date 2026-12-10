@@ -638,27 +638,18 @@ internal sealed partial class LibraryStore
             modified.Value = file.ModifiedAt;
             var loose = file.Extension == LooseImagePages.Format;
             var namingPath = loose ? file.RelativePath + ".cbz" : file.RelativePath;
-            var title = SeriesSuggestions.CandidateTitle(namingPath, path);
-            seriesKey.Value = SeriesSuggestions.Key(namingPath, title);
-            seriesTitle.Value = (object?)title ?? DBNull.Value;
+            var name = SeriesSuggestions.ScanName(namingPath, path);
+            seriesKey.Value = name.Key;
+            seriesTitle.Value = (object?)name.Title ?? DBNull.Value;
             directory.Value = loose ? file.RelativePath : namingPath[..Math.Max(namingPath.LastIndexOf('/'), 0)];
-            var folderContext = SeriesSuggestions.SeriesContext(namingPath, path);
-            var hints = BookNumbers.FromPath(namingPath, knownSeriesTitle: folderContext);
-            volume.Value = (object?)hints.Volume ?? DBNull.Value;
-            var creatorRelease = hints.Volume is null && hints.Chapter is null &&
-                (folderContext is null || title is null || SeriesSuggestions.Normalize(title) != SeriesSuggestions.Normalize(folderContext))
-                ? SeriesSuggestions.NumberedCreatorRelease(namingPath) : null;
-            var chapterHint = hints.Chapter ?? (creatorRelease is null && folderContext is not null && title is not null &&
-                SeriesSuggestions.Normalize(title) == SeriesSuggestions.Normalize(folderContext)
-                ? SeriesSuggestions.ChapterForSelectedTitle(namingPath, folderContext) : null);
-            chapter.Value = (object?)chapterHint ?? DBNull.Value;
-            creatorKey.Value = (object?)creatorRelease?.Key ?? DBNull.Value;
-            creatorTitle.Value = (object?)creatorRelease?.Title ?? DBNull.Value;
-            creatorChapter.Value = (object?)creatorRelease?.Chapter ?? DBNull.Value;
-            var localName = SeriesSuggestions.FolderChapterName(namingPath, hints, folderContext);
-            folderStem.Value = (object?)localName?.Stem ?? DBNull.Value;
-            folderTitle.Value = (object?)localName?.Title ?? DBNull.Value;
-            bareChapter.Value = (object?)localName?.BareChapter ?? DBNull.Value;
+            volume.Value = (object?)name.Volume ?? DBNull.Value;
+            chapter.Value = (object?)name.Chapter ?? DBNull.Value;
+            creatorKey.Value = (object?)name.CreatorRelease?.Key ?? DBNull.Value;
+            creatorTitle.Value = (object?)name.CreatorRelease?.Title ?? DBNull.Value;
+            creatorChapter.Value = (object?)name.CreatorRelease?.Chapter ?? DBNull.Value;
+            folderStem.Value = (object?)name.LocalName?.Stem ?? DBNull.Value;
+            folderTitle.Value = (object?)name.LocalName?.Title ?? DBNull.Value;
+            bareChapter.Value = (object?)name.LocalName?.BareChapter ?? DBNull.Value;
             insert.ExecuteNonQuery();
             count++;
             scan.Discovered(file.Size);

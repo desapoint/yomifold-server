@@ -10,9 +10,13 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
     internal const string WholeNumber = NumericPublicationLabel.WholeNumber;
     internal const string Number = NumericPublicationLabel.Number;
 
-    public static BookNumbers FromPath(string path, bool useRangeStart = false, string? knownSeriesTitle = null)
+    public static BookNumbers FromPath(string path, bool useRangeStart = false, string? knownSeriesTitle = null) =>
+        FromPath(path, out _, useRangeStart, knownSeriesTitle);
+
+    internal static BookNumbers FromPath(string path, out ParsedReleaseName parsed, bool useRangeStart = false,
+        string? knownSeriesTitle = null)
     {
-        var hints = ReleaseNameParser.CompatibilityHints(path, useRangeStart, knownSeriesTitle);
+        var hints = ReleaseNameParser.CompatibilityHints(path, useRangeStart, knownSeriesTitle, out parsed);
         return new(hints.Volume, hints.Chapter);
     }
 
@@ -78,11 +82,11 @@ internal readonly record struct CoverOrder(decimal Number, decimal Chapter, stri
 {
     public static CoverOrder ForFile(string path, string? seriesTitle)
     {
-        var numbers = BookNumbers.FromPath(path, useRangeStart: true, knownSeriesTitle: seriesTitle);
+        var numbers = BookNumbers.FromPath(path, out var parsed, useRangeStart: true, knownSeriesTitle: seriesTitle);
         var volume = Parse(numbers.Volume);
         var chapterLabel = numbers.Chapter ?? (seriesTitle is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, seriesTitle));
         var chapter = ParseChapter(chapterLabel);
-        var editionUnit = Parse(ReleaseNameParser.EditionUnitForOrdering(path, seriesTitle));
+        var editionUnit = Parse(ReleaseNameParser.EditionUnitForOrdering(parsed));
         return new(volume ?? editionUnit ?? chapter ?? decimal.MaxValue, volume.HasValue || editionUnit.HasValue ? chapter ?? -1 : -1,
             chapterLabel is null ? "" : BookNumbers.SortKey(chapterLabel));
     }
@@ -114,7 +118,7 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
     public static ArchiveCoverOrder ForFile(string path, string? title, string? volumeHint, string? chapterHint,
         string? manualVolume, string[][] assigned, string? inferredVolume, string[] inferred)
     {
-        var filename = BookNumbers.FromPath(path, useRangeStart: true, knownSeriesTitle: title);
+        var filename = BookNumbers.FromPath(path, out var parsed, useRangeStart: true, knownSeriesTitle: title);
         var volume = CoverOrder.Parse(manualVolume ?? volumeHint ?? filename.Volume);
         if (assigned.Length > 0)
         {
@@ -138,7 +142,7 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
         return new(volume, chapter, volume.HasValue && chapter is null)
         {
             ChapterSortKey = chapterLabel is null ? "" : BookNumbers.SortKey(chapterLabel),
-            EditionUnit = volume is null ? CoverOrder.Parse(ReleaseNameParser.EditionUnitForOrdering(path, title)) : null
+            EditionUnit = volume is null ? CoverOrder.Parse(ReleaseNameParser.EditionUnitForOrdering(parsed)) : null
         };
     }
 

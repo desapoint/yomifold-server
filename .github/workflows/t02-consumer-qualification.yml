@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   consumers:
-    if: startsWith(github.head_ref, 'feat/t02-consumer-qualification') || startsWith(github.head_ref, 'feat/t02-audit-remediation')
+    if: startsWith(github.head_ref, 'feat/t02-consumer-qualification') || startsWith(github.head_ref, 'feat/t02-audit-remediation') || startsWith(github.head_ref, 'refactor/publication-parser-reuse')
     name: T02 inventory, exact parser workload and indexed upgrade
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -80,7 +80,7 @@ jobs:
             ${{ runner.temp }}/t02-upgrade.txt
 
   historical:
-    if: startsWith(github.head_ref, 'feat/t02-audit-remediation')
+    if: startsWith(github.head_ref, 'feat/t02-audit-remediation') || startsWith(github.head_ref, 'refactor/publication-parser-reuse')
     name: T02 pre-T02A historical upgrade and intentional corrections
     runs-on: ubuntu-24.04
     timeout-minutes: 20
