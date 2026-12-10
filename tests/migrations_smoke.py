@@ -549,6 +549,10 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
             INSERT INTO provider_metadata_cache(series_id, provider, field, external_id, fetched_at, value)
             VALUES ('mangabaka', 'mangabaka', 'Listing', '1', 1, '{}'), ('anilist', 'anilist', 'Listing', '2', 1, '{}');
             """)
+        db.execute("""
+            INSERT INTO series_release_metadata(series_id, volume, chapter, title, summary)
+            VALUES ('manual', '3', '7', 'Saved chapter title', 'Saved chapter summary');
+            """)
         db.commit()
         preserved = {table: db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
                      for table in ("library_file", "library_content", "library_root", "library_folder", "file_association_review")}
@@ -567,6 +571,9 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
             FROM series_metadata ORDER BY id;
             """).fetchall() == [("anilist", 7, "anilist", None), ("mangabaka", None, None, "7"), ("manual", 7, "manual", None)]
         assert db.execute("SELECT provider FROM provider_metadata_cache").fetchall() == [("anilist",)]
+        assert db.execute("SELECT title, summary, title_source FROM series_release_metadata WHERE series_id = 'manual'").fetchall() == [
+            ("Saved chapter title", "Saved chapter summary", None),
+        ]
         contexts = db.execute("""
             SELECT root_id, relative_path, parent_path, raw_component, completeness
             FROM structure_folder_context

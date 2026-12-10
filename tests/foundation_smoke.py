@@ -101,6 +101,17 @@ class Browser:
 
 def drop_structure_source_schema(database):
     # Only for synthetic fixtures deliberately restoring an earlier schema.
+    database.execute("DROP TABLE IF EXISTS canonical_chapter_title")
+    if any(column[1] == "title_source" for column in database.execute("PRAGMA table_info(series_release_metadata)")):
+        database.execute("ALTER TABLE series_release_metadata DROP COLUMN title_source")
+        database.execute("DROP VIEW IF EXISTS existing_chapter_labels")
+        database.execute("""
+            CREATE VIEW existing_chapter_labels AS
+                SELECT work_key, '' AS source, volume, chapter AS label FROM canonical_legacy_coverage
+                UNION SELECT series_id, '', volume, chapter FROM series_release_metadata WHERE chapter <> ''
+                UNION SELECT edition.work_key, edition.edition, edition.volume, label.value
+                FROM edition_volume_manifest edition, json_each(edition.chapters) label;
+            """)
     database.execute("DROP TABLE IF EXISTS structure_candidate_review")
     database.execute("DROP TABLE IF EXISTS structure_candidate_lookup")
     database.execute("DROP TABLE IF EXISTS structure_candidate_group")

@@ -109,36 +109,69 @@ async function saveSeries(url: string, data: object, onSignedOut: () => void) {
 }
 
 type ReleaseLabel = { volume?: string | null; chapter?: string };
-type ReleaseMetadata = { title: string | null; summary: string | null };
+type ChapterTitleSource = { kind: string; releasePath: string; memberPath: string | null; language: string | null };
+type ChapterTitleOption = { title: string; sources: ChapterTitleSource[] };
+type ReleaseMetadata = {
+  title: string | null; summary: string | null; titleSources?: ChapterTitleSource[]; chapterId?: string;
+  titleReview?: { revision: string; options: ChapterTitleOption[]; incomplete: boolean };
+};
 const releaseLabel = ({ volume, chapter }: ReleaseLabel) => chapter ? `chapter ${chapter}${volume ? ` (volume ${volume})` : ''}` : `volume ${volume}`;
+
+function ChapterTitleSources({ sources }: { sources: ChapterTitleSource[] }) {
+  return <ul className="m-0 grid list-none gap-1 p-0 text-xs text-muted">
+    {sources.map(source => <li key={JSON.stringify(source)} className="wrap-anywhere">
+      <span className="font-medium">{source.kind}{source.language && ` · ${source.language}`}</span>
+      {' · '}{source.releasePath}{source.memberPath && ` › ${source.memberPath}`}
+    </li>)}
+  </ul>;
+}
 
 function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: Pick<SeriesTools, 'url' | 'onSignedOut' | 'onChange'> & {
   label: ReleaseLabel; onClose: () => void;
 }) {
   const path = url + '/release-metadata?' + new URLSearchParams({ volume: label.volume ?? '', chapter: label.chapter ?? '' });
+  const reviewPath = label.chapter ? `${path}&includeTitleReview=true` : path;
   const detailsForm = useId();
+  const [current, setCurrent] = useState<ReleaseMetadata | null>(null);
   const [draft, setDraft] = useState<ReleaseMetadata | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const review = current?.titleReview;
+  const titleChanged = (draft?.title?.trim() || null) !== (current?.title ?? null);
+  const summaryChanged = (draft?.summary?.trim() || null) !== (current?.summary ?? null);
   useEffect(() => {
     const request = new AbortController();
     void (async () => {
-      const response = await fetch(path, { signal: request.signal });
+      const response = await fetch(reviewPath, { signal: request.signal });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const metadata = await response.json() as ReleaseMetadata;
-      if (!request.signal.aborted) setDraft(metadata);
+      if (!request.signal.aborted) {
+        setCurrent(metadata);
+        setDraft(metadata);
+        setSelected(null);
+      }
     })().catch(() => { if (!request.signal.aborted) setError('Could not load these details.'); });
     return () => request.abort();
-  }, [path, onSignedOut]);
+  }, [reviewPath, onSignedOut]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft) return;
+    if (!draft || !current || busy) return;
+    const titleSelection = selected !== null && review ? { revision: review.revision, option: selected } : undefined;
+    if (!titleSelection && !titleChanged && !summaryChanged) return;
     setBusy(true);
     setError('');
     try {
-      await saveSeries(path, draft, onSignedOut);
+      await saveSeries(path, {
+        titleSelection,
+        edits: {
+          chapterId: current.chapterId,
+          title: !titleSelection && titleChanged ? { value: draft.title, expected: current.title } : undefined,
+          summary: summaryChanged ? { value: draft.summary, expected: current.summary } : undefined,
+        },
+      }, onSignedOut);
       onChange();
       onClose();
     } catch (reason) {
@@ -151,17 +184,45 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
   return <Modal title={`Edit ${releaseLabel(label)} details`} onClose={() => { if (!busy) onClose(); }}>
     {!draft && !error && <p role="status">Loading details…</p>}
     {error && <p role="alert" className="text-danger">{error}</p>}
-    {draft && <form id={detailsForm} onSubmit={save}>
+    {draft && <form id={detailsForm} onSubmit={save} className="grid gap-4">
       <label className="grid gap-1">Title
         <input value={draft.title ?? ''} maxLength={300} disabled={busy}
-          onChange={event => setDraft({ ...draft, title: event.target.value })} />
+          onChange={event => {
+            setDraft({ ...draft, title: event.target.value });
+            setSelected(null);
+          }} />
       </label>
+      {review && (review.options.length > 0 || review.incomplete) && <section className="grid gap-2 rounded-lg border border-line p-3" aria-label="Chapter title suggestions">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <strong>Title suggestions</strong>
+          {(draft.title !== current?.title || selected !== null) && <Button type="button" variant="ghost" size="compact" disabled={busy}
+            onClick={() => { setDraft({ ...draft, title: current?.title ?? null }); setSelected(null); }}>Keep current title</Button>}
+        </div>
+        <p className="m-0 text-sm text-muted">Current title · {current?.title ?? 'None'}</p>
+        {current?.titleSources && <ChapterTitleSources sources={current.titleSources} />}
+        {review.incomplete && <p className="m-0 text-sm text-muted">Showing suggestions from a limited set of releases.</p>}
+        <ul className="m-0 list-none divide-y divide-line p-0">
+          {review.options.map((option, index) => <li key={option.title} className="flex flex-wrap items-start justify-between gap-2 py-2">
+            <div className="grid min-w-0 flex-1 gap-1">
+              <strong className="wrap-anywhere">{option.title}</strong>
+              {!current?.title && review.options.length === 1 && !review.incomplete && <span className="text-xs text-positive">Recommended</span>}
+              <ChapterTitleSources sources={option.sources} />
+            </div>
+            <Button type="button" variant="secondary" size="compact" icon={selected === index ? Check : undefined}
+              aria-pressed={selected === index} aria-label={`Use title ${option.title}`} disabled={busy}
+              onClick={() => { setDraft({ ...draft, title: option.title }); setSelected(index); }}>
+              {selected === index ? 'Selected' : 'Use title'}
+            </Button>
+          </li>)}
+        </ul>
+      </section>}
+      {current?.titleSources && !review?.options.length && !review?.incomplete && <ChapterTitleSources sources={current.titleSources} />}
       <label className="grid gap-1">Summary
         <textarea className="rounded-lg border border-control bg-field p-3" value={draft.summary ?? ''} maxLength={8000} disabled={busy}
           onChange={event => setDraft({ ...draft, summary: event.target.value })} />
       </label>
       <ModalFooter>
-        <Button type="submit" form={detailsForm} disabled={busy}>Save details</Button>
+        <Button type="submit" form={detailsForm} disabled={busy || selected === null && !titleChanged && !summaryChanged}>Save details</Button>
       </ModalFooter>
     </form>}
   </Modal>;

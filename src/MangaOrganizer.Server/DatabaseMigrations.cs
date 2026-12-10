@@ -100,6 +100,8 @@ internal static class DatabaseMigrations
         new("0086-mangabaka-volume-labels"),
         new("0087-structure-extraction-evidence"),
         new("0088-structure-candidate-review"),
+        new("0089-chapter-title-source"),
+        new("0090-canonical-chapter-titles"),
     ];
 
     public static int Apply(string dataDirectory)

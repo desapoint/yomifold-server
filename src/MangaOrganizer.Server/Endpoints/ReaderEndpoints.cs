@@ -75,7 +75,7 @@ internal static class ReaderEndpoints
                 PageSizes = book.Pages.Select(page => new { page.Width, page.Height }),
                 Progress = store.ReadProgress(owner, content),
                 Continuity = readingContinuity,
-                Series = store.ReadReaderSeries(book.Source, content),
+                Series = store.ReadReaderSeries(book.Source, content, owner),
                 Preferences = store.ReadReaderPreferences(owner, book.Source),
                 CanSaveProfile = workKey is not null,
                 File = new

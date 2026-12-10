@@ -14,6 +14,14 @@ try
     db.Open();
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE canonical_chapter_title;
+        ALTER TABLE series_release_metadata DROP COLUMN title_source;
+        DROP VIEW existing_chapter_labels;
+        CREATE VIEW existing_chapter_labels AS
+            SELECT work_key, '' AS source, volume, chapter AS label FROM canonical_legacy_coverage
+            UNION SELECT series_id, '', volume, chapter FROM series_release_metadata WHERE chapter <> ''
+            UNION SELECT edition.work_key, edition.edition, edition.volume, label.value
+            FROM edition_volume_manifest edition, json_each(edition.chapters) label;
         DROP TABLE structure_candidate_review;
         DROP TABLE structure_candidate_lookup;
         DROP TABLE structure_candidate_group;
