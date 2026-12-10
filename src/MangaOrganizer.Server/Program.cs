@@ -38,6 +38,16 @@ if (args is [PortableUpdate.ApplyArgument, var installPath, var parentId, .. var
     }
     return;
 }
+if (args is ["--reconcile-installed-payload", var previousManifest])
+{
+    try { PortableUpdate.ReconcileInstalledPayload(AppContext.BaseDirectory, previousManifest); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+    {
+        Console.Error.WriteLine($"Installed payload validation failed: {error.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 var migrationOnly = args is ["--migrate"];
 var builder = WebUi.CreateBuilder(migrationOnly ? [] : args);
 
@@ -49,6 +59,7 @@ if (dataLease is null) return;
 using var backgroundLog = WindowsAppLauncher.RedirectBackgroundLog(dataDirectory, out var backgroundLogPath);
 try
 {
+    if (!migrationOnly) PortableUpdate.VerifyInstalledPayload(AppContext.BaseDirectory);
     var schemaVersion = DatabaseMigrations.Apply(dataDirectory);
     if (migrationOnly)
     {
