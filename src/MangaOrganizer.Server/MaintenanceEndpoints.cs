@@ -63,6 +63,14 @@ internal static class MaintenanceEndpoints
             }
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
 
+        maintenance.MapPost("/cache/maintain", async (LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+            return store.MaintainCaches() is { } result ? Results.Ok(result) :
+                Results.Conflict(new { message = "Finish scans and file operations before maintaining caches." });
+        }).WithMetadata(new RequestSizeLimitAttribute(1024));
+
         maintenance.MapPost("/artwork-cache/clear", async (LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
