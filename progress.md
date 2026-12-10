@@ -636,3 +636,9 @@ T01A structural implementation and PR qualification complete. Next: T01B catalog
 - Based on the T04 merge `d04cba2`. Library and Import scans stage structured evidence by verified content and the extractor and page-order revisions. The inventory transaction publishes it with current root-qualified location snapshots. Unchanged evidence and path revisions are reused. No migration is required.
 - File identity and change-time checks guard publication on regular files, with digest verification when the observation is unavailable. Loose image sets are checked against their ordered digest. A changed source retries discovery once. Pause and stop retain the existing checkpoint behavior.
 - Local archive and scan fixtures, SQLite migration smoke, and the merged T02 upgrade and reader parity fixture passed. The 240-archive synthetic workload retained the existing hashing counters. [Commands and timings](docs/T05-SCAN-ARCHIVE-EVIDENCE.md)
+
+### T06 — chapter numbering review
+
+- Based on the T05 merge `5ad8ee4`. Existing chapter mapping and edition editors can save the outcome of a review, but they lacked a comparison of the archive, filename, ComicInfo, sibling and verified edition evidence. The file associations view now exposes that comparison for Library and Import.
+- The comparison keeps incomplete or competing evidence open and records owner choices in the T03 review history. Rescans and unambiguous same-root renames preserve decisions. Adding a relevant sibling makes the submitted comparison stale. Saving a scheme leaves canonical links, verified edition settings and reader state with their existing writers. No migration is required.
+- Local packaged fixtures passed for T05 and T06, and the T03/T04 evidence and extraction suite passed. The native workflow runs the packaged T06 fixture on Windows and Linux. [Comparison rules and fixtures](docs/T06-NUMBERING-REVIEW.md)

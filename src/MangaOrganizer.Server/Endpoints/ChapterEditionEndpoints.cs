@@ -21,6 +21,25 @@ internal static class ChapterEditionEndpoints
     public static void MapChapterEditions(this RouteGroupBuilder library)
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
+        series.MapGet("/chapter-numbering/{file}", (Guid root, string seriesKey, string file, bool? published,
+            LibraryStore store, HttpContext context) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !PublicationCandidateKey.ValidText(file, 160)) return Results.BadRequest();
+            return store.PreviewChapterNumbering(root, seriesKey.ToLowerInvariant(), file, published == true) is { } preview
+                ? Results.Ok(preview) : Results.NotFound();
+        });
+        series.MapPut("/chapter-numbering/{file}", async (Guid root, string seriesKey, string file, bool? published,
+            ChapterNumberingChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
+                !PublicationCandidateKey.ValidText(file, 160) || change.OperationId == Guid.Empty ||
+                change.Revision is not { Length: 64 } || !change.Revision.All(char.IsAsciiHexDigit) ||
+                change.Scheme is not (null or ChapterNumberingEvidence.Local or ChapterNumberingEvidence.Absolute)) return Results.BadRequest();
+            return store.SaveChapterNumbering(root, seriesKey.ToLowerInvariant(), file, published == true, owner, change)
+                ? Results.NoContent() : Results.Conflict(new { message = "The numbering evidence or review changed. Reload the comparison before saving." });
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
         series.MapGet("/chapter-model", (Guid root, string seriesKey, bool? published, string? search, int? offset, int? limit, bool? currentOnly,
             LibraryStore store, HttpContext context) =>
         {
