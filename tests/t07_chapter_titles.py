@@ -25,11 +25,13 @@ def verify_title_review(executable, fixture):
     first = "Tidal Steps/Tidal Steps Ch.01 - Arrival (en).cbz"
     translated = "Tidal Steps/Tidal Steps Ch.01 - 帰還 (ja).cbz"
     bundle = "Tidal Steps/Tidal Steps Vol.02 - Collected.cbz"
+    edition = "Tidal Steps/Tidal Steps Vol.03.cbz"
     foreign = "Unrelated Coast/Unrelated Coast Ch.01 - Other work.cbz"
     write_release(primary / first, 11, comic_info="<Title>Arrival</Title><Number>1</Number>")
     write_release(primary / translated, 21, comic_info="<Title>Wrong number</Title><Number>2</Number>")
     write_release(primary / bundle, 31, ("Chapitre 011 Étape 1 — 日本語/", "Chapitre 012 Étape 2 — 日本語/", "Chapter 013 - Scene 00"),
                   "<Title>Whole-volume title</Title><Volume>2</Volume><Number>11</Number>")
+    write_release(primary / edition, 36, ("Chapitre 021 Loin du rivage/", "Unassigned/"))
     write_release(primary / foreign, 41)
     password = uuid4().hex
     with start_app(executable, fixture / "data", media, password) as address:
@@ -67,6 +69,8 @@ def verify_title_review(executable, fixture):
         owner.request(chapter + "&includeTitleReview=true", 404)
         put(series + "/metadata", {"title": "Tidal Steps", "kind": "manga"}, 200)
         put(series + "/coverage", {"contentId": rows[bundle]["contentId"], "volume": "2", "chapters": ["11", "12", "13"]})
+        put(series + "/edition-volumes?published=true", {"edition": "Deluxe", "volume": "3", "chapters": ["21"],
+                "contentIds": [rows[edition]["contentId"]]})
         first_review = preview(chapter)
         first_options = options(first_review)
         assert first_review["title"] is None and set(first_options) == {"Arrival", "帰還"}, first_review
@@ -89,22 +93,27 @@ def verify_title_review(executable, fixture):
         catalog = series + "/chapters?published=true"
         model = series + "/chapter-model?published=true"
         identities = get(model)
+        edition_chapter = series + "/release-metadata?volume=3&chapter=21"
+        edition_ids = [row for row in identities["items"] if row["label"] == "21"]
+        assert len(edition_ids) == 1 and edition_ids[0]["edition"] == "Deluxe", edition_ids
         reader = f"/api/reader/{rows[first]['contentId']}"
         put(reader + "/progress", {"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1}, 200)
         before = get(reader)
         choose(chapter, preview(chapter), "Arrival")
         choose(bundled_chapter, volume_review, "Étape 1 — 日本語")
+        choose(edition_chapter, preview(edition_chapter), "Loin du rivage")
         after = get(reader)
         assert after["series"]["releaseTitle"] == "Arrival", after
         assert after["progress"] == before["progress"] and after["pageCount"] == before["pageCount"]
         assert get(model) == identities
-        assert {row["title"] for row in get(catalog)["items"] if row.get("title")} == {"Arrival", "Étape 1 — 日本語"}
+        assert {row["title"] for row in get(catalog)["items"] if row.get("title")} == {"Arrival", "Étape 1 — 日本語", "Loin du rivage"}
         assert get(chapter)["titleSources"] == first_options["Arrival"]
 
         pending = preview(chapter)
         new_release = "Tidal Steps/Tidal Steps Ch.01 - A New Shore.cbz"
         write_release(primary / new_release, 51)
         owner.scan(root, full=True)
+        assert [row for row in get(model)["items"] if row["label"] == "21"] == edition_ids
         assert "A New Shore" not in options(preview(chapter))
         added = files()[new_release]
         owner.request(series + "/association", 204, method="POST", token=owner.csrf(),

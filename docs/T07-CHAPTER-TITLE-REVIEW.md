@@ -3,7 +3,7 @@
 From a published series’ chapter list, open a chapter’s details to compare the saved title with suggestions from its associated releases. Each suggestion shows its filename, archive member or ComicInfo origin and the release language when available. A single distinct suggestion is recommended when the title is empty. Saving a suggestion records where it came from. The title can also be edited or cleared manually.
 
 - Use only files attached to an unambiguous chapter in the current series. Use a numbered filename or ComicInfo title only for a single-chapter release and require its chapter label to agree. Use numbered folders in volumes when their observed chapter and volume agree with indexed coverage. Individual page names help check numbering and can contain page-specific captions. Whole-volume titles, unnumbered folders and conflicting physical spans are excluded.
-- Read published scan evidence without opening archives. Revalidate the review against the current evidence and saved details before writing. A subsequent scan may change the suggestions while preserving the saved title. The title uses the existing chapter display metadata, so saving it does not change coverage, identity, release preference or progress.
+- Read published scan evidence without opening archives. Revalidate the review against the current evidence and saved details before writing. A subsequent scan may change the suggestions while preserving the saved title. Chapter titles are display metadata. Indexed coverage and verified editions establish chapter identities, including for a chapter that exists only in one edition.
 
 ## Verification
 
