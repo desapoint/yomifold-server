@@ -2,10 +2,10 @@ name: Primary server foundation
 
 on:
   pull_request:
-    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/provider_scheduling/**', 'tests/publication_parser/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
+    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/t02_audit_fixtures.py', 'tests/provider_scheduling/**', 'tests/publication_parser/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
   push:
     branches: [main]
-    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/provider_scheduling/**', 'tests/publication_parser/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
+    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/t02_audit_fixtures.py', 'tests/provider_scheduling/**', 'tests/publication_parser/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
   workflow_dispatch:
 
 permissions:

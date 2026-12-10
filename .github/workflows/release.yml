@@ -2,7 +2,7 @@ name: Development release
 
 on:
   pull_request:
-    paths: ['src/**', 'client/**', 'packaging/**', 'docs/INSTALL.md', 'tests/foundation_smoke.py', 'tests/release_plan_smoke.py', 'tests/windows_update_smoke.py', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', '.github/workflows/release.yml']
+    paths: ['src/**', 'client/**', 'packaging/**', 'docs/INSTALL.md', 'tests/foundation_smoke.py', 'tests/t02_audit_fixtures.py', 'tests/release_plan_smoke.py', 'tests/windows_update_smoke.py', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', '.github/workflows/release.yml']
   push:
     branches: [main]
     tags: ['v*']

@@ -241,6 +241,18 @@ internal static partial class ReleaseNameParser
         return ReadSubtitle(stem, single.Offset + single.Length, titleEnd);
     }
 
+    private static string? BundleSubtitle(string stem, int titleEnd, List<NumberingClaim> claims,
+        List<SeasonEpisodeAlias> aliases)
+    {
+        var chapters = claims.Where(item => item.Kind == NumberingKind.Chapter).ToArray();
+        if (aliases.Count != 0 || chapters is not [var bundle] || bundle.Interval is null ||
+            bundle.Confidence != NumberingConfidence.Declared || claims.Any(item => item.Offset > bundle.Offset)) return null;
+        var end = bundle.Offset + bundle.Length;
+        if (titleEnd <= end) return null;
+        var match = ExplicitSubtitle().Match(stem[end..titleEnd]);
+        return match.Success ? match.Groups["title"].Value.TrimEnd() : null;
+    }
+
     private static string? VolumeSubtitle(string stem, int titleEnd, List<NumberingClaim> claims,
         List<SeasonEpisodeAlias> aliases)
     {

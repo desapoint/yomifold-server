@@ -5040,6 +5040,9 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         verify_volume_chapters(first, roots[-1]["id"], media / "intake")
         verify_numeric_chapter_subtitles(first, roots[-1]["id"], media / "intake")
         verify_intake_coverage_roundtrip(first, roots[-1]["id"], media / "intake")
+        from t02_audit_fixtures import verify_audit_fixtures
+        timed_check("verify_audit_fixtures", verify_audit_fixtures, first, roots[-1]["id"], media / "intake",
+                    synthetic_png, LIBRARY_ROOTS)
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
         verify_yomi_reading(first, roots[-1]["id"], media / "intake")
         verify_chapter_crosswalk(first, second, roots[-1]["id"], media / "intake")

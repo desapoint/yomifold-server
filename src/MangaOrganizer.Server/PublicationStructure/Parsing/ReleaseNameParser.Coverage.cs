@@ -23,6 +23,7 @@ internal static partial class ReleaseNameParser
         if (path.Length > 32768) return null;
         var parsed = ParsePathStem(path, knownSeriesTitle);
         var volume = CompatibilityHints(path, false, knownSeriesTitle).Volume;
+        if (parsed.VolumeContextConflict is not null) return null; // Review conflict before asserting membership.
         if (parsed.Claims.Any(claim => claim.IsContextualVolumeTag) && volume is null)
             return null; // Conflicting parent scope must not become a declaration.
         return DeclaredCoverage(parsed, volume);
