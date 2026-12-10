@@ -19,6 +19,17 @@ internal static partial class ReleaseNameParser
         };
     }
 
+    internal static bool MayContainMarkedChapter(string stem)
+    {
+        try
+        {
+            for (var match = MarkedNumber().Match(stem); match.Success; match = match.NextMatch())
+                if (match.Groups["chapter"].Success) return true;
+            return false;
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return true; }
+    }
+
     // Existing coverage API accepts bare numeric part labels only, not a
     // compound expression deduplicated to one member. Share numeric limits,
     // suffix semantics and raw token validation with filename parsing.

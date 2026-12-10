@@ -21,6 +21,8 @@ The first implementation stores the verified chapter and release content IDs, pa
 
 Treat explicitly indexed chapter folders, chapter-specific page filenames and local digital navigation offsets as possible boundary evidence only after checking them against real manifest entries and order. Embedded ComicInfo may describe page roles or counts. Qualify any actual boundary capability from samples. A verified volume-to-chapter edition list, provider chapter labels, source IDs and acquisition provenance can establish identity or membership without a page offset. Align with separately verified individual chapter releases using strong ordered page evidence. Evaluate title-page detection and optional OCR only as review candidates until accuracy and licensing are qualified. Manual boundaries can be explicitly verified by the user. Never divide volume pages evenly and report the intervals as verified. Check covers, author credits, TOCs, title pages, blank pages, ads, bonus illustrations, spreads, joined/split pages and edits.
 
+T04 qualifies physical observations from explicit archive folders and repeated chapter labels in page filenames using the reader's manifest. ComicInfo roles and bookmarks retain both the source index and reader position. Scan publication and selection of additional reader slices follow in T05 and later reconciliation work. [Archive structure extraction](T04-ARCHIVE-STRUCTURE.md)
+
 Opening a chapter at a verified boundary starts there if no chapter-specific resume exists. A saved physical resume for another chapter in the same volume does not override it. A missing or uncertain range keeps the archive readable and clearly offers full-file open or manual review.
 
 ## Switching inside the reader

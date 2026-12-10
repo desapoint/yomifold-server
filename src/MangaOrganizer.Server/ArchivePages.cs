@@ -18,6 +18,8 @@ internal sealed class ComicArchive(IDisposable backend, IReadOnlyList<ComicEntry
 {
     public IReadOnlyList<ComicEntry> Entries { get; } = entries;
     public bool PreservePageOrder { get; } = preservePageOrder;
+    public long? SequentialDecodedBytes { get; init; }
+    public bool HasRejectedPages { get; init; }
     public void Dispose() => backend.Dispose();
 }
 
@@ -31,7 +33,7 @@ internal static class ArchivePages
 
     public static bool Supports(string extension) => extension is "cbz" or "zip" or "cbr" or "rar" or "cb7" or "7z" or "pdf" or "epub" or LooseImagePages.Format;
 
-    public static ComicArchive? Open(Stream stream)
+    public static ComicArchive? Open(Stream stream, bool inspectStructure = false)
     {
         IDisposable? backend = null;
         try
@@ -44,6 +46,8 @@ internal static class ArchivePages
             var isRar4 = signature[..count].StartsWith("Rar!\u001a\u0007\0"u8);
             var isRar5 = signature[..count].StartsWith("Rar!\u001a\u0007\u0001\0"u8);
             IEnumerable<ComicEntry> entries;
+            long? sequentialBytes = null;
+            var rejectedPages = false;
             if (isRar4 || isRar5)
             {
                 if (!RarBounds.CanOpen(stream, isRar5)) return null;
@@ -52,6 +56,9 @@ internal static class ArchivePages
                 backend = rar;
                 var solid = rar.IsSolid;
                 if (solid && rar.Entries.Any(entry => entry.IsEncrypted || !entry.IsComplete)) return null;
+                if (inspectStructure && solid) sequentialBytes = TotalDecodedBytes(rar.Entries.Where(entry => !entry.IsDirectory).Select(entry => entry.Size));
+                rejectedPages = inspectStructure && rar.Entries.Any(entry => !entry.IsDirectory && (entry.IsEncrypted || !entry.IsComplete) &&
+                    entry.Key is { } name && RasterImage.IsPageName(name));
                 entries = rar.Entries.Where(entry => !entry.IsDirectory && entry.IsComplete && !entry.IsEncrypted && entry.Key is not null)
                     .Select(entry => new ComicEntry(entry.Key!.Replace('\\', '/'), entry.Size, solid ? () => OpenSolidRarPage(rar, entry) : entry.OpenEntryStream, RarChecksum(entry)));
             }
@@ -61,6 +68,9 @@ internal static class ArchivePages
                 stream.Position = 0;
                 var sevenZip = SevenZipArchive.Open(stream, new ReaderOptions { LeaveStreamOpen = true });
                 backend = sevenZip;
+                if (inspectStructure) sequentialBytes = TotalDecodedBytes(sevenZip.Entries.Where(entry => !entry.IsDirectory).Select(entry => entry.Size));
+                rejectedPages = inspectStructure && sevenZip.Entries.Any(entry => !entry.IsDirectory && !entry.IsAnti && entry.IsEncrypted &&
+                    entry.Key is { } name && RasterImage.IsPageName(name));
                 entries = sevenZip.Entries.Where(entry => !entry.IsDirectory && !entry.IsAnti && !entry.IsEncrypted && entry.Key is not null)
                     .Select(entry => new ComicEntry(entry.Key!.Replace('\\', '/'), entry.Size, entry.OpenEntryStream, null));
             }
@@ -69,6 +79,8 @@ internal static class ArchivePages
                 var zip = OpenZip(stream);
                 if (zip is null) return null;
                 backend = zip;
+                rejectedPages = inspectStructure && zip.Entries.Any(entry => ((entry.ExternalAttributes >> 16) & 0xF000) is not (0 or 0x8000 or 0x4000) &&
+                    RasterImage.IsPageName(entry.FullName));
                 entries = zip.Entries.Where(entry => ((entry.ExternalAttributes >> 16) & 0xF000) is 0 or 0x8000)
                     .Select(entry => new ComicEntry(entry.FullName.Replace('\\', '/'), entry.Length, entry.Open, entry.Crc32));
                 if (EpubPages.IsEpub(zip))
@@ -78,7 +90,16 @@ internal static class ArchivePages
                     return epub;
                 }
             }
-            var result = new ComicArchive(backend, entries.Where(entry => IsSafeName(entry.FullName)).ToArray());
+            var accepted = new List<ComicEntry>();
+            foreach (var entry in entries)
+            {
+                if (IsSafeName(entry.FullName)) accepted.Add(entry);
+                // Finder metadata, thumbnails, and hidden files are intentional reader exclusions.
+                else if (inspectStructure && RasterImage.IsPageName(entry.FullName) &&
+                    (entry.FullName.Contains(':') || entry.FullName.Contains('\0') || entry.FullName.Split('/').Any(part => part is ".." or "")))
+                    rejectedPages = true;
+            }
+            var result = new ComicArchive(backend, accepted) { SequentialDecodedBytes = sequentialBytes, HasRejectedPages = rejectedPages };
             backend = null;
             return result;
         }
@@ -90,6 +111,17 @@ internal static class ArchivePages
         {
             backend?.Dispose();
         }
+    }
+
+    private static long TotalDecodedBytes(IEnumerable<long> lengths)
+    {
+        long total = 0;
+        foreach (var length in lengths)
+        {
+            if (length < 0 || length > long.MaxValue - total) return long.MaxValue;
+            total += length;
+        }
+        return total;
     }
 
     private static Stream OpenSolidRarPage(RarArchive rar, RarArchiveEntry expected)
