@@ -642,3 +642,8 @@ T01A structural implementation and PR qualification complete. Next: T01B catalog
 - Based on the T05 merge `5ad8ee4`. Existing chapter mapping and edition editors can save the outcome of a review, but they lacked a comparison of the archive, filename, ComicInfo, sibling and verified edition evidence. The file associations view now exposes that comparison for Library and Import.
 - The comparison keeps incomplete or competing evidence open and records owner choices in the T03 review history. Rescans and unambiguous same-root renames preserve decisions. Adding a relevant sibling makes the submitted comparison stale. Saving a scheme leaves canonical links, verified edition settings and reader state with their existing writers. No migration is required.
 - Local packaged fixtures passed for T05 and T06, and the T03/T04 evidence and extraction suite passed. The native workflow runs the packaged T06 fixture on Windows and Linux. [Comparison rules and fixtures](docs/T06-NUMBERING-REVIEW.md)
+
+### Publication parser reuse — revalidation after T06
+
+- Updated [PR #167](https://github.com/desapoint/yomifold-server/pull/167) against main `ef70f3b`. Kept the current scan and numbering review implementations and both sets of workflow conditions. The optimization shares parser results only within scan naming and cover ordering.
+- Local parity passed for 228 scan naming projections, 1,140 cover-ordering projections and all 98 parser audit cases. In the 10,870-name synthetic projection benchmark, the median fell from 491.74 to 408.78 ms and thread allocations fell from 570,307,096 to 468,587,816 bytes. The benchmark excludes filesystem scanning, hashing and archive decoding. [Scope and measurements](docs/PUBLICATION-PARSER-REUSE.md)

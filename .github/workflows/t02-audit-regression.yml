@@ -27,8 +27,15 @@ jobs:
         run: |
           set -o pipefail
           dotnet run --project tests/publication_parser --configuration Release -- --audit-only | tee "$RUNNER_TEMP/t02-audit.txt"
+      - name: Verify naming reuse and measure the old and new call sequences
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet run --project tests/publication_parser --configuration Release -- --scan-reuse | tee "$RUNNER_TEMP/parser-reuse.txt"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: t02-audit-results
-          path: ${{ runner.temp }}/t02-audit.txt
+          path: |
+            ${{ runner.temp }}/t02-audit.txt
+            ${{ runner.temp }}/parser-reuse.txt

@@ -627,7 +627,9 @@ internal static partial class ReleaseNameParser
         result.Claims.GroupBy(claim => claim.Kind).Any(group => group.Count() > 1);
 
     internal static bool BlocksBareChapter(string path) =>
-        IsComplex(ParsePathStem(path));
+        BlocksBareChapter(ParsePathStem(path));
+
+    internal static bool BlocksBareChapter(ParsedReleaseName parsed) => IsComplex(parsed);
 
     // Only a complete, contiguous typed numbering suffix may remove a
     // compound expression from a work title. Ordinary title heuristics remain.
@@ -672,12 +674,15 @@ internal static partial class ReleaseNameParser
 
     // BookNumbers delegates scan/cover/legacy consumers here. Compound claims
     // never collapse to one chapter or a single volume.
-    internal static (string? Volume, string? Chapter) CompatibilityHints(string path, bool useRangeStart, string? knownSeriesTitle = null)
+    internal static (string? Volume, string? Chapter) CompatibilityHints(string path, bool useRangeStart, string? knownSeriesTitle = null) =>
+        CompatibilityHints(path, useRangeStart, knownSeriesTitle, out _);
+
+    internal static (string? Volume, string? Chapter) CompatibilityHints(string path, bool useRangeStart,
+        string? knownSeriesTitle, out ParsedReleaseName parsed)
     {
-        if (path.Length > 32768) return (null, null);
-        var parts = path.Split('/');
-        var parsed = ParsePathStem(path, knownSeriesTitle);
+        parsed = ParsePathStem(path, knownSeriesTitle);
         if (CannotProject(parsed)) return (null, null);
+        var parts = path.Split('/');
         var volumeClaims = OfKind(parsed, NumberingKind.Volume);
         var volume = Hint(volumeClaims, useRangeStart);
         var chapter = Hint(OfKind(parsed, NumberingKind.Chapter), useRangeStart);
@@ -693,12 +698,11 @@ internal static partial class ReleaseNameParser
     }
 
     // Sorting an edition does not imply original-volume membership.
-    internal static string? EditionUnitForOrdering(string path, string? knownSeriesTitle = null)
-    {
-        if (path.Length > 32768) return null;
-        var parsed = ParsePathStem(path, knownSeriesTitle);
-        return CannotProject(parsed) ? null : Hint(OfKind(parsed, NumberingKind.EditionUnit), useRangeStart: false);
-    }
+    internal static string? EditionUnitForOrdering(string path, string? knownSeriesTitle = null) =>
+        EditionUnitForOrdering(ParsePathStem(path, knownSeriesTitle));
+
+    internal static string? EditionUnitForOrdering(ParsedReleaseName parsed) =>
+        CannotProject(parsed) ? null : Hint(OfKind(parsed, NumberingKind.EditionUnit), useRangeStart: false);
 
     internal static string[]? ExplicitChapterRange(string stem) => DeclaredChapterRange(ParseStem(stem));
 

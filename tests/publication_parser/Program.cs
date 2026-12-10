@@ -1,6 +1,7 @@
 using MangaOrganizer.Server;
 
 if (args.Contains("--audit-only", StringComparer.Ordinal)) { AuditRegression.Run(); return; }
+if (args.Contains("--scan-reuse", StringComparer.Ordinal)) { ScanReuseRegression.Run(); return; }
 
 static void Check(bool condition, string message)
 {
@@ -805,3 +806,4 @@ for (var index = 0; index < 64; index++)
 Console.WriteLine("T02 workload and bounded input assertions passed.");
 
 AuditRegression.Run();
+ScanReuseRegression.Run();
