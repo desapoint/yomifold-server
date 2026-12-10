@@ -75,7 +75,7 @@ internal static class CoverArt
     }
 
     public static ArchiveCoverInspection? InspectArchiveCover(CoverCache cache, string root, string relativePath, long size,
-        DateTimeOffset modifiedAt, string? stamp, bool findCover, CancellationToken cancellationToken)
+        DateTimeOffset modifiedAt, string? stamp, bool findCover, CancellationToken cancellationToken, string? observationStamp = null)
     {
         var file = MediaFiles.Resolve(root, relativePath);
         if (file is null) return null;
@@ -90,6 +90,7 @@ internal static class CoverArt
             return RegularFile.Read(file, size, modifiedAt.UtcDateTime, handle =>
             {
                 if (stamp is not null && RegularFile.ScanStamp(handle) != stamp) return null;
+                if (observationStamp is not null && RegularFile.ObservationStamp(handle) != observationStamp) return null;
                 using var stream = new FileStream(handle, FileAccess.Read);
                 if (stream.Length != size) return null;
                 using var archive = ArchivePages.Open(stream);

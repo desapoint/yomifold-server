@@ -38,7 +38,7 @@ WHERE root_id = $root AND location_id = $file
 ORDER BY revision DESC LIMIT $limit;
 ```
 
-History is retained on ordinary scan deletion/rename and hidden from the current view after change, or root unconfiguration; catalog/full reset explicitly clears historical source/context for the selected roots/all roots respectively, with existing reset backups. These records are not another catalog. T05 introduces the ongoing source publication/invalidation writer and directory revision lifecycle; until then, new or changed paths are pending evidence, not false completed extraction.
+Scan deletion and renames retain history. Source changes and root unconfiguration hide invalidated snapshots from the current view. Catalog and full reset clear the corresponding source history with the existing reset backups. T05 publishes new source revisions and discovered ancestry in the inventory transaction. [Scan-time evidence](T05-SCAN-ARCHIVE-EVIDENCE.md)
 
 ## Reuse-first complexity gate (owner-directed, applies to T03 and subsequent publication work)
 

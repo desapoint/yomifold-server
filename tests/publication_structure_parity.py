@@ -203,8 +203,10 @@ def verify_indexed_library(baseline, candidate, fixture, *, qualify_source_conte
         assert after["files"][volume_id]["relativePath"] == renamed.name
         if qualify_source_context:
             with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
-                assert database.execute("SELECT relative_path FROM structure_path_snapshot WHERE observed_content_id = ?", (volume_id,)).fetchall() == [(volume.name,)]
-                assert database.execute("SELECT relative_path FROM structure_current_path_snapshot WHERE observed_content_id = ?", (volume_id,)).fetchall() == []
+                history = database.execute("""SELECT relative_path, source FROM structure_path_snapshot
+                    WHERE observed_content_id = ? ORDER BY source""", (volume_id,)).fetchall()
+                assert history == [(volume.name, "legacy-index"), (renamed.name, "scan")], history
+                assert database.execute("SELECT relative_path FROM structure_current_path_snapshot WHERE observed_content_id = ?", (volume_id,)).fetchall() == [(renamed.name,)]
                 assert database.execute("SELECT relative_path FROM structure_current_path_snapshot WHERE observed_content_id = ?", (single_id,)).fetchall() == [(single.name,)]
             print("T03C: root/reader authorization, exact upgrade provenance and moved-source invalidation passed", flush=True)
         # Paths, physical location IDs and display titles can legitimately reflect the rename.

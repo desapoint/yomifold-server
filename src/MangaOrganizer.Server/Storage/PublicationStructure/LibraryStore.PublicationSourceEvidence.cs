@@ -128,9 +128,7 @@ internal sealed partial class LibraryStore
     {
         // The extractor supplies the digest of the bytes it actually inspected.
         if (expected.Sha256 is null || !expected.Sha256.Equals(observedSha256, StringComparison.OrdinalIgnoreCase) ||
-            !ValidExtraction(evidence)) return false;
-        var payload = JsonSerializer.Serialize(evidence, ExtractionJson);
-        if (Encoding.UTF8.GetByteCount(payload) > MaxExtractionBytes) return false;
+            SerializeArchiveExtraction(evidence) is not { } payload) return false;
 
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -154,6 +152,13 @@ internal sealed partial class LibraryStore
         }
         transaction.Commit();
         return true;
+    }
+
+    private static string? SerializeArchiveExtraction(ArchiveExtractionEvidence evidence)
+    {
+        if (!ValidExtraction(evidence)) return null;
+        var payload = JsonSerializer.Serialize(evidence, ExtractionJson);
+        return Encoding.UTF8.GetByteCount(payload) <= MaxExtractionBytes ? payload : null;
     }
 
     private static IndexedPublicationSource? BindExtraction(SqliteCommand command, Guid root, string file, PublicationSourceRevision expected,

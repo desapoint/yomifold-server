@@ -9,9 +9,8 @@ internal static class VolumeChapterDetection
     private const int MaxChapters = NumericPublicationLabel.MaxDeclaredMembers;
     private const int MaxCachedComponents = 1024;
 
-    public static DetectedVolumeChapters? Read(Stream file, string relativePath, CancellationToken cancellationToken)
+    public static DetectedVolumeChapters? Read(ComicArchive? archive, string relativePath, CancellationToken cancellationToken)
     {
-        using var archive = ArchivePages.Open(file);
         if (archive is null) return null;
         var pages = ArchivePages.Entries(archive).ToArray();
         if (pages.Length == 0) return null;

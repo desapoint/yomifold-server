@@ -126,7 +126,7 @@ internal sealed partial class LibraryStore
             SELECT f.series_key, f.directory, d.unambiguous, f.relative_path, f.extension, f.size, f.modified_at,
                 h.sha256 AS archive_sha, f.series_title, h.stamp, cover.entry, image.sha256 AS image_sha,
                 no_pages.archive_sha IS NOT NULL AS without_pages, content.archive_page_count,
-                f.volume_hint, f.chapter_hint, content.manual_volume, {{ArchiveCoverHints("content.id", "h.detected_chapters")}}
+                f.volume_hint, f.chapter_hint, content.manual_volume, {{ArchiveCoverHints("content.id", "h.detected_chapters")}}, h.observation_stamp
             FROM scan_file f JOIN directories d USING(directory)
             LEFT JOIN scan_hash h ON h.relative_path = f.relative_path
             LEFT JOIN library_content content ON content.sha256 = h.sha256
@@ -147,7 +147,7 @@ internal sealed partial class LibraryStore
         query.CommandText = """
             SELECT series_key, directory, unambiguous, relative_path, extension, size, modified_at, archive_sha, series_title,
                 stamp, entry, image_sha, without_pages, archive_page_count, volume_hint, chapter_hint, manual_volume,
-                assigned, inferred_volume, inferred_chapters
+                assigned, inferred_volume, inferred_chapters, observation_stamp
             FROM scan_cover_input ORDER BY series_key, relative_path;
             """;
         using var insert = database.CreateCommand();
@@ -224,7 +224,7 @@ internal sealed partial class LibraryStore
                     var findCover = cover is null && !withoutPages;
                     if ((findCover || digest is not null && !counted.Contains(digest)) &&
                         CoverArt.InspectArchiveCover(cache, root.Path, relativePath, fileSize, modifiedAt,
-                            ReadText(rows, 9), findCover, cancellationToken) is { } inspected)
+                            ReadText(rows, 9), findCover, cancellationToken, ReadText(rows, 20)) is { } inspected)
                     {
                         if (inspected.Cover is { } found)
                         {

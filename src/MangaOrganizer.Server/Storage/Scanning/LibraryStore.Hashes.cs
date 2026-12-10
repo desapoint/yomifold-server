@@ -49,13 +49,39 @@ internal sealed partial class LibraryStore
         query.Parameters.AddWithValue("$root", root.Id);
         using var insert = database.CreateCommand();
         insert.Transaction = transaction;
-        insert.CommandText = "INSERT INTO scan_hash VALUES ($path, $sha256, $chapters, $source, $stamp);";
+        insert.CommandText = "INSERT INTO scan_hash VALUES ($path, $sha256, $chapters, $source, $stamp, $observation);";
         var path = insert.Parameters.Add("$path", SqliteType.Text);
         var sha256 = insert.Parameters.Add("$sha256", SqliteType.Blob);
         var chapters = insert.Parameters.Add("$chapters", SqliteType.Text);
         var source = insert.Parameters.Add("$source", SqliteType.Text);
         var stamp = insert.Parameters.Add("$stamp", SqliteType.Text);
+        var observation = insert.Parameters.Add("$observation", SqliteType.Text);
         insert.Prepare();
+
+        using var cachedExtraction = database.CreateCommand();
+        cachedExtraction.Transaction = transaction;
+        cachedExtraction.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM scan_archive_extraction WHERE sha256 = $digest)
+                OR EXISTS(SELECT 1 FROM library_content content JOIN structure_archive_extraction stored ON stored.content_id = content.id
+                    WHERE content.sha256 = $digest AND stored.extractor_revision = $extractor AND stored.page_revision = $page);
+            """;
+        var lookupDigest = cachedExtraction.Parameters.Add("$digest", SqliteType.Blob);
+        cachedExtraction.Parameters.AddWithValue("$extractor", ArchiveStructureExtractor.Revision);
+        cachedExtraction.Parameters.AddWithValue("$page", BookReader.PageRevision);
+        cachedExtraction.Prepare();
+
+        using var stageExtraction = database.CreateCommand();
+        stageExtraction.Transaction = transaction;
+        stageExtraction.CommandText = "INSERT INTO scan_archive_extraction VALUES ($digest, $evidence);";
+        var stageDigest = stageExtraction.Parameters.Add("$digest", SqliteType.Blob);
+        var evidence = stageExtraction.Parameters.Add("$evidence", SqliteType.Text);
+        stageExtraction.Prepare();
+
+        bool NeedsExtraction(byte[] digest)
+        {
+            lookupDigest.Value = digest;
+            return (long)cachedExtraction.ExecuteScalar()! == 0;
+        }
 
         var buffer = new byte[64 * 1024];
         try
@@ -71,15 +97,22 @@ internal sealed partial class LibraryStore
                 var cached = rows.IsDBNull(7) || rows.IsDBNull(6) ? null : new IndexedDigest(rows.GetFieldValue<byte[]>(7), rows.GetString(6),
                     ReadText(rows, 8), ReadText(rows, 9));
                 var result = file is null ? null : rows.GetString(3) == LooseImagePages.Format
-                    ? ReadLoose(file, rows.GetInt64(1), rows.GetDateTimeOffset(2), cancellationToken, scan)
+                    ? ReadLoose(file, rows.GetInt64(1), rows.GetDateTimeOffset(2), cancellationToken, scan, NeedsExtraction)
                     : LibraryFileHasher.ReadForIndex(file, rows.GetInt64(1), rows.GetDateTimeOffset(2).UtcDateTime,
-                    buffer, cancellationToken, scan.ReadBytes, volumePath, cached, rows.GetBoolean(10));
+                    buffer, cancellationToken, scan.ReadBytes, volumePath, cached, rows.GetBoolean(10), NeedsExtraction);
                 path.Value = relativePath;
                 sha256.Value = (object?)result?.Digest ?? DBNull.Value;
                 chapters.Value = (object?)result?.Chapters ?? DBNull.Value;
                 source.Value = (object?)result?.ChapterSource ?? DBNull.Value;
                 stamp.Value = (object?)result?.Stamp ?? DBNull.Value;
+                observation.Value = (object?)result?.ObservationStamp ?? DBNull.Value;
                 insert.ExecuteNonQuery();
+                if (result?.Extraction is { } extraction && SerializeArchiveExtraction(extraction) is { } payload)
+                {
+                    stageDigest.Value = result.Digest;
+                    evidence.Value = payload;
+                    stageExtraction.ExecuteNonQuery();
+                }
                 scan.FinishedFile(result is not null, result?.Reused == true);
             }
         }
@@ -92,9 +125,51 @@ internal sealed partial class LibraryStore
         transaction.Commit();
     }
 
-    private static IndexedDigest? ReadLoose(FileInfo path, long size, DateTimeOffset modified, CancellationToken cancellationToken, ScanProgress scan)
+    private static IndexedDigest? ReadLoose(FileInfo path, long size, DateTimeOffset modified, CancellationToken cancellationToken,
+        ScanProgress scan, Func<byte[], bool> needsExtraction)
     {
         using var archive = LooseImagePages.Open(path, size, modified, cancellationToken, out var digest, scan.ReadBytes);
-        return digest is null ? null : new(digest, null, null, null);
+        if (archive is null || digest is null) return null;
+        return new(digest, null, null, null)
+        {
+            Extraction = needsExtraction(digest) ? ArchiveStructureExtractor.Read(archive, cancellationToken) : null,
+        };
+    }
+
+    private static void VerifyStagedSources(SqliteConnection database, LibraryRoot root, CancellationToken cancellationToken)
+    {
+        using var query = database.CreateCommand();
+        query.CommandText = """
+            SELECT f.relative_path, f.size, f.modified_at, f.extension, h.sha256, h.stamp, h.observation_stamp
+            FROM scan_file f JOIN scan_hash h USING (relative_path);
+            """;
+        var buffer = new byte[64 * 1024];
+        using var rows = query.ExecuteReader();
+        while (rows.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var relative = rows.GetString(0);
+            var file = MediaFiles.Resolve(root.Path, relative);
+            var size = rows.GetInt64(1);
+            var modified = rows.GetDateTimeOffset(2);
+            var loose = rows.GetString(3) == LooseImagePages.Format;
+            if (file is null) throw new ScanSourceChangedException();
+            if (rows.IsDBNull(4))
+            {
+                var same = loose ? LooseImagePages.Describe(file, relative) is { } current && current.Size == size && current.ModifiedAt == modified :
+                    file.Exists && file.Length == size && file.LastWriteTimeUtc == modified.UtcDateTime;
+                if (!same) throw new ScanSourceChangedException();
+                continue;
+            }
+
+            var digest = rows.GetFieldValue<byte[]>(4);
+            if (loose)
+            {
+                using var archive = LooseImagePages.Open(file, size, modified, cancellationToken, out var currentDigest);
+                if (archive is null || !currentDigest.AsSpan().SequenceEqual(digest)) throw new ScanSourceChangedException();
+            }
+            else if (!LibraryFileHasher.MatchesObservation(file, size, modified.UtcDateTime, buffer, cancellationToken,
+                digest, ReadText(rows, 5), ReadText(rows, 6))) throw new ScanSourceChangedException();
+        }
     }
 }

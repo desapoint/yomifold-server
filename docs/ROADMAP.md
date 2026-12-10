@@ -63,7 +63,7 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 - [x] T03B: persist competing candidates, dependency keys, and versioned review history.
 - [x] T03C: add exact T02 database upgrade, existing API and reader parity, evidence lifecycle and scoped lookup qualification. See the [T03 acceptance record](T03A-SOURCE-CONTEXT.md#t03c-qualification).
 - [x] T04: extract intrinsic folder, page and ComicInfo evidence against the reader's ordered manifest. [Archive extraction contract and qualification](T04-ARCHIVE-STRUCTURE.md)
-- [ ] T05: run and cache extraction during scans, guard publication with the current indexed revision, and retry or invalidate extraction when its source changes.
+- [x] T05: run and cache extraction during scans, publish checked source revisions with the inventory, and retry files that change during the scan. [Scan-time archive evidence](T05-SCAN-ARCHIVE-EVIDENCE.md)
 - [ ] T06: reconcile intrinsic, sibling and edition evidence and preserve reviewed numbering decisions across rescans.
 
 See [publication structure impact](PUBLICATION-STRUCTURE-IMPACT.md) and [progress](../progress.md) for the current scope and evidence.

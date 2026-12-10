@@ -1,6 +1,6 @@
 # T04 archive structure extraction
 
-Base: the T03 merge at `3c59be2`. The extractor returns intrinsic evidence for one content version. T05 will schedule and persist extraction against current indexed content. T06 will combine it with independently reviewed edition and sibling evidence. An offset describes a physical position in this archive. It does not establish a canonical chapter, completeness of an edition, or a safe progress update.
+Base: the T03 merge at `3c59be2`. The extractor returns intrinsic evidence for one content version. T05 schedules and persists extraction against current indexed content. T06 will combine it with independently reviewed edition and sibling evidence. An offset describes a physical position in this archive. It does not establish a canonical chapter, completeness of an edition, or a safe progress update. [Scan-time extraction](T05-SCAN-ARCHIVE-EVIDENCE.md)
 
 ## Contract
 

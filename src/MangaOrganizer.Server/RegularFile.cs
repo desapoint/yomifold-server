@@ -101,6 +101,19 @@ internal static class RegularFile
             $"windows/1/{path[..(volumeEnd + 1)]}/{windows.IndexHigh}/{windows.IndexLow}/{windows.SizeHigh}/{windows.SizeLow}/{basic.CreationTime}/{basic.LastWriteTime}/{basic.ChangeTime}");
     }
 
+    // Compare observations within one scan, including filesystems on which the
+    // stamp is not trusted to replace hashing across scans.
+    public static string? ObservationStamp(SafeFileHandle handle)
+    {
+        if (OperatingSystem.IsLinux() && ReadLinuxStat(handle.DangerousGetHandle().ToInt32(), "", 0x1000, out var linux))
+            return FormattableString.Invariant($"{linux.DeviceMajor}/{linux.DeviceMinor}/{linux.Inode}/{linux.Size}/{linux.ModifiedSeconds}/{linux.ModifiedNanoseconds}/{linux.ChangeSeconds}/{linux.ChangeNanoseconds}");
+        if (OperatingSystem.IsWindows() && GetFileInformationByHandle(handle, out var file) &&
+            (file.IndexHigh != 0 || file.IndexLow != 0) &&
+            GetFileInformationByHandleEx(handle, 0, out var basic, (uint)Marshal.SizeOf<WindowsBasicInformation>()) && basic.ChangeTime > 0)
+            return FormattableString.Invariant($"{file.Volume}/{file.IndexHigh}/{file.IndexLow}/{file.SizeHigh}/{file.SizeLow}/{basic.CreationTime}/{basic.LastWriteTime}/{basic.ChangeTime}");
+        return null;
+    }
+
     private static T? ReadWindows<T>(string path, DateTime modifiedAt, Func<SafeFileHandle, T?> read) where T : class
     {
         const uint genericRead = 0x80000000;
