@@ -101,6 +101,9 @@ class Browser:
 
 def drop_structure_source_schema(database):
     # Only for synthetic fixtures deliberately restoring an earlier schema.
+    database.execute("DROP TABLE IF EXISTS structure_candidate_review")
+    database.execute("DROP TABLE IF EXISTS structure_candidate_lookup")
+    database.execute("DROP TABLE IF EXISTS structure_candidate_group")
     database.execute("DROP TABLE IF EXISTS structure_archive_extraction")
     database.execute("DROP VIEW IF EXISTS structure_current_path_snapshot")
     database.execute("DROP TABLE IF EXISTS structure_path_snapshot")

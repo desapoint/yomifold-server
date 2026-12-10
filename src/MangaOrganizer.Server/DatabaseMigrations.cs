@@ -99,6 +99,7 @@ internal static class DatabaseMigrations
         new("0085-structure-source-context"),
         new("0086-mangabaka-volume-labels"),
         new("0087-structure-extraction-evidence"),
+        new("0088-structure-candidate-review"),
     ];
 
     public static int Apply(string dataDirectory)

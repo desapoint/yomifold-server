@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -32,6 +33,17 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         if (CurrentPublicationSource(command, root, file) is not { } source) return null;
+        var legacy = ReadLegacyPublicationEvidence(command, source);
+        return new(source.Revision, source.Path, source.Extension, source.Folder, source.RootState, source.Source, source.PathState,
+            source.SeriesKey, source.SeriesTitle, source.VolumeHint, source.ChapterHint, source.AssociationReviewed,
+            JsonSerializer.Deserialize<LegacyPublicationEvidence>(legacy)!, LegacyEvidenceRevision(legacy));
+    }
+
+    private static string LegacyEvidenceRevision(string evidence) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(evidence)));
+
+    private static string ReadLegacyPublicationEvidence(SqliteCommand command, IndexedPublicationSource source)
+    {
         command.Parameters.AddWithValue("$content", (object?)source.Revision.ContentId ?? DBNull.Value);
         command.Parameters.AddWithValue("$work", (object?)source.WorkKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$series", (object?)source.SeriesKey ?? DBNull.Value);
@@ -87,9 +99,7 @@ internal sealed partial class LibraryStore
                     FROM import_file_coverage WHERE file_id = $file AND content_id = $content)),
                 'SeriesDraftRevision', (SELECT revision FROM import_series_draft WHERE root_id = $root AND series_key = $series));
             """;
-        var legacy = JsonSerializer.Deserialize<LegacyPublicationEvidence>((string)command.ExecuteScalar()!)!;
-        return new(source.Revision, source.Path, source.Extension, source.Folder, source.RootState, source.Source, source.PathState,
-            source.SeriesKey, source.SeriesTitle, source.VolumeHint, source.ChapterHint, source.AssociationReviewed, legacy);
+        return (string)command.ExecuteScalar()!;
     }
 
     internal SavedArchiveExtraction? ReadArchiveExtraction(Guid root, string file, PublicationSourceRevision expected, int extractorRevision, int pageRevision)

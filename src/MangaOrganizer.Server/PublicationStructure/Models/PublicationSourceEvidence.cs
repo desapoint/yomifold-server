@@ -3,7 +3,7 @@ namespace MangaOrganizer.Server;
 internal sealed record PublicationSourceRevision(string SnapshotId, long Revision, string? ContentId, string? Sha256);
 internal sealed record PublicationSourceEvidence(PublicationSourceRevision Revision, string Path, string Extension, string? Folder,
     string RootState, string Source, string PathState, string? SeriesKey, string? SeriesTitle, string? VolumeHint, string? ChapterHint,
-    bool AssociationReviewed, LegacyPublicationEvidence Legacy);
+    bool AssociationReviewed, LegacyPublicationEvidence Legacy, string LegacyRevision);
 
 internal sealed record LegacyPublicationEvidence(string? WorkKey, string? ManualVolume, LegacyChapter[] Reviewed,
     LegacyInferredVolume? Inferred, LegacyEditionVolume[] Editions, LegacyChapter[] VolumeLinks,

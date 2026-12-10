@@ -81,3 +81,12 @@ Hosted Windows/Linux migrations and foundation are required; no test is consider
 | Candidate reconciliation and reader ranges | Continue through T03B and the later discovery and reader slices. Reuse the current catalog, alignment and slice writers. | This slice does not publish new scan projections, select canonical chapters, infer bounds from totals or expose evidence to reader clients. |
 
 The separate parser-reuse PR exercises the naming path. This slice can start from the same baseline because the storage adapter consumes the existing typed observation model and does not add scan-time parsing.
+
+### T03B ownership
+
+| Responsibility | Decision and scope | Lifecycle and validation |
+| --- | --- | --- |
+| Competing candidates | Store one immutable, typed proposal per generation of a root, indexed location and group. A proposal can exist before work assignment. Canonical coverage, published chapter IDs and reader slices continue to use their existing writers. | Each generation names its exact path snapshot and the snapshots, legacy projections or archive extraction revisions used to produce it. Changes make the proposal stale while retaining history. |
+| Candidate and dependency lookup | Store derived index keys for the latest generation of each proposal. Candidate keys use the existing publication label rules and preserve numbering scope. Dependency keys are exact indexed location IDs. | Replace superseded keys in the proposal write transaction and keep the versioned proposal payload. Root-qualified lookups use bounded keyset pages. The source snapshot, dependencies and latest generation are checked before a candidate is returned or reviewed. |
+| Review history | Record versioned candidate decisions in a separate append-only log. Existing canonical mapping history continues to record decisions about canonical chapter links. | Select, lock, unlock, clear and undo use optimistic review versions and idempotent operation IDs. A newer proposal can display a previous decision with its original generation. Applying it to the new proposal requires an explicit review. |
+| Reset and restore | Add the candidate history to the existing catalog and full reset owners. Use the existing database snapshot and restore implementation. | A scoped catalog reset clears only the selected roots' proposal history and indexes. Exact archive observations follow the existing content lifecycle. |
