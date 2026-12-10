@@ -12,7 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, drop_chapter_availability_schema, drop_reading_summary_schema, start_app, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, drop_chapter_availability_schema, drop_reading_summary_schema, drop_structure_source_schema, start_app, wait_for_server
 
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "src" / "MangaOrganizer.Server" / "Migrations"
@@ -43,6 +43,8 @@ def verified_snapshot(data, source_schema, target_schema):
 
 
 def restore_tuple_reading_schema(database):
+    # Remove newer dependent views before dropping their source columns.
+    drop_structure_source_schema(database)
     database.execute("ALTER TABLE series_metadata DROP COLUMN title_variants")
     for name in ("0012-chapter-editions.sql", "0014-preferred-chapter-release.sql"):
         script = (MIGRATIONS / name).read_text(encoding="utf-8")
@@ -506,6 +508,100 @@ def verify_retired_structure_map_upgrade(app, fresh, data, target_version):
         assert database.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def verify_structure_source_upgrade(app, fresh, data, target_version):
+    """D02/D03/D06/D12 subset: real offline migration of indexed context."""
+    data.mkdir()
+    root_a, root_b = str(uuid4()), str(uuid4())
+    content = "shared-content"
+    files = [
+        ("one", root_a, "Harbor Tale/Vol.3/Ch.7 (v02).cbz", "cbz", content, "3", "7"),
+        ("copy", root_b, "Harbor Tale/Vol.2/Ch.7.cbz", "cbz", content, "2", "7"),
+        ("lower", root_a, "harbor tale/Ch.006.50.cbz", "cbz", None, None, "6.5"),
+        ("loose", root_a, "Harbor Tale/Vol.3/Ch.1", "images", None, "3", "1"),
+        ("root-file", root_a, "Kaiju No. 8.cbz", "cbz", None, None, None),
+        ("bad", root_a, "../unresolved.cbz", "cbz", None, None, None),
+    ]
+    with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
+          closing(sqlite3.connect(data / "organizer.sqlite")) as db):
+        source.backup(db)
+        drop_structure_source_schema(db)
+        db.execute("DELETE FROM schema_migration WHERE version >= 85")
+        assert db.execute("SELECT MAX(version) FROM schema_migration").fetchone() == (84,)
+        for root in (root_a, root_b):
+            offline = str(data.parent / ("absent-root-" + root))
+            assert not Path(offline).exists()
+            db.execute("INSERT INTO library_root(id, path_key, state) VALUES (?, ?, 'unavailable')", (root, offline))
+            db.execute("INSERT INTO library_folder(root_id, path, kind) VALUES (?, ?, 'both')", (root, offline))
+        db.execute("INSERT INTO library_content(id, sha256) VALUES (?, zeroblob(32))", (content,))
+        db.executemany("""
+            INSERT INTO library_file(id, root_id, relative_path, extension, size, modified_at,
+                content_id, series_key, volume_hint, chapter_hint)
+            VALUES (?, ?, ?, ?, 12, '2026-01-01', ?, 'provisional', ?, ?)
+            """, files)
+        db.execute("INSERT INTO file_association_review(file_id, content_id) VALUES ('one', ?)", (content,))
+        db.commit()
+        preserved = {table: db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+                     for table in ("library_file", "library_content", "library_root", "library_folder", "file_association_review")}
+
+    run_migrations(app, data)
+    backup = verified_snapshot(data, 84, target_version)
+    assert entries(backup)[-1][0] == 84
+    assert entries(data)[-1][0] == target_version
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+        db.execute("PRAGMA foreign_keys = ON")
+        for table, rows in preserved.items():
+            assert db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall() == rows, table
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        contexts = db.execute("""
+            SELECT root_id, relative_path, parent_path, raw_component, completeness
+            FROM structure_folder_context
+            ORDER BY root_id, relative_path
+            """).fetchall()
+        by_root = {root: {row[1]: row[2:] for row in contexts if row[0] == root} for root in (root_a, root_b)}
+        assert set(by_root[root_a]) == {"", "Harbor Tale", "Harbor Tale/Vol.3", "Harbor Tale/Vol.3/Ch.1", "harbor tale"}, by_root
+        assert set(by_root[root_b]) == {"", "Harbor Tale", "Harbor Tale/Vol.2"}, by_root
+        assert by_root[root_a]["Harbor Tale/Vol.3/Ch.1"] == ("Harbor Tale/Vol.3", "Ch.1", "unknown")
+        assert all(row[-1] == "unknown" for row in contexts)
+        stored = db.execute("""
+            SELECT s.location_id, s.root_id, s.relative_path, s.observed_content_id,
+                   s.legacy_volume_hint, s.legacy_chapter_hint, s.legacy_file_review,
+                   s.path_state, folder.relative_path, s.root_state
+            FROM structure_current_path_snapshot s
+            LEFT JOIN structure_folder_context folder ON folder.id = s.folder_id AND folder.root_id = s.root_id
+            ORDER BY s.location_id
+            """).fetchall()
+        rows = {row[0]: row[1:] for row in stored}
+        assert len(rows) == len(files), rows
+        assert rows["one"] == (root_a, files[0][2], content, "3", "7", 1, "indexed", "Harbor Tale/Vol.3", "unavailable")
+        assert rows["copy"] == (root_b, files[1][2], content, "2", "7", 0, "indexed", "Harbor Tale/Vol.2", "unavailable")
+        assert rows["lower"][1] == "harbor tale/Ch.006.50.cbz" and rows["lower"][4] == "6.5"
+        assert rows["loose"][-2] == "Harbor Tale/Vol.3/Ch.1"
+        assert rows["root-file"][-2] == "" and rows["bad"][-3:-1] == ("unresolved", None)
+        assert db.execute("SELECT COUNT(*) FROM structure_current_path_snapshot WHERE root_id = ?", (root_b,)).fetchone() == (1,)
+        assert db.execute("SELECT COUNT(DISTINCT folder_id) FROM structure_path_snapshot WHERE observed_content_id = ?", (content,)).fetchone() == (2,)
+        # No stale current observation after reassociation, rename or loss
+        # of configured root. Raw historical data remains independently stored.
+        db.execute("UPDATE library_file SET relative_path = 'Moved.cbz' WHERE id = 'one'")
+        assert db.execute("SELECT COUNT(*) FROM structure_current_path_snapshot WHERE location_id = 'one'").fetchone() == (0,)
+        assert db.execute("SELECT relative_path FROM structure_path_snapshot WHERE location_id = 'one'").fetchone() == (files[0][2],)
+        db.execute("DELETE FROM library_folder WHERE root_id = ?", (root_b,))
+        assert db.execute("SELECT COUNT(*) FROM structure_current_path_snapshot WHERE root_id = ?", (root_b,)).fetchone() == (0,)
+        db.execute("DELETE FROM library_file WHERE id = 'copy'")
+        assert db.execute("SELECT live_file_id, observed_content_id FROM structure_path_snapshot WHERE location_id = 'copy'").fetchone() == (None, content)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        db.rollback()
+        snapshots = db.execute("SELECT * FROM structure_path_snapshot ORDER BY id").fetchall()
+        folders = db.execute("SELECT * FROM structure_folder_context ORDER BY id").fetchall()
+        plans = db.execute("EXPLAIN QUERY PLAN SELECT relative_path FROM structure_folder_context WHERE root_id = ? AND parent_path = ?", (root_a, "Harbor Tale")).fetchall()
+        assert any("structure_folder_children" in row[3] for row in plans), plans
+        print("T03A1 indexed child query:", plans, flush=True)
+    run_migrations(app, data)
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+        assert db.execute("SELECT * FROM structure_path_snapshot ORDER BY id").fetchall() == snapshots
+        assert db.execute("SELECT * FROM structure_folder_context ORDER BY id").fetchall() == folders
+    print("T03A1 offline indexed source/context upgrade, scope, history, FK and replay passed.", flush=True)
+
+
 def verify(app, fixture, previous_app=None):
     fresh = fixture / "fresh"
     run_migrations(app, fresh)
@@ -514,6 +610,7 @@ def verify(app, fixture, previous_app=None):
     run_migrations(app, fresh)
     assert entries(fresh) == installed
     assert not (fresh / "upgrade-backups").exists()
+    verify_structure_source_upgrade(app, fresh, fixture / "structure-source", len(installed))
     verify_retired_structure_map_upgrade(app, fresh, fixture / "retired-structure-map", len(installed))
     verify_canonical_upgrade(app, fresh, fixture / "pre-canonical", len(installed))
     verify_provider_coverage_upgrade(app, fresh, fixture / "provider-coverage", len(installed))

@@ -99,7 +99,15 @@ class Browser:
             time.sleep(0.25)
 
 
+def drop_structure_source_schema(database):
+    # Only for synthetic fixtures deliberately restoring an earlier schema.
+    database.execute("DROP VIEW IF EXISTS structure_current_path_snapshot")
+    database.execute("DROP TABLE IF EXISTS structure_path_snapshot")
+    database.execute("DROP TABLE IF EXISTS structure_folder_context")
+
+
 def drop_chapter_availability_schema(database):
+    drop_structure_source_schema(database)
     triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'chapter_availability_*'").fetchall()
     for (trigger,) in triggers:
         database.execute(f'DROP TRIGGER "{trigger}"')
