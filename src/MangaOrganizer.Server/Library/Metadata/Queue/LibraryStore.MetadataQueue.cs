@@ -12,7 +12,9 @@ internal sealed record MetadataProposal(CatalogMetadataMatch RankedMatch,
     internal string Provider => RankedMatch.Provider;
     internal CatalogMetadataMatch Candidate => RankedMatch with
     {
-        Metadata = RankedMatch.Metadata with { SavedStaff = Staff ?? RankedMatch.Metadata.SavedStaff, ManualTags = Tags ?? RankedMatch.Metadata.ManualTags },
+        Metadata = (Provider == MangaBakaProvider.Definition.Id
+            ? MangaBakaMetadataProvider.RemoveLegacyVolumeCount(RankedMatch.Metadata) : RankedMatch.Metadata) with
+            { SavedStaff = Staff ?? RankedMatch.Metadata.SavedStaff, ManualTags = Tags ?? RankedMatch.Metadata.ManualTags },
     };
 
     internal static string? MatchTitle(SeriesMetadata metadata, string title)

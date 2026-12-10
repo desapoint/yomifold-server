@@ -59,6 +59,7 @@ type MetadataDetails = {
   countryOfOrigin: string | null;
   startYear: number | null;
   endYear: number | null;
+  finalVolumeLabel?: string | null;
   genres: string[];
   tags: SeriesTag[];
   credits: { name: string; role: string | null }[];
@@ -142,6 +143,7 @@ function ProviderFacts({ metadata, tiles = false }: { metadata: Metadata; tiles?
     { label: 'Country of origin', value: details?.countryOfOrigin },
     { label: 'Total chapters', value: metadata.totalChapters?.toLocaleString() },
     { label: 'Total volumes', value: metadata.totalVolumes?.toLocaleString() },
+    { label: 'Reported final volume label', value: details?.finalVolumeLabel },
     { label: 'Credits', value: staffCredits(metadata).map(credit => credit.role ? `${credit.name} (${credit.role})` : credit.name).join(' · ') },
   ].filter(fact => fact.value);
   if (!facts.length && !genres.length) return null;

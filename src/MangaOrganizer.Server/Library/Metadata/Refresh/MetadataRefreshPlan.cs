@@ -84,12 +84,13 @@ internal static class MetadataRefreshPlan
     }
 
     public static MetadataRefreshField[] Compare(LinkedMetadata original, IReadOnlyList<MetadataSourceReading> sources, bool fill,
-        string currentCoverUrl, IReadOnlyDictionary<string, MetadataArtworkProposal> proposedArtwork)
+        string currentCoverUrl, IReadOnlyDictionary<string, MetadataArtworkProposal> proposedArtwork, bool publicationOnly = false)
     {
         var current = original.Metadata;
         var changes = new List<MetadataRefreshField>();
         foreach (var field in Fields)
         {
+            if (publicationOnly && field.Key is not ("status" or "chapters" or "volumes")) continue;
             if (field.Key == "cover" && proposedArtwork.Count == 0) continue;
             var before = field.Read(current);
             var currentStaff = SeriesStaff.Fields.TryGetValue(field.Key, out var staffGroup) ?

@@ -1,0 +1,210 @@
+using MangaOrganizer.Server;
+
+var directory = Directory.CreateTempSubdirectory("publication-evidence-");
+try
+{
+    var root = Guid.NewGuid();
+    var otherRoot = Guid.NewGuid();
+    var digest = new byte[32];
+    digest[0] = 0x7f;
+    DatabaseMigrations.Apply(directory.FullName);
+    using var db = ServerStore.CreateConnection(directory.FullName);
+    db.Open();
+    Execute("""
+        PRAGMA foreign_keys = ON;
+        DROP TABLE structure_candidate_review;
+        DROP TABLE structure_candidate_lookup;
+        DROP TABLE structure_candidate_group;
+        DROP TABLE structure_archive_extraction;
+        DROP VIEW structure_current_path_snapshot;
+        DROP TABLE structure_path_snapshot;
+        DROP TABLE structure_folder_context;
+        DELETE FROM schema_migration WHERE version >= 85;
+        INSERT INTO library_root(id, path_key, state) VALUES ($root, 'offline-root-a', 'complete'), ($other, 'offline-root-b', 'complete');
+        INSERT INTO library_folder(root_id, path, kind) VALUES ($root, 'offline-root-a', 'both'), ($other, 'offline-root-b', 'both');
+        INSERT INTO library_content(id, sha256, manual_volume) VALUES ('content', $digest, '2');
+        INSERT INTO library_file(id, root_id, relative_path, extension, size, modified_at, content_id, series_key, chapter_hint)
+        VALUES ('file', $root, 'Work A/Vol.2.cbz', 'cbz', 30, '2026-01-01', 'content', 'work-a', '7'),
+            ('copy', $other, 'Work B/Copy.cbz', 'cbz', 30, '2026-01-01', 'content', 'work-b', '13'),
+            ('unlinked', $root, 'Unassigned.cbz', 'cbz', 30, '2026-01-01', NULL, NULL, NULL);
+        INSERT INTO series_metadata (id, series_key, title, kind, updated_at)
+        VALUES ('a-id', 'work-a', 'Work A', 'manga', '2026-01-01'), ('b-id', 'work-b', 'Work B', 'manga', '2026-01-01');
+        INSERT INTO series_metadata_binding VALUES ($root, 'work-a', 'a-id'), ($other, 'work-b', 'b-id');
+        INSERT INTO content_chapter VALUES ('content', '2', '7');
+        INSERT INTO inferred_volume_chapters VALUES ('content', '2', '["8"]', 'archive');
+        INSERT INTO edition_volume_manifest(id, work_key, edition, volume, chapters, absolute_numbering)
+        VALUES ('edition-a', 'a-id', 'local edition', '2', '["7","8"]', 1),
+            ('edition-b', 'b-id', 'another edition', '9', '["13"]', 0);
+        INSERT INTO edition_volume_release VALUES ('edition-a', 'content'), ('edition-b', 'content');
+        INSERT INTO chapter_volume_link VALUES ($root, 'work-a', '7', '2'), ($other, 'work-b', '13', '9');
+        INSERT INTO canonical_chapter(id, work_key, source, volume, label, kind)
+        VALUES ('ref-a', 'a-id', '', '2', '7', 'chapter'), ('target-a', 'a-id', '', '', '7', 'chapter'),
+            ('ref-b', 'b-id', '', '2', '7', 'chapter'), ('target-b', 'b-id', '', '', '13', 'chapter');
+        INSERT INTO canonical_chapter_mapping VALUES ('ref-a', 'target-a', '2026-01-01');
+        INSERT INTO chapter_automatic_mapping VALUES ('ref-b', 'target-b', 'legacy alias');
+        INSERT INTO import_file_coverage VALUES ('file', 'content', '3', '["10","11"]', 1);
+        INSERT INTO import_series_draft VALUES ($root, 'work-a', 'draft-revision', '{}');
+        """);
+    DatabaseMigrations.Apply(directory.FullName);
+
+    var store = new LibraryStore(directory.FullName, () => []);
+    var source = store.ReadPublicationSourceEvidence(root, "file")!;
+    var copy = store.ReadPublicationSourceEvidence(otherRoot, "copy")!;
+    var unlinked = store.ReadPublicationSourceEvidence(root, "unlinked")!;
+    Require(source.Path == "Work A/Vol.2.cbz" && source.Folder == "Work A" && source.Source == "legacy-index",
+        "Original indexed path and folder");
+    Require(source.Revision.Sha256 == Convert.ToHexStringLower(digest) && source.Legacy.ManualVolume == "2", "Exact content evidence");
+    Require(source.Legacy.Reviewed is [{ Volume: "2", Chapter: "7" }] && source.Legacy.Inferred is { Source: "archive", Chapters: ["8"] },
+        "Reviewed and competing archive evidence are independently retained");
+    Require(source.Legacy.EditionMatches("edition-a", true) && copy.Legacy.EditionMatches("edition-b", false), "Edition work scope");
+    Require(source.Legacy.Aliases is [{ SourceId: "ref-a", TargetId: "target-a", Basis: "reviewed" }] &&
+        copy.Legacy.Aliases is [{ SourceId: "ref-b", TargetId: "target-b", Basis: "legacy alias" }], "Reviewed and automatic aliases");
+    Require(source.Legacy.VolumeLinks is [{ Volume: "2", Chapter: "7" }] && copy.Legacy.VolumeLinks is [{ Volume: "9", Chapter: "13" }],
+        "Volume links stay in their own root and series");
+    Require(source.Legacy.DraftCoverage is { Volume: "3", Chapters: ["10", "11"], WholeVolume: true } &&
+        source.Legacy.SeriesDraftRevision == "draft-revision" && copy.Legacy.DraftCoverage is null &&
+        copy.Legacy.SeriesDraftRevision is null, "Draft evidence is not copied to another location");
+    Require(unlinked.Revision.ContentId is null && unlinked.Legacy.WorkKey is null && unlinked.Legacy.Reviewed.Length == 0, "Unassigned path");
+    Require(store.ReadPublicationSourceEvidence(otherRoot, "file") is null, "Wrong root cannot read a location");
+
+    var folder = new ArchiveFolderObservation("Vol.2/Ch.7.50", ReleaseNameParser.ParseArchiveFolder("Ch.7.50"), 0, 5);
+    var evidence = new ArchiveExtractionEvidence(ArchiveExtractionState.Partial, 12, [folder]);
+    var observedDigest = Convert.ToHexStringLower(digest);
+    Require(!store.SaveArchiveExtraction(otherRoot, "file", source.Revision, 1, 1, observedDigest, evidence), "Wrong root cannot write");
+    Require(!store.SaveArchiveExtraction(root, "unlinked", unlinked.Revision, 1, 1, observedDigest, evidence), "Unverified content cannot publish");
+    Require(!store.SaveArchiveExtraction(root, "file", source.Revision, 1, 1, new string('0', 64), evidence), "Different inspected bytes are rejected");
+    Require(!store.SaveArchiveExtraction(root, "file", source.Revision, 1, 1, observedDigest, evidence with { Folders = [folder with { LastPage = 12 }] }),
+        "Invalid page bounds are rejected");
+    Require(!store.SaveArchiveExtraction(root, "file", source.Revision, 1, 1, observedDigest, evidence with { Folders = [folder with { Path = "../Ch.7.50" }] }),
+        "Unsafe paths are rejected");
+    var invalidNumbering = folder.Numbering with { Claims = [folder.Numbering.Claims[0] with { Offset = 40 }] };
+    Require(!store.SaveArchiveExtraction(root, "file", source.Revision, 1, 1, observedDigest, evidence with { Folders = [folder with { Numbering = invalidNumbering }] }),
+        "A claim must reference the observed component");
+    Require(store.SaveArchiveExtraction(root, "file", source.Revision, 1, 1, observedDigest, evidence), "Store the typed observations");
+    var first = store.ReadArchiveExtraction(root, "file", source.Revision, 1, 1)!;
+    var shared = store.ReadArchiveExtraction(otherRoot, "copy", copy.Revision, 1, 1)!;
+    Require(shared.Evidence is { State: ArchiveExtractionState.Partial, PageCount: 12 } &&
+        shared.Evidence.Folders is [{ FirstPage: 0, LastPage: 5 }] &&
+        shared.Evidence.Folders[0].Numbering.Claims is [{ RawLabel: "7.50", Label.Value: "7.5" }],
+        "Round-trip typed evidence and reuse exact shared content");
+    Require(store.SaveArchiveExtraction(otherRoot, "copy", copy.Revision, 1, 1, observedDigest, evidence) &&
+        store.ReadArchiveExtraction(root, "file", source.Revision, 1, 1)!.ObservedAt == first.ObservedAt, "Identical retry preserves timestamp");
+    Require(!store.SaveArchiveExtraction(root, "file", source.Revision, 1, 1, observedDigest, evidence with { PageCount = 13 }), "Conflicting retry is rejected");
+    Require(store.ReadArchiveExtraction(root, "file", source.Revision, 1, 2) is null, "Page revision is part of cache identity");
+    VerifyCandidateReview();
+    Execute("UPDATE library_root SET state = 'unavailable' WHERE id = $root;");
+    Require(store.ReadArchiveExtraction(root, "file", source.Revision, 1, 1) is not null &&
+        !store.SaveArchiveExtraction(root, "file", source.Revision, 2, 1, observedDigest, evidence), "Offline roots can read cached evidence");
+    Execute("UPDATE library_file SET relative_path = 'Moved.cbz' WHERE id = 'file';");
+    Require(store.ReadArchiveExtraction(root, "file", source.Revision, 1, 1) is null &&
+        !store.SaveArchiveExtraction(root, "file", source.Revision, 2, 1, observedDigest, evidence) &&
+        store.ReadArchiveExtraction(otherRoot, "copy", copy.Revision, 1, 1) is not null, "Stale location cannot read or publish shared evidence");
+    PublicationLifecycleQualification.Run(directory.FullName, store, root, otherRoot, copy);
+    Console.WriteLine("Passed scoped source evidence upgrade, provenance, extraction validation, revision checks, retry and shared-content reuse.");
+
+    void VerifyCandidateReview()
+    {
+        const string file = "file";
+        const string group = "first-chapter";
+        var actor = Guid.NewGuid();
+        var reviewedKey = new PublicationCandidateKey(PublicationCandidateKind.Chapter, NumberingNamespace.Absolute, "7.5");
+        var folderKey = reviewedKey with { Namespace = NumberingNamespace.Edition, Edition = "alternate edition", Volume = "02" };
+        var proposal = new PublicationCandidateProposal(source.Revision,
+            [new("folder", folderKey, PublicationCandidateBasis.ArchiveFolder, file, "Vol.2/Ch.7.50"),
+             new("draft", reviewedKey, PublicationCandidateBasis.ImportDraft, file, "Review chapter 7.5")],
+            [new(file, source.Revision, source.LegacyRevision, new(1, 1)), new("unlinked", unlinked.Revision)]);
+        PublicationCandidateReview? Review(long revision, long version, PublicationReviewAction action, string? candidate = null) =>
+            store.ReviewPublicationCandidates(actor, root, file, group, revision, new(Guid.NewGuid(), version, action, candidate));
+
+        Require(store.SavePublicationCandidates(otherRoot, file, group, 0, proposal) is null, "Cross-root proposal is rejected");
+        Require(store.SavePublicationCandidates(root, file, group, 0, proposal with
+        {
+            Dependencies = [new(file, source.Revision, source.LegacyRevision)],
+        }) is null, "Archive candidate cannot claim missing extraction provenance");
+        Require(store.SavePublicationCandidates(root, file, group, 0, proposal with
+        {
+            Dependencies = [new(file, source.Revision, source.LegacyRevision, new(1, 2))],
+        }) is null, "Missing archive extraction revision is rejected");
+        var firstGeneration = store.SavePublicationCandidates(root, file, group, 0, proposal)!;
+        var retry = store.SavePublicationCandidates(root, file, group, 0, proposal with
+        {
+            Candidates = proposal.Candidates.Reverse().ToArray(), Dependencies = proposal.Dependencies.Reverse().ToArray(),
+        });
+        Require(retry?.Id == firstGeneration.Id && firstGeneration.Revision == 1, "Stable idempotent proposal generation");
+        Require(store.ReadPublicationCandidateGroup(root, file, group) is { Current: true, Review: null } initial &&
+            initial.Generation.Proposal.Candidates.Length == 2, "Keep both alternatives before explicit review");
+        Require(store.FindPublicationCandidates(root, reviewedKey with { Label = "007.50" }, null, 1).Groups is
+            [{ Matches: [{ Id: "draft" }] }], "Exact normalized number lookup");
+        Require(store.FindPublicationCandidates(root, folderKey with { Volume = "2" }, null, 1).Groups is
+            [{ Matches: [{ Id: "folder" }] }], "Edition and volume scope survive lookup normalization");
+        Require(store.FindPublicationCandidates(otherRoot, reviewedKey, null, 1).Groups.Length == 0, "Lookup is root-qualified");
+        Require(store.FindPublicationCandidateDependants(root, "unlinked", null, 1).Groups is [{ Current: true }],
+            "Unassociated dependencies can be found by location");
+
+        var operation = new PublicationCandidateReviewChange(Guid.NewGuid(), 0, PublicationReviewAction.Select, "folder");
+        var selected = store.ReviewPublicationCandidates(actor, root, file, group, 1, operation)!;
+        Require(selected is { Version: 1, CandidateId: "folder" } &&
+            store.ReviewPublicationCandidates(actor, root, file, group, 1, operation) == selected &&
+            store.ReviewPublicationCandidates(Guid.NewGuid(), root, file, group, 1, operation) is null,
+            "Review retries preserve actor, version and time");
+        Require(Review(1, 0, PublicationReviewAction.Select, "draft") is null, "Stale review version is rejected");
+        Require(Review(1, 1, PublicationReviewAction.Lock, "folder") is { Disposition: PublicationReviewDisposition.Locked }, "Lock a choice");
+        Require(Review(1, 2, PublicationReviewAction.Select, "draft") is null, "Locked choice needs an explicit transition");
+        Require(Review(1, 2, PublicationReviewAction.Clear) is { Disposition: PublicationReviewDisposition.Cleared }, "Explicit clear");
+        Require(Review(1, 3, PublicationReviewAction.Undo) is { UndoVersion: 3, Disposition: PublicationReviewDisposition.Locked, CandidateId: "folder" },
+            "Undo restores the prior reviewed state");
+        Require(Review(1, 4, PublicationReviewAction.Unlock) is { Disposition: PublicationReviewDisposition.Selected, CandidateId: "folder" },
+            "Unlock preserves the reviewed choice");
+        Require(store.ReadPublicationCandidateReviews(root, file, group, 1, 5, 2).Select(item => item.Version).SequenceEqual([4L, 3L]),
+            "Review history uses bounded version pages");
+
+        Execute("UPDATE import_file_coverage SET chapters = '[\"12\"]' WHERE file_id = 'file';");
+        Require(store.ReadPublicationCandidateGroup(root, file, group) is { Current: false } &&
+            store.FindPublicationCandidates(root, reviewedKey, null, 1).Groups.Length == 0 &&
+            store.FindPublicationCandidateDependants(root, file, null, 1).Groups is [{ Current: false }],
+            "Changed legacy data invalidates lookups while retaining previous evidence");
+        Require(Review(1, 5, PublicationReviewAction.Clear) is null && store.SavePublicationCandidates(root, file, group, 1, proposal) is null,
+            "Stale evidence cannot be reviewed or republished");
+        var refreshed = store.ReadPublicationSourceEvidence(root, file)!;
+        var replacement = proposal with { Dependencies = [proposal.Dependencies[0] with { LegacyRevision = refreshed.LegacyRevision }, proposal.Dependencies[1]] };
+        Require(store.SavePublicationCandidates(root, file, group, 1, replacement) is { Revision: 2 } &&
+            store.ReadPublicationCandidateGroup(root, file, group) is
+                { Current: true, Review: null, PreviousReview: { Version: 5, CandidateId: "folder" } },
+            "New evidence retains a visible historical decision without applying it to a new proposal");
+        Require(store.ReadPublicationCandidateHistory(root, file, group, 2, 1) is [{ Revision: 1 }], "Proposal history remains available");
+        Require(store.SavePublicationCandidates(root, "unlinked", "work-match", 0, new(unlinked.Revision,
+            [new("standalone", new(PublicationCandidateKind.Work, NumberingNamespace.Unknown, "Unknown work"),
+                PublicationCandidateBasis.Filename, "unlinked", "Unknown work")], [new("unlinked", unlinked.Revision)])) is not null,
+            "A candidate does not require work assignment or a content hash");
+        var page = store.FindPublicationCandidateDependants(root, "unlinked", null, 1);
+        var next = store.FindPublicationCandidateDependants(root, "unlinked", page.NextCursor, 1);
+        Require(page.Groups is [var head] && page.NextCursor is not null && next.Groups is [var tail] && next.NextCursor is null &&
+            head.Generation.Id != tail.Generation.Id, "Dependency lookup uses stable bounded group pages");
+        Execute("UPDATE library_file SET relative_path = 'Moved unassigned.cbz' WHERE id = 'unlinked';");
+        Require(store.ReadPublicationCandidateGroup(root, file, group) is { Current: false } &&
+            Review(2, 0, PublicationReviewAction.Select, "folder") is null, "Revision fails closed when another dependent path changes");
+        Console.WriteLine("Passed competing proposals, indexed lookup, revision and dependency invalidation, and review history.");
+    }
+
+    void Execute(string sql)
+    {
+        using var command = db.CreateCommand();
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("$root", root);
+        command.Parameters.AddWithValue("$other", otherRoot);
+        command.Parameters.AddWithValue("$digest", digest);
+        command.ExecuteNonQuery();
+    }
+}
+finally { directory.Delete(recursive: true); }
+
+static void Require(bool condition, string name)
+{
+    if (!condition) throw new InvalidOperationException(name);
+}
+
+internal static class EditionAssertions
+{
+    internal static bool EditionMatches(this LegacyPublicationEvidence evidence, string id, bool absolute) =>
+        evidence.Editions is [var edition] && edition.Id == id && edition.Absolute == absolute;
+}

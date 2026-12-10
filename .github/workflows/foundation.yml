@@ -2,10 +2,10 @@ name: Primary server foundation
 
 on:
   pull_request:
-    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/t02_audit_fixtures.py', 'tests/provider_scheduling/**', 'tests/publication_parser/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
+    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/t02_audit_fixtures.py', 'tests/provider_scheduling/**', 'tests/publication_parser/**', 'tests/publication_evidence/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
   push:
     branches: [main]
-    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/t02_audit_fixtures.py', 'tests/provider_scheduling/**', 'tests/publication_parser/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
+    paths: ['src/**', 'client/**', 'tests/foundation_smoke.py', 'tests/t02_audit_fixtures.py', 'tests/provider_scheduling/**', 'tests/publication_parser/**', 'tests/publication_evidence/**', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', '.github/workflows/foundation.yml']
   workflow_dispatch:
 
 permissions:
@@ -52,6 +52,7 @@ jobs:
       - run: dotnet run --project tests/provider_scheduling --configuration Release
       - run: dotnet run --project tests/publication_parser --configuration Release
       - run: dotnet restore src/MangaOrganizer.Server --locked-mode
+      - run: dotnet run --project tests/publication_evidence --configuration Release
       - run: dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o publish
       - run: python tests/foundation_smoke.py --app publish/${{ matrix.executable }}
 

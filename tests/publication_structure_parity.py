@@ -64,7 +64,7 @@ def verify_layout(base):
     print("RF01/RF08: Git diff, blob equality, uniqueness and old-path references passed", flush=True)
 
 
-def verify_indexed_library(baseline, candidate, fixture):
+def verify_indexed_library(baseline, candidate, fixture, *, qualify_source_context=False):
     media, data = fixture / "parity-media", fixture / "parity-data"
     primary = media / "primary"
     primary.mkdir(parents=True)
@@ -176,6 +176,20 @@ def verify_indexed_library(baseline, candidate, fixture):
         owner = Browser(url)
         owner.sign_in(password)
         assert snapshot(owner, root, key) == before, "Indexed database changed on binary replacement"
+        if qualify_source_context:
+            other_root, = [item for item in before["roots"] if item != root]
+            anonymous = Browser(url)
+            anonymous.request(f"/api/yomi/v1/series/{root}/{key}", 401)
+            anonymous.request(f"/api/reader/{volume_id}/pages/0", 401)
+            owner.request(f"/api/yomi/v1/series/{other_root}/{key}", 404)
+            owner.request(f"/api/yomi/v1/chapters/{other_root}/{volume_id}", 422)
+            with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+                indexed = database.execute("""SELECT root_id, location_id, observed_content_id, relative_path, source
+                    FROM structure_current_path_snapshot ORDER BY relative_path""").fetchall()
+                expected = [(root.lower(), row["id"], content_id, row["relativePath"], "legacy-index")
+                            for content_id, row in before["files"].items()]
+                assert sorted((row[0].lower(), *row[1:]) for row in indexed) == sorted(expected), indexed
+                assert database.execute("PRAGMA foreign_key_check").fetchall() == []
         after_scan = scan_state(owner, root)
         assert after_scan == before_scan, (before_scan, after_scan)
         assert snapshot(owner, root, key) == before, "Unchanged rescan changed indexed semantics"
@@ -187,6 +201,12 @@ def verify_indexed_library(baseline, candidate, fixture):
         assert moved_scan["reusedFiles"] == (1 if expected_reuse else 0), moved_scan
         after = snapshot(owner, root, key)
         assert after["files"][volume_id]["relativePath"] == renamed.name
+        if qualify_source_context:
+            with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+                assert database.execute("SELECT relative_path FROM structure_path_snapshot WHERE observed_content_id = ?", (volume_id,)).fetchall() == [(volume.name,)]
+                assert database.execute("SELECT relative_path FROM structure_current_path_snapshot WHERE observed_content_id = ?", (volume_id,)).fetchall() == []
+                assert database.execute("SELECT relative_path FROM structure_current_path_snapshot WHERE observed_content_id = ?", (single_id,)).fetchall() == [(single.name,)]
+            print("T03C: root/reader authorization, exact upgrade provenance and moved-source invalidation passed", flush=True)
         # Paths, physical location IDs and display titles can legitimately reflect the rename.
         # Compare all other previously captured fields and exact slice IDs/page bytes.
         before["files"][volume_id]["relativePath"] = renamed.name

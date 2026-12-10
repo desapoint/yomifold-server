@@ -10,6 +10,7 @@
     <Product>Yomifold Server</Product>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PublicationEvidenceSmoke" />
     <EmbeddedResource Include="Migrations/*.sql" />
     <PackageReference Include="bblanchon.PDFium.Linux" Version="160.0.8193" />
     <PackageReference Include="bblanchon.PDFium.Win32" Version="160.0.8193" />

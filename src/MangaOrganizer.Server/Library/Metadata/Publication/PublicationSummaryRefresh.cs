@@ -24,17 +24,17 @@ internal sealed class PublicationSummaryRefresh(LibraryStore store, RankedMetada
         if (choices.Count == 0)
             return (results.Any(result => result.Failed) ? PublicationSummaryRefreshResult.Unavailable : PublicationSummaryRefreshResult.NoValues, null);
         cancellationToken.ThrowIfCancellationRequested();
-        var disagrees = sources.Select(item => item.Metadata.Status).Where(value => !string.IsNullOrWhiteSpace(value))
-                .Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any() ||
-            sources.Select(item => item.Metadata.TotalChapters).Where(value => value > 0).Distinct().Skip(1).Any() ||
-            sources.Select(item => item.Metadata.TotalVolumes).Where(value => value > 0).Distinct().Skip(1).Any();
-        if (disagrees)
+        var fields = MetadataRefreshPlan.Compare(original, sources, fill: false, "", new Dictionary<string, MetadataArtworkProposal>(),
+            publicationOnly: true);
+        if (fields.Any(field => field.NeedsReview))
         {
             var readings = sources.ToDictionary(source => source.Origin.Source);
             var review = reviews.StartPublicationReview(owner, root, key, published, original, readings);
             return (review is null ? PublicationSummaryRefreshResult.ReviewBusy : PublicationSummaryRefreshResult.ReviewRequired, review);
         }
-        return (store.SaveProviderReleaseProgress(root, key, published, original, choices)
+        var changed = fields.Select(field => field.Key).ToHashSet();
+        var updates = choices.Where(choice => changed.Contains(choice.Key)).ToDictionary();
+        return (updates.Count == 0 || store.SaveProviderReleaseProgress(root, key, published, original, updates)
             ? PublicationSummaryRefreshResult.Refreshed : PublicationSummaryRefreshResult.Changed, null);
 
         async Task<(MetadataSourceReading? Source, bool Failed)> Read(ProviderIdentity identity)

@@ -544,6 +544,8 @@ internal sealed partial class LibraryStore
             metadata = MetadataRefreshPlan.AttributeReviewedFields(metadata, clearMetadata ? null : existing, fieldReviews);
         metadata = metadata with { FieldOrigins = metadata.FieldOrigins ??
             MetadataRefreshPlan.TrackWrite(clearMetadata ? null : existing, metadata) };
+        if (metadata.FieldOrigins.GetValueOrDefault("volumes")?.Source == MangaBakaProvider.Definition.Id)
+            metadata = MangaBakaMetadataProvider.RemoveLegacyVolumeCount(metadata);
         var id = previousId ?? Guid.NewGuid().ToString("N");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$title", metadata.Title);
