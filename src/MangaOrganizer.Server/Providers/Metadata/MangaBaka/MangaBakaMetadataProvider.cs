@@ -7,6 +7,17 @@ internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemot
 {
     public string Id => MangaBakaProvider.Definition.Id;
 
+    internal static SeriesMetadata RemoveLegacyVolumeCount(SeriesMetadata metadata)
+    {
+        if (metadata.TotalVolumes is not { } label) return metadata;
+        var origins = metadata.FieldOrigins is null ? null : new Dictionary<string, MetadataFieldOrigin>(metadata.FieldOrigins);
+        origins?.Remove("volumes");
+        var details = metadata.ProviderDetails;
+        if (details is not null && details.FinalVolumeLabel is null)
+            details = details with { FinalVolumeLabel = label.ToString(CultureInfo.InvariantCulture) };
+        return metadata with { TotalVolumes = null, ProviderDetails = details, FieldOrigins = origins };
+    }
+
     public bool IsValidId(string id) =>
         long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0;
 
@@ -46,7 +57,7 @@ internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemot
         if (series.Identifier("id") != id)
             throw new MetadataLookupException("MangaBaka did not return the requested series.");
         if (series.Text("state", 20) is "merged" or "deleted") return null;
-        return new(PublicationStatus(series), series.Number("total_chapters"), series.Number("final_volume"),
+        return new(PublicationStatus(series), series.Number("total_chapters"), null,
             new(Id, response.ObservedAt, ListingUrl(series, id)));
     }
 
@@ -86,7 +97,7 @@ internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemot
         var thumbnail = cover.Get("x250").Link("x1") ?? cover.Link("x250") ?? large ?? raw;
         var candidate = MetadataCandidateFactory.Create(Id, id, ListingUrl(series, id), observedAt, title, aliases,
             series.Text("type", 50), series.Text("description", 6000), status, series.Number("total_chapters"),
-            series.Number("final_volume"), year, thumbnail, raw ?? large, genres, categories, credits, Upstream(series.Get("source")));
+            null, year, thumbnail, raw ?? large, genres, categories, credits, Upstream(series.Get("source")));
         var original = series.Text("original_language", 30);
         var variants = titles.OrderByDescending(entry => entry.Get("is_primary").ValueKind == JsonValueKind.True)
             .ThenByDescending(entry => entry.Items("traits").Any(trait => trait.TextValue(20) == "official"))
@@ -101,7 +112,12 @@ internal sealed class MangaBakaMetadataProvider(MangaBakaClient client) : IRemot
             variants = variants.Concat(secondary.EnumerateObject().Take(24).SelectMany(group =>
                 group.Value.ValueKind == JsonValueKind.Array ? group.Value.EnumerateArray().Take(16).Select(entry =>
                     MetadataTitlePreferences.Variant(entry.Text("title", 300), group.Name)) : []));
-        return candidate with { Metadata = MetadataTitlePreferences.Attach(candidate.Metadata, variants) };
+        var finalVolume = series.Get("final_volume");
+        var details = candidate.Metadata.ProviderDetails! with
+        {
+            FinalVolumeLabel = finalVolume.ValueKind == JsonValueKind.Number ? finalVolume.GetRawText() : finalVolume.TextValue(80),
+        };
+        return candidate with { Metadata = MetadataTitlePreferences.Attach(candidate.Metadata with { ProviderDetails = details }, variants) };
     }
 
     private static Dictionary<string, MetadataSourceIdentity> Upstream(JsonElement source)

@@ -56,7 +56,10 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 - [x] Phase 0.3 (T01A): relocate eight publication-persistence partials; retain the already-organized release-metadata partial at its existing path; RF01–RF09 passed at `28088b7`; [PR #151](https://github.com/desapoint/yomifold-server/pull/151) merged into main at `3c8e537`.
 - [x] Phase 0.4 (T01A): relocate two reader files and four reader-persistence partials; RF01–RF09 passed at `0422956` after Windows packaging retry; [PR #152](https://github.com/desapoint/yomifold-server/pull/152) merged into main at `effecfa`.
 - [x] Phase 0.5 (T01A): relocate two intake-persistence partials and three existing endpoint files; RF01–RF09 passed at `0201ce1`; [PR #153](https://github.com/desapoint/yomifold-server/pull/153) merged into main at `6ad5f7d`.
-- [ ] T01B: deliver the independent catalog/count correction after checking final main CI; then T02A bounded numeric-title parser correction. All five structural slices are qualified and merged; no functional production change was included in Phase 0.
+- [x] T01B: qualify and merge the catalog and chapter-count correction. [PR #155](https://github.com/desapoint/yomifold-server/pull/155)
+- [x] T02: qualify the shared publication parser, including the numeric-title correction, and verify indexed upgrade and reader parity. [PR #165](https://github.com/desapoint/yomifold-server/pull/165)
+- [x] T03A1: persist offline indexed paths and root-qualified folder context. [PR #166](https://github.com/desapoint/yomifold-server/pull/166)
+- [ ] T03A2: qualify scoped legacy evidence reads and typed archive-extraction storage. Continue with T03B candidate and review history and T03C upgrade, lifecycle and performance qualification. [Source context and evidence](T03A-SOURCE-CONTEXT.md)
 
 See [publication structure impact](PUBLICATION-STRUCTURE-IMPACT.md) and [progress](../progress.md) for the current scope and evidence.
 

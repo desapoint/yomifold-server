@@ -101,6 +101,7 @@ class Browser:
 
 def drop_structure_source_schema(database):
     # Only for synthetic fixtures deliberately restoring an earlier schema.
+    database.execute("DROP TABLE IF EXISTS structure_archive_extraction")
     database.execute("DROP VIEW IF EXISTS structure_current_path_snapshot")
     database.execute("DROP TABLE IF EXISTS structure_path_snapshot")
     database.execute("DROP TABLE IF EXISTS structure_folder_context")
@@ -1633,12 +1634,29 @@ def verify_external_metadata(executable, fixture):
                 assert browser.series(root_id, "?includeTag=slow+burn&view=library")["total"] == 1
                 assert browser.series(root_id, "?search=My+corrected+title&excludeTag=Slow+burn&view=library")["total"] == 0
                 refreshed = json.loads(browser.request(url + "/metadata", 200, method="PUT", token=browser.csrf(),
-                    body={**edit, "summary": result["summary"], "status": "RELEASING"}))
+                    body={**edit, "summary": result["summary"], "status": "RELEASING", "totalChapters": 13, "totalVolumes": 6}))
                 assert refreshed["tags"] == expected_tags
                 sync = url + "/metadata/refresh-progress?published=true"
                 Browser(address).request(sync, 401, method="POST")
                 browser.request(sync, 400, method="POST")
-                browser.request(sync, 204, method="POST", token=browser.csrf())
+                review_id = json.loads(browser.request(sync, 202, method="POST", token=browser.csrf()))["reviewId"]
+                published_review = f"{LIBRARY_ROOTS}/{root_id}/metadata-refresh"
+                review = json.loads(browser.request(published_review, 200))
+                assert review["id"] == review_id and review["state"] == "ready"
+                fields = {field["key"]: field for field in review["rows"][0]["fields"]}
+                for key in ("status", "chapters", "volumes"):
+                    assert fields[key]["current"]["origin"]["source"] == "manual"
+                    assert fields[key]["needsReview"] and fields[key]["recommended"] == "current"
+                assert json.loads(browser.request(url + "/details?published=true", 200))["metadata"] == refreshed
+                selection = {"seriesKey": series["key"], "fields": dict.fromkeys(fields, "anilist")}
+                browser.request(f"{published_review}/{review_id}/apply", 202, method="POST", token=browser.csrf(),
+                                body={"selections": [selection]})
+                for _ in range(80):
+                    review = json.loads(browser.request(published_review, 200))
+                    if review["state"] == "complete":
+                        break
+                    time.sleep(0.05)
+                assert review["state"] == "complete", review
                 expected = {**refreshed, "status": "FINISHED", "totalChapters": 15, "totalVolumes": 4}
                 assert json.loads(browser.request(url + "/details?published=true", 200))["metadata"] == expected
                 release_progress.update(chapters=None, volumes=None)
@@ -6814,6 +6832,8 @@ def verify_metadata_providers(executable, fixture):
                 assert manga_dex["metadata"]["totalVolumes"] is None
                 assert local["metadata"]["author"] == "Local Writer" and local["origin"]["source"] == "comicinfo"
                 assert manga_baka["upstream"]["anilist"]["id"] == "42" and manga_baka["metadata"]["totalChapters"] == 12
+                assert manga_baka["metadata"]["totalVolumes"] is None
+                assert manga_baka["metadata"]["providerDetails"]["finalVolumeLabel"] == "2"
                 assert manga_updates["metadata"]["artist"] == "Fixture Artist" and manga_updates["metadata"]["status"] == "FINISHED"
                 assert manga_updates["metadata"]["totalChapters"] is None and manga_updates["metadata"]["totalVolumes"] is None
                 assert related["metadata"]["title"] == "Related Title" and "Fixture Match" in related["metadata"]["alternateTitles"]
@@ -7140,9 +7160,9 @@ def verify_metadata_providers(executable, fixture):
                 fields = {field["key"]: field for field in row["fields"]}
                 assert fields.keys() <= {"status", "chapters", "volumes"}, fields
                 assert {"mangabaka", "mangadex", "mangaupdates"} <= fields["status"]["candidates"].keys(), fields
-                for key in ("chapters", "volumes"):
-                    if key in fields:
-                        assert set(fields[key]["candidates"]) == {"mangabaka"}, fields
+                assert "volumes" not in fields, fields
+                if "chapters" in fields:
+                    assert set(fields["chapters"]["candidates"]) == {"mangabaka"}, fields
                 assert fields["status"]["recommended"] == "current"
                 selection = {"seriesKey": series["key"],
                              "fields": {key: "mangabaka" for key, field in fields.items() if "mangabaka" in field["candidates"]}}
@@ -7150,7 +7170,8 @@ def verify_metadata_providers(executable, fixture):
                               body={"selections": [selection]})
                 wait_for_provider_batch("complete")
                 after_progress = json.loads(owner.request(series_url + "/details?published=true", 200))["metadata"]
-                assert after_progress["totalChapters"] == 12 and after_progress["totalVolumes"] == 2
+                assert after_progress["totalChapters"] == 12
+                assert after_progress["totalVolumes"] == before_progress["metadata"]["totalVolumes"]
                 assert after_progress["status"] == "FINISHED"
                 assert all(after_progress[key] == value for key, value in before_progress["metadata"].items()
                            if key not in {"totalChapters", "totalVolumes", "status"})
@@ -7238,8 +7259,24 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(other_url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(),
                               body={"title": original, "status": "RELEASING", "totalChapters": 19, "totalVolumes": 4})
                 before_summary = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
-                owner.request(other_url + "/metadata/refresh-progress?published=true", 204,
-                              method="POST", token=owner.csrf())
+                owner.request(other_url + "/metadata/refresh-progress?published=true", 409, method="POST", token=owner.csrf())
+                active_review = wait_for_provider_batch("ready")
+                (active_row,) = active_review["rows"]
+                assert active_row["seriesKey"] == series["key"]
+                owner.request(f"{refresh}/{active_review['id']}/apply", 202, method="POST", token=owner.csrf(),
+                              body={"selections": [{"seriesKey": series["key"], "fields": {"status": "mangadex"}}]})
+                wait_for_provider_batch("complete")
+                summary_review = json.loads(owner.request(other_url + "/metadata/refresh-progress?published=true", 202,
+                                                         method="POST", token=owner.csrf()))
+                batch = wait_for_provider_batch("ready")
+                assert batch["id"] == summary_review["reviewId"]
+                (status_field,) = batch["rows"][0]["fields"]
+                assert status_field["key"] == "status" and status_field["current"]["origin"]["source"] == "manual"
+                assert status_field["recommended"] == "current" and status_field["needsReview"]
+                assert json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"] == before_summary
+                owner.request(f"{refresh}/{batch['id']}/apply", 202, method="POST", token=owner.csrf(),
+                              body={"selections": [{"seriesKey": other["key"], "fields": {"status": "mangaupdates"}}]})
+                wait_for_provider_batch("complete")
                 after_summary = json.loads(owner.request(other_url + "/details?published=true", 200))["metadata"]
                 assert after_summary["status"] == "FINISHED"
                 assert after_summary["totalChapters"] == 19 and after_summary["totalVolumes"] == 4

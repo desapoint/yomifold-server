@@ -539,6 +539,16 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
             VALUES (?, ?, ?, ?, 12, '2026-01-01', ?, 'provisional', ?, ?)
             """, files)
         db.execute("INSERT INTO file_association_review(file_id, content_id) VALUES ('one', ?)", (content,))
+        for provider in ("mangabaka", "anilist", "manual"):
+            db.execute("""
+                INSERT INTO series_metadata(id, series_key, title, kind, total_volumes, field_origins, provider_details, updated_at)
+                VALUES (?, ?, 'Volume label fixture', 'manga', 7, json_object('volumes', json_object('Source', ?)),
+                    '{"Genres":[],"Tags":[],"Credits":[]}', '2026-01-01');
+                """, (provider, provider, provider))
+        db.execute("""
+            INSERT INTO provider_metadata_cache(series_id, provider, field, external_id, fetched_at, value)
+            VALUES ('mangabaka', 'mangabaka', 'Listing', '1', 1, '{}'), ('anilist', 'anilist', 'Listing', '2', 1, '{}');
+            """)
         db.commit()
         preserved = {table: db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
                      for table in ("library_file", "library_content", "library_root", "library_folder", "file_association_review")}
@@ -552,6 +562,11 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
         for table, rows in preserved.items():
             assert db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall() == rows, table
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.execute("""
+            SELECT id, total_volumes, json_extract(field_origins, '$.volumes.Source'), json_extract(provider_details, '$.FinalVolumeLabel')
+            FROM series_metadata ORDER BY id;
+            """).fetchall() == [("anilist", 7, "anilist", None), ("mangabaka", None, None, "7"), ("manual", 7, "manual", None)]
+        assert db.execute("SELECT provider FROM provider_metadata_cache").fetchall() == [("anilist",)]
         contexts = db.execute("""
             SELECT root_id, relative_path, parent_path, raw_component, completeness
             FROM structure_folder_context
