@@ -117,11 +117,10 @@ internal static class PortableUpdate
                 Copy(ResolvePath(source, relative), destination);
                 touched.Add(relative);
             }
-            foreach (var relative in existing.Except(incoming, PathComparer))
-            {
-                File.Delete(ResolvePath(target, relative));
-                touched.Add(relative);
-            }
+            var obsolete = existing.Except(incoming, PathComparer).ToArray();
+            VerifyPayload(target, incoming);
+            RemoveObsolete(target, obsolete, relative => touched.Add(relative));
+            VerifyPayload(target, incoming, obsolete);
             UpdateProcess.Restart(target, startupArguments);
             Console.WriteLine($"Updated Yomifold Server. Previous portable binaries: {backup}");
         }
@@ -152,9 +151,46 @@ internal static class PortableUpdate
         return existing;
     }
 
-    private static HashSet<string> ReadManifest(string root)
+    internal static void ReconcileInstalledPayload(string root, string previousManifest)
     {
-        var path = ResolvePath(root, Manifest);
+        var incoming = ReadManifest(root);
+        var existing = previousManifest == "-" ? new HashSet<string>(PathComparer) : ReadManifest(root, previousManifest);
+        var obsolete = existing.Except(incoming, PathComparer).ToArray();
+        VerifyPayload(root, incoming);
+        RemoveObsolete(root, obsolete);
+        VerifyPayload(root, incoming, obsolete);
+    }
+
+    internal static void VerifyInstalledPayload(string root)
+    {
+        if (File.Exists(ResolvePath(root, Manifest))) VerifyPayload(root, ReadManifest(root));
+    }
+
+    private static void RemoveObsolete(string root, IEnumerable<string> obsolete, Action<string>? removed = null)
+    {
+        foreach (var relative in obsolete)
+        {
+            var path = ResolvePath(root, relative);
+            if (Directory.Exists(path)) throw new IOException("An obsolete payload file is now a directory.");
+            File.Delete(path);
+            removed?.Invoke(relative);
+        }
+    }
+
+    private static void VerifyPayload(string root, IEnumerable<string> incoming, IEnumerable<string>? obsolete = null)
+    {
+        foreach (var relative in incoming)
+            if (!File.Exists(ResolvePath(root, relative))) throw new IOException("An installed payload file is missing: " + relative);
+        if (obsolete is not null)
+            foreach (var relative in obsolete)
+                if (File.Exists(ResolvePath(root, relative)) || Directory.Exists(ResolvePath(root, relative)))
+                    throw new IOException("An obsolete payload file remains: " + relative);
+    }
+
+    private static HashSet<string> ReadManifest(string root, string? snapshot = null)
+    {
+        var path = snapshot ?? ResolvePath(root, Manifest);
+        UpgradeBackup.RequireOrdinaryPath(path);
         if (!File.Exists(path) || new FileInfo(path).Length > 512 * 1024)
             throw new IOException("The portable file manifest is missing or invalid.");
         var files = File.ReadAllLines(path).ToHashSet(PathComparer);
