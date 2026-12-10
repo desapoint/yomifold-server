@@ -151,6 +151,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+UpdateStaging.RegisterStartup(app.Lifetime, app.Logger);
 app.UseWebUi();
 app.UseAuthentication();
 app.UseAuthorization();

@@ -70,6 +70,7 @@ internal sealed class ServerUpdater(GitHubReleaseFeed feed, WindowsInstallation?
                 await feed.SaveVerifiedAsync(release, asset, stream, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
+            UpdateStaging.Mark(staging.FullName, installation?.Directory ?? AppContext.BaseDirectory);
             if (installation is not null)
             {
                 WindowsInstallerUpdate.Start(staging.FullName, installation.Directory, dataDirectory, tag, startupArguments, cancellationToken);

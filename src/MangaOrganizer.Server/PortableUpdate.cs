@@ -121,7 +121,7 @@ internal static class PortableUpdate
             VerifyPayload(target, incoming);
             RemoveObsolete(target, obsolete, relative => touched.Add(relative));
             VerifyPayload(target, incoming, obsolete);
-            UpdateProcess.Restart(target, startupArguments);
+            UpdateProcess.Restart(target, startupArguments, Path.GetDirectoryName(source));
             Console.WriteLine($"Updated Yomifold Server. Previous portable binaries: {backup}");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
