@@ -59,7 +59,8 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 - [x] T01B: qualify and merge the catalog and chapter-count correction. [PR #155](https://github.com/desapoint/yomifold-server/pull/155)
 - [x] T02: qualify the shared publication parser, including the numeric-title correction, and verify indexed upgrade and reader parity. [PR #165](https://github.com/desapoint/yomifold-server/pull/165)
 - [x] T03A1: persist offline indexed paths and root-qualified folder context. [PR #166](https://github.com/desapoint/yomifold-server/pull/166)
-- [ ] T03A2: qualify scoped legacy evidence reads and typed archive-extraction storage. Continue with T03B candidate and review history and T03C upgrade, lifecycle and performance qualification. [Source context and evidence](T03A-SOURCE-CONTEXT.md)
+- [x] T03A2 branch qualification: scoped legacy evidence reads and typed archive-extraction storage passed hosted foundation and migration checks. [Source context and evidence](T03A-SOURCE-CONTEXT.md)
+- [ ] T03B: persist competing candidates and review history. T03C follows with end-to-end upgrade, lifecycle and performance qualification.
 
 See [publication structure impact](PUBLICATION-STRUCTURE-IMPACT.md) and [progress](../progress.md) for the current scope and evidence.
 
