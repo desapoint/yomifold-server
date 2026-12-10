@@ -12,9 +12,9 @@ type Release = { contentId: string; fileId: string; relativePath: string; format
   hasCover: boolean; coverSeriesKey: string | null; tags: ReleaseTags };
 type ReleaseList = { rootId: string; seriesKey: string; chapter: string | null; volume: string | null; items: Release[] };
 
-export function ReaderReleaseMenu({ url, source, contentId, preview, doNotTrack, context, page, revision, className, onSignedOut }: {
+export function ReaderReleaseMenu({ url, source, contentId, manifest, preview, doNotTrack, context, page, revision, className, onSignedOut }: {
   url: string; source: string; contentId: string; preview: boolean; doNotTrack: boolean; context: ReaderReleaseContext; page: number; revision: number;
-  className: string; onSignedOut: () => void;
+  manifest?: string; className: string; onSignedOut: () => void;
 }) {
   const query = new URLSearchParams(source);
   query.set('preview', String(preview));
@@ -85,7 +85,7 @@ export function ReaderReleaseMenu({ url, source, contentId, preview, doNotTrack,
       if (currentWebLocation() !== activeLocation) return;
       navigate(seriesReaderHref(release.contentId, list.rootId, list.seriesKey, preview,
         { chapter: list.chapter ?? undefined, volume: list.volume, fileId: release.fileId, doNotTrack,
-          switchFrom: doNotTrack || preview ? undefined : contentId, switchPage: page }));
+          switchFrom: doNotTrack || preview ? undefined : contentId, switchPage: page, switchManifest: manifest }));
     } catch {
       setError('This release could not be opened. The current file is still available.');
     } finally {

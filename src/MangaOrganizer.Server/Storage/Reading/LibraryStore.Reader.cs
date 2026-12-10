@@ -12,7 +12,8 @@ internal sealed record ReaderReleaseChoice(string ContentId, string FileId, stri
 internal sealed record ReaderReleases(Guid RootId, string SeriesKey, string? Volume, string? Chapter, IReadOnlyList<ReaderReleaseChoice> Items);
 internal sealed record ReadingProgress(int PageIndex, int Revision, bool Completed,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ScrollOffset = null);
-internal sealed record ReadingChange(Guid UpdateId, int BaseRevision, int PageIndex, bool? Completed, int? ScrollOffset, bool FinishBoundary = false);
+internal sealed record ReadingChange(Guid UpdateId, int BaseRevision, int PageIndex, bool? Completed, int? ScrollOffset,
+    bool FinishBoundary = false, string? ExpectedManifest = null);
 internal sealed record ReadingResult(ReadingProgress Progress, bool Conflict);
 internal sealed record ResumeReading(string ContentId, string Title, Guid RootId, string SeriesKey, bool HasCover,
     DateTimeOffset? LastScannedAt, int PageIndex, int PageCount,
@@ -184,10 +185,10 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$content", content);
-        return ReadProgress(command);
+        return ReadProgress(command, out _);
     }
 
-    public ReadingResult SaveProgress(Guid owner, string content, ReadingChange change, int pageCount,
+    public ReadingResult SaveProgress(Guid owner, string content, ReadingChange change, int pageCount, string manifest,
         ReaderSource? source = null, IReadOnlyList<ChapterSpan>? spans = null)
     {
         using var database = OpenDatabase();
@@ -196,7 +197,7 @@ internal sealed partial class LibraryStore
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$content", content);
-        var progress = ReadProgress(command);
+        var progress = ReadProgress(command, out var previousManifest);
 
         command.Parameters.AddWithValue("$update", change.UpdateId);
         command.CommandText = """
@@ -208,6 +209,7 @@ internal sealed partial class LibraryStore
 
         var completed = change.Completed ?? progress.Completed;
         if (source is not null && spans is { Count: > 0 } && change.Completed != false &&
+            (progress.Revision == 0 || previousManifest == manifest) &&
             (change.FinishBoundary || change.PageIndex > progress.PageIndex && change.PageIndex - progress.PageIndex <= 2))
         {
             using var group = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published: true);
@@ -244,12 +246,14 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$ending", change.FinishBoundary && next.Completed);
         command.Parameters.AddWithValue("$setCompleted", change.Completed.HasValue);
         command.Parameters.AddWithValue("$offset", (object?)next.ScrollOffset ?? DBNull.Value);
+        command.Parameters.AddWithValue("$manifest", manifest);
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow);
         command.CommandText = """
-            INSERT INTO reading_progress(owner_id, content_id, page_index, page_count, revision, completed, updated_at, scroll_offset, resume_at_ending)
-            VALUES ($owner, $content, $position, $pageCount, $revision, $complete, $now, $offset, $ending)
+            INSERT INTO reading_progress(owner_id, content_id, page_index, page_count, revision, completed, updated_at, scroll_offset, resume_at_ending, manifest)
+            VALUES ($owner, $content, $position, $pageCount, $revision, $complete, $now, $offset, $ending, $manifest)
             ON CONFLICT(owner_id, content_id) DO UPDATE SET page_index = excluded.page_index, page_count = excluded.page_count,
                 revision = excluded.revision, completed = excluded.completed, updated_at = excluded.updated_at, scroll_offset = excluded.scroll_offset,
+                manifest = excluded.manifest,
                 resume_at_ending = CASE WHEN $setCompleted THEN excluded.resume_at_ending ELSE reading_progress.resume_at_ending END;
             INSERT INTO reading_progress_event VALUES ($owner, $content, $update, $revision);
             """;
@@ -306,10 +310,13 @@ internal sealed partial class LibraryStore
         return items;
     }
 
-    private static ReadingProgress ReadProgress(SqliteCommand command)
+    private static ReadingProgress ReadProgress(SqliteCommand command, out string? manifest)
     {
-        command.CommandText = "SELECT page_index, revision, completed, scroll_offset FROM reading_progress WHERE owner_id = $owner AND content_id = $content;";
+        command.CommandText = "SELECT page_index, revision, completed, scroll_offset, manifest FROM reading_progress WHERE owner_id = $owner AND content_id = $content;";
         using var rows = command.ExecuteReader();
-        return rows.Read() ? new(rows.GetInt32(0), rows.GetInt32(1), rows.GetBoolean(2), ReadInt(rows, 3)) : new(0, 0, false);
+        manifest = null;
+        if (!rows.Read()) return new(0, 0, false);
+        manifest = ReadText(rows, 4);
+        return new(rows.GetInt32(0), rows.GetInt32(1), rows.GetBoolean(2), ReadInt(rows, 3));
     }
 }

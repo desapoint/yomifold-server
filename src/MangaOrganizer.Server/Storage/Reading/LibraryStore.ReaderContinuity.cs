@@ -4,11 +4,23 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 internal sealed record ContinuityAsset(string ChapterId, string Chapter, string Volume, string ContentId, string FileId, string SeriesKey,
-    bool WholeChapter, int SavedPage, DateTimeOffset? SavedAt, int? ScrollOffset, int? SavedPageCount);
+    bool WholeChapter, int SavedPage, DateTimeOffset? SavedAt, int? ScrollOffset, int? SavedPageCount, string? SavedManifest);
 internal sealed record ChapterAlignment(string ChapterId, string ChapterContentId, string ReleaseContentId,
-    int ChapterPages, int ReleasePages, int FirstPage);
+    int ChapterPages, int ReleasePages, int FirstPage, string ChapterManifest, string ReleaseManifest)
+{
+    public string ManifestFor(string contentId) => contentId == ChapterContentId ? ChapterManifest : ReleaseManifest;
+
+    public bool Matches(string contentId, ReaderManifest manifest) => contentId == ChapterContentId
+        ? ChapterPages == manifest.Pages.Count && ChapterManifest == manifest.Fingerprint
+        : contentId == ReleaseContentId && ReleasePages == manifest.Pages.Count && ReleaseManifest == manifest.Fingerprint
+            && FirstPage >= 0 && ChapterPages > 0 && FirstPage <= ReleasePages - ChapterPages;
+}
 internal sealed record ChapterSpan(string ChapterId, string Chapter, string Volume, int FirstPage, int LastPage);
-internal sealed record YomiChapterSlice(string Id, string ContentId, int FirstPage, int PageCount);
+internal sealed record YomiChapterSlice(string Id, string ContentId, int FirstPage, int PageCount, int PageRevision, string? Manifest)
+{
+    public bool Matches(ReaderManifest manifest) => PageRevision == BookReader.PageRevision && Manifest == manifest.Fingerprint
+        && FirstPage >= 0 && PageCount > 0 && FirstPage <= manifest.Pages.Count - PageCount;
+}
 internal sealed record ReaderResumePosition(int PageIndex, int? ScrollOffset = null);
 internal sealed record ReaderContinuity(ReaderResumePosition? Resume, ChapterSpan[] Chapters);
 
@@ -48,7 +60,7 @@ internal sealed partial class LibraryStore
             SELECT candidate.content_id, candidate.id, candidate.series_key, label.canonical_id, label.label, label.volume,
                 NOT EXISTS (SELECT 1 FROM volume_archives archive WHERE archive.content_id = candidate.content_id)
                     AND (SELECT COUNT(*) FROM memberships m WHERE m.content_id = candidate.content_id) = 1,
-                COALESCE(progress.page_index, 0), progress.updated_at, progress.scroll_offset, progress.page_count
+                COALESCE(progress.page_index, 0), progress.updated_at, progress.scroll_offset, progress.page_count, progress.manifest
             FROM memberships member JOIN labels label ON label.canonical_id = member.canonical_id AND label.rank = 1
             JOIN candidates candidate ON candidate.content_id = member.content_id AND candidate.rank = 1
             LEFT JOIN reading_progress progress ON progress.content_id = candidate.content_id AND progress.owner_id = $owner
@@ -58,7 +70,7 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         while (rows.Read())
             result.Add(new(rows.GetString(3), rows.GetString(4), rows.GetString(5), rows.GetString(0), rows.GetString(1), rows.GetString(2),
-                rows.GetBoolean(6), rows.GetInt32(7), rows.IsDBNull(8) ? null : rows.GetDateTimeOffset(8), ReadInt(rows, 9), ReadInt(rows, 10)));
+                rows.GetBoolean(6), rows.GetInt32(7), rows.IsDBNull(8) ? null : rows.GetDateTimeOffset(8), ReadInt(rows, 9), ReadInt(rows, 10), ReadText(rows, 11)));
         return result;
     }
 
@@ -69,14 +81,16 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$content", content);
         command.Parameters.AddWithValue("$revision", BookReader.PageRevision);
         command.CommandText = """
-            SELECT chapter_id, chapter_content_id, release_content_id, chapter_pages, release_pages, first_page
+            SELECT chapter_id, chapter_content_id, release_content_id, chapter_pages, release_pages, first_page, chapter_manifest, release_manifest
             FROM reader_chapter_alignment
-            WHERE page_revision = $revision AND (chapter_content_id = $content OR release_content_id = $content);
+            WHERE page_revision = $revision AND chapter_manifest IS NOT NULL AND release_manifest IS NOT NULL
+                AND (chapter_content_id = $content OR release_content_id = $content);
             """;
         var result = new List<ChapterAlignment>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
-            result.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetInt32(3), rows.GetInt32(4), rows.GetInt32(5)));
+            result.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetInt32(3), rows.GetInt32(4), rows.GetInt32(5),
+                rows.GetString(6), rows.GetString(7)));
         return result;
     }
 
@@ -85,11 +99,14 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            INSERT OR IGNORE INTO reader_chapter_alignment(chapter_id, chapter_content_id, release_content_id, page_revision,
-                chapter_pages, release_pages, first_page)
-            SELECT $chapter, $source, $target, $revision, $sourcePages, $targetPages, $offset
+            INSERT INTO reader_chapter_alignment(chapter_id, chapter_content_id, release_content_id, page_revision,
+                chapter_pages, release_pages, first_page, chapter_manifest, release_manifest)
+            SELECT $chapter, $source, $target, $revision, $sourcePages, $targetPages, $offset, $sourceManifest, $targetManifest
             WHERE EXISTS(SELECT 1 FROM canonical_chapter WHERE id = $chapter)
-                AND (SELECT COUNT(*) FROM library_content WHERE id IN ($source, $target)) = 2;
+                AND (SELECT COUNT(*) FROM library_content WHERE id IN ($source, $target)) = 2
+            ON CONFLICT(chapter_id, chapter_content_id, release_content_id, page_revision) DO UPDATE SET
+                chapter_pages = excluded.chapter_pages, release_pages = excluded.release_pages, first_page = excluded.first_page,
+                chapter_manifest = excluded.chapter_manifest, release_manifest = excluded.release_manifest;
             """;
         command.Parameters.AddWithValue("$chapter", alignment.ChapterId);
         command.Parameters.AddWithValue("$source", alignment.ChapterContentId);
@@ -98,6 +115,8 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$sourcePages", alignment.ChapterPages);
         command.Parameters.AddWithValue("$targetPages", alignment.ReleasePages);
         command.Parameters.AddWithValue("$offset", alignment.FirstPage);
+        command.Parameters.AddWithValue("$sourceManifest", alignment.ChapterManifest);
+        command.Parameters.AddWithValue("$targetManifest", alignment.ReleaseManifest);
         command.ExecuteNonQuery();
     }
 
@@ -107,13 +126,12 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Parameters.AddWithValue("$root", root);
         command.Parameters.AddWithValue("$id", id);
-        command.Parameters.AddWithValue("$revision", BookReader.PageRevision);
         command.CommandText = """
-            SELECT content_id, first_page, page_count FROM yomi_chapter_slice
-            WHERE root_id = $root AND id = $id AND page_revision = $revision;
+            SELECT content_id, first_page, page_count, page_revision, manifest FROM yomi_chapter_slice
+            WHERE root_id = $root AND id = $id;
             """;
         using var rows = command.ExecuteReader();
-        return rows.Read() ? new(id, rows.GetString(0), rows.GetInt32(1), rows.GetInt32(2)) : null;
+        return rows.Read() ? new(id, rows.GetString(0), rows.GetInt32(1), rows.GetInt32(2), rows.GetInt32(3), ReadText(rows, 4)) : null;
     }
 
     public void SaveYomiChapterSlices(Guid root, IReadOnlyList<YomiChapterSlice> slices)
@@ -122,13 +140,16 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.Parameters.AddWithValue("$root", root);
-        command.Parameters.AddWithValue("$revision", BookReader.PageRevision);
         command.Parameters.AddWithValue("$slices", JsonSerializer.Serialize(slices));
         command.CommandText = """
-            INSERT OR IGNORE INTO yomi_chapter_slice(root_id, id, content_id, page_revision, first_page, page_count)
-            SELECT $root, item.value ->> 'Id', item.value ->> 'ContentId', $revision,
-                item.value ->> 'FirstPage', item.value ->> 'PageCount'
-            FROM json_each($slices) item JOIN library_content c ON c.id = item.value ->> 'ContentId';
+            INSERT INTO yomi_chapter_slice(root_id, id, content_id, page_revision, first_page, page_count, manifest)
+            SELECT $root, item.value ->> 'Id', item.value ->> 'ContentId', item.value ->> 'PageRevision',
+                item.value ->> 'FirstPage', item.value ->> 'PageCount', item.value ->> 'Manifest'
+            FROM json_each($slices) item JOIN library_content c ON c.id = item.value ->> 'ContentId'
+            ON CONFLICT(root_id, id) DO UPDATE SET manifest = excluded.manifest
+            WHERE yomi_chapter_slice.content_id = excluded.content_id AND yomi_chapter_slice.page_revision = excluded.page_revision
+                AND yomi_chapter_slice.first_page = excluded.first_page AND yomi_chapter_slice.page_count = excluded.page_count
+                AND yomi_chapter_slice.manifest IS NOT excluded.manifest;
             """;
         command.ExecuteNonQuery();
     }

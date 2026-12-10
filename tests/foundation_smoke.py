@@ -101,6 +101,12 @@ class Browser:
 
 def drop_structure_source_schema(database):
     # Only for synthetic fixtures deliberately restoring an earlier schema.
+    for table, columns in (("reader_chapter_alignment", ("chapter_manifest", "release_manifest")),
+                           ("yomi_chapter_slice", ("manifest",)), ("reading_progress", ("manifest",))):
+        installed = {column[1] for column in database.execute(f"PRAGMA table_info({table})")}
+        for column in columns:
+            if column in installed:
+                database.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
     database.execute("DROP TABLE IF EXISTS canonical_chapter_title")
     if any(column[1] == "title_source" for column in database.execute("PRAGMA table_info(series_release_metadata)")):
         database.execute("ALTER TABLE series_release_metadata DROP COLUMN title_source")

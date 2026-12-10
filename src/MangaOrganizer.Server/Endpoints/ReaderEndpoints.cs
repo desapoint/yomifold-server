@@ -49,7 +49,7 @@ internal static class ReaderEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, bool? preview, bool? continuity,
-            string? chapter, string? volume, string? fromContent, int? fromPage, HttpContext context,
+            string? chapter, string? volume, string? fromContent, int? fromPage, string? fromManifest, HttpContext context,
             LibraryStore store, BookReader books, ReaderProfileDetector detector, CancellationToken cancellationToken) =>
         {
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
@@ -61,10 +61,11 @@ internal static class ReaderEndpoints
             if (continuity == true && preview != true)
             {
                 if (chapter is not null && !BookNumbers.IsChapter(chapter) || volume is not null && !BookNumbers.IsNumber(volume) ||
-                    fromContent is not null && !TryContentId(fromContent, out _) || fromPage < 0) return Results.BadRequest();
+                    fromContent is not null && !TryContentId(fromContent, out _) || fromPage < 0 ||
+                    fromManifest is not null && (fromManifest.Length != 64 || !fromManifest.All(char.IsAsciiHexDigit))) return Results.BadRequest();
                 readingContinuity = books.ReadContinuity(book, content, owner,
                     chapter is null ? null : BookNumbers.ChapterLabel(chapter), volume is null ? null : BookNumbers.Canonical(volume),
-                    fromContent?.ToLowerInvariant(), fromPage, cancellationToken);
+                    fromContent?.ToLowerInvariant(), fromPage, cancellationToken, fromManifest: fromManifest?.ToLowerInvariant());
             }
 
             return Results.Ok(new
@@ -72,6 +73,7 @@ internal static class ReaderEndpoints
                 book.Title,
                 PageCount = book.Pages.Count,
                 BookReader.PageRevision,
+                ManifestFingerprint = book.Manifest.Fingerprint,
                 PageSizes = book.Pages.Select(page => new { page.Width, page.Height }),
                 Progress = store.ReadProgress(owner, content),
                 Continuity = readingContinuity,
@@ -160,8 +162,9 @@ internal static class ReaderEndpoints
             if (!TryContentId(contentId, out var content)) return Results.NotFound();
             if (change.UpdateId == Guid.Empty || change.BaseRevision < 0 || change.PageIndex < 0 || change.ScrollOffset is < 0 or > 1000)
                 return Results.BadRequest();
-            var page = books.Page(content, change.PageIndex, cancellationToken, out var pageCount);
-            if (pageCount is not { } count) return Unavailable();
+            var page = books.Page(content, change.PageIndex, cancellationToken, out var pageCount, out var manifest);
+            if (pageCount is not { } count || manifest is null) return Unavailable();
+            if (change.ExpectedManifest is { } expected && expected != manifest) return Results.Conflict(store.ReadProgress(owner, content));
             if (change.PageIndex >= count || change.FinishBoundary && (change.Completed != true || change.PageIndex != count - 1))
                 return Results.BadRequest();
             if (page is null) return Unavailable();
@@ -175,7 +178,7 @@ internal static class ReaderEndpoints
                 if (release?.Source.FileId == file)
                     chapters = books.ReadContinuity(release, content, owner, null, null, null, null, cancellationToken, discover: false).Chapters;
             }
-            var result = store.SaveProgress(owner, content, change, count, release?.Source, chapters);
+            var result = store.SaveProgress(owner, content, change, count, manifest, release?.Source, chapters);
             return result.Conflict ? Results.Conflict(result.Progress) : Results.Ok(result.Progress);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
     }
@@ -207,13 +210,14 @@ internal static class ReaderEndpoints
         Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out owner);
 
     internal static IResult ReadPage(HttpContext context, BookReader books, LibraryStore store, string contentId,
-        int index, string? revision, CancellationToken cancellationToken, Guid? publishedRoot = null)
+        int index, string? revision, CancellationToken cancellationToken, Guid? publishedRoot = null, string? virtualManifest = null)
     {
         context.Response.Headers.CacheControl = "no-store";
         if (!TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
 
         var currentRevision = BookReader.PageRevision;
-        var tag = new EntityTagHeaderValue($"\"{content}-{currentRevision}-{index}\"", isWeak: true);
+        var cacheKey = virtualManifest is null ? $"{content}-{currentRevision}-{index}" : $"{content}-{currentRevision}-{index}-{virtualManifest}";
+        var tag = new EntityTagHeaderValue($"\"{cacheKey}\"", isWeak: true);
         var request = context.Request.GetTypedHeaders();
         var delivered = store.WasReaderPageDelivered(content, currentRevision, index);
         if (delivered && request.IfMatch.Count == 0
