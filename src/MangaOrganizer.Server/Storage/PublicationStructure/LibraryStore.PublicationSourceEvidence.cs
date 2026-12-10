@@ -202,21 +202,73 @@ internal sealed partial class LibraryStore
             if (folder is null || folder.Path is not { Length: > 0 and <= 4096 } path ||
                 path.Any(char.IsControl) || path.Contains('\\') ||
                 path.Split('/').Any(component => component is "" or "." or "..") ||
-                !paths.Add(path) ||
-                folder.Numbering is not { OriginalStem: { } stem, Claims: { Length: <= 512 } claims, Diagnostics: { Length: <= 512 } diagnostics } ||
-                !path.AsSpan(path.LastIndexOf('/') + 1).SequenceEqual(stem) ||
-                claims.Any(claim => claim is null || claim.Basis != NumberingBasis.ArchiveFolder ||
-                    !Enum.IsDefined(claim.Kind) || !Enum.IsDefined(claim.Namespace) || !Enum.IsDefined(claim.Confidence) ||
-                    !WithinStem(stem, claim.Offset, claim.Length) || !stem.AsSpan(claim.Offset, claim.Length).SequenceEqual(claim.RawText)) ||
-                diagnostics.Any(diagnostic => diagnostic is null || !Enum.IsDefined(diagnostic.Code) ||
-                    !WithinStem(stem, diagnostic.Offset, diagnostic.Length))) return false;
+                !paths.Add(path) || !ValidNumbering(folder.Numbering, path.AsSpan(path.LastIndexOf('/') + 1), NumberingBasis.ArchiveFolder))
+                return false;
             if (folder.FirstPage is not null || folder.LastPage is not null)
             {
                 if (folder.FirstPage is not >= 0 || folder.LastPage is not { } last ||
                     last < folder.FirstPage || evidence.PageCount is not { } pages || last >= pages) return false;
             }
         }
+        return evidence.Structure is null || ValidStructure(evidence, evidence.Structure);
+    }
+
+    private static bool ValidStructure(ArchiveExtractionEvidence evidence, ArchiveStructureDetails structure)
+    {
+        const ArchiveStructureIssue known = ArchiveStructureIssue.RejectedPagePath | ArchiveStructureIssue.DuplicatePageName |
+            ArchiveStructureIssue.UnreadablePage | ArchiveStructureIssue.InspectionLimit | ArchiveStructureIssue.InvalidComicInfo |
+            ArchiveStructureIssue.AmbiguousComicInfo | ArchiveStructureIssue.ConflictingVolume | ArchiveStructureIssue.CompetingChapters |
+            ArchiveStructureIssue.DiscontinuousFolder;
+        if ((structure.Issues & ~known) != 0 || evidence.PageCount > ArchivePages.MaxEntryCount ||
+            evidence.State is not (ArchiveExtractionState.Complete or ArchiveExtractionState.Partial) ||
+            (evidence.State == ArchiveExtractionState.Complete) != (structure.Issues == ArchiveStructureIssue.None) ||
+            structure.Unassigned is not { Length: <= ArchivePages.MaxEntryCount } ||
+            structure.PageLabels is not { Length: <= ArchiveStructureExtractor.MaxObservations }) return false;
+
+        var last = -1;
+        foreach (var span in structure.Unassigned)
+        {
+            if (!ValidSpan(span, evidence.PageCount) || span!.FirstPage <= last) return false;
+            last = span.LastPage;
+        }
+        last = -1;
+        foreach (var label in structure.PageLabels)
+        {
+            if (label is not { Path: { } path } || !ArchiveStructureExtractor.SafePath(path) || !ValidSpan(label.Span, evidence.PageCount) ||
+                label.Span.FirstPage <= last || label.Span.FirstPage == label.Span.LastPage ||
+                !ValidNumbering(label.Numbering, Path.GetFileNameWithoutExtension(path), NumberingBasis.Filename)) return false;
+            last = label.Span.LastPage;
+        }
+
+        if (structure.ComicInfo is not { } info) return true;
+        if (info.Path is not { } metadata || !ArchiveStructureExtractor.SafePath(metadata) ||
+            !Path.GetFileName(metadata).Equals("ComicInfo.xml", StringComparison.OrdinalIgnoreCase) ||
+            info.Pages is not { Length: <= ArchiveStructureExtractor.MaxObservations } ||
+            !new[] { info.Series, info.Title, info.Volume, info.Number, info.Count, info.PageCount }.All(ArchiveComicInfoEvidence.SafeField)) return false;
+        last = -1;
+        var readerPages = new HashSet<int>();
+        foreach (var page in info.Pages)
+        {
+            if (page is null || page.Image <= last || page.Image >= ArchivePages.MaxEntryCount || page.ReaderPage < 0 ||
+                evidence.PageCount is not { } count || page.ReaderPage >= count || !readerPages.Add(page.ReaderPage) ||
+                !ArchiveComicInfoEvidence.SafeField(page.Type) || !ArchiveComicInfoEvidence.SafeField(page.Bookmark)) return false;
+            last = page.Image;
+        }
         return true;
+    }
+
+    private static bool ValidSpan(ArchivePageSpan? span, int? pageCount) => span is { FirstPage: >= 0 } &&
+        span.LastPage >= span.FirstPage && pageCount is { } count && span.LastPage < count;
+
+    private static bool ValidNumbering(ParsedReleaseName? numbering, ReadOnlySpan<char> name, NumberingBasis basis)
+    {
+        if (numbering is not { OriginalStem: { } stem, Claims: { Length: <= 512 } claims, Diagnostics: { Length: <= 512 } diagnostics } ||
+            !name.SequenceEqual(stem)) return false;
+        return !claims.Any(claim => claim is null || claim.Basis != basis || !Enum.IsDefined(claim.Kind) ||
+                   !Enum.IsDefined(claim.Namespace) || !Enum.IsDefined(claim.Confidence) || !WithinStem(stem, claim.Offset, claim.Length) ||
+                   !stem.AsSpan(claim.Offset, claim.Length).SequenceEqual(claim.RawText)) &&
+               !diagnostics.Any(diagnostic => diagnostic is null || !Enum.IsDefined(diagnostic.Code) ||
+                   !WithinStem(stem, diagnostic.Offset, diagnostic.Length));
     }
 
     private static bool WithinStem(string stem, int offset, int length) => offset >= 0 && length >= 0 && offset <= stem.Length - length;

@@ -161,7 +161,13 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
     private static IReadOnlyList<ArchivePage>? BuildManifest(ComicArchive archive, CancellationToken cancellationToken)
     {
         var entries = ArchivePages.Entries(archive).ToArray();
-        var coverCandidates = (archive.PreservePageOrder ? [] : CoverArt.ArchiveCoverCandidates(archive, entries))
+        return BuildManifest(entries, CoverArt.ArchiveCoverCandidates(archive, entries), cancellationToken);
+    }
+
+    internal static IReadOnlyList<ArchivePage>? BuildManifest(IReadOnlyList<ComicEntry> entries, IEnumerable<ComicEntry> covers,
+        CancellationToken cancellationToken)
+    {
+        var coverCandidates = covers
             .Distinct().Select((entry, rank) => (entry.FullName, Rank: rank))
             .ToDictionary(candidate => candidate.FullName, candidate => candidate.Rank, StringComparer.Ordinal);
         var pages = new List<ArchivePage>();

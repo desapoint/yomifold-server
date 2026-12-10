@@ -1,5 +1,7 @@
 using MangaOrganizer.Server;
 
+ArchiveExtractionQualification.Run(args.SingleOrDefault());
+
 var directory = Directory.CreateTempSubdirectory("publication-evidence-");
 try
 {
