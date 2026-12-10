@@ -364,6 +364,19 @@ internal sealed partial class LibraryStore
 
     public void Refresh(LibraryRoot root, ScanProgress scan, bool resume, CancellationToken cancellationToken)
     {
+        try
+        {
+            RefreshAttempt(root, scan, resume, cancellationToken);
+        }
+        catch (ScanSourceChangedException)
+        {
+            scan.RestartDiscovery();
+            RefreshAttempt(root, scan, resume: false, cancellationToken);
+        }
+    }
+
+    private void RefreshAttempt(LibraryRoot root, ScanProgress scan, bool resume, CancellationToken cancellationToken)
+    {
         using var database = OpenCoverDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
@@ -389,7 +402,12 @@ internal sealed partial class LibraryStore
                 sha256 BLOB,
                 detected_chapters TEXT,
                 chapter_source TEXT,
-                stamp TEXT
+                stamp TEXT,
+                observation_stamp TEXT
+            );
+            CREATE TEMP TABLE scan_archive_extraction (
+                sha256 BLOB PRIMARY KEY,
+                evidence TEXT NOT NULL
             );
             CREATE TEMP TABLE scan_archive_pages (
                 archive_sha BLOB PRIMARY KEY,
@@ -433,6 +451,7 @@ internal sealed partial class LibraryStore
                     StageCovers(database, artwork, root, scan, cancellationToken);
                 }
                 LibraryScanner.RequireRoot(root.Path);
+                VerifyStagedSources(database, root, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 scan.StartPhase("publishing");
             } while (!PublishScan(database, root.Id, count, skippedLinks, scan, cancellationToken));
@@ -458,8 +477,8 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$id", rootId);
-        command.CommandText = "SELECT file_count FROM library_root WHERE id = $id;";
-        var previousCount = (long)command.ExecuteScalar()!;
+        command.CommandText = "SELECT root.file_count FROM library_root root JOIN library_folder folder ON folder.root_id = root.id WHERE root.id = $id;";
+        if (command.ExecuteScalar() is not long previousCount) throw new IOException("The scan root is no longer configured.");
         var published = count != 0 || previousCount == 0;
         var intakeReviews = false;
         if (!published)
@@ -573,6 +592,7 @@ internal sealed partial class LibraryStore
                 SELECT work_key FROM chapter_location_work WHERE root_id = $id
                 UNION SELECT lower(root_id) || '/' || series_key FROM library_file WHERE root_id = $id AND series_key IS NOT NULL
                 """);
+            PublishArchiveEvidence(command);
         }
         command.CommandText = "DELETE FROM library_scan_checkpoint WHERE root_id = $id;";
         command.ExecuteNonQuery();

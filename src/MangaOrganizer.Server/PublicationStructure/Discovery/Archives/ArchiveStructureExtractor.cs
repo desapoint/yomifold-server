@@ -4,7 +4,7 @@ namespace MangaOrganizer.Server;
 
 internal static class ArchiveStructureExtractor
 {
-    // Persist together with BookReader.PageRevision when extraction enters the scan.
+    // Persist together with BookReader.PageRevision.
     internal const int Revision = 1;
     internal const int MaxObservations = 512;
     internal const int MaxPathLength = 4096;
@@ -17,14 +17,15 @@ internal static class ArchiveStructureExtractor
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var archive = ArchivePages.Open(source, inspectStructure: true);
-        return archive is null ? new(ArchiveExtractionState.Unreadable, null, []) : Read(archive, cancellationToken);
+        return Read(archive, cancellationToken);
     }
 
     // Loose images use the ComicArchive returned by LooseImagePages.Open so the
     // ordinary loose-release validation and page ordering still apply.
-    public static ArchiveExtractionEvidence Read(ComicArchive archive, CancellationToken cancellationToken)
+    public static ArchiveExtractionEvidence Read(ComicArchive? archive, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (archive is null) return new(ArchiveExtractionState.Unreadable, null, []);
         if (archive.PreservePageOrder) return new(ArchiveExtractionState.Unsupported, null, []);
         if (archive.Entries.Count > ArchivePages.MaxEntryCount)
             return new(ArchiveExtractionState.Partial, null, []) { Structure = new(ArchiveStructureIssue.InspectionLimit, [], [], null) };

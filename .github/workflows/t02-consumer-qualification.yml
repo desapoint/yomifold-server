@@ -129,7 +129,7 @@ jobs:
           path: ${{ runner.temp }}/t02-historical.txt
 
   source-context:
-    if: github.head_ref == 'codex/publication-sync-and-source-evidence' || github.ref_name == 'codex/publication-sync-and-source-evidence' || startsWith(github.head_ref, 'feat/t03-') || startsWith(github.ref_name, 'feat/t03-')
+    if: github.head_ref == 'codex/publication-sync-and-source-evidence' || github.ref_name == 'codex/publication-sync-and-source-evidence' || startsWith(github.head_ref, 'feat/t03-') || startsWith(github.ref_name, 'feat/t03-') || github.head_ref == 'codex/t05-scan-archive-evidence' || github.ref_name == 'codex/t05-scan-archive-evidence'
     name: T03 exact merged-T02 upgrade and reader parity
     runs-on: ubuntu-24.04
     timeout-minutes: 20

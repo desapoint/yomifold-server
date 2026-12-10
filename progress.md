@@ -630,3 +630,9 @@ T01A structural implementation and PR qualification complete. Next: T01B catalog
 - Started from [PR #168](https://github.com/desapoint/yomifold-server/pull/168), merged at `3c59be2`. T04 reuses the T02 parser, reader manifest, archive decoders and T03 evidence payload. It records physical positions, declared metadata, unassigned ranges and ambiguous cases without adding a SQLite migration.
 - Local Linux qualification covered the 139-page CBZ, stored RAR4/RAR5 and solid-flagged fixtures, loose images, archive and XML guards, ComicInfo index translation, digest-bound evidence round-trip and the existing 98-case T02 audit. The existing native foundation matrix runs the archive fixture on Windows and Linux.
 - T05 owns scan-time extraction, caching and revision checks. T06 owns combining it with scoped sibling and edition evidence before proposing numbering or mapping changes. [Contract and reproducible fixtures](docs/T04-ARCHIVE-STRUCTURE.md)
+
+### T05 — scan-time archive evidence
+
+- Based on the T04 merge `d04cba2`. Library and Import scans stage structured evidence by verified content and the extractor and page-order revisions. The inventory transaction publishes it with current root-qualified location snapshots. Unchanged evidence and path revisions are reused. No migration is required.
+- File identity and change-time checks guard publication on regular files, with digest verification when the observation is unavailable. Loose image sets are checked against their ordered digest. A changed source retries discovery once. Pause and stop retain the existing checkpoint behavior.
+- Local archive and scan fixtures, SQLite migration smoke, and the merged T02 upgrade and reader parity fixture passed. The 240-archive synthetic workload retained the existing hashing counters. [Commands and timings](docs/T05-SCAN-ARCHIVE-EVIDENCE.md)
