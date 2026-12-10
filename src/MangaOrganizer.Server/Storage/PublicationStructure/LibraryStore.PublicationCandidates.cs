@@ -13,13 +13,21 @@ internal sealed partial class LibraryStore
     internal PublicationCandidateGeneration? SavePublicationCandidates(Guid root, string file, string group, long expectedRevision,
         PublicationCandidateProposal proposal)
     {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        var generation = SavePublicationCandidates(database, transaction, root, file, group, expectedRevision, proposal);
+        if (generation is not null) transaction.Commit();
+        return generation;
+    }
+
+    private static PublicationCandidateGeneration? SavePublicationCandidates(SqliteConnection database, SqliteTransaction transaction,
+        Guid root, string file, string group, long expectedRevision, PublicationCandidateProposal proposal)
+    {
         if (!ValidCandidateAddress(file, group) || expectedRevision is < 0 or long.MaxValue ||
             !TryPrepareProposal(file, proposal, out var normalized, out var indexKeys)) return null;
         var payload = JsonSerializer.Serialize(normalized);
         if (Encoding.UTF8.GetByteCount(payload) > 262_144) return null;
 
-        using var database = OpenDatabase();
-        using var transaction = database.BeginTransaction(deferred: false);
         using var command = CandidateCommand(database, transaction, root, file, group);
         if (!DependenciesCurrent(database, transaction, root, normalized.Dependencies)) return null;
         var previous = LatestCandidateGeneration(command);
@@ -47,7 +55,6 @@ internal sealed partial class LibraryStore
             UNION ALL SELECT $root, $id, 1, value FROM json_each($depKeys);
             """;
         command.ExecuteNonQuery();
-        transaction.Commit();
         return generation;
     }
 
@@ -131,12 +138,20 @@ internal sealed partial class LibraryStore
     internal PublicationCandidateReview? ReviewPublicationCandidates(Guid actor, Guid root, string file, string group,
         long proposalRevision, PublicationCandidateReviewChange change)
     {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        var review = ReviewPublicationCandidates(database, transaction, actor, root, file, group, proposalRevision, change);
+        if (review is not null) transaction.Commit();
+        return review;
+    }
+
+    private static PublicationCandidateReview? ReviewPublicationCandidates(SqliteConnection database, SqliteTransaction transaction,
+        Guid actor, Guid root, string file, string group, long proposalRevision, PublicationCandidateReviewChange change)
+    {
         if (!ValidCandidateAddress(file, group) || actor == Guid.Empty || change.OperationId == Guid.Empty ||
             proposalRevision <= 0 || change.ExpectedVersion is < 0 or long.MaxValue || !Enum.IsDefined(change.Action) ||
             (change.Action is PublicationReviewAction.Select or PublicationReviewAction.Lock) != (change.CandidateId is not null)) return null;
 
-        using var database = OpenDatabase();
-        using var transaction = database.BeginTransaction(deferred: false);
         using var command = CandidateCommand(database, transaction, root, file, group);
         if (LatestCandidateGeneration(command) is not { } generation || generation.Revision != proposalRevision ||
             !DependenciesCurrent(database, transaction, root, generation.Proposal.Dependencies) ||
@@ -166,7 +181,6 @@ internal sealed partial class LibraryStore
             VALUES ($root, $generation, $version, $operation, $actor, $decided, $action, $disposition, $candidate, $undo);
             """;
         command.ExecuteNonQuery();
-        transaction.Commit();
         return review;
     }
 

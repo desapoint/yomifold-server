@@ -32,6 +32,11 @@ internal sealed partial class LibraryStore
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
+        return ReadPublicationSourceEvidence(command, root, file);
+    }
+
+    private static PublicationSourceEvidence? ReadPublicationSourceEvidence(SqliteCommand command, Guid root, string file)
+    {
         if (CurrentPublicationSource(command, root, file) is not { } source) return null;
         var legacy = ReadLegacyPublicationEvidence(command, source);
         return new(source.Revision, source.Path, source.Extension, source.Folder, source.RootState, source.Source, source.PathState,
@@ -109,6 +114,11 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         if (BindExtraction(command, root, file, expected, extractorRevision, pageRevision) is null) return null;
+        return ReadBoundArchiveExtraction(command);
+    }
+
+    private static SavedArchiveExtraction? ReadBoundArchiveExtraction(SqliteCommand command)
+    {
         command.CommandText = """
             SELECT observed_at, evidence FROM structure_archive_extraction
             WHERE content_id = $content AND extractor_revision = $extractor AND page_revision = $page;

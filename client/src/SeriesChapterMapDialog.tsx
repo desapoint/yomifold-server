@@ -5,6 +5,7 @@ import type { CoverageFields } from './fileCoverage';
 import { AssignVolumeEditor, EditionCoverage, SeriesChapterList } from './EditionCoverage';
 import type { ChapterVolumeSelection } from './EditionCoverage';
 import { ChapterIdentityReview } from './ChapterMappingEditor';
+import { ChapterNumberingDialog } from './ChapterNumberingDialog';
 import { ROOTS_URL } from './library';
 import { providerNames } from './MetadataSearch';
 import type { Details } from './SeriesInfo';
@@ -39,6 +40,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   const [assignment, setAssignment] = useState(initialContext?.assignment);
   const [editionVolume, setEditionVolume] = useState(initialContext?.volume);
   const [editingEdition, setEditingEdition] = useState(false);
+  const [numberingFile, setNumberingFile] = useState<string | null>(null);
   const notify = useToast();
   const currentVersion = `${version}:${revision}`;
   const changed = () => { setRevision(value => value + 1); onChange?.(); };
@@ -123,7 +125,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
     } finally { setSaving(false); }
   }
 
-  return <Modal title="Chapter and volume management" wide onClose={() => { if (!editing) onClose(); }}>
+  return <><Modal title="Chapter and volume management" wide onClose={() => { if (!editing && !numberingFile) onClose(); }}>
     <div className="grid gap-4">
       <div className="action-row" aria-label="Chapter map views">
         <Button variant="secondary" disabled={editing || drafts.size > 0} aria-pressed={view === 'structure'} onClick={() => { setStructureView('overview'); setView('structure'); }}>Series structure</Button>
@@ -176,7 +178,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       </section>}
       {view === 'files' && <>
         <CoverageHelp />
-        <p className="m-0 text-sm text-muted">Edit individual file associations using indexed local evidence. No publication-structure provider suggestions are available.</p>
+        <p className="m-0 text-sm text-muted">Edit file associations or compare the numbering evidence from local releases.</p>
         <div className="action-row">
           <Button variant="secondary" disabled={saving || !editableFiles.some(file => file.coverage?.reviewed)} onClick={() => restoreEvidence(editableFiles)}>Restore reviewed files to detected evidence</Button>
           <Button variant="ghost" disabled={saving || !drafts.size} onClick={() => setDrafts(new Map())}>Discard drafts</Button>
@@ -201,6 +203,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
                 <CoverageFieldInputs relativePath={file.relativePath} value={value} disabled={locked}
                   onChange={(field, next) => setRow(file, { ...value, [field]: next, restore: false })} />
                 <div className="action-row col-span-2 justify-end">
+                  <Button variant="ghost" size="compact" disabled={saving || !file.contentId}
+                    aria-label={`Review numbering for ${file.relativePath}`} onClick={() => setNumberingFile(file.id)}>Review numbering</Button>
                   <Button variant="ghost" size="compact" disabled={locked} onClick={() => restoreEvidence([file])}>Restore evidence</Button>
                 </div>
               </div>
@@ -215,5 +219,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
         {saving ? 'Saving…' : changes.length ? `Confirm ${changes.length} ${changes.length === 1 ? 'file' : 'files'}` : 'Confirm'}
       </Button>
     </ModalFooter> : <ModalFooter><Button variant="secondary" disabled={editing} onClick={onClose}>Close</Button></ModalFooter>}
-  </Modal>;
+  </Modal>
+    {numberingFile && <ChapterNumberingDialog endpoint={`${seriesUrl}/chapter-numbering/${encodeURIComponent(numberingFile)}?published=${published}`}
+      onClose={() => setNumberingFile(null)} onSignedOut={onSignedOut} />}
+  </>;
 }

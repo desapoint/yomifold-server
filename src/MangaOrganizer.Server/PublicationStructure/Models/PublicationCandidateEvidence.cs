@@ -2,8 +2,8 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
-internal enum PublicationCandidateKind { Work, Volume, Chapter }
-internal enum PublicationCandidateBasis { Filename, AncestorFolder, ArchiveFolder, ReviewedCoverage, Edition, Alias, ImportDraft }
+internal enum PublicationCandidateKind { Work, Volume, Chapter, NumberingScheme }
+internal enum PublicationCandidateBasis { Filename, AncestorFolder, ArchiveFolder, ReviewedCoverage, Edition, Alias, ImportDraft, Reconciliation }
 
 internal sealed record PublicationCandidateKey(PublicationCandidateKind Kind, NumberingNamespace Namespace, string Label,
     string? WorkKey = null, string? Edition = null, string? Volume = null)
@@ -16,6 +16,7 @@ internal sealed record PublicationCandidateKey(PublicationCandidateKind Kind, Nu
         {
             PublicationCandidateKind.Work => SeriesSuggestions.Normalize(Label),
             PublicationCandidateKind.Volume => NumericPublicationLabel.Parse(Label.Trim())?.Value ?? Label.Trim(),
+            PublicationCandidateKind.NumberingScheme => Label.Trim(),
             _ => PublicationChapterOrdering.CanonicalLabel(Label),
         };
         var volume = Volume is null ? null : NumericPublicationLabel.Parse(Volume.Trim())?.Value ?? Volume.Trim();
