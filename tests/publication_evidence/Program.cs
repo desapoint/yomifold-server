@@ -9,9 +9,10 @@ try
     var digest = new byte[32];
     digest[0] = 0x7f;
     DatabaseMigrations.Apply(directory.FullName);
-    using var db = new SqliteConnection($"Data Source={Path.Combine(directory.FullName, "organizer.sqlite")};Foreign Keys=True");
+    using var db = ServerStore.CreateConnection(directory.FullName);
     db.Open();
     Execute("""
+        PRAGMA foreign_keys = ON;
         DROP TABLE structure_archive_extraction;
         DROP VIEW structure_current_path_snapshot;
         DROP TABLE structure_path_snapshot;
