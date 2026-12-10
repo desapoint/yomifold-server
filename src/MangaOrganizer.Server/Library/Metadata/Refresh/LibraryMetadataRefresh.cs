@@ -449,9 +449,8 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         var coverKey = original.Cover?.LocalKey ?? key;
         var coverUrl = $"/api/library/roots/{batch.Root}/series/{coverKey}/cover";
         var comparable = batch.Sources.Select(source => proposal.Sources.GetValueOrDefault(source.Info.Id)).OfType<MetadataSourceReading>().ToArray();
-        var fields = MetadataRefreshPlan.Compare(original, comparable, batch.Mode == "missing", coverUrl, proposal.Artwork);
-        if (batch.PublicationOnly) fields = fields.Where(field => field.Key is "status" or "chapters" or "volumes")
-            .Select(field => field with { Recommended = "current" }).ToArray();
+        var fields = MetadataRefreshPlan.Compare(original, comparable, batch.Mode == "missing", coverUrl, proposal.Artwork, batch.PublicationOnly);
+        if (batch.PublicationOnly) fields = fields.Select(field => field with { Recommended = "current" }).ToArray();
         var active = (original.ProviderLinks ?? []).Where(link => !proposal.Links.ContainsKey(link.Provider))
             .Select(link => (Link: link, Pending: false));
         var pending = proposal.Links.Values.Select(link => (Link: new ProviderIdentity(link.Provider, link.Id!), Pending: true));

@@ -75,7 +75,7 @@ internal static class CoverArt
     }
 
     public static ArchiveCoverInspection? InspectArchiveCover(CoverCache cache, string root, string relativePath, long size,
-        DateTimeOffset modifiedAt, string? stamp, bool findCover, CancellationToken cancellationToken)
+        DateTimeOffset modifiedAt, string? stamp, bool findCover, CancellationToken cancellationToken, string? observationStamp = null)
     {
         var file = MediaFiles.Resolve(root, relativePath);
         if (file is null) return null;
@@ -90,6 +90,7 @@ internal static class CoverArt
             return RegularFile.Read(file, size, modifiedAt.UtcDateTime, handle =>
             {
                 if (stamp is not null && RegularFile.ScanStamp(handle) != stamp) return null;
+                if (observationStamp is not null && RegularFile.ObservationStamp(handle) != observationStamp) return null;
                 using var stream = new FileStream(handle, FileAccess.Read);
                 if (stream.Length != size) return null;
                 using var archive = ArchivePages.Open(stream);
@@ -120,9 +121,11 @@ internal static class CoverArt
     }
 
     internal static IEnumerable<ComicEntry> ArchiveCoverCandidates(ComicArchive archive, IReadOnlyList<ComicEntry> pages)
+        => archive.PreservePageOrder ? [] : ArchiveCoverCandidates(pages, ComicInfoXml.Read(archive));
+
+    internal static IEnumerable<ComicEntry> ArchiveCoverCandidates(IReadOnlyList<ComicEntry> pages, System.Xml.Linq.XElement? info)
     {
-        if (archive.PreservePageOrder) yield break;
-        var designated = ComicInfoCover(archive);
+        var designated = ComicInfoCover(info);
         if (designated is >= 0 && designated < pages.Count) yield return pages[designated.Value];
 
         foreach (var page in pages.Where(page => IsZeroPage(page) || IsNamedCover(page))
@@ -142,9 +145,8 @@ internal static class CoverArt
     private static bool IsZeroPage(ComicEntry entry) =>
         Path.GetFileNameWithoutExtension(entry.Name) is { Length: > 0 } name && name.All(character => character == '0');
 
-    private static int? ComicInfoCover(ComicArchive archive)
+    internal static int? ComicInfoCover(System.Xml.Linq.XElement? info)
     {
-        var info = ComicInfoXml.Read(archive);
         if (info is null) return null;
         var ns = info.Name.Namespace;
         var cover = info.Element(ns + "Pages")?.Elements(ns + "Page").FirstOrDefault(page =>

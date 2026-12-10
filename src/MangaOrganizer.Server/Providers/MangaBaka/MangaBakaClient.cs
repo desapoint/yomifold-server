@@ -36,8 +36,7 @@ internal sealed class MangaBakaClient(string? localEndpoint)
         if (response is null) return null;
         var series = response.Json.Get("data");
         if (series.Identifier("id") == id && series.Text("state", 20) is not ("merged" or "deleted") &&
-            (!series.TryGetProperty("status", out _) || !series.TryGetProperty("total_chapters", out _) ||
-             !series.TryGetProperty("final_volume", out _)))
+            (!series.TryGetProperty("status", out _) || !series.TryGetProperty("total_chapters", out _)))
             return await ReadSeries(id, cancellationToken, false, priority);
         return (response.Json, response.ObservedAt);
     }

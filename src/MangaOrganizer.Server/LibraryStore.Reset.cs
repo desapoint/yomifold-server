@@ -49,6 +49,9 @@ internal sealed partial class LibraryStore
         new("library_addition", "Library addition records",
             "file_id IN (SELECT id FROM library_file WHERE " + SelectedRoot + ") OR file_id IN (SELECT file_id FROM file_operation WHERE "
                 + SelectedSource + ")", "file_id, content_id"),
+        new("structure_candidate_review", "Publication candidate review history", SelectedRoot, "root_id, group_id, version"),
+        new("structure_candidate_lookup", "Publication candidate and dependency keys", SelectedRoot, "root_id, group_id, kind, lookup_key"),
+        new("structure_candidate_group", "Publication candidate proposals", SelectedRoot, "root_id, location_id, group_key, revision"),
         new("structure_path_snapshot", "Indexed structure path history", SelectedRoot, "root_id, location_id, revision"),
         new("structure_folder_context", "Indexed structure folder context", SelectedRoot, "root_id, relative_path"),
         new("library_file", "Indexed files", SelectedRoot, "root_id, relative_path"),

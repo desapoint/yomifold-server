@@ -3,6 +3,7 @@ name: T02 consumer qualification
 on:
   pull_request:
     paths: ['src/**', 'client/**', 'tests/**', 'extensions/**', 'docs/T02-CONSUMERS.md', '.github/workflows/t02-consumer-qualification.yml']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -80,7 +81,11 @@ jobs:
             ${{ runner.temp }}/t02-upgrade.txt
 
   historical:
-    if: startsWith(github.head_ref, 'feat/t02-audit-remediation') || startsWith(github.head_ref, 'refactor/publication-parser-reuse')
+    if: >-
+      startsWith(github.head_ref, 'feat/t02-audit-remediation') ||
+      startsWith(github.head_ref, 'refactor/publication-parser-reuse') ||
+      github.head_ref == 'codex/publication-sync-and-source-evidence' || github.ref_name == 'codex/publication-sync-and-source-evidence' ||
+      startsWith(github.head_ref, 'feat/t03-') || startsWith(github.ref_name, 'feat/t03-')
     name: T02 pre-T02A historical upgrade and intentional corrections
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -126,3 +131,53 @@ jobs:
         with:
           name: t02-historical-upgrade
           path: ${{ runner.temp }}/t02-historical.txt
+
+  source-context:
+    if: github.head_ref == 'codex/publication-sync-and-source-evidence' || github.ref_name == 'codex/publication-sync-and-source-evidence' || startsWith(github.head_ref, 'feat/t03-') || startsWith(github.ref_name, 'feat/t03-') || github.head_ref == 'codex/t05-scan-archive-evidence' || github.ref_name == 'codex/t05-scan-archive-evidence'
+    name: T03 exact merged-T02 upgrade and reader parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          # Exact merge that completed T02.
+          ref: 9484aa861964bbfcd3237b97718b8cd1ded9aea4
+          path: t02-baseline
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==12.2.0
+      - name: Publish the exact T02 server and candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C t02-baseline rev-parse HEAD)" = "9484aa861964bbfcd3237b97718b8cd1ded9aea4"
+          dotnet restore t02-baseline/src/MangaOrganizer.Server --locked-mode
+          dotnet publish t02-baseline/src/MangaOrganizer.Server --no-restore -c Release -o "${RUNNER_TEMP}/t02-baseline"
+          dotnet restore src/MangaOrganizer.Server --locked-mode
+          dotnet publish src/MangaOrganizer.Server --no-restore -c Release -o "${RUNNER_TEMP}/t03-candidate"
+      - name: Check the indexed upgrade and reader parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tests/t03_qualification.py --baseline "$RUNNER_TEMP/t02-baseline/MangaOrganizer.Server" \
+            --candidate "$RUNNER_TEMP/t03-candidate/MangaOrganizer.Server" | tee "$RUNNER_TEMP/t03-upgrade.txt"
+      - name: Check offline restore and bounded candidate lookups
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project tests/publication_evidence -c Release | tee "$RUNNER_TEMP/t03-evidence.txt"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: t03-qualification
+          path: |
+            ${{ runner.temp }}/t03-upgrade.txt
+            ${{ runner.temp }}/t03-evidence.txt

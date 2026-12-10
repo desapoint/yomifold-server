@@ -7,10 +7,15 @@ internal static class ComicInfoXml
 {
     public static XElement? Read(ComicArchive archive)
     {
-        const int maxMetadataBytes = 256 * 1024;
         var metadata = archive.Entries.Where(entry => entry.Name.Equals("ComicInfo.xml", StringComparison.OrdinalIgnoreCase))
             .OrderBy(entry => entry.FullName.Contains('/')).FirstOrDefault();
-        if (metadata is null || metadata.Length is <= 0 or > maxMetadataBytes) return null;
+        return metadata is null ? null : Read(metadata);
+    }
+
+    internal static XElement? Read(ComicEntry metadata)
+    {
+        const int maxMetadataBytes = 256 * 1024;
+        if (metadata.Length is <= 0 or > maxMetadataBytes) return null;
 
         try
         {

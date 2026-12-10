@@ -59,6 +59,17 @@ internal sealed class ScanProgress(bool full, ScanSnapshot? previous = null)
         }
     }
 
+    public void RestartDiscovery()
+    {
+        lock (gate)
+        {
+            phase = "discovering";
+            currentPath = null;
+            discoveredFiles = processedFiles = verifiedFiles = totalBytes = reusedFiles = 0;
+            seriesTotal = seriesChecked = coversFound = 0;
+        }
+    }
+
     public void BeginFile(string relativePath)
     {
         lock (gate) currentPath = relativePath;

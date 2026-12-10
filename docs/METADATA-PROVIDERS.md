@@ -209,11 +209,12 @@ new request. Current mapped fields and request paths:
 | Provider | Summary request | Status | Chapter total | Volume total |
 | --- | --- | --- | --- | --- |
 | AniList | GraphQL id/status/chapters/volumes only | Yes | Yes | Yes |
-| MangaBaka | Default series schema; full fallback if required keys absent | Yes | Reported total_chapters | Existing final_volume mapping (a final number is not necessarily a count) |
+| MangaBaka | Default series schema; full fallback if required keys absent | Yes | Reported total_chapters | Not supplied. The final volume label is a separate listing hint. |
 | MangaDex | Manga listing without relationship expansion; no cover lookup | Yes | Not supplied | Not supplied |
 | MangaUpdates | Existing series listing; project completed only | Completed only (FINISHED) | Not supplied | Not supplied |
 
 MangaDex's lastChapter and lastVolume are intentionally not interpreted as counts.
+Publication refresh opens the metadata comparison when linked providers disagree or a proposed value would replace a protected saved value. Matching manual values keep their existing provenance.
 Missing values do not clear existing totals. Queued search prioritization is
 internal transport scheduling, not a capability advertised to API consumers.
 
