@@ -73,6 +73,10 @@ The two storage files remain partials of LibraryStore. Intake continues to consu
 
 This is the final source-only relocation slice, not a functional implementation. Phase 0 is complete only when all five slices meet RF01–RF09 and are merged; the next independent functional task is T01B (catalog/count correctness), then T02A (bounded numeric-title grammar correction). See the [impact and move manifest](PUBLICATION-STRUCTURE-IMPACT.md) and [implementation progress](../progress.md).
 
+### Reuse-first publication implementation gate
+
+After T02 qualification, remaining publication work must satisfy the [reuse-first complexity gate](T03A-SOURCE-CONTEXT.md#reuse-first-complexity-gate-owner-directed-applies-to-t03-and-subsequent-publication-work). Audit existing ownership before adding tables, services, caches or writers; reuse parsed results for identical contexts, evolve the existing detector and reader slice infrastructure, and keep one authoritative catalog. T03A1 remains an independently qualified offline source/context slice. Before T03A2/T03B, document reuse/extend/new/defer decisions and preserve all owner-plan requirements, competing evidence, reviewed mappings and identity/progress safeguards. Separate behavior-preserving consolidation from functional changes; verify parity and measure actual savings rather than imposing arbitrary code or table counts.
+
 ## WebUI design requirements
 
 - Use Tailwind CSS for new and updated WebUI styles. Define shared colors and breakpoints in the Tailwind theme. Keep layout utilities with the component they style and centralize shared rules.
