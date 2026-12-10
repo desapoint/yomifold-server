@@ -19,7 +19,7 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
   const [mode, setMode] = useState<'quick' | 'full'>('quick');
   const [selection, setSelection] = useState<string[]>([]);
   const [results, setResults] = useState<ScanResult[]>([]);
-  const [pending, setPending] = useState<'scan' | 'artwork' | 'import' | null>(null);
+  const [pending, setPending] = useState<'scan' | 'artwork' | 'import' | 'cache' | null>(null);
   const [importSelection, setImportSelection] = useState<string[]>([]);
   const [confirmImportReset, setConfirmImportReset] = useState(false);
   const notify = useToast();
@@ -58,6 +58,21 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
       }
     } catch (reason) {
       notify('error', reason instanceof Error ? reason.message : 'Could not queue scans.');
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function maintainCaches() {
+    setPending('cache');
+    try {
+      const outcome = await request<{ images: number; imageBytes: number; expiredProviderEntries: number }>('cache/maintain', {});
+      if (outcome) {
+        notify('success', `Removed ${outcome.images} unreferenced images (${formatSize(outcome.imageBytes)} stored) and ${outcome.expiredProviderEntries} expired provider cache entries.`);
+        onChanged();
+      }
+    } catch (reason) {
+      notify('error', reason instanceof Error ? reason.message : 'Cache maintenance failed.');
     } finally {
       setPending(null);
     }
@@ -129,7 +144,10 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
       </>}
     </section>
     <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-artwork">
-      <SectionHeader id="maintenance-artwork" title="Artwork cache" />
+      <SectionHeader id="maintenance-artwork" title="Cache maintenance" />
+      <p className="m-0 text-sm text-muted">Remove unreferenced images and expired provider entries without clearing active artwork. Updates do not run this action.</p>
+      <Button icon={Image} variant="secondary" className="justify-self-start" disabled={!roots || pending !== null || scanActive}
+        onClick={() => void maintainCaches()}>Maintain caches</Button>
       <p className="m-0 text-sm text-muted">Clear stored cover images. Scanning the source folders rebuilds the cache.</p>
       <Button icon={Image} variant="secondary" className="justify-self-start" disabled={!roots || pending !== null || scanActive}
         onClick={() => void clearArtwork()}>Clear artwork cache</Button>
