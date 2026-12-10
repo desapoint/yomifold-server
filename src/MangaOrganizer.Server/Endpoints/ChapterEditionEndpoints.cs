@@ -165,24 +165,31 @@ internal static class ChapterEditionEndpoints
             && store.ReadVolumeReleases(root, seriesKey.ToLowerInvariant(), BookNumbers.Canonical(volume), owner, published == true) is { } list
                 ? Results.Ok(list) : Results.NotFound());
 
-        series.MapGet("/release-metadata", (Guid root, string seriesKey, string? volume, string? chapter, LibraryStore store,
+        series.MapGet("/release-metadata", (Guid root, string seriesKey, string? volume, string? chapter, bool? includeTitleReview, LibraryStore store,
             HttpContext context) =>
         {
-            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!IsRelease(seriesKey, volume, chapter)) return Results.BadRequest();
-            var metadata = store.ReadReleaseMetadata(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeChapter(chapter));
+            var metadata = store.ReadReleaseMetadata(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeChapter(chapter),
+                owner, includeTitleReview == true);
             return metadata is null ? Results.NotFound() : Results.Ok(metadata);
         });
-        series.MapPut("/release-metadata", async (Guid root, string seriesKey, string? volume, string? chapter, ReleaseMetadata metadata,
+        series.MapPut("/release-metadata", async (Guid root, string seriesKey, string? volume, string? chapter, ReleaseMetadataChange change,
             LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
         {
-            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!await antiforgery.IsRequestValidAsync(context) || !IsRelease(seriesKey, volume, chapter)
-                || metadata.Title is { Length: > 300 } || metadata.Summary is { Length: > 8_000 })
+                || change.Title is { Length: > 300 } || change.Summary is { Length: > 8_000 }
+                || change.TitleSelection is { } selection && (string.IsNullOrEmpty(chapter) || change.Title is not null ||
+                    !PublicationCandidateKey.ValidText(selection.Revision, 64) || selection.Option < 0))
                 return Results.BadRequest();
-            var normalized = new ReleaseMetadata(TrimOptional(metadata.Title), TrimOptional(metadata.Summary));
-            return store.SaveReleaseMetadata(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeChapter(chapter), normalized)
-                ? Results.NoContent() : Results.NotFound();
+            var normalized = change with { Title = TrimOptional(change.Title), Summary = TrimOptional(change.Summary) };
+            if (store.SaveReleaseMetadata(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeChapter(chapter), owner, normalized))
+                return Results.NoContent();
+            return change.TitleSelection is null ? Results.NotFound() : Results.Conflict(new
+            {
+                message = "The chapter title or its sources changed. Reopen chapter details to review the current suggestions.",
+            });
         }).WithMetadata(new RequestSizeLimitAttribute(64 * 1024));
 
         series.MapPut("/volume-progress", async (Guid root, string seriesKey, VolumeCompletion change, LibraryStore store,
