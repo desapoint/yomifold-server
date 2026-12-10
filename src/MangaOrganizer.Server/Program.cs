@@ -152,6 +152,15 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 UpdateStaging.RegisterStartup(app.Lifetime, app.Logger);
+app.Lifetime.ApplicationStarted.Register(() =>
+{
+    _ = Task.Run(() =>
+    {
+        try { BackupMaintenance.ApplyRetention(dataDirectory); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        { app.Logger.LogWarning(error, "Upgrade backup retention was not completed."); }
+    });
+});
 app.UseWebUi();
 app.UseAuthentication();
 app.UseAuthorization();
