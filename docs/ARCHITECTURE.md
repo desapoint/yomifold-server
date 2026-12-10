@@ -109,3 +109,5 @@ Preview adoption and rename, opt in each managed root, and verify staging before
 ## Pass 7 packaging constraints
 
 [Deployment qualification](source-audit/DEPLOYMENT-QUALIFICATION.md) compares Windows native tray and Electron wrappers, Docker runtime permissions and target fixture gates. Proposed port and framework remain unapproved. DB local appdata; explicit nonroot runtime and no recursive media chown; one data mount for eligible hardlinks, verify actual filesystem; signed installer/update and artifact-specific SBOM before release. All tests not run.
+
+T03A1 adds offline indexed path/context snapshots without a catalog cutover. See [source/context schema and ownership](T03A-SOURCE-CONTEXT.md). Typed extraction, durable alternative groups and reconciliation remain separate slices.

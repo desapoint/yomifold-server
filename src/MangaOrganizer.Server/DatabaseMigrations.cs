@@ -96,6 +96,7 @@ internal static class DatabaseMigrations
         new("0082-chapter-publication-declarations"),
         new("0083-chapter-availability-summary"),
         new("0084-known-unreadable-availability"),
+        new("0085-structure-source-context"),
     ];
 
     public static int Apply(string dataDirectory)

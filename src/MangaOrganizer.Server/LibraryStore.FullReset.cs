@@ -56,6 +56,8 @@ internal sealed partial class LibraryStore
         ClearTable("library_series_cover", "Indexed series covers", "root_id, series_key"),
         ClearTable("library_sidecar_stamp", "Cover file scan records", "root_id, relative_path"),
         ClearTable("library_addition", "Library addition records", "file_id, content_id"),
+        ClearTable("structure_path_snapshot", "Indexed structure path history", "id"),
+        ClearTable("structure_folder_context", "Indexed structure folder context", "id"),
         ClearTable("library_file", "Indexed files", "id"),
         // Recovery operations still need their original digest and content ID, but no coverage evidence.
         new("library_content", "Content identities outside the recovery journal",
