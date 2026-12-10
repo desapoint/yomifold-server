@@ -1,5 +1,4 @@
 using MangaOrganizer.Server;
-using Microsoft.Data.Sqlite;
 
 var directory = Directory.CreateTempSubdirectory("publication-evidence-");
 try
@@ -100,6 +99,7 @@ try
     Require(store.ReadArchiveExtraction(root, "file", source.Revision, 1, 1) is null &&
         !store.SaveArchiveExtraction(root, "file", source.Revision, 2, 1, observedDigest, evidence) &&
         store.ReadArchiveExtraction(otherRoot, "copy", copy.Revision, 1, 1) is not null, "Stale location cannot read or publish shared evidence");
+    PublicationLifecycleQualification.Run(directory.FullName, store, root, otherRoot, copy);
     Console.WriteLine("Passed scoped source evidence upgrade, provenance, extraction validation, revision checks, retry and shared-content reuse.");
 
     void VerifyCandidateReview()
