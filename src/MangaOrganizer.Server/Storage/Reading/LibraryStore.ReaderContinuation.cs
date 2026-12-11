@@ -4,7 +4,10 @@ using System.Text.Json.Serialization;
 namespace MangaOrganizer.Server;
 
 internal sealed record ReaderContinuation(string ContentId, string FileId, Guid RootId, string SeriesKey,
-    string? Volume, string? Chapter, bool VolumeArchive);
+    string? Volume, string? Chapter, bool VolumeArchive,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Release = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Node = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Label = null);
 internal sealed record MissingReleaseRange(int First, int Last);
 internal sealed record ReaderManifestPosition(string ManifestId, int Ordinal);
 internal sealed record MissingChapterLabel(string? Volume, string Chapter, string ChapterId)
@@ -44,6 +47,17 @@ internal sealed partial class LibraryStore
         var current = ranges.Find(range => range.Release.FileId == file && range.Release.ContentId == contentId);
         return current is null ? new(null, false, [], [], true)
             : ResolveEnding(ranges, current, totalVolumes, knownMissing, canOpen);
+    }
+
+    public ReaderEnding ReadBoundedChapterEnding(ReaderWindow window, ReaderContinuation next, Guid owner)
+    {
+        var (_, _, _, knownMissing) = ReadReaderSequence(window.Source.RootId, window.Source.SeriesKey, owner, published: true);
+        var first = CoverOrder.Parse(window.Route.Chapter);
+        var last = CoverOrder.Parse(next.Chapter);
+        var missing = first is not null && last > first && window.Route.Volume == next.Volume
+            ? knownMissing.Where(item => (item.Volume is null || item.Volume == next.Volume) &&
+                CoverOrder.Parse(item.Chapter) is { } label && label > first && label < last).ToArray() : [];
+        return new(next, missing.Length > 0, [], [], false) { MissingChapterLabels = missing };
     }
 
     private static ReaderEnding ResolveEnding(List<ReaderRange> ranges, ReaderRange current, int? totalVolumes,

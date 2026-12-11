@@ -9,7 +9,11 @@ internal sealed record ReaderSource(string FileId, Guid RootId, string SeriesKey
 internal sealed record ReaderSeries(string? Title, string? ReleaseTitle, string? Volume, string[] Chapters, SeriesMetadata? Metadata, bool VolumeArchive);
 internal sealed record ReaderReleaseChoice(string ContentId, string FileId, string RelativePath, string Format, int? PageCount,
     bool HasCover, string? CoverSeriesKey, ReleaseTags Tags);
-internal sealed record ReaderReleases(Guid RootId, string SeriesKey, string? Volume, string? Chapter, IReadOnlyList<ReaderReleaseChoice> Items);
+internal sealed record ReaderReleases(Guid RootId, string SeriesKey, string? Volume, string? Chapter, IReadOnlyList<ReaderReleaseChoice> Items)
+{
+    public ReaderLayoutChoice[] Layouts { get; init; } = [];
+}
+internal sealed record ReaderLayoutChoice(string Id, string Name, int Pages);
 internal sealed record ReadingProgress(int PageIndex, int Revision, bool Completed,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ScrollOffset = null);
 internal sealed record ReadingChange(Guid UpdateId, int BaseRevision, int PageIndex, bool? Completed, int? ScrollOffset,
@@ -18,7 +22,11 @@ internal sealed record ReadingResult(ReadingProgress Progress, bool Conflict);
 internal sealed record ResumeReading(string ContentId, string Title, Guid RootId, string SeriesKey, bool HasCover,
     DateTimeOffset? LastScannedAt, int PageIndex, int PageCount,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FileId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AtEnding = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AtEnding = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReaderWindowRequest? Mapping { get; init; }
+}
 
 internal sealed partial class LibraryStore
 {
@@ -272,13 +280,24 @@ internal sealed partial class LibraryStore
             WITH reading_locations AS (
                 SELECT p.content_id, COALESCE(m.title, f.series_title, f.relative_path) AS title, f.root_id, f.series_key,
                     r.last_scanned_at, p.page_index, p.page_count, p.updated_at, f.id, p.completed, p.resume_at_ending, cm.metadata_id,
-                    ROW_NUMBER() OVER (PARTITION BY p.content_id ORDER BY r.state = 'complete' DESC, f.relative_path, f.root_id) AS location
+                    ROW_NUMBER() OVER (PARTITION BY p.content_id ORDER BY r.state = 'complete' DESC, f.relative_path, f.root_id) AS location,
+                    NULL AS window_id, NULL AS chapter, NULL AS volume, NULL AS release_id, NULL AS node
                 FROM reading_progress p JOIN library_file f ON f.content_id = p.content_id
                 JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
                 LEFT JOIN content_metadata cm ON cm.content_id = f.content_id LEFT JOIN series_metadata m ON m.id = cm.metadata_id
                 WHERE p.owner_id = $owner AND {{ReadingActivity("p")}}
                     AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images') AND r.state <> 'unavailable'
                     {{SeriesVisibility(true)}}
+                UNION ALL
+                SELECT p.anchor_content_id, COALESCE(m.title, f.series_title, f.relative_path), f.root_id, f.series_key,
+                    r.last_scanned_at, p.page_index, p.page_count, p.updated_at, f.id, p.completed, p.completed, cm.metadata_id,
+                    ROW_NUMBER() OVER (PARTITION BY p.window_id ORDER BY f.relative_path, f.id),
+                    p.window_id, p.chapter, p.volume, p.release_id, p.node
+                FROM reader_mapped_progress p JOIN library_file f ON f.root_id = p.root_id AND f.series_key = p.series_key
+                    AND f.content_id = p.anchor_content_id
+                JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
+                LEFT JOIN content_metadata cm ON cm.content_id = f.content_id LEFT JOIN series_metadata m ON m.id = cm.metadata_id
+                WHERE p.owner_id = $owner AND r.state <> 'unavailable' {{SeriesVisibility(true)}}
             ), activity AS (
                 SELECT *, ROW_NUMBER() OVER (PARTITION BY root_id, COALESCE(metadata_id, series_key)
                     ORDER BY updated_at DESC, content_id) AS series_activity
@@ -286,7 +305,8 @@ internal sealed partial class LibraryStore
             )
             SELECT read.content_id, read.title, read.root_id, read.series_key,
                 EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = read.root_id AND cover.series_key = read.series_key),
-                read.last_scanned_at, read.page_index, read.page_count, read.id, read.completed
+                read.last_scanned_at, read.page_index, read.page_count, read.id, read.completed,
+                read.window_id, read.chapter, read.volume, read.release_id, read.node
             FROM activity read WHERE NOT read.completed OR (read.resume_at_ending AND read.series_activity = 1)
             ORDER BY read.updated_at DESC, read.content_id;
             """;
@@ -298,7 +318,10 @@ internal sealed partial class LibraryStore
         {
             var item = new ResumeReading(rows.GetString(0), rows.GetString(1), rows.GetGuid(2), rows.GetString(3), rows.GetBoolean(4),
                 rows.IsDBNull(5) ? null : rows.GetDateTimeOffset(5), rows.GetInt32(6), rows.GetInt32(7));
-            if (rows.GetBoolean(9))
+            if (!rows.IsDBNull(10))
+                item = item with { FileId = rows.GetString(8), AtEnding = rows.GetBoolean(9),
+                    Mapping = new(ReadText(rows, 11), ReadText(rows, 12), ReadText(rows, 13), ReadText(rows, 14)) };
+            else if (rows.GetBoolean(9))
             {
                 var handoff = ReadResumeHandoff(item.RootId, item.SeriesKey, rows.GetString(8), item.ContentId, owner);
                 if (handoff is null) continue;

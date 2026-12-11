@@ -1,0 +1,147 @@
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Mvc;
+
+namespace MangaOrganizer.Server;
+
+internal sealed record ReaderMappedQuery(string ContentId, string MappingRevision, Guid Root, string Series, string File,
+    string? Chapter, string? Volume, string? Release, string? Node)
+{
+    public ReaderWindowRequest Scope() => new(Chapter, Volume, Release, Node);
+}
+
+internal sealed record ReaderMappedOpening(ReaderWindow? Window, ArchivePage[]? Pages, ReadingProgress Progress, bool Fallback,
+    bool CanFinishFromResume = false);
+
+internal static class ReaderMappedEndpoints
+{
+    public static void MapMappedReader(this RouteGroupBuilder reader)
+    {
+        var mapped = reader.MapGroup("/{contentId}/mapped/{mappingRevision}");
+        mapped.MapGet("/pages/{index:int}", ([AsParameters] ReaderMappedQuery query, int index, HttpContext context,
+            BookReader books, LibraryStore store, CancellationToken cancellation) =>
+        {
+            if (Resolve(query, books, cancellation) is not { } current) return Changed();
+            if (index < 0 || index >= current.Window.Pages.Length) return Results.NotFound();
+            var window = current.Window;
+            if (window.Sequence is { } key)
+                return ReaderEndpoints.ReadReleasePage(context, books, store, key, window.First + index, cancellation);
+            var page = window.Pages[index].Physical;
+            return ReaderEndpoints.ReadPage(context, books, store, page.ContentId, page.Index, null, cancellation,
+                publishedRoot: window.Source.RootId, virtualManifest: page.Manifest);
+        });
+
+        mapped.MapGet("/position/{index:int}", ([AsParameters] ReaderMappedQuery query, int index,
+            BookReader books, CancellationToken cancellation) =>
+        {
+            if (Resolve(query, books, cancellation) is not { } current) return Changed();
+            return index < 0 || index >= current.Window.Pages.Length
+                ? Results.NotFound() : Results.Ok(current.Window.Pages[index].Physical);
+        });
+
+        mapped.MapGet("/ending", ([AsParameters] ReaderMappedQuery query, HttpContext context, LibraryStore store,
+            BookReader books, CancellationToken cancellation) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (Resolve(query, books, cancellation) is not { } current) return Changed();
+            var (window, book) = current;
+            if (window.Sequence is not null)
+                return Results.Ok(new ReaderEnding(books.NextLayoutWindow(window), false, [], [], false));
+            var next = books.ReadLayoutSourceSpans(book, query.ContentId, cancellation)
+                .FirstOrDefault(span => span.FirstPage > window.Pages[^1].Physical.Index);
+            if (next is not null)
+            {
+                var source = book.Source;
+                var continuation = new ReaderContinuation(window.Anchor, source.FileId, source.RootId, source.SeriesKey,
+                    next.Volume.Length == 0 ? null : next.Volume, next.Chapter, false, Label: $"Chapter {next.Chapter}");
+                return Results.Ok(store.ReadBoundedChapterEnding(window, continuation, owner));
+            }
+            return Results.Ok(store.ReadReaderEnding(book.Source.RootId, book.Source.SeriesKey, book.Source.FileId, window.Anchor, owner,
+                published: true, candidate => books.Open(candidate.ContentId, cancellation, candidate.FileId, candidate.RootId,
+                    candidate.SeriesKey, candidate.RootId)?.Source.FileId == candidate.FileId));
+        });
+
+        mapped.MapPut("/progress", async ([AsParameters] ReaderMappedQuery query, ReadingChange change, HttpContext context,
+            IAntiforgery antiforgery, LibraryStore store, BookReader books, CancellationToken cancellation) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || change.UpdateId == Guid.Empty || change.BaseRevision < 0 ||
+                change.PageIndex < 0 || change.ScrollOffset is < 0 or > 1000) return Results.BadRequest();
+            if (Resolve(query, books, cancellation) is not { } current) return Changed();
+            var (window, book) = current;
+            if (change.PageIndex >= window.Pages.Length ||
+                (change.Completed == true || change.FinishBoundary) &&
+                (change.Completed != true || change.PageIndex != window.Pages.Length - 1)) return Results.BadRequest();
+            var page = window.Pages[change.PageIndex].Physical;
+            if (window.Sequence is { } sequence &&
+                store.ReadReleasePosition(sequence, window.First + change.PageIndex)?.Page != page) return Changed();
+            if (books.Page(page.ContentId, page.Index, cancellation, out _, out _, window.Source.RootId, page.Manifest) is null)
+                return ReaderEndpoints.Unavailable();
+            var completed = change.Completed == true;
+            if (completed && books.ReadWindowPages(window, cancellation) is null) return ReaderEndpoints.Unavailable();
+            var canonical = completed ? books.WindowCompletions(window, cancellation) : [];
+            var result = store.SaveMappedReading(owner, window, change, LegacyWindowProgress(store, owner, window, book), canonical);
+            return result.Conflict ? Results.Conflict(result.Progress) : Results.Ok(result.Progress);
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+    }
+
+    internal static ReaderMappedOpening Open(BookReader books, LibraryStore store, ReaderBook book, string content, Guid owner,
+        ReaderWindowRequest? request, string? fallbackWindow, ReaderContinuity? continuity,
+        PhysicalReleasePage? switchPosition, CancellationToken cancellation)
+    {
+        if (fallbackWindow is null && request is not null && books.ResolveReaderWindow(book, content, request, cancellation, switchPosition) is { } window &&
+            books.ReadWindowPages(window, cancellation) is { } pages)
+        {
+            var saved = store.ReadMappedReading(owner, window.Id);
+            var index = saved is null ? -1 : Find(window, saved.Page);
+            if (saved is null || index >= 0)
+            {
+                var progress = saved is not null ? saved.Progress with
+                    { PageIndex = index, Completed = saved.Progress.Completed && saved.MappingRevision == window.Revision }
+                    : LegacyWindowProgress(store, owner, window, book);
+                var synced = switchPosition is not null ? Array.FindIndex(window.Pages, page => page.Physical == switchPosition) : -1;
+                if (synced < 0 && request.Release is null && continuity is { VerifiedSwitch: true, Resume: { } aligned } && switchPosition is not null)
+                    synced = Array.FindIndex(window.Pages, page => page.Physical.Index == aligned.PageIndex);
+                if (synced >= 0) progress = progress with { PageIndex = synced, ScrollOffset = null };
+                return new(window, pages, progress, false,
+                    saved?.MappingRevision == window.Revision && (synced < 0 || synced == index));
+            }
+        }
+
+        var fallback = request is not null || fallbackWindow is not null;
+        var legacy = store.ReadProgress(owner, content);
+        if (fallback && store.ReadPreviousMappedAnchor(owner, book.Source, content, request, fallbackWindow) is { } last &&
+            last.Page.Physical is var physical && physical.ContentId == content && physical.Manifest == book.Manifest.Fingerprint &&
+            physical.Index < book.Pages.Count)
+            legacy = legacy with { PageIndex = physical.Index, ScrollOffset = last.Progress.ScrollOffset };
+        else if (request is { Release: null } && continuity?.ChapterEntryPage is { } entry && entry >= 0 && entry < book.Pages.Count)
+            legacy = legacy with { PageIndex = entry, ScrollOffset = null };
+        return new(null, null, legacy, fallback);
+    }
+
+    private static ReadingProgress LegacyWindowProgress(LibraryStore store, Guid owner, ReaderWindow window, ReaderBook anchor)
+    {
+        var physical = store.ReadVerifiedPhysicalProgress(owner, window.Anchor, anchor.Manifest.Fingerprint);
+        var index = physical.Revision > 0 ? Array.FindIndex(window.Pages, page =>
+            page.Physical.ContentId == window.Anchor && page.Physical.Manifest == anchor.Manifest.Fingerprint &&
+            page.Physical.Index == physical.PageIndex) : -1;
+        return index >= 0 ? new(index, 0, false, physical.ScrollOffset) : new(0, 0, false);
+    }
+
+    private static int Find(ReaderWindow window, ReaderWindowPage page)
+    {
+        var index = Array.IndexOf(window.Pages, page);
+        return index >= 0 ? index : Array.FindIndex(window.Pages, candidate => candidate.Physical == page.Physical);
+    }
+
+    private static (ReaderWindow Window, ReaderBook Book)? Resolve(ReaderMappedQuery query, BookReader books, CancellationToken cancellation)
+    {
+        if (!ReaderEndpoints.TryContentId(query.ContentId, out var content) || !ReleaseLayout.IsId(query.File, 32) ||
+            !LibraryEndpoints.IsSeriesKey(query.Series) || !ReleaseLayout.IsId(query.MappingRevision, 64) ||
+            !query.Scope().IsValid() || books.ReadMappedAnchor(query.Root, query.Series, content, query.File) is not { } book ||
+            books.ResolveReaderWindow(book, content, query.Scope(), cancellation) is not { } window ||
+            window.Revision != query.MappingRevision) return null;
+        return (window, book);
+    }
+
+    private static IResult Changed() => Results.Conflict(new { MappingChanged = true });
+}

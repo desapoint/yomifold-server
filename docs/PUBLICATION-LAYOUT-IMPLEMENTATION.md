@@ -60,10 +60,17 @@ Chapter correspondence records a reviewed contiguous list of release occurrences
 
 The Library layout editor can preview the saved order at series, volume, chapter and Extras scope. It supports moving a contiguous range, optional ComicInfo/manual page roles, copying the layout independently and reviewing correspondence against a source with verified chapter boundaries. The combined reader regression covers RL06–RL10, RL16–RL17 and RL29 API and storage behavior, including a populated 0097 upgrade, noncontiguous mixed archive and loose-page assembly, independent layout revision and lost source or stale manifest. Chromium exercises range drag, copy, role editing, the correspondence form and saved Web preview. Full reader navigation and per-user progress remain in the expanded T08, T09 and T21 work.
 
+## Expanded T08 Web reader
+
+Chapter links open a verified bounded reading window when one exists. Saved release layouts use the T17 ordered sequence, with chapter windows and separate runs for normal pages between chapters. Existing full-file links retain physical page order and their previous reading state.
+
+Mapped reading stores a separate owner-scoped resume keyed by the stable chapter or layout window. A saved logical position resolves through its occurrence and exact physical page. A verified legacy position can seed a mapped window only when that same page is in its bounds. Missing bounds, stale saved pages and unavailable mapped sources take the reader to the authorized full file. Completion updates only fully verified canonical chapters in the opened window. Progress in other windows and the full-file resume retain their own records.
+
+Migration `0099-reader-mapped-progress` adds logical position and idempotent event tables without rewriting the physical progress records. The reader integration suite verifies next chapter within one archive, exact scoped pages across mixed sources, isolated completion, verified release switching, stale URLs, full-file fallback and recovery through restart and database upgrade. Chromium exercised chapter navigation, resume and stale-layout fallback through the full reader.
+
 ## Remaining gates
 
 - [ ] T09: finish virtual-entry lifecycle and compatibility across all native readers. Legacy slices and Mihon layout entries already have separate resolution and regression coverage.
-- [ ] Expanded T08: consume the T17 ordered sequence and occurrence IDs in the full Web reader for chapter navigation, resume, continuation and alternative switching.
 - [ ] T11, T18 and T22: full source trees, search and reciprocal locate, Auto-map conflict confirmation and scan/import integration, cross-release Move and correspondence review. The first editor handles manual assignments and explicit revision saves.
 - [ ] T19–T20: release-scoped Import and scan assignment, release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
 - [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.

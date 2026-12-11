@@ -110,6 +110,7 @@ internal static class DatabaseMigrations
         new("0096-publication-release-layouts"),
         new("0097-mihon-release-export"),
         new("0098-release-page-occurrences"),
+        new("0099-reader-mapped-progress"),
     ];
 
     public static int Apply(string dataDirectory)

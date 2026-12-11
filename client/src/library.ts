@@ -116,7 +116,8 @@ export function linkedSeriesAction(rootId: string, seriesKey: string, label = 'O
   return { href: seriesHref(rootId, seriesKey) + '/linked', label };
 }
 
-export type ReaderReleaseContext = { chapter?: string; volume?: string | null; fileId?: string };
+export type ReaderReleaseContext = { chapter?: string; volume?: string | null; fileId?: string;
+  release?: string | null; node?: string | null; whole?: boolean; fallbackWindow?: string };
 
 export function seriesReaderHref(contentId: string, rootId: string, seriesKey: string, preview = false,
   context?: ReaderReleaseContext & { doNotTrack?: boolean; atEnding?: boolean; switchFrom?: string; switchPage?: number; switchManifest?: string }) {
@@ -124,6 +125,10 @@ export function seriesReaderHref(contentId: string, rootId: string, seriesKey: s
   if (context?.chapter) query.set('chapter', context.chapter);
   if (context?.volume) query.set('volume', context.volume);
   if (context?.fileId) query.set('file', context.fileId);
+  if (context?.release) query.set('release', context.release);
+  if (context?.node) query.set('node', context.node);
+  if (context?.whole) query.set('whole', 'true');
+  if (context?.fallbackWindow) query.set('fallbackWindow', context.fallbackWindow);
   if (context?.doNotTrack) query.set('doNotTrack', 'true');
   if (context?.atEnding) query.set('atEnding', 'true');
   if (context?.switchFrom && context.switchPage !== undefined) {

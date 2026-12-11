@@ -146,7 +146,7 @@ internal sealed partial class BookReader
             .OrderByDescending(item => item.Explicit).ThenByDescending(item => item.Source.SavedAt).Take(MaxComparisons)
             .FirstOrDefault(item => OpenSibling(item.Source) is { } opened && item.Alignment.Matches(item.Source.ContentId, opened.Manifest)).Position;
         return new(projected ?? (requested is not null && !savedInChapter ? new(requested.FirstPage) : null), verifiedSpans,
-            DiscoveryPending: discoveryPending);
+            DiscoveryPending: discoveryPending, VerifiedSwitch: projected is not null && fromContent is not null && fromManifest is not null);
     }
 
     internal ChapterSpan[] ReadLayoutSourceSpans(ReaderBook book, string content, CancellationToken cancellationToken,

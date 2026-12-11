@@ -10,11 +10,12 @@ import { currentWebLocation, navigate } from './navigation';
 
 type Release = { contentId: string; fileId: string; relativePath: string; format: string; pageCount: number | null;
   hasCover: boolean; coverSeriesKey: string | null; tags: ReleaseTags };
-type ReleaseList = { rootId: string; seriesKey: string; chapter: string | null; volume: string | null; items: Release[] };
+type ReleaseList = { rootId: string; seriesKey: string; chapter: string | null; volume: string | null; items: Release[];
+  layouts?: { id: string; name: string; pages: number }[] };
 
-export function ReaderReleaseMenu({ url, source, contentId, manifest, preview, doNotTrack, context, page, revision, className, onSignedOut }: {
+export function ReaderReleaseMenu({ url, source, contentId, manifest, preview, doNotTrack, context, page, positionUrl, revision, className, onSignedOut }: {
   url: string; source: string; contentId: string; preview: boolean; doNotTrack: boolean; context: ReaderReleaseContext; page: number; revision: number;
-  manifest?: string; className: string; onSignedOut: () => void;
+  manifest?: string; positionUrl?: string; className: string; onSignedOut: () => void;
 }) {
   const query = new URLSearchParams(source);
   query.set('preview', String(preview));
@@ -70,22 +71,31 @@ export function ReaderReleaseMenu({ url, source, contentId, manifest, preview, d
     }
   }
 
-  async function read(release: Release) {
-    if (!list || openingFile || release.contentId === contentId) return;
+  async function read(release: Release | null, layout?: string) {
+    if (!list || openingFile || release?.contentId === contentId && !context.release) return;
     setOpeningFile(true);
     setError('');
     const activeLocation = currentWebLocation();
-    const target = new URLSearchParams({ file: release.fileId, root: list.rootId, series: list.seriesKey });
+    const targetContent = release?.contentId ?? contentId;
+    const target = new URLSearchParams({ root: list.rootId, series: list.seriesKey });
+    const fileId = release?.fileId ?? new URLSearchParams(source).get('file') ?? undefined;
+    if (fileId) target.set('file', fileId);
     try {
-      const response = await fetch('/api/reader/' + release.contentId + '?' + target);
+      const response = await fetch('/api/reader/' + targetContent + '?' + target);
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const book = await response.json() as { file: { id: string } };
-      if (book.file.id !== release.fileId) throw new Error();
+      if (fileId && book.file.id !== fileId) throw new Error();
+      let position = positionUrl ? undefined : { contentId, manifest, index: page };
+      if (positionUrl && !doNotTrack && !preview) {
+        const resolved = await fetch(positionUrl);
+        if (resolved.status === 401) return onSignedOut();
+        if (resolved.ok) position = await resolved.json() as NonNullable<typeof position>;
+      }
       if (currentWebLocation() !== activeLocation) return;
-      navigate(seriesReaderHref(release.contentId, list.rootId, list.seriesKey, preview,
-        { chapter: list.chapter ?? undefined, volume: list.volume, fileId: release.fileId, doNotTrack,
-          switchFrom: doNotTrack || preview ? undefined : contentId, switchPage: page, switchManifest: manifest }));
+      navigate(seriesReaderHref(targetContent, list.rootId, list.seriesKey, preview,
+        { chapter: layout ? undefined : list.chapter ?? undefined, volume: layout ? undefined : list.volume, fileId, doNotTrack, release: layout,
+          switchFrom: doNotTrack || preview ? undefined : position?.contentId, switchPage: position?.index, switchManifest: position?.manifest }));
     } catch {
       setError('This release could not be opened. The current file is still available.');
     } finally {
@@ -93,7 +103,7 @@ export function ReaderReleaseMenu({ url, source, contentId, manifest, preview, d
     }
   }
 
-  if (!list || list.items.length < 2) return null;
+  if (!list || list.items.length < 2 && !list.layouts?.length) return null;
 
   return <>
     <Button icon={Layers} variant="ghost" className={className} ref={trigger} popoverTarget={id}
@@ -122,8 +132,15 @@ export function ReaderReleaseMenu({ url, source, contentId, manifest, preview, d
       className="fixed inset-auto m-0 overflow-auto overscroll-contain rounded-xl border border-control bg-elevated p-1.5 text-ink shadow-lg">
       {error && <p role="alert" className="m-0 p-2 text-sm text-danger">{error}</p>}
       <ul className="m-0 grid list-none gap-1 p-0" role="list">
+        {list.layouts?.map(layout => <li key={layout.id}>
+          <Button variant="ghost" align="start" className="w-full p-2 text-start" aria-current={layout.id === context.release ? 'true' : undefined}
+            disabled={openingFile || layout.id === context.release} onClick={() => void read(null, layout.id)}>
+            <span className="min-w-0 flex-1"><strong className="block truncate">{layout.name}</strong>
+              <span className="block text-xs text-muted">Saved reading order · {pageCountLabel(layout.pages)}</span></span>
+          </Button>
+        </li>)}
         {list.items.map(release => {
-          const current = release.contentId === contentId;
+          const current = release.contentId === contentId && !context.release;
           const filename = release.relativePath.split('/').at(-1) ?? release.relativePath;
           const details = [release.format.toUpperCase(), release.pageCount && pageCountLabel(release.pageCount)].filter(Boolean);
           const tags = releaseTagLabels(release.tags);

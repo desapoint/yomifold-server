@@ -100,6 +100,8 @@ class Browser:
 
 
 def drop_published_cover_schema(database):
+    database.execute("DROP TABLE IF EXISTS reader_mapped_progress_event")
+    database.execute("DROP TABLE IF EXISTS reader_mapped_progress")
     for table in ("mihon_release_entry", "mihon_release_export", "publication_release_page", "publication_release_source", "publication_release_revision", "publication_release"):
         database.execute(f"DROP TABLE IF EXISTS {table}")
     database.execute("DROP INDEX IF EXISTS yomi_chapter_slice_content")

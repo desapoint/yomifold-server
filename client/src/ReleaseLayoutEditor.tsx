@@ -1,12 +1,13 @@
-import { ArrowDown, ArrowUp, Copy, ListChecks, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Copy, ListChecks, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getCsrfToken } from './api';
+import { seriesReaderHref } from './library';
 import { Select } from './Select';
 import { pageRoles, ReleaseCorrespondenceEditor } from './ReleaseCorrespondenceEditor';
 import type { ReleaseOverview, ReleasePortion, SourceSpan } from './ReleaseCorrespondenceEditor';
 import { ReleaseSequencePreview } from './ReleaseSequencePreview';
 import type { MapFile } from './seriesStructure';
-import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
 type PageReference = { contentId: string; manifest: string; index: number };
 type LayoutItem = { id: string; parentId: string | null; kind: 'volume' | 'chapter' | 'page'; label?: string;
@@ -43,8 +44,8 @@ function dirty(draft: Draft) {
   return JSON.stringify(draft.current) !== JSON.stringify(draft.baseline);
 }
 
-export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
-  url: string; files: MapFile[]; onClose: () => void; onSignedOut: () => void;
+export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, onClose, onSignedOut }: {
+  url: string; rootId: string; seriesKey: string; files: MapFile[]; onClose: () => void; onSignedOut: () => void;
 }) {
   const [releases, setReleases] = useState<Summary[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -88,6 +89,11 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
   const destinationId = destination.split(':')[0] ?? '';
   const parent = nodesById.has(destinationId) ? destinationId : null;
   const extras = destination.endsWith(':extra');
+  const savedItems = revision > 0 ? draft?.baseline?.items : undefined;
+  const savedChapter = !extras && parent && savedItems?.find(item => item.id === parent && item.kind === 'chapter');
+  const chapterPage = savedChapter && savedItems?.find(item => item.parentId === savedChapter.id && item.page && !item.extra)?.page;
+  const readPage = chapterPage || savedItems?.find(item => item.page && !item.extra)?.page;
+  const readFile = readPage && files.find(file => file.contentId === readPage.contentId);
   const previewQuery = new URLSearchParams({ revision: String(revision), ...(parent && { node: parent }), ...(extras && { extras: 'true' }) });
   const items = layout?.items.filter(item => item.parentId === parent && !!item.extra === extras) ?? [];
   const activeChapter = parent && nodesById.get(parent)?.kind === 'chapter' && !extras ? nodesById.get(parent) : undefined;
@@ -555,6 +561,11 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
               onClick={() => addNode('chapter')}>Add chapter</Button>
             <Button variant="ghost" disabled={!revision} aria-expanded={sequenceOpen}
               onClick={() => setSequenceOpen(open => !open)}>Preview saved order</Button>
+            {readFile?.contentId && <ActionLink icon={BookOpen} variant="secondary"
+              href={seriesReaderHref(readFile.contentId, rootId, seriesKey, false,
+                { release: selected, node: chapterPage && savedChapter ? savedChapter.id : undefined, fileId: readFile.id })}>
+              {chapterPage ? 'Read saved chapter' : 'Read saved layout'}
+            </ActionLink>}
             {selectedRange.length > 0 && <Button variant="ghost" onClick={() => setRange(null)}>
               Clear page selection ({selectedRange.length})
             </Button>}

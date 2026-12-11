@@ -8,7 +8,8 @@ import { ActionLink, Button, ProgressBar, ScanBadge, SectionHeader } from './ui'
 import { WebLink } from './navigation';
 
 type SeriesCard = { title: string; rootId: string; seriesKey: string; hasCover: boolean };
-type Resume = SeriesCard & { contentId: string; lastScannedAt: string | null; pageIndex: number; pageCount: number; fileId?: string; atEnding?: boolean };
+type Resume = SeriesCard & { contentId: string; lastScannedAt: string | null; pageIndex: number; pageCount: number;
+  fileId?: string; atEnding?: boolean; mapping?: { chapter?: string; volume?: string; release?: string; node?: string } };
 type RecentlyAdded = SeriesCard & { coverSeriesKey: string | null; coverRevision: string | null; addedAt: string };
 
 const collapsedCount = 4;
@@ -84,13 +85,13 @@ export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSigne
     <>
       {recentReads.length > 0 && <OverviewShelf title="Continue reading">
         {recentReads.map(read => <OverviewCard key={read.contentId} series={read} linkSeries revision={read.lastScannedAt ?? ''}>
-          {read.atEnding ? <p className="m-0 text-sm text-muted">Gap before the next file</p> : <div className="grid gap-1 text-sm text-muted">
+          {read.atEnding ? <p className="m-0 text-sm text-muted">{read.mapping ? 'Ready to continue' : 'Gap before the next file'}</p> : <div className="grid gap-1 text-sm text-muted">
             <span>Page {read.pageIndex + 1} of {read.pageCount}</span>
             <ProgressBar aria-label="Reading position" value={read.pageIndex + 1} max={read.pageCount} />
           </div>}
           <ActionLink size="compact" className="relative z-10 justify-self-start" icon={BookOpen}
             href={seriesReaderHref(read.contentId, read.rootId, read.seriesKey, false,
-              { fileId: read.fileId, atEnding: read.atEnding })}>Resume reading</ActionLink>
+              { ...read.mapping, fileId: read.fileId, atEnding: read.atEnding })}>Resume reading</ActionLink>
         </OverviewCard>)}
       </OverviewShelf>}
       {recentlyAdded.length > 0 && <OverviewShelf title="Recently added">
