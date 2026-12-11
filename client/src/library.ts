@@ -119,7 +119,7 @@ export function linkedSeriesAction(rootId: string, seriesKey: string, label = 'O
 export type ReaderReleaseContext = { chapter?: string; volume?: string | null; fileId?: string };
 
 export function seriesReaderHref(contentId: string, rootId: string, seriesKey: string, preview = false,
-  context?: ReaderReleaseContext & { doNotTrack?: boolean; atEnding?: boolean; switchFrom?: string; switchPage?: number }) {
+  context?: ReaderReleaseContext & { doNotTrack?: boolean; atEnding?: boolean; switchFrom?: string; switchPage?: number; switchManifest?: string }) {
   const query = new URLSearchParams();
   if (context?.chapter) query.set('chapter', context.chapter);
   if (context?.volume) query.set('volume', context.volume);
@@ -129,6 +129,7 @@ export function seriesReaderHref(contentId: string, rootId: string, seriesKey: s
   if (context?.switchFrom && context.switchPage !== undefined) {
     query.set('fromContent', context.switchFrom);
     query.set('fromPage', String(context.switchPage));
+    if (context.switchManifest) query.set('fromManifest', context.switchManifest);
   }
   const path = `/read/${contentId}/${preview ? 'intake' : 'series'}/${rootId}/${seriesKey}`;
   return query.size ? path + '?' + query : path;

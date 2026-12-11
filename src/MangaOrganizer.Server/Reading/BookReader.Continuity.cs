@@ -12,10 +12,11 @@ internal sealed partial class BookReader
     private const long MaxVerificationBytes = 96L * 1024 * 1024;
 
     internal bool HasManifestChapterFolders(string contentId) =>
-        CachedManifest(contentId)?.Take(2).Any(page => VolumeChapterDetection.ReadChapterFolder(page.Name, null, out _) is not null) == true;
+        CachedManifest(contentId)?.Pages.Take(2).Any(page => VolumeChapterDetection.ReadChapterFolder(page.Name, null, out _) is not null) == true;
 
     public ReaderContinuity ReadContinuity(ReaderBook book, string contentId, Guid owner, string? requestedChapter,
-        string? requestedVolume, string? fromContent, int? fromPage, CancellationToken cancellationToken, bool discover = true)
+        string? requestedVolume, string? fromContent, int? fromPage, CancellationToken cancellationToken, bool discover = true,
+        string? fromManifest = null)
     {
         var existing = store.ReadChapterAlignments(contentId);
         if (!discover && existing.Count == 0 && !HasManifestChapterFolders(contentId)) return new(null, []);
@@ -26,6 +27,17 @@ internal sealed partial class BookReader
         var targetIds = target.Select(asset => asset.ChapterId).ToHashSet(StringComparer.Ordinal);
         var otherAssets = assets.Where(asset => asset.ContentId != contentId && targetIds.Contains(asset.ChapterId)).ToArray();
         var targetsByChapter = target.ToDictionary(asset => asset.ChapterId, StringComparer.Ordinal);
+        var siblings = new Dictionary<string, ReaderBook?>(StringComparer.Ordinal);
+
+        ReaderBook? OpenSibling(ContinuityAsset other)
+        {
+            if (siblings.TryGetValue(other.ContentId, out var sibling)) return sibling;
+            sibling = Open(other.ContentId, cancellationToken, other.FileId, book.Source.RootId, other.SeriesKey, book.Source.RootId);
+            if (sibling?.Source.FileId != other.FileId) sibling = null;
+            siblings.Add(other.ContentId, sibling);
+            return sibling;
+        }
+
         if (discover)
         {
             var ordered = otherAssets.OrderByDescending(asset => asset.ContentId == fromContent)
@@ -40,19 +52,26 @@ internal sealed partial class BookReader
                 var targetIsChapter = here.WholeChapter && (!other.WholeChapter || string.CompareOrdinal(contentId, other.ContentId) < 0);
                 var chapterId = targetIsChapter ? contentId : other.ContentId;
                 var releaseId = targetIsChapter ? other.ContentId : contentId;
-                var key = (other.ChapterId, chapterId, releaseId);
-                if (existing.Any(item => item.ChapterId == key.ChapterId && item.ChapterContentId == chapterId && item.ReleaseContentId == releaseId)
-                    || alignmentCache.TryGetValue(key, out _)) continue;
+                var cachedSibling = CachedManifest(other.ContentId);
+                if (existing.Any(item => item.ChapterId == other.ChapterId && item.ChapterContentId == chapterId && item.ReleaseContentId == releaseId &&
+                    item.Matches(contentId, book.Manifest) && (cachedSibling is null || item.Matches(other.ContentId, cachedSibling)))) continue;
+                if (cachedSibling is not null && alignmentCache.TryGetValue(AlignmentKey(cachedSibling), out _)) continue;
                 if (comparisons++ == MaxComparisons) break;
-                var sibling = Open(other.ContentId, cancellationToken, other.FileId, book.Source.RootId, other.SeriesKey, book.Source.RootId);
-                if (sibling?.Source.FileId != other.FileId) continue;
+                if (OpenSibling(other) is not { } sibling) continue;
+                var key = AlignmentKey(sibling.Manifest);
+                if (alignmentCache.TryGetValue(key, out _)) continue;
                 var chapterBook = targetIsChapter ? book : sibling;
                 var volumeBook = targetIsChapter ? sibling : book;
                 var offset = FindVerifiedChapter(chapterId, chapterBook, releaseId, volumeBook, cancellationToken, ref remaining);
                 if (offset is { } verified)
-                    store.SaveChapterAlignment(new(other.ChapterId, chapterId, releaseId, chapterBook.Pages.Count, volumeBook.Pages.Count, verified));
+                    store.SaveChapterAlignment(new(other.ChapterId, chapterId, releaseId, chapterBook.Pages.Count, volumeBook.Pages.Count, verified,
+                        chapterBook.Manifest.Fingerprint, volumeBook.Manifest.Fingerprint));
+                else if (remaining > 0)
+                    alignmentCache.Set(key, true, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5) });
                 if (remaining <= 0) break;
-                alignmentCache.Set(key, true, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5) });
+
+                (string, string, string, string, string) AlignmentKey(ReaderManifest siblingManifest) =>
+                    (other.ChapterId, chapterId, releaseId, book.Manifest.Fingerprint, siblingManifest.Fingerprint);
             }
             existing = store.ReadChapterAlignments(contentId);
         }
@@ -60,7 +79,7 @@ internal sealed partial class BookReader
         var scoped = existing.Where(alignment => targetIds.Contains(alignment.ChapterId) &&
             otherAssets.Any(asset => asset.ChapterId == alignment.ChapterId && asset.ContentId ==
                 (alignment.ChapterContentId == contentId ? alignment.ReleaseContentId : alignment.ChapterContentId)) &&
-            (alignment.ChapterContentId == contentId ? alignment.ChapterPages : alignment.ReleasePages) == book.Pages.Count).ToArray();
+            alignment.Matches(contentId, book.Manifest)).ToArray();
         var folderSpans = FolderChapterSpans(book, target, cancellationToken);
         var spans = scoped.Select(alignment =>
         {
@@ -71,12 +90,13 @@ internal sealed partial class BookReader
         var verifiedSpans = spans.Where(span => !spans.Any(other => other != span &&
             (other.ChapterId == span.ChapterId || other.FirstPage <= span.LastPage && other.LastPage >= span.FirstPage)))
             .OrderBy(span => span.FirstPage).ToArray();
+        if (!discover) return new(null, verifiedSpans);
 
         var targetSaved = target[0];
         var scopedChapters = verifiedSpans.Where(span => span.Chapter == requestedChapter &&
             (requestedVolume is null || span.Volume == requestedVolume)).ToArray();
         var requested = scopedChapters is [var single] ? single : null;
-        var matched = new List<(ReaderResumePosition Position, DateTimeOffset? SavedAt, bool Explicit)>();
+        var matched = new List<(ReaderResumePosition Position, ContinuityAsset Source, ChapterAlignment Alignment, bool Explicit)>();
         foreach (var alignment in scoped)
         {
             var span = Array.Find(verifiedSpans, item => item.ChapterId == alignment.ChapterId);
@@ -94,12 +114,15 @@ internal sealed partial class BookReader
                 continue;
             var relative = page - (weAreChapter ? alignment.FirstPage : 0);
             if (relative >= 0 && relative < alignment.ChapterPages)
-                matched.Add((new(span.FirstPage + relative, explicitSwitch ? null : other.ScrollOffset), other.SavedAt, explicitSwitch));
+                matched.Add((new(span.FirstPage + relative, explicitSwitch ? null : other.ScrollOffset), other, alignment, explicitSwitch));
         }
         var savedInChapter = requested is not null && targetSaved.SavedAt is not null &&
             targetSaved.SavedPage >= requested.FirstPage && targetSaved.SavedPage <= requested.LastPage;
-        var projected = matched.Where(item => item.Explicit || !savedInChapter || item.SavedAt > targetSaved.SavedAt)
-            .OrderByDescending(item => item.Explicit).ThenByDescending(item => item.SavedAt).FirstOrDefault().Position;
+        var projected = matched.Where(item => item.Explicit || !savedInChapter || item.Source.SavedAt > targetSaved.SavedAt)
+            .Where(item => item.Explicit && fromManifest is null ||
+                (item.Explicit ? fromManifest : item.Source.SavedManifest) == item.Alignment.ManifestFor(item.Source.ContentId))
+            .OrderByDescending(item => item.Explicit).ThenByDescending(item => item.Source.SavedAt).Take(MaxComparisons)
+            .FirstOrDefault(item => OpenSibling(item.Source) is { } opened && item.Alignment.Matches(item.Source.ContentId, opened.Manifest)).Position;
         return new(projected ?? (requested is not null && !savedInChapter ? new(requested.FirstPage) : null), verifiedSpans);
     }
 
@@ -134,7 +157,7 @@ internal sealed partial class BookReader
         return spans.Select(span =>
         {
             var match = verified.FirstOrDefault(item => item.ReleaseContentId == contentId && item.ChapterId == span.ChapterId &&
-                item.ReleasePages == book.Pages.Count && item.FirstPage == span.FirstPage &&
+                item.Matches(contentId, book.Manifest) && item.FirstPage == span.FirstPage &&
                 item.ChapterPages == span.LastPage - span.FirstPage + 1 && standalone.Contains(item.ChapterContentId));
             return (span, match?.ChapterContentId);
         }).ToArray();
@@ -144,7 +167,7 @@ internal sealed partial class BookReader
         IReadOnlyList<ChapterAlignment> verified, IReadOnlySet<string> standalone, ContinuityAsset[] expected)
     {
         var expectedIds = expected.Select(chapter => chapter.ChapterId).ToHashSet(StringComparer.Ordinal);
-        var alignments = verified.Where(item => item.ReleaseContentId == contentId && item.ReleasePages == book.Pages.Count && expectedIds.Contains(item.ChapterId))
+        var alignments = verified.Where(item => item.ReleaseContentId == contentId && item.Matches(contentId, book.Manifest) && expectedIds.Contains(item.ChapterId))
             .GroupBy(item => item.ChapterId, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
         var chapters = new List<(ChapterSpan Span, string? StandaloneId)>();
         foreach (var chapter in expected)

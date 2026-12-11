@@ -25,6 +25,7 @@ import { currentWebLocation, navigate, replaceReaderLocation } from './navigatio
 type ReadingPosition = { pageIndex: number; scrollOffset?: number };
 type Progress = ReadingPosition & { revision: number; completed: boolean };
 type Book = { title: string; pageCount: number; pageRevision: number; progress: Progress;
+  manifestFingerprint?: string;
   pageSizes: ReaderPageSize[];
   continuity?: { resume: ReadingPosition | null; chapters: { chapter: string; volume: string; firstPage: number; lastPage: number }[] } | null;
   canSaveProfile: boolean;
@@ -85,9 +86,9 @@ function updateId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey, intake, doNotTrack, resumeEnding, releaseContext, switchFrom, switchPage }: {
+export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey, intake, doNotTrack, resumeEnding, releaseContext, switchFrom, switchPage, switchManifest }: {
   contentId: string; back: string; backLabel: string; onSignedOut: () => void; fileId?: string; rootId?: string; seriesKey?: string;
-  intake: boolean; doNotTrack: boolean; resumeEnding: boolean; releaseContext: ReaderReleaseContext; switchFrom?: string; switchPage?: string;
+  intake: boolean; doNotTrack: boolean; resumeEnding: boolean; releaseContext: ReaderReleaseContext; switchFrom?: string; switchPage?: string; switchManifest?: string;
 }) {
   const initialUrl = '/api/reader/' + contentId;
   const source = new URLSearchParams();
@@ -102,6 +103,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     if (switchFrom && /^[a-f0-9]{32}$/i.test(switchFrom) && switchPage && /^\d{1,4}$/.test(switchPage)) {
       source.set('fromContent', switchFrom);
       source.set('fromPage', switchPage);
+      if (switchManifest && /^[a-f0-9]{64}$/i.test(switchManifest)) source.set('fromManifest', switchManifest);
     }
   }
   const bookUrl = source.size ? initialUrl + '?' + source.toString() : initialUrl;
@@ -466,7 +468,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     try {
       const response = await fetch(`/api/reader/${current.id}/progress?${current.query}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify(update),
+        body: JSON.stringify({ ...update, expectedManifest: current.book.manifestFingerprint }),
       });
       if (response.status === 401) {
         onSignedOut();
@@ -603,6 +605,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
           <Button className={headerButton} ref={visibilityButton} variant="ghost" icon={EyeOff} aria-label="Hide controls" title="Hide controls" onClick={toggleControls} />
           <Button className={headerButton} variant="ghost" icon={BookOpen} aria-label="Series metadata" title="Series metadata" onClick={() => setDialog('series')} />
           <ReaderReleaseMenu url={url + '/releases'} source={release?.query ?? ''} contentId={visibleRelease}
+            manifest={book.manifestFingerprint}
             preview={intake} doNotTrack={doNotTrack} context={activeReleaseContext} page={page} revision={releaseRevision} className={headerButton} onSignedOut={onSignedOut} />
           <EditReleaseTags rootId={book.file.rootId} fileId={book.file.id} iconOnly className={headerButton}
             onSignedOut={onSignedOut} onSaved={() => setReleaseRevision(value => value + 1)} />

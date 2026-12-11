@@ -78,9 +78,8 @@ internal static class YomiReadingEndpoints
             if (!ReaderEndpoints.TryContentId(contentId, out var content)) return Results.NotFound();
             var slice = store.ReadYomiChapterSlice(root, content);
             var book = books.Open(slice?.ContentId ?? content, cancellation, publishedRoot: root);
-            if (book is null || slice is not null && slice.FirstPage + slice.PageCount > book.Pages.Count)
-                return ReaderEndpoints.Unavailable();
-            return Results.Ok(new { PageCount = slice?.PageCount ?? book.Pages.Count, BookReader.PageRevision });
+            if (book is null) return ReaderEndpoints.Unavailable();
+            return Results.Ok(new { PageCount = slice?.Matches(book.Manifest) == true ? slice.PageCount : book.Pages.Count, BookReader.PageRevision });
         });
 
         reading.MapGet("/chapters/{root:guid}/{contentId}/pages/{index:int}", (Guid root, string contentId, int index,
@@ -88,9 +87,17 @@ internal static class YomiReadingEndpoints
         {
             if (!ReaderEndpoints.TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
             var slice = store.ReadYomiChapterSlice(root, content);
-            if (slice is not null && index >= slice.PageCount) return Results.NotFound();
-            return ReaderEndpoints.ReadPage(context, books, store, slice?.ContentId ?? content, index + (slice?.FirstPage ?? 0),
-                revision, cancellation, publishedRoot: root);
+            if (slice is null) return ReaderEndpoints.ReadPage(context, books, store, content, index, revision, cancellation, publishedRoot: root);
+            var manifest = books.CachedManifest(slice.ContentId) ?? books.Open(slice.ContentId, cancellation, publishedRoot: root)?.Manifest;
+            if (manifest is null) return ReaderEndpoints.Unavailable();
+            if (slice.Matches(manifest))
+            {
+                if (index >= slice.PageCount) return Results.NotFound();
+                index += slice.FirstPage;
+            }
+            // A virtual chapter URL may now serve the full file. Always revalidate its cached pages.
+            return ReaderEndpoints.ReadPage(context, books, store, slice.ContentId, index, null, cancellation, publishedRoot: root,
+                virtualManifest: manifest.Fingerprint);
         });
     }
 
@@ -172,7 +179,7 @@ internal static class YomiReadingEndpoints
                 chapterEntries.Add(id);
                 if (items.TryAdd(id, new(id, $"Vol. {volume}, Chapter {span.Chapter} · {Path.GetFileNameWithoutExtension(file.RelativePath)}",
                     volume, null, span.Chapter)))
-                    slices.Add(new(id, content, span.FirstPage, span.LastPage - span.FirstPage + 1));
+                    slices.Add(new(id, content, span.FirstPage, span.LastPage - span.FirstPage + 1, BookReader.PageRevision, book.Manifest.Fingerprint));
             }
         }
         store.SaveYomiChapterSlices(root, slices);

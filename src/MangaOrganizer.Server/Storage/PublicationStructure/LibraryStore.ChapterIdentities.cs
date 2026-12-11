@@ -205,6 +205,7 @@ internal sealed partial class LibraryStore
                 AND f.root_id = $root AND {{GroupSeriesKeys}}
             JOIN coverage c ON c.content_id = alignment.chapter_content_id AND c.volume = tuple.volume AND c.chapter = tuple.label
             WHERE alignment.page_revision = {{BookReader.PageRevision}}
+                AND alignment.chapter_manifest IS NOT NULL AND alignment.release_manifest IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM coverage actual WHERE actual.content_id = archive.content_id)
         )
         """;

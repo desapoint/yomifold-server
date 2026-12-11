@@ -1,10 +1,21 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
 using SharpCompress.Crypto;
 
 namespace MangaOrganizer.Server;
 
 internal sealed record ArchivePage(string Name, int Width, int Height, long Length, uint? Checksum);
-internal sealed record ReaderBook(string Title, IReadOnlyList<ArchivePage> Pages, ReaderSource Source);
+internal sealed record ReaderManifest(IReadOnlyList<ArchivePage> Pages, string Fingerprint)
+{
+    public static ReaderManifest Create(IReadOnlyList<ArchivePage> pages) => new(pages,
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { BookReader.PageRevision, Pages = pages }))));
+}
+
+internal sealed record ReaderBook(string Title, ReaderManifest Manifest, ReaderSource Source)
+{
+    public IReadOnlyList<ArchivePage> Pages => Manifest.Pages;
+}
 
 internal sealed partial class BookReader(LibraryStore store) : IDisposable
 {
@@ -28,25 +39,30 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
             if (file is null) continue;
-            var pages = source.Format == LooseImagePages.Format
-                ? ReadLoose(file, source, cancellationToken, archive => CachedManifest(contentId) ?? BuildManifest(archive, cancellationToken))
+            var manifest = source.Format == LooseImagePages.Format
+                ? ReadLoose(file, source, cancellationToken, archive => CachedManifest(contentId) ?? BuildReaderManifest(BuildManifest(archive, cancellationToken)))
                 : ReadVerified(file, source, contentId, cancellationToken, stream =>
-                CachedManifest(contentId) ?? BuildManifest(stream, cancellationToken));
-            if (pages is null) continue;
-            manifests.Set(contentId, pages, new MemoryCacheEntryOptions { Size = pages.Count, SlidingExpiration = TimeSpan.FromMinutes(12) });
-            return new(file.Name, pages, source);
+                CachedManifest(contentId) ?? BuildReaderManifest(BuildManifest(stream, cancellationToken)));
+            if (manifest is null) continue;
+            manifests.Set(contentId, manifest, new MemoryCacheEntryOptions { Size = manifest.Pages.Count, SlidingExpiration = TimeSpan.FromMinutes(12) });
+            return new(file.Name, manifest, source);
         }
         return null;
     }
 
     public RasterImage? Page(string contentId, int index, CancellationToken cancellationToken, out int? pageCount, Guid? publishedRoot = null)
+        => Page(contentId, index, cancellationToken, out pageCount, out _, publishedRoot);
+
+    internal RasterImage? Page(string contentId, int index, CancellationToken cancellationToken, out int? pageCount,
+        out string? manifestFingerprint, Guid? publishedRoot = null)
     {
         var manifest = CachedManifest(contentId);
-        if (manifest is null || index < 0 || index >= manifest.Count)
-            manifest = Open(contentId, cancellationToken, publishedRoot: publishedRoot)?.Pages;
-        pageCount = manifest?.Count;
-        return manifest is not null && index >= 0 && index < manifest.Count
-            ? Page(contentId, manifest[index], cancellationToken, publishedRoot) : null;
+        if (manifest is null || index < 0 || index >= manifest.Pages.Count)
+            manifest = Open(contentId, cancellationToken, publishedRoot: publishedRoot)?.Manifest;
+        pageCount = manifest?.Pages.Count;
+        manifestFingerprint = manifest?.Fingerprint;
+        return manifest is not null && index >= 0 && index < manifest.Pages.Count
+            ? Page(contentId, manifest.Pages[index], cancellationToken, publishedRoot) : null;
     }
 
     private RasterImage? Page(string contentId, ArchivePage expected, CancellationToken cancellationToken, Guid? publishedRoot)
@@ -100,8 +116,11 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
         alignmentCache.Dispose();
     }
 
-    private IReadOnlyList<ArchivePage>? CachedManifest(string contentId) =>
-        manifests.TryGetValue<IReadOnlyList<ArchivePage>>(contentId, out var pages) ? pages : null;
+    internal ReaderManifest? CachedManifest(string contentId) =>
+        manifests.TryGetValue<ReaderManifest>(contentId, out var manifest) ? manifest : null;
+
+    private static ReaderManifest? BuildReaderManifest(IReadOnlyList<ArchivePage>? pages) =>
+        pages is null ? null : ReaderManifest.Create(pages);
 
     private static RasterImage? ReadImage(Stream stream, ArchivePage expected, bool checkChecksum)
     {

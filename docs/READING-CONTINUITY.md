@@ -23,6 +23,8 @@ Treat explicitly indexed chapter folders, chapter-specific page filenames and lo
 
 T04 qualifies physical observations from explicit archive folders and repeated chapter labels in page filenames using the reader's manifest. ComicInfo roles and bookmarks retain both the source index and reader position. T05 publishes those observations during scans. Additional reader slices depend on the later reconciliation work. [Archive structure extraction](T04-ARCHIVE-STRUCTURE.md) · [Scan-time publication](T05-SCAN-ARCHIVE-EVIDENCE.md)
 
+T08 binds existing reader offsets and cross-release transfers to the ordered manifests. A stale range leaves the full readable file available, with its own saved position. [Reader offset versioning](T08-READER-OFFSET-VERSIONING.md)
+
 Opening a chapter at a verified boundary starts there if no chapter-specific resume exists. A saved physical resume for another chapter in the same volume does not override it. A missing or uncertain range keeps the archive readable and clearly offers full-file open or manual review.
 
 ## Switching inside the reader

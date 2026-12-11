@@ -206,6 +206,7 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
       intake={intake} doNotTrack={doNotTrack} resumeEnding={!doNotTrack && query.get('atEnding') === 'true'}
       releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume') }}
       switchFrom={query.get('fromContent') ?? undefined} switchPage={query.get('fromPage') ?? undefined}
+      switchManifest={query.get('fromManifest') ?? undefined}
       back={back} backLabel={intake ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} />;
   }
 
