@@ -4,7 +4,10 @@ using System.Text.Json.Serialization;
 namespace MangaOrganizer.Server;
 
 internal sealed record ReaderContinuation(string ContentId, string FileId, Guid RootId, string SeriesKey,
-    string? Volume, string? Chapter, bool VolumeArchive, string? Release = null, string? Node = null, string? Label = null);
+    string? Volume, string? Chapter, bool VolumeArchive,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Release = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Node = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Label = null);
 internal sealed record MissingReleaseRange(int First, int Last);
 internal sealed record ReaderManifestPosition(string ManifestId, int Ordinal);
 internal sealed record MissingChapterLabel(string? Volume, string Chapter, string ChapterId)
