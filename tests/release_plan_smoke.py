@@ -17,12 +17,12 @@ def git(repo, *args):
     return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
 
 
-def plan(repo, env, event, ref, prs=(), before=""):
+def plan(repo, env, event, ref, prs=(), before="", base=""):
     output = Path(repo, "plan.txt")
     output.unlink(missing_ok=True)
     subprocess.run(["bash", PLAN], cwd=repo, check=True, env={
         **env, "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.rsplit("/", 1)[-1],
-        "GITHUB_OUTPUT": str(output), "FIXTURE_PRS": json.dumps([prs]), "PUSH_BEFORE": before,
+        "GITHUB_OUTPUT": str(output), "FIXTURE_PRS": json.dumps([prs]), "PUSH_BEFORE": before, "PR_BASE_SHA": base,
     })
     return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
@@ -58,27 +58,38 @@ def verify(repo):
     assert template.findtext("Repository") == image
     assert template.findtext("Registry") == f"{project_url}/pkgs/container/manga-organizer"
     assert template.findtext("Icon") == f"{project_url}/raw/refs/heads/main/client/public/yomifold.png"
-    assert plan(repo, env, "pull_request", "refs/pull/95/merge")["publish"] == "false"
+    assert json.loads(later["native_targets"]) == ["win-x64", "linux-x64", "linux-arm64"]
+    assert json.loads(later["docker_targets"]) == ["amd64", "arm64"]
+    preview = plan(repo, env, "workflow_dispatch", "refs/heads/main")
+    assert preview["publish"] == "false" and preview["native_targets"] == later["native_targets"]
+    pr = plan(repo, env, "pull_request", "refs/pull/95/merge")
+    assert pr["publish"] == "false" and json.loads(pr["docker_targets"]) == ["amd64"]
+    assert json.loads(pr["native_targets"]) == ["linux-x64", "win-x64"]
     assert plan(repo, env, "push", "refs/tags/v0.1.0-prerelease.12") == {"build": "false"}
 
     git(repo, "tag", "v0.1.0")
     stable = plan(repo, env, "push", "refs/tags/v0.1.0")
     assert stable["tag"] == "v0.1.0" and stable["publish"] == "true" and stable["prerelease"] == "false"
+    assert stable["native_targets"] == later["native_targets"] and stable["docker_targets"] == later["docker_targets"]
     snapshot = plan(repo, env, "push", "refs/heads/main", [merged(95, "2026-12-04T01:02:03Z")])
     assert snapshot["tag"] == "v0.1.1-snapshot.20261204010203.95"
 
     before_changes = sha
-    for filename, build in (
-        ("docs/ROADMAP.md", False),
-        ("extensions/mihon/build.gradle.kts", False),
-        ("tests/foundation_smoke.py", False),
-        ("client/src/main.tsx", True),
-        ("src/MangaOrganizer.Server/Program.cs", True),
-        ("src/MangaOrganizer.Server/Providers/Metadata/MangaDex/MangaDexMetadataProvider.cs", True),
-        ("docs/INSTALL.md", True),
-        ("THIRD-PARTY-NOTICES.txt", True),
-        ("Dockerfile", True),
-        ("README.md", False),
+    for filename, build, windows in (
+        ("docs/ROADMAP.md", False, False),
+        ("extensions/mihon/build.gradle.kts", False, False),
+        ("tests/foundation_smoke.py", False, False),
+        ("client/src/main.tsx", True, False),
+        ("src/MangaOrganizer.Server/Program.cs", True, True),
+        ("src/MangaOrganizer.Server/Scanning/LibraryScanner.cs", True, True),
+        ("src/MangaOrganizer.Server/PortableUpdate.cs", True, True),
+        ("src/MangaOrganizer.Server/WindowsAppLauncher.cs", True, True),
+        ("src/MangaOrganizer.Server/Providers/Metadata/MangaDex/MangaDexMetadataProvider.cs", True, False),
+        ("packaging/windows/installer.iss", True, True),
+        ("docs/INSTALL.md", True, True),
+        ("THIRD-PARTY-NOTICES.txt", True, False),
+        ("Dockerfile", True, False),
+        ("README.md", False, False),
     ):
         before = sha
         target = Path(repo, filename)
@@ -94,6 +105,8 @@ def verify(repo):
             assert result["build"] == result["publish"] == "true", (filename, result)
         else:
             assert result == {"build": "false"}, (filename, result)
+        result = plan(repo, event_env, "pull_request", "refs/pull/95/merge", base=before)
+        assert json.loads(result["native_targets"]) == ["linux-x64"] + (["win-x64"] if windows else []), (filename, result)
 
     # A push can combine several commits and finish with a change that does not affect the server.
     assert plan(repo, event_env, "push", "refs/heads/main", [merged(101, "2026-12-04T01:02:03Z")], before_changes)["build"] == "true"

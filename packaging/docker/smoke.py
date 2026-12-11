@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
-from foundation_smoke import Browser, wait_for_server
+from foundation_smoke import Browser, verify_package_webui, wait_for_server
 
 
 artifacts = Path(sys.argv[1])
@@ -39,13 +39,25 @@ with TemporaryDirectory() as temporary:
     subprocess.run([*compose, "config", "--quiet"], cwd=path, env=env, check=True)
     try:
         subprocess.run([*compose, "up", "--detach", "--pull", "never"], cwd=path, env=env, check=True)
-        address = subprocess.check_output([*compose, "port", "manga-organizer", "8787"], cwd=path, env=env, text=True).strip()
-        assert address.startswith("127.0.0.1:")
-        wait_for_server(f"http://{address}")
-        browser = Browser(f"http://{address}")
+
+        def connect():
+            address = subprocess.check_output([*compose, "port", "manga-organizer", "8787"], cwd=path, env=env, text=True).strip()
+            assert address.startswith("127.0.0.1:")
+            url = f"http://{address}"
+            wait_for_server(url)
+            return Browser(url)
+
+        browser = connect()
+        verify_package_webui(browser)
         browser.sign_in(password)
+        identity = browser.server_id()
         (root,) = browser.roots()
         assert browser.scan(root["id"])["fileCount"] == 1
+        assert browser.files(root["id"])["items"][0]["relativePath"] == "Chapter 01.cbz"
+        subprocess.run([*compose, "restart", "manga-organizer"], cwd=path, env=env, check=True)
+        browser = connect()
+        browser.sign_in(password)
+        assert browser.server_id() == identity
         assert browser.files(root["id"])["items"][0]["relativePath"] == "Chapter 01.cbz"
     except Exception:
         subprocess.run([*compose, "logs"], cwd=path, env=env, check=False)

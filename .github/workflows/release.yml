@@ -30,18 +30,22 @@ jobs:
       pr: ${{ steps.plan.outputs.pr }}
       merged: ${{ steps.plan.outputs.merged }}
       image: ${{ steps.plan.outputs.image }}
+      native_targets: ${{ steps.plan.outputs.native_targets }}
+      docker_targets: ${{ steps.plan.outputs.docker_targets }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Verify development and stable version planning
+        if: github.event_name == 'pull_request'
         run: python tests/release_plan_smoke.py
       - id: plan
         run: bash packaging/release-plan.sh
         env:
           GH_TOKEN: ${{ github.token }}
           PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
   web:
     needs: plan
@@ -61,7 +65,9 @@ jobs:
       - working-directory: client
         run: npm ci && npm run build
       - run: node --test tests/file_coverage.test.mjs tests/series_chapter_map.test.mjs tests/provider_presentation.test.mjs
+        if: github.event_name == 'pull_request'
       - run: python3 tests/metadata_architecture.py
+        if: github.event_name == 'pull_request'
       - uses: actions/upload-artifact@v6
         with:
           name: web-dist
@@ -70,19 +76,13 @@ jobs:
 
   native:
     needs: [plan, web]
-    name: Package ${{ matrix.rid }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ github.event_name == 'pull_request' && 'Verify' || 'Package' }} ${{ matrix.rid }}
+    runs-on: ${{ matrix.rid == 'win-x64' && 'windows-2025' || matrix.rid == 'linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2025
-            rid: win-x64
-          - os: ubuntu-24.04
-            rid: linux-x64
-          - os: ubuntu-24.04-arm
-            rid: linux-arm64
+        rid: ${{ fromJSON(needs.plan.outputs.native_targets) }}
     env:
       RID: ${{ matrix.rid }}
       TAG: ${{ needs.plan.outputs.tag }}
@@ -108,12 +108,16 @@ jobs:
           dotnet restore src/MangaOrganizer.Server --locked-mode -p:SelfContained=true
           dotnet publish src/MangaOrganizer.Server --no-restore --self-contained -r "$RID" -c Release \
             -p:Version="${TAG#v}" -p:SourceRevisionId="$GITHUB_SHA" -o release-payload
+      - name: Prepare package files
+        if: github.event_name != 'pull_request' || runner.os == 'Windows'
+        shell: bash
+        run: |
           python packaging/runtime-notices.py release-payload
           cp docs/INSTALL.md release-payload/INSTALL.md
           python packaging/portable-manifest.py release-payload
           mkdir -p release-out release-check
       - name: Run native regression and migration suites
-        if: matrix.rid != 'linux-arm64'
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
         shell: bash
         run: |
           dotnet run --project tests/provider_scheduling --configuration Release
@@ -121,7 +125,6 @@ jobs:
           python tests/t04_archive_fixtures.py "$RUNNER_TEMP/t04-archives"
           dotnet run --project tests/publication_evidence --configuration Release -- "$RUNNER_TEMP/t04-archives"
           executable=release-payload/MangaOrganizer.Server
-          if [[ "$RUNNER_OS" == Windows ]]; then executable+=.exe; fi
           python tests/migrations_smoke.py --app "$executable"
           python tests/t05_scan_evidence.py --app "$executable"
           python tests/t06_numbering_review.py --app "$executable"
@@ -129,8 +132,15 @@ jobs:
           python tests/t08_reader_offsets.py --app "$executable"
           python tests/reader_chapter_entry.py --app "$executable"
           python tests/maintenance_smoke.py --app "$executable"
+          python tests/foundation_smoke.py --app "$executable"
+      - name: Verify Windows migrations and scanning
+        if: github.event_name == 'pull_request' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          python tests/migrations_smoke.py --app release-payload/MangaOrganizer.Server.exe
+          python tests/t05_scan_evidence.py --app release-payload/MangaOrganizer.Server.exe
       - name: Package and smoke-test Windows ZIP
-        if: runner.os == 'Windows'
+        if: github.event_name != 'pull_request' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -141,7 +151,7 @@ jobs:
           if (!(Test-Path -LiteralPath release-check/.manga-organizer-payload)) {
             throw 'The Windows portable archive is missing its update manifest.'
           }
-          python tests/foundation_smoke.py --app release-check/MangaOrganizer.Server.exe
+          python tests/foundation_smoke.py --installed-app release-check/MangaOrganizer.Server.exe
       - name: Package and smoke-test Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -149,14 +159,16 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           ./packaging/windows/package.ps1 -Version ($env:TAG.TrimStart('v')) -Payload release-payload -OutputDir release-out
       - name: Package and smoke-test Linux archive
-        if: runner.os == 'Linux'
+        if: github.event_name != 'pull_request' && runner.os == 'Linux'
         shell: bash
         run: |
           artifact="release-out/MangaOrganizer-$RID.tar.gz"
           tar -czf "$artifact" -C release-payload .
           tar -xzf "$artifact" -C release-check
-          python tests/foundation_smoke.py --app release-check/MangaOrganizer.Server
+          test -f release-check/.manga-organizer-payload
+          python tests/foundation_smoke.py --installed-app release-check/MangaOrganizer.Server
       - uses: actions/upload-artifact@v6
+        if: github.event_name != 'pull_request'
         with:
           name: native-${{ matrix.rid }}
           path: release-out/*
@@ -165,17 +177,13 @@ jobs:
 
   docker:
     needs: [plan, web]
-    name: Package Docker ${{ matrix.arch }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ github.event_name == 'pull_request' && 'Verify' || 'Package' }} Docker ${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            arch: amd64
-          - os: ubuntu-24.04-arm
-            arch: arm64
+        arch: ${{ fromJSON(needs.plan.outputs.docker_targets) }}
     env:
       ARCH: ${{ matrix.arch }}
       TAG: ${{ needs.plan.outputs.tag }}
@@ -192,14 +200,17 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install Pillow==12.2.0
-      - name: Build and verify the image
+      - name: Build the image
         run: |
           docker build --platform "linux/$ARCH" --tag "$IMAGE:$TAG" --build-arg "VERSION=${TAG#v}" \
             --build-context "web-dist=$RUNNER_TEMP/web-dist" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=${TAG#v}" .
-          python tests/foundation_smoke.py --image "$IMAGE:$TAG"
+      - name: Run Docker regressions
+        if: github.event_name == 'pull_request'
+        run: python tests/foundation_smoke.py --image "$IMAGE:$TAG"
       - name: Verify offline Docker installation from the image archive
+        if: github.event_name != 'pull_request'
         run: |
           mkdir -p release-out
           archive="release-out/MangaOrganizer-docker-$ARCH.tar.gz"
@@ -209,6 +220,7 @@ jobs:
           python packaging/docker/bundle.py "$RUNNER_TEMP/bundle" "$IMAGE:$TAG" "$IMAGE:$TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           python packaging/docker/smoke.py "$RUNNER_TEMP/bundle" "$IMAGE:$TAG"
       - uses: actions/upload-artifact@v6
+        if: github.event_name != 'pull_request'
         with:
           name: docker-${{ matrix.arch }}
           path: release-out/*
