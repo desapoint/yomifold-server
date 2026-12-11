@@ -63,9 +63,11 @@ internal static class ReaderEndpoints
                 if (chapter is not null && !BookNumbers.IsChapter(chapter) || volume is not null && !BookNumbers.IsNumber(volume) ||
                     fromContent is not null && !TryContentId(fromContent, out _) || fromPage < 0 ||
                     fromManifest is not null && (fromManifest.Length != 64 || !fromManifest.All(char.IsAsciiHexDigit))) return Results.BadRequest();
+                // An explicit chapter or edition switch needs its starting page before the reader opens.
+                var discoverBeforeOpening = deferDiscovery != true || chapter is not null || fromContent is not null;
                 readingContinuity = books.ReadContinuity(book, content, owner,
                     chapter is null ? null : BookNumbers.ChapterLabel(chapter), volume is null ? null : BookNumbers.Canonical(volume),
-                    fromContent?.ToLowerInvariant(), fromPage, cancellationToken, discover: deferDiscovery != true || fromContent is not null,
+                    fromContent?.ToLowerInvariant(), fromPage, cancellationToken, discover: discoverBeforeOpening,
                     fromManifest: fromManifest?.ToLowerInvariant());
             }
 
