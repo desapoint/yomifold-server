@@ -4,6 +4,7 @@ import datetime
 import json
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -40,7 +41,7 @@ def verify(app):
             assert report["keepDays"] == 0 and report["upgradeBackups"]["count"] == 2, report
             assert report["maintenanceBackups"]["count"] == 1
             assert old.exists() and latest.exists() and protected.exists()
-            with sqlite3.connect(data / "cover-cache.sqlite") as artwork:
+            with closing(sqlite3.connect(data / "cover-cache.sqlite")) as artwork, artwork:
                 artwork.execute("INSERT INTO image(sha256,data,encoder_version) VALUES (?, ?, 1)", (orphan, b"unused"))
             browser.request("/api/maintenance/cache/maintain", 400, method="POST", body={})
             browser.request("/api/maintenance/backup-retention", 400, method="POST", body={"keepDays": 30})
@@ -56,11 +57,11 @@ def verify(app):
                     break
                 time.sleep(.1)
             assert not old.exists() and latest.exists() and protected.exists() and modified.exists()
-            with sqlite3.connect(data / "cover-cache.sqlite") as artwork:
+            with closing(sqlite3.connect(data / "cover-cache.sqlite")) as artwork, artwork:
                 assert artwork.execute("SELECT COUNT(*) FROM image WHERE sha256=?", (orphan,)).fetchone() == (1,), "Startup must not clear caches."
             result = json.loads(browser.request("/api/maintenance/cache/maintain", 200, method="POST", token=browser.csrf(), body={}))
             assert result["images"] == 1 and result["imageBytes"] == 6, result
-            with sqlite3.connect(data / "cover-cache.sqlite") as artwork:
+            with closing(sqlite3.connect(data / "cover-cache.sqlite")) as artwork, artwork:
                 assert artwork.execute("SELECT COUNT(*) FROM image WHERE sha256=?", (orphan,)).fetchone() == (0,)
             assert json.loads(browser.request("/api/maintenance/storage", 200))["keepDays"] == 30
     print("Passed explicit cache maintenance and opt-in backup retention.")
