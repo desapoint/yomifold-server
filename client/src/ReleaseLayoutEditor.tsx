@@ -8,12 +8,15 @@ import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
 type PageReference = { contentId: string; manifest: string; index: number };
 type LayoutItem = { id: string; parentId: string | null; kind: 'volume' | 'chapter' | 'page'; label?: string;
   title?: string; page?: PageReference; extra?: boolean };
-type Layout = { name: string; language?: string; publisher?: string; description?: string; items: LayoutItem[] };
-type Edition = { id: string; revision: number; isDefault: boolean; layout: Layout };
+type Layout = { name: string; language?: string; publisher?: string; description?: string; edition?: string;
+  group?: string; cover?: PageReference; items: LayoutItem[] };
+type DefaultSources = { mapped: number; alternatives: number; unavailable: number; beyondLayoutLimit: number };
+type Edition = { id: string; revision: number; isDefault: boolean; layout: Layout; defaultSources?: DefaultSources };
 type Summary = { id: string; revision: number; name: string; isDefault?: boolean };
 type Revision = { revision: number; savedAt: string };
 type MihonExport = { releaseId: string; order: 'layout' | 'number'; numbering: 'release' | 'sequential' };
-type Draft = { baseline: Layout | null; revision: number; past: Layout[]; current: Layout; future: Layout[] };
+type Draft = { baseline: Layout | null; revision: number; past: Layout[]; current: Layout; future: Layout[];
+  defaultSources?: DefaultSources };
 const visibleLimit = 80;
 const assignmentModes = [{ value: 'move', label: 'Move' }, { value: 'add', label: 'Add' }] as const;
 
@@ -63,6 +66,13 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
   const draft = drafts[selected];
   const summary = releases.find(item => item.id === selected);
   const layout = draft?.current;
+  const cover = layout?.cover;
+  const savedCover = draft?.baseline?.cover;
+  const revision = draft?.revision ?? 0;
+  const coverUrl = cover && (revision > 0 && cover.contentId === savedCover?.contentId &&
+    cover.manifest === savedCover.manifest && cover.index === savedCover.index
+    ? `${url}/${selected}/cover?revision=${revision}`
+    : `/api/reader/${cover.contentId}/pages/${cover.index}`);
   const nodes = layout?.items.filter(item => item.kind !== 'page') ?? [];
   const nodesById = new Map(nodes.map(item => [item.id, item]));
   const filesByContent = new Map(files.map(file => [file.contentId, file.relativePath]));
@@ -112,7 +122,9 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
       if (response.status === 401) onSignedOut();
       if (!response.ok) throw new Error('Could not load this release.');
       const edition = await response.json() as Edition;
-      if (!abort.signal.aborted) setDrafts(current => ({ ...current, [edition.id]: emptyDraft(edition.layout, edition.revision) }));
+      if (!abort.signal.aborted) setDrafts(current => ({ ...current, [edition.id]: {
+        ...emptyDraft(edition.layout, edition.revision), defaultSources: edition.defaultSources,
+      } }));
     }).catch(failure => { if (!abort.signal.aborted) failed(failure); });
     return () => abort.abort();
   }, [url, selected, hasDraft, onSignedOut]);
@@ -169,7 +181,8 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
     const id = releaseId();
     const source = copy?.items.filter(item => includePages || item.kind !== 'page') ?? [];
     const ids = new Map(source.map(item => [item.id, releaseId()]));
-    const next = { ...copy, name: copy ? `${copy.name.slice(0, 154)} copy` : 'New release',
+    const next = { ...copy, cover: includePages ? copy?.cover : undefined,
+      name: copy ? `${copy.name.slice(0, 154)} copy` : 'New release',
       items: source.map(item => ({ ...item, id: ids.get(item.id)!, parentId: item.parentId ? ids.get(item.parentId)! : null })) };
     setReleases(current => [...current, { id, name: next.name, revision: 0 }]);
     setDrafts(current => ({ ...current, [id]: emptyDraft(next, 0, true) }));
@@ -288,7 +301,8 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
         const next = { ...current };
         for (const edition of editions) {
           const draft = next[edition.id];
-          if (draft) next[edition.id] = { ...draft, revision: edition.revision, current: edition.layout, baseline: edition.layout };
+          if (draft) next[edition.id] = { ...draft, revision: edition.revision, current: edition.layout,
+            baseline: edition.layout, defaultSources: edition.defaultSources };
         }
         return next;
       });
@@ -402,6 +416,12 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
       {layout && <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <section aria-label="Source files" className="grid content-start gap-3 rounded-lg border border-line p-3">
           <h3 className="m-0 text-sm">Source files</h3>
+          {draft?.defaultSources && <p className="m-0 text-sm text-muted">
+            {draft.defaultSources.mapped} sources mapped from this folder.
+            {draft.defaultSources.alternatives > 0 && ` ${draft.defaultSources.alternatives} alternatives are available below.`}
+            {draft.defaultSources.unavailable > 0 && ` ${draft.defaultSources.unavailable} could not be read.`}
+            {draft.defaultSources.beyondLayoutLimit > 0 && ` ${draft.defaultSources.beyondLayoutLimit} exceed this layout’s page limit.`}
+          </p>}
           <Select label="Source file" value={selectedFile} onChange={id => { setBook(null); setAutoMapResult(null); setSelectedFile(id); setFirst('1'); }}
             options={[{ value: '', label: 'Choose a file' }, ...files.filter(file => !!file.contentId)
               .map(file => ({ value: file.id, label: file.relativePath }))]} />
@@ -414,7 +434,16 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
           </div>
           <SegmentedControl label="Page assignment mode" value={assignmentMode} options={assignmentModes} onChange={setAssignmentMode} />
           <Button variant="secondary" onClick={addPages}>{assignmentMode === 'add' ? 'Add' : 'Move'} pages to destination</Button>
-          <Button variant="ghost" disabled={extras} onClick={autoMap}>Auto-map verified chapters</Button></>}
+          <Button variant="ghost" disabled={extras} onClick={autoMap}>Auto-map verified chapters</Button>
+          <Button variant="ghost" disabled={!contentId || !Number.isInteger(+first) || +first < 1 || +first > book.pageCount}
+            onClick={() => {
+              if (contentId) update({ ...layout, cover: { contentId, manifest: book.manifestFingerprint, index: +first - 1 } });
+            }}>Use first selected page as release cover</Button></>}
+          {coverUrl && <div className="grid justify-items-start gap-2">
+            <img className="max-h-40 max-w-full rounded-md object-contain" alt="Release cover"
+              src={coverUrl} />
+            <Button variant="ghost" onClick={() => update({ ...layout, cover: undefined })}>Clear release cover</Button>
+          </div>}
           {autoMapResult && <details open className="rounded-lg border border-line p-2 text-sm">
             <summary>{autoMapResult.assigned} pages added · {autoMapResult.unresolved} still unassigned</summary>
             {!!autoMapResult.issues.length && <ul className="mb-0 grid gap-1 pl-5">
@@ -428,6 +457,10 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
               onChange={event => update({ ...layout, name: event.target.value })} /></label>
             <label className="grid gap-1 text-sm">Language code<input value={layout.language ?? ''} maxLength={35}
               onChange={event => update({ ...layout, language: event.target.value })} /></label>
+            <label className="grid gap-1 text-sm">Edition<input value={layout.edition ?? ''} maxLength={120}
+              onChange={event => update({ ...layout, edition: event.target.value })} /></label>
+            <label className="grid gap-1 text-sm">Release group<input value={layout.group ?? ''} maxLength={120}
+              onChange={event => update({ ...layout, group: event.target.value })} /></label>
             <label className="grid gap-1 text-sm">Publisher<input value={layout.publisher ?? ''} maxLength={160}
               onChange={event => update({ ...layout, publisher: event.target.value })} /></label>
             <label className="grid gap-1 text-sm">Description<textarea value={layout.description ?? ''} maxLength={8000}

@@ -77,7 +77,7 @@ export function VersionsTool({ roots, series, version, onSignedOut, onChanged }:
 }
 
 function SeriesList({ params, version, roots, onSignedOut }: Omit<ToolProps, 'onChanged'> & { params: URLSearchParams; roots: LibraryRoot[] | null }) {
-  const query = useInventoryPage<VersionSeries>('/api/versions/series', version, onSignedOut, params);
+  const query = useInventoryPage<VersionSeries>('/api/releases/series', version, onSignedOut, params);
   return <>
     <ListStatus query={query} empty="No series with alternate release candidates match these filters." />
     {!!query.page?.items.length && <ul aria-label="Series with alternate releases" role="list" className="m-0 grid list-none gap-2 p-0">
@@ -102,7 +102,7 @@ function SeriesList({ params, version, roots, onSignedOut }: Omit<ToolProps, 'on
 }
 
 function ReleaseList({ params, series, version, onSignedOut, onChanged }: ToolProps & { params: URLSearchParams; series: SeriesLocation }) {
-  const query = useInventoryPage<VersionFile>(`/api/versions/${series.rootId}/series/${series.seriesKey}`, version, onSignedOut, params);
+  const query = useInventoryPage<VersionFile>(`/api/releases/${series.rootId}/series/${series.seriesKey}`, version, onSignedOut, params);
   const pageIds = query.page?.items.map(file => file.fileId) ?? [];
   const selection = useInventorySelection(String(query.offset), pageIds);
   return <>

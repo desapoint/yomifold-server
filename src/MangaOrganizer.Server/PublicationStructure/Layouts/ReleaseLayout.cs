@@ -5,15 +5,18 @@ internal sealed record PhysicalReleasePage(string ContentId, string Manifest, in
 internal sealed record ReleaseLayoutItem(string Id, string? ParentId, string Kind, string? Label, string? Title,
     PhysicalReleasePage? Page = null, bool Extra = false);
 
-internal sealed record ReleaseLayout(string Name, string? Language, string? Publisher, string? Description, ReleaseLayoutItem[] Items)
+internal sealed record ReleaseLayout(string Name, string? Language, string? Publisher, string? Description, ReleaseLayoutItem[] Items,
+    string? Edition = null, string? Group = null, PhysicalReleasePage? Cover = null)
 {
     public const int MaxItems = 16_000;
     public const string OtherPages = "other-pages";
+    public const string CoverPages = "cover";
 
     public bool IsValid()
     {
         if (!ValidText(Name, 160) || string.IsNullOrWhiteSpace(Name) || !ValidText(Language, 35) ||
             !ValidText(Publisher, 160) || !ValidText(Description, 8_000, multiline: true) ||
+            !ValidText(Edition, 120) || !ValidText(Group, 120) || Cover is not null && !ValidPage(Cover) ||
             Items is null || Items.Length > MaxItems)
             return false;
 
@@ -28,8 +31,8 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
                 case "chapter" when !item.Extra && item.Page is null && item.Label is { } chapter && BookNumbers.IsChapter(chapter):
                     if (!ValidText(item.Title, 200)) return false;
                     break;
-                case "page" when item.Label is null && item.Title is null && item.Page is { Index: >= 0 } page:
-                    if (!IsId(page.ContentId, 32) || !IsId(page.Manifest, 64) || !physicalPages.Add(page)) return false;
+                case "page" when item.Label is null && item.Title is null && item.Page is { } page:
+                    if (!ValidPage(page) || !physicalPages.Add(page)) return false;
                     break;
                 default:
                     return false;
@@ -75,8 +78,19 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
         }
 
         Visit("", chapter: false);
+        if (Cover is { } cover) Append(CoverPages, false, cover);
         return sequences.Select(entry => new ReleasePageSequence(entry.Key.Node, entry.Key.Extra, entry.Value));
     }
+
+    public IEnumerable<PhysicalReleasePage> ReferencedPages()
+    {
+        if (Cover is { } cover) yield return cover;
+        foreach (var item in Items)
+            if (item.Page is { } page) yield return page;
+    }
+
+    private static bool ValidPage(PhysicalReleasePage page) =>
+        page.Index >= 0 && IsId(page.ContentId, 32) && IsId(page.Manifest, 64);
 
     internal static bool IsId(string? value, int length) =>
         value?.Length == length && value.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
@@ -85,7 +99,9 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
         value is null || value.Length <= limit && value.All(c => !char.IsControl(c) || multiline && c is '\r' or '\n' or '\t');
 }
 
-internal sealed record ReleaseLayoutEdition(string Id, long Revision, bool IsDefault, ReleaseLayout Layout);
+internal sealed record ReleaseLayoutEdition(string Id, long Revision, bool IsDefault, ReleaseLayout Layout,
+    DefaultLayoutSources? DefaultSources = null);
+internal sealed record DefaultLayoutSources(int Mapped, int Alternatives, int Unavailable, int BeyondLayoutLimit);
 internal sealed record ReleaseLayoutRevision(long Revision, DateTimeOffset SavedAt);
 internal sealed record ReleaseLayoutSummary(string Id, long Revision, bool IsDefault, string Name, string? Language,
     int Chapters, int Pages);

@@ -70,7 +70,13 @@ def verify_offsets(executable, fixture):
             owner.request(f"{LIBRARY_ROOTS}/{root}/series/{key}/metadata", 200, method="PUT", token=owner.csrf(),
                           body={"title": title, "kind": "manga"})
         first, second, volume = (files[item.name]["contentId"] for item in (first_path, second_path, volume_path))
+        volume_file = files[volume_path.name]
         folder_content = files[folder_path.name]["contentId"]
+        legacy_tags = {"language": "fr", "edition": "Digital", "group": "Original Team", "sourceType": "digital"}
+        for entry in (volume_file, unlisted):
+            old_tags = f"/api/versions/{root}/files/{entry['id']}"
+            update(old_tags, {**legacy_tags, "contentId": entry["contentId"], "revision": 0})
+            assert get(old_tags) == get(old_tags.replace("/versions/", "/releases/"))
         coverage = f"{LIBRARY_ROOTS}/{root}/series/{offset_series}/coverage?published=true"
         for content, chapters in ((first, ["1"]), (second, ["2"]), (volume, ["1", "2"])):
             update(coverage, {"contentId": content, "volume": "2", "chapters": chapters})
@@ -94,6 +100,17 @@ def verify_offsets(executable, fixture):
         default, = get(releases_url)
         assert default["isDefault"] and default["revision"] == 0 and default["name"] == "Default"
         default_url = releases_url + "/" + default["id"]
+        projected = get(default_url)
+        projected_layout = projected["layout"]
+        assert projected == get(default_url) and projected["revision"] == 0
+        assert projected["defaultSources"] == {"mapped": 1, "alternatives": 2, "unavailable": 0, "beyondLayoutLimit": 0}, projected
+        assert {key: projected_layout[key] for key in ("language", "edition", "group")} == {
+            key: legacy_tags[key] for key in ("language", "edition", "group")}
+        assert [(row["kind"], row.get("label")) for row in projected_layout["items"] if not row.get("page")] == [
+            ("volume", "2"), ("chapter", "1"), ("chapter", "2")], projected_layout
+        assert [(row["page"]["contentId"], row["page"]["index"]) for row in projected_layout["items"] if row.get("page")] == [
+            (volume, index) for index in range(5)]
+        assert get(default_url + "/history") == []
         volume_node, chapter_node = uuid4().hex, uuid4().hex
 
         def reference(content, manifest, index, parent=None, extra=False):
@@ -104,7 +121,9 @@ def verify_offsets(executable, fixture):
         chapter_pages = [reference(second, chapter_two_manifest, 1, chapter_node),
                          reference(first, source_manifest, 0, chapter_node)]
         extras = reference(second, chapter_two_manifest, 0, chapter_node, extra=True)
-        layout = {"name": "Default", "items": [cover, {"id": volume_node, "kind": "volume", "label": "2"},
+        layout = {"name": "Default", "language": "en", "edition": "Reader's edition", "group": "Example",
+            "publisher": "Example Press", "description": "An independent release", "cover": cover["page"],
+            "items": [cover, {"id": volume_node, "kind": "volume", "label": "2"},
             {"id": chapter_node, "parentId": volume_node, "kind": "chapter", "label": "2"}, *chapter_pages, extras]}
 
         def save_layout(url, label, revision, items=None, status=200):
@@ -112,10 +131,19 @@ def verify_offsets(executable, fixture):
                 body={"layout": {**layout, "name": label, "items": layout["items"] if items is None else items}, "revision": revision})
             return json.loads(response) if response else None
 
-        assert save_layout(default_url, "Default", 0)["revision"] == 1
+        saved_default = save_layout(default_url, "Default", 0)
+        assert saved_default["revision"] == 1 and saved_default["layout"]["cover"] == cover["page"]
+        assert saved_default["layout"]["edition"] == layout["edition"] and saved_default["layout"]["group"] == layout["group"]
+        assert get(f"/api/releases/{root}/files/{volume_file['id']}")["tags"]["edition"] == legacy_tags["edition"]
         assert save_layout(default_url, "Default", 1)["revision"] == 1
         sequence = default_url + "/sequence"
         assert get(sequence + "?revision=1")["pageCount"] == 3
+        assert owner.request(default_url + "/cover?revision=1", 200) == synthetic_png(44, 30, 40)
+        owner.request(default_url + "/cover?revision=2", 404)
+        Browser(url).request(default_url + "/cover?revision=1", 401)
+        foreign_cover = {"contentId": folder_content, "manifest": read(folder_content)["manifestFingerprint"], "index": 0}
+        owner.request(default_url, 409, method="PUT", token=owner.csrf(),
+                      body={"layout": {**layout, "cover": foreign_cover}, "revision": 1})
         assert owner.request(sequence + "/0?revision=1", 200) == synthetic_png(44, 30, 40)
         assert owner.request(sequence + f"/0?revision=1&node={chapter_node}", 200) == synthetic_png(48, 30, 40)
         assert owner.request(sequence + f"/1?revision=1&node={chapter_node}", 200) == synthetic_png(45, 30, 40)
@@ -269,6 +297,12 @@ def verify_offsets(executable, fixture):
             assert database.execute("SELECT fingerprint FROM reader_page_manifest WHERE content_id = ?",
                                     (unlisted["contentId"],)).fetchone()[0]
         assert json.loads(mihon.request(series_endpoint, 200, bearer=token))["chapters"] == unlisted_chapters
+        unlisted_layouts = f"{LIBRARY_ROOTS}/{root}/series/{unlisted['seriesKey']}/release-layouts"
+        upgraded_default, = get(unlisted_layouts)
+        assert upgraded_default["isDefault"] and upgraded_default["revision"] == 0
+        upgraded_layout = get(unlisted_layouts + "/" + upgraded_default["id"])["layout"]
+        assert upgraded_layout["language"] == legacy_tags["language"] and upgraded_layout["group"] == legacy_tags["group"]
+        assert [row["page"]["index"] for row in upgraded_layout["items"] if row.get("page")] == [0, 1, 2]
 
         after = read(volume, chapter="1", volume="2")
         assert after["manifestFingerprint"] == baseline["manifestFingerprint"] and after["progress"] == saved
@@ -317,4 +351,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory(prefix="yomifold-t08-") as temporary:
         verify_offsets(args.app.resolve(), Path(temporary))
-    print("T08 reader offsets, migration, and full-file fallback passed")
+    print("T08 reader offsets, full-file fallback, and T16 Default release consolidation passed")

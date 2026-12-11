@@ -16,11 +16,11 @@ internal sealed partial class BookReader
 
     public ReaderContinuity ReadContinuity(ReaderBook book, string contentId, Guid owner, string? requestedChapter,
         string? requestedVolume, string? fromContent, int? fromPage, CancellationToken cancellationToken, bool discover = true,
-        string? fromManifest = null, bool resolvePosition = true)
+        string? fromManifest = null, bool resolvePosition = true, IReadOnlyList<ContinuityAsset>? indexedAssets = null)
     {
         var existing = store.ReadChapterAlignments(contentId);
         if (!discover && !resolvePosition && existing.Count == 0 && !HasManifestChapterFolders(contentId)) return new(null, []);
-        var assets = store.ReadContinuityAssets(book.Source, owner);
+        var assets = indexedAssets ?? store.ReadContinuityAssets(book.Source, owner);
         var target = assets.Where(asset => asset.ContentId == contentId).ToArray();
         if (target.Length == 0) return new(null, []);
 
@@ -149,15 +149,25 @@ internal sealed partial class BookReader
             DiscoveryPending: discoveryPending);
     }
 
-    internal ChapterSpan[] ReadLayoutSourceSpans(ReaderBook book, string content, CancellationToken cancellationToken)
+    internal ChapterSpan[] ReadLayoutSourceSpans(ReaderBook book, string content, CancellationToken cancellationToken,
+        IReadOnlyList<ContinuityAsset>? indexedAssets = null)
     {
-        var expected = store.ReadContinuityAssets(book.Source, Guid.Empty)
-            .Where(asset => asset.ContentId == content && asset.FileId == book.Source.FileId).ToArray();
+        var assets = indexedAssets ?? store.ReadContinuityAssets(book.Source, Guid.Empty);
+        var expected = assets.Where(asset => asset.ContentId == content).ToArray();
+        if (expected.Length == 0) return [];
         if (expected is [var chapter] && chapter.WholeChapter)
             return [new(chapter.ChapterId, chapter.Chapter, chapter.Volume, 0, book.Pages.Count - 1)];
 
+        var starts = expected.Length > 1 ? store.ReadManualChapterStarts(content, book.Manifest) : [];
+        if (expected.Length > 1 && expected.All(asset => starts.TryGetValue(asset.ChapterId, out var page) &&
+            page >= 0 && page < book.Pages.Count) && expected.Select(asset => starts[asset.ChapterId]).Distinct().Count() == expected.Length)
+        {
+            var ordered = expected.OrderBy(asset => starts[asset.ChapterId]).ToArray();
+            return ordered.Select((asset, index) => new ChapterSpan(asset.ChapterId, asset.Chapter, asset.Volume,
+                starts[asset.ChapterId], (index + 1 < ordered.Length ? starts[ordered[index + 1].ChapterId] : book.Pages.Count) - 1)).ToArray();
+        }
         var spans = ReadContinuity(book, content, Guid.Empty, null, null, null, null, cancellationToken,
-            discover: false, resolvePosition: false).Chapters.ToList();
+            discover: false, resolvePosition: false, indexedAssets: assets).Chapters.ToList();
         if (spans.Count == expected.Length || store.ReadReaderArchiveExtraction(book.Source, content) is not { } extraction)
             return [.. spans];
         foreach (var asset in expected)

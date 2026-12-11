@@ -140,6 +140,21 @@ internal sealed partial class LibraryStore
         return true;
     }
 
+    public IReadOnlyList<ReleaseTags> ReadPublishedLayoutTags(IReadOnlyList<string> contentIds)
+    {
+        if (contentIds.Count == 0) return [];
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT " + ReleaseTagColumns + """
+             FROM release_tag tag JOIN json_each($contents) content ON content.value = tag.content_id;
+            """;
+        command.Parameters.AddWithValue("$contents", JsonSerializer.Serialize(contentIds));
+        var tags = new List<ReleaseTags>();
+        using var rows = command.ExecuteReader();
+        while (rows.Read()) tags.Add(ReadTags(rows, 0));
+        return tags;
+    }
+
     public bool IsReviewedReleaseGroup(Guid root, string name)
     {
         using var database = OpenDatabase();

@@ -28,7 +28,7 @@ const availabilityOptions = [
   { value: 'all', label: 'All availability' },
   { value: 'owned', label: 'Owned' },
   { value: 'missing', label: 'Missing' },
-  { value: 'multiple', label: 'Multiple versions' },
+  { value: 'multiple', label: 'Multiple releases' },
 ] as const;
 const readingOptions = [
   { value: 'all', label: 'All reading states' },
