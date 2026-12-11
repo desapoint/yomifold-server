@@ -13,7 +13,7 @@ import { SeriesStructureOverview } from './SeriesStructureOverview';
 import { buildSeriesStructure, localEvidence } from './seriesStructure';
 import type { ChapterVolume, MapFile, StructureEdition } from './seriesStructure';
 import { useToast } from './Toast';
-import { Button, Modal, ModalFooter } from './ui';
+import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
 export type ChapterMapContext = { view: 'files' | 'structure' | 'editions' | 'sources'; volume?: string; assignment?: ChapterVolumeSelection };
 type Props = {
@@ -24,6 +24,17 @@ type Props = {
 type Fields = CoverageFields & { restore?: boolean };
 type FilePage = { items: MapFile[]; total: number };
 const empty = { volume: '', chapters: '' };
+const mapViews = [
+  { value: 'structure', label: 'Series structure' },
+  { value: 'files', label: 'File associations' },
+  { value: 'editions', label: 'Editions' },
+  { value: 'sources', label: 'Metadata sources' },
+] as const;
+const structureViews = [
+  { value: 'overview', label: 'Volume overview' },
+  { value: 'assignments', label: 'Chapter assignments' },
+  { value: 'identities', label: 'Advanced: chapter identities' },
+] as const;
 
 export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, version = '', onSignedOut, onChange, onClose,
   initialContext, volumes = [], details }: Props) {
@@ -127,23 +138,17 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
 
   return <><Modal title="Chapter and volume management" wide onClose={() => { if (!editing && !numberingFile) onClose(); }}>
     <div className="grid gap-4">
-      <div className="action-row" aria-label="Chapter map views">
-        <Button variant="secondary" disabled={editing || drafts.size > 0} aria-pressed={view === 'structure'} onClick={() => { setStructureView('overview'); setView('structure'); }}>Series structure</Button>
-        <Button variant="secondary" disabled={editing} aria-pressed={view === 'files'} onClick={() => setView('files')}>File associations</Button>
-        <Button variant="secondary" disabled={editing || drafts.size > 0} aria-pressed={view === 'editions'} onClick={() => setView('editions')}>Editions</Button>
-        <Button variant="secondary" disabled={editing || drafts.size > 0} aria-pressed={view === 'sources'} onClick={() => setView('sources')}>Metadata sources</Button>
-      </div>
+      <SegmentedControl label="Chapter map views" value={view} disabled={editing} compactOnNarrowScreens
+        options={mapViews.map(option => ({ ...option, disabled: drafts.size > 0 && option.value !== 'files' }))}
+        onChange={next => { if (next === 'structure') setStructureView('overview'); setView(next); }} />
       {error && <div role="alert" className="grid gap-2 rounded-lg border border-danger p-3 text-sm text-danger">
         {error}<div className="action-row"><Button variant="secondary" disabled={editing || drafts.size > 0} onClick={() => setRevision(value => value + 1)}>Reload</Button></div>
       </div>}
       {view === 'structure' && <>
         {assignment && published ? <AssignVolumeEditor {...assignment} volumes={availableVolumes} url={seriesUrl}
           onSignedOut={onSignedOut} onChange={changed} onClose={() => setAssignment(undefined)} /> : <>
-          <div className="action-row">
-            <Button variant="secondary" aria-pressed={structureView === 'overview'} onClick={() => setStructureView('overview')}>Volume overview</Button>
-            <Button variant="secondary" aria-pressed={structureView === 'assignments'} onClick={() => setStructureView('assignments')}>Chapter assignments</Button>
-            <Button variant="secondary" aria-pressed={structureView === 'identities'} onClick={() => setStructureView('identities')}>Advanced: chapter identities</Button>
-          </div>
+          <SegmentedControl label="Series structure views" value={structureView} options={structureViews}
+            onChange={setStructureView} compactOnNarrowScreens />
           {structureView === 'overview' ? <SeriesStructureOverview structure={structure} details={details} files={files}
             onFiles={() => setView('files')} onAssignments={() => setStructureView('assignments')}
             onEditions={volume => { setEditionVolume(volume); setView('editions'); }} /> :

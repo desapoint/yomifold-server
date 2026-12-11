@@ -3220,6 +3220,24 @@ def verify_volume_chapters(owner, root_id, path):
     (complete,) = json.loads(owner.request(f"{group_url}/edition-volumes", 200))
     assert complete["id"] == unknown["id"] and complete["state"] == "complete" and complete["available"] == ["21", "22"]
     owner.request(f"{group_url}/edition-volumes", 409, method="PUT", token=owner.csrf(), body=verified)
+    editions_url = f"{group_url}/edition-volumes"
+    owner.request(editions_url, 204, method="PUT", token=owner.csrf(),
+                  body={**manifest, "edition": "Second fixture edition"})
+    owner.request(editions_url, 204, method="PUT", token=owner.csrf(), body={**manifest, "chapters": ["21-23"]})
+    updated = next(item for item in json.loads(owner.request(editions_url, 200)) if item["id"] == complete["id"])
+    assert updated["revision"] != complete["revision"]
+    remove_url = f"{editions_url}/{updated['id']}?revision="
+    owner.request(remove_url + complete["revision"], 409, method="DELETE", token=owner.csrf())
+    owner.request(remove_url + updated["revision"], 400, method="DELETE")
+    outside_series = f"{LIBRARY_ROOTS}/{root_id}/series/{'0' * 64}/edition-volumes/{updated['id']}?revision="
+    owner.request(outside_series + updated["revision"], 409, method="DELETE", token=owner.csrf())
+    before_removal = coverage(unnamed_file)
+    reading_before_removal = json.loads(owner.request(f"{group_url}/details", 200))["volumeReading"]
+    owner.request(remove_url + updated["revision"], 204, method="DELETE", token=owner.csrf())
+    (remaining,) = json.loads(owner.request(editions_url, 200))
+    assert remaining["edition"] == "Second fixture edition"
+    assert coverage(unnamed_file) == before_removal and unnamed_file.is_file()
+    assert json.loads(owner.request(f"{group_url}/details", 200))["volumeReading"] == reading_before_removal
     manual = {"contentId": files[range_file.name]["contentId"], "volume": "2", "chapters": ["9"]}
     owner.request(f"{group_url}/coverage", 204, method="PUT", token=owner.csrf(), body=manual)
     assert coverage(range_file) == [{"volume": "2", "chapter": "9"}]

@@ -1,4 +1,4 @@
-import { BookOpen, Check, Files, Layers, Link2, ListOrdered, Pencil, Plus } from 'lucide-react';
+import { BookOpen, Check, Files, Layers, Link2, ListOrdered, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
@@ -11,6 +11,7 @@ import { MoreOptions } from './MoreOptions';
 import { usePageOffset } from './PageSize';
 import { Select } from './Select';
 import type { Details } from './SeriesInfo';
+import { useToast } from './Toast';
 import { ActionLink, Button, FormGroup, Modal, ModalFooter, ProgressBar, SectionHeader, StickyActionBar } from './ui';
 
 type Chapter = Details['chapters'][number];
@@ -19,7 +20,7 @@ type Release = { contentId: string; relativePath: string; format: string; pageIn
   unresolvedVolume: boolean; preferred: boolean };
 type EditionVolume = {
   id: string; edition: string; volume: string; chapters: string[]; contentIds: string[];
-  available: string[]; absoluteNumbering?: boolean; state: 'complete' | 'partial' | 'missing' | 'unknown';
+  available: string[]; absoluteNumbering?: boolean; state: 'complete' | 'partial' | 'missing' | 'unknown'; revision: string;
 };
 type SeriesTools = { url: string; version: string; onSignedOut: () => void; onChange: () => void; published?: boolean; allowDeletion?: boolean };
 
@@ -704,14 +705,42 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
 export function EditionCoverage({ url, version, onSignedOut, onChange, onBrowse, volume, editable = true, published, onEditStateChange }: SeriesTools & {
   onBrowse?: (number: string) => void; volume?: string; editable?: boolean; onEditStateChange?: (editing: boolean) => void;
 }) {
-  const { items, error } = useSeriesList<EditionVolume>(url + '/edition-volumes' + (published ? '?published=true' : ''), version, onSignedOut);
+  const endpoint = url + '/edition-volumes';
+  const { items, error } = useSeriesList<EditionVolume>(endpoint + (published ? '?published=true' : ''), version, onSignedOut);
   const [selectedId, setSelectedId] = useState('');
   const [editing, setEditing] = useState<'new' | EditionVolume | null>(null);
+  const [removing, setRemoving] = useState<EditionVolume | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [removeError, setRemoveError] = useState('');
+  const notify = useToast();
   const visible = items?.filter(item => !volume || item.volume === volume);
   const selected = visible?.find(item => item.id === selectedId) ?? visible?.find(item => item.edition === 'Default') ?? visible?.[0];
   function edit(item: 'new' | EditionVolume | null) {
     setEditing(item);
     onEditStateChange?.(item !== null);
+  }
+
+  async function remove(item: EditionVolume) {
+    if (busy) return;
+    setBusy(true);
+    setRemoveError('');
+    try {
+      const params = new URLSearchParams({ revision: item.revision, published: String(!!published) });
+      const response = await fetch(`${endpoint}/${item.id}?${params}`, {
+        method: 'DELETE', headers: { 'X-CSRF-Token': await getCsrfToken() },
+      });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(failure?.message ?? 'Could not remove the verified volume.');
+      }
+      setRemoving(null);
+      setSelectedId('');
+      notify('success', 'Verified volume removed.');
+      onChange();
+    } catch (failure) {
+      setRemoveError(failure instanceof Error ? failure.message : 'Could not remove the verified volume.');
+    } finally { setBusy(false); }
   }
 
   if (editing) return <ManifestEditor key={editing === 'new' ? 'new' : editing.id} initial={editing === 'new' ? undefined : editing}
@@ -728,7 +757,7 @@ export function EditionCoverage({ url, version, onSignedOut, onChange, onBrowse,
     {visible?.length === 0 && <p className="m-0 text-sm text-muted">Coverage is unknown until an edition has a verified chapter list.</p>}
     {visible && visible.length > 0 && <div className="action-row" aria-label="Verified volume map">
       {visible.map(item => <Button key={item.id} variant="secondary" aria-pressed={selected?.id === item.id} onClick={() => setSelectedId(item.id)}
-        className={statusClasses[item.state]}>{item.edition} · Vol. {item.volume} · {states[item.state]}</Button>)}
+        className={`${statusClasses[item.state]} aria-pressed:ring-2 aria-pressed:ring-accent`}>{item.edition} · Vol. {item.volume} · {states[item.state]}</Button>)}
     </div>}
     {selected && <div className="grid gap-2 rounded-lg border border-line bg-inset p-3">
       <strong>{selected.edition} · Volume {selected.volume}</strong>
@@ -747,7 +776,23 @@ export function EditionCoverage({ url, version, onSignedOut, onChange, onBrowse,
         </ul>
       </details>
       <div className="action-row">{onBrowse && <Button variant="ghost" onClick={() => onBrowse(selected.volume)}>View chapters</Button>}
-        {editable && <Button variant="ghost" icon={Pencil} onClick={() => edit(selected)}>Edit verified volume</Button>}</div>
+        {editable && <>
+          <Button variant="ghost" icon={Pencil} onClick={() => edit(selected)}>Edit verified volume</Button>
+          <Button variant="ghost" icon={Trash2} className="text-danger"
+            onClick={() => { setRemoveError(''); setRemoving(selected); }}>Remove verified volume</Button>
+        </>}
+      </div>
     </div>}
+    {removing && <Modal title="Remove verified volume" onClose={() => { if (!busy) setRemoving(null); }}>
+      <p className="m-0 wrap-anywhere">Remove Volume {removing.volume} from <strong>{removing.edition}</strong>?
+        This removes the verified chapter list and edition links. Your files, file coverage, and reading progress are kept.</p>
+      {removeError && <p role="alert" className="mb-0 text-sm text-danger">{removeError}</p>}
+      <ModalFooter>
+        <Button variant="ghost" disabled={busy} onClick={() => setRemoving(null)}>Cancel</Button>
+        <Button variant="secondary" icon={Trash2} className="text-danger" disabled={busy} onClick={() => void remove(removing)}>
+          {busy ? 'Removing…' : 'Remove verified volume'}
+        </Button>
+      </ModalFooter>
+    </Modal>}
   </section>;
 }
