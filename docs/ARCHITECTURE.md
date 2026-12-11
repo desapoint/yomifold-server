@@ -26,6 +26,10 @@ Modules: catalog, scanner, file organizer, duplicate index and resolution planne
 
 Use stable work and chapter IDs with exact numbering, edition-specific mappings and volume membership. Store physical locations, verified content identity and release records separately. Version release coverage and page boundaries independently. Preserve progress during moves and retain provenance with associations. Users have independent progress and permissions, and jobs support retries and idempotency keys. [Catalog identity](RELEASE-IDENTITY.md) · [Reader mapping](READING-CONTINUITY.md)
 
+## Series artwork
+
+Scanning saves the automatic cover for each Import group in the catalog. Publishing a single group keeps that choice. When several groups are associated with the same Library work in one root, the catalog stores one automatic choice for their combined releases. Scans, association changes and coverage edits update the affected choices in the same transaction. Library lists and cover requests can read the saved digest through any published group key. Explicit cover preferences still take priority. The database migration backfills the saved choices for existing installations.
+
 ## Provider source organization
 
 Provider modules and shared service clients live at the root of `src/MangaOrganizer.Server/Providers/`, while capability-specific adapters live under the corresponding capability directory. `ProviderModules` registers each service once, the registry reports its implemented typed contracts, and endpoints are grouped under `/api/providers/{capability}`. Library-owned metadata workflows and persistence are grouped under `Library/Metadata/`, and shared embedded XML parsing under `Media/Formats/ComicInfo/`. Generic metadata workflows use the registered capabilities; the authenticated WebUI receives module-owned presentation rather than duplicating provider lists. Future capabilities require their own approved implementation. See [Provider source organization](METADATA-PROVIDERS.md).

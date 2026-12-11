@@ -4,8 +4,10 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record IntakeFileReview(string SeriesKey, string FileId, string ContentId);
+internal sealed record IntakeGroupingDraftChoice(string SeriesKey, string Revision);
 internal sealed record IntakeGroupPlan(string Title, string? Target, bool Confirm, string Kind, SeriesTag[]? Tags,
-    PendingMetadataMatch? PendingMatch, IntakeNumberingEdit[]? Numbering = null, string? LibraryWorkId = null);
+    PendingMetadataMatch? PendingMatch, IntakeNumberingEdit[]? Numbering = null, string? LibraryWorkId = null,
+    IntakeGroupingDraftChoice? DraftSource = null);
 internal sealed record IntakeReviewResult(string? Error = null, long? QueuedId = null, IntakeNumberingRow[]? Numbering = null);
 internal sealed record IntakeReviewStatus(long Id, string Kind, string Label, int FileCount, string State, string? Problem);
 
@@ -92,7 +94,7 @@ internal sealed partial class LibraryStore
             return new(problem);
         if (!waiting)
         {
-            transaction.Commit();
+            CommitCoverChanges(transaction);
             return new();
         }
 
@@ -109,7 +111,7 @@ internal sealed partial class LibraryStore
             SELECT id FROM intake_review_queue WHERE root_id = $root AND state = 'queued' AND plan = $plan ORDER BY id LIMIT 1;
             """;
         var queuedId = (long)command.ExecuteScalar()!;
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return new(QueuedId: queuedId);
     }
 
@@ -143,7 +145,7 @@ internal sealed partial class LibraryStore
     private static IntakeFileSnapshot ReadIntakeSnapshot(SqliteDataReader row) =>
         new(row.GetString(0), ReadText(row, 1), row.GetString(2), row.GetString(3), ReadText(row, 4), ReadText(row, 5), row.GetBoolean(6));
 
-    private static string? ApplyIntakeReview(SqliteConnection database, SqliteTransaction transaction, Guid root,
+    private string? ApplyIntakeReview(SqliteConnection database, SqliteTransaction transaction, Guid root,
         IntakeReviewPlan plan, IntakeFileSnapshot[] files, bool apply)
     {
         if (plan.Group is null) return ApplyIntakeSplit(database, transaction, root, files[0], apply);
@@ -173,7 +175,7 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
-    private static void CompleteIntakeReviews(SqliteConnection database, SqliteTransaction transaction, Guid root,
+    private void CompleteIntakeReviews(SqliteConnection database, SqliteTransaction transaction, Guid root,
         CancellationToken cancellationToken)
     {
         using var command = database.CreateCommand();

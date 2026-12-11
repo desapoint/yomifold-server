@@ -45,21 +45,38 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
-    public SeriesCoverPicture? ReadCover(Guid rootId, string seriesKey, bool highResolution = false, bool localOnly = false)
+    public SeriesCoverPicture? ReadCover(Guid rootId, string seriesKey, bool highResolution = false, bool localOnly = false,
+        bool publishedOnly = false)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
-        using var command = GroupCommand(database, transaction, rootId, seriesKey, published: true);
-        if (!localOnly && GroupExists(command) && ReadPreferredCover(command) is { } preferred &&
+        using var command = database.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$root", rootId);
+        command.Parameters.AddWithValue("$series", seriesKey);
+        var (source, metadataId, published) = ReadSavedCover(command, published: true);
+        if (!published)
+        {
+            if (publishedOnly) return null;
+            source = ReadAutomaticSeriesCover(command, published: false);
+            if (!localOnly && GroupExists(command))
+            {
+                command.CommandText = "SELECT " + MetadataIdForGroup;
+                metadataId = command.ExecuteScalar() as string;
+            }
+        }
+
+        command.Parameters.AddWithValue("$coverMetadata", (object?)metadataId ?? DBNull.Value);
+        if (!localOnly && metadataId is not null && ReadPreferredCover(command, "$coverMetadata") is { } preferred &&
             (preferred.Data is not null || preferred.Provider is { } provider && MetadataProviderSettings.AllowsAutomatic(this, provider)))
         {
             if (preferred.Data is not null) return preferred with { ProviderUrl = null };
             return highResolution && preferred.Provider is { } coverSource &&
-                ProviderArtworkUrls.Validate(coverSource, ReadMetadata(command)?.ProviderDetails?.CoverLargeUrl) is { } larger
+                ProviderArtworkUrls.Validate(coverSource, ReadMetadataById(command, "$coverMetadata")?.ProviderDetails?.CoverLargeUrl) is { } larger
                 ? preferred with { ProviderUrl = larger } : preferred;
         }
 
-        if (ReadAutomaticSeriesCover(command) is not { } source) return null;
+        if (source is null) return null;
         if (new CoverCache(database, transaction).Read(source.Sha256) is { } image) return new(image, null);
 
         // Populate older series cover records on their first request after an upgrade.
@@ -69,24 +86,6 @@ internal sealed partial class LibraryStore
         var cache = new CoverCache(database);
         return path is not null && CoverArt.Read(path, source) is { } original && cache.Store(original) is { } digest
             && cache.Read(digest) is { } data ? new(data, null) : null;
-    }
-
-    private static CoverSource? ReadAutomaticSeriesCover(SqliteCommand command)
-    {
-        var linked = ReadSeriesGroup(command).Length > 1;
-        command.CommandText = """
-            SELECT f.relative_path, f.size, f.modified_at, f.archive_entry, f.sha256
-            FROM library_series_cover f WHERE f.root_id = $root AND
-            """ + " " + (linked ? GroupSeriesKeys + " AND f.archive_entry IS NULL" : "f.series_key = $series") +
-            " ORDER BY f.series_key LIMIT 1;";
-        using (var row = command.ExecuteReader())
-            if (row.Read()) return new(row.GetString(0), row.GetInt64(1), row.GetDateTimeOffset(2),
-                ReadText(row, 3), row.GetFieldValue<byte[]>(4));
-
-        if (!linked) return null;
-        // A linked Library card can contain releases from several scan groups. Rank the same published files as the card lists.
-        command.CommandText = RankedArchiveCoverQuery + "WHERE f.root_id = $root AND " + GroupSeriesKeys + SeriesVisibility(true);
-        return ReadRankedArchiveCover(command);
     }
 
     public byte[]? ReadFileCover(Guid rootId, string fileId)
@@ -319,12 +318,19 @@ internal sealed partial class LibraryStore
         command.Transaction = transaction;
         command.CommandText = """
             SELECT DISTINCT root_id, series_key FROM library_file
-            WHERE content_id IN (SELECT value FROM json_each($contentIds));
+            WHERE series_key IS NOT NULL AND content_id IN (SELECT value FROM json_each($contentIds));
             """;
         command.Parameters.AddWithValue("$contentIds", JsonSerializer.Serialize(contentIds.Distinct()));
         var groups = new List<(Guid root, string series)>();
         using (var rows = command.ExecuteReader())
             while (rows.Read()) groups.Add((rows.GetGuid(0), rows.GetString(1)));
+        command.CommandText = """
+            INSERT INTO published_cover_dirty
+            SELECT DISTINCT root_id, series_key FROM library_file
+            WHERE series_key IS NOT NULL AND content_id IN (SELECT value FROM json_each($contentIds))
+            ON CONFLICT DO NOTHING;
+            """;
+        command.ExecuteNonQuery();
         foreach (var (root, series) in groups) RefreshManagedArchiveCover(database, transaction, root, series);
     }
 }

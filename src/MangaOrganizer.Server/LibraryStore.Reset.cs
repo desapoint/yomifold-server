@@ -87,7 +87,7 @@ internal sealed partial class LibraryStore
 
     public CompletedReset ApplyReset(Guid owner, ResetScope scope, string fingerprint)
     {
-        using var database = scope.Level == "library" ? OpenCoverDatabase() : OpenDatabase();
+        using var database = scope.Level == "progress" ? OpenDatabase() : OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = ResetCommand(database, transaction, owner, scope);
         var plan = InspectReset(command, scope);
@@ -129,7 +129,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$backup", completed.BackupDirectory);
         command.Parameters.AddWithValue("$at", completed.CompletedAt);
         command.ExecuteNonQuery();
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return completed;
     }
 

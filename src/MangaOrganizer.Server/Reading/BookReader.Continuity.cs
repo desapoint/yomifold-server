@@ -24,6 +24,8 @@ internal sealed partial class BookReader
         var target = assets.Where(asset => asset.ContentId == contentId).ToArray();
         if (target.Length == 0) return new(null, []);
 
+        var manualEntry = discover && fromContent is null && requestedChapter is not null
+            ? ManualChapterEntry(book, contentId, target, requestedChapter, requestedVolume) : null;
         var targetIds = target.Select(asset => asset.ChapterId).ToHashSet(StringComparer.Ordinal);
         var otherAssets = assets.Where(asset => asset.ContentId != contentId && targetIds.Contains(asset.ChapterId)).ToArray();
         var targetsByChapter = target.ToDictionary(asset => asset.ChapterId, StringComparer.Ordinal);
@@ -38,7 +40,7 @@ internal sealed partial class BookReader
             return sibling;
         }
 
-        if (discover)
+        if (discover && manualEntry is null)
         {
             var ordered = otherAssets.OrderByDescending(asset => asset.ContentId == fromContent)
                 .ThenByDescending(asset => asset.Chapter == requestedChapter && (requestedVolume is null || asset.Volume == requestedVolume))
@@ -93,6 +95,14 @@ internal sealed partial class BookReader
         if (!discover) return new(null, verifiedSpans);
 
         var targetSaved = target[0];
+        if (manualEntry is { } manual)
+        {
+            var savedInManualChapter = targetSaved.SavedAt is not null &&
+                (targetSaved.SavedManifest is null || targetSaved.SavedManifest == book.Manifest.Fingerprint) &&
+                targetSaved.SavedPage >= manual.FirstPage && targetSaved.SavedPage <= manual.LastPage;
+            return new(null, verifiedSpans, savedInManualChapter ? null : manual.FirstPage);
+        }
+
         var scopedChapters = verifiedSpans.Where(span => span.Chapter == requestedChapter &&
             (requestedVolume is null || span.Volume == requestedVolume)).ToArray();
         var requested = scopedChapters is [var single] ? single : null;
@@ -132,6 +142,23 @@ internal sealed partial class BookReader
             .OrderByDescending(item => item.Explicit).ThenByDescending(item => item.Source.SavedAt).Take(MaxComparisons)
             .FirstOrDefault(item => OpenSibling(item.Source) is { } opened && item.Alignment.Matches(item.Source.ContentId, opened.Manifest)).Position;
         return new(projected ?? (requested is not null && !savedInChapter ? new(requested.FirstPage) : null), verifiedSpans);
+    }
+
+    private ArchivePageSpan? ManualChapterEntry(ReaderBook book, string contentId, ContinuityAsset[] expected,
+        string chapter, string? volume)
+    {
+        if (expected.Length < 2) return null;
+        var matches = expected.Where(asset => asset.Chapter == chapter && (volume is null || asset.Volume == volume)).ToArray();
+        if (matches is not [var selected]) return null;
+
+        var starts = store.ReadManualChapterStarts(contentId, book.Manifest);
+        if (!starts.TryGetValue(selected.ChapterId, out var first) || first < 0 || first >= book.Pages.Count) return null;
+
+        // A partial map supplies entry points only. It cannot safely locate a previous position between chapters.
+        var last = first;
+        if (expected.All(asset => starts.TryGetValue(asset.ChapterId, out var page) && page >= 0 && page < book.Pages.Count))
+            last = expected.Select(asset => starts[asset.ChapterId]).Where(page => page > first).DefaultIfEmpty(book.Pages.Count).Min() - 1;
+        return new(first, last);
     }
 
     private ArchivePageSpan? IndexedChapterEntry(ReaderBook book, string contentId, ContinuityAsset[] expected,

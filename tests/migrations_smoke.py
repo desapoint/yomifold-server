@@ -12,7 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, drop_chapter_availability_schema, drop_reading_summary_schema, drop_structure_source_schema, start_app, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, drop_chapter_availability_schema, drop_published_cover_schema, drop_reading_summary_schema, drop_structure_source_schema, start_app, wait_for_server
 
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "src" / "MangaOrganizer.Server" / "Migrations"
@@ -624,6 +624,43 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
     print("T03A1 offline indexed source/context upgrade, scope, history, FK and replay passed.", flush=True)
 
 
+def verify_published_cover_upgrade(app, fresh, data, target_version):
+    data.mkdir()
+    root = str(uuid4())
+    with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
+          closing(sqlite3.connect(data / "organizer.sqlite")) as database):
+        source.backup(database)
+        drop_published_cover_schema(database)
+        database.execute("DELETE FROM schema_migration WHERE version >= 93")
+        database.execute("INSERT INTO library_root(id, path_key) VALUES (?, ?)", (root, str(data)))
+        database.execute("INSERT INTO library_folder(root_id, path, kind) VALUES (?, ?, 'both')", (root, str(data)))
+        database.execute("""INSERT INTO series_metadata(id, series_key, title, kind, updated_at)
+                            VALUES ('work', 'chapter', 'Linked cover', 'manga', '2026-01-01')""")
+        database.execute("INSERT INTO series_metadata_binding VALUES (?, 'volume', 'work')", (root,))
+        for group, path, number in (("chapter", "Blue Box Ch.026.cbz", 26), ("volume", "Aoi Canon v01.cbz", 1)):
+            digest = bytes([number]) * 32
+            database.execute("INSERT INTO library_content(id, sha256) VALUES (?, ?)", (group, digest))
+            database.execute("INSERT INTO content_metadata(content_id, metadata_id) VALUES (?, 'work')", (group,))
+            database.execute("""INSERT INTO library_file(id, root_id, relative_path, extension, size, modified_at, content_id, series_key)
+                                VALUES (?, ?, ?, 'cbz', 30, '2026-01-01', ?, ?)""", (group, root, path, group, group))
+            database.execute("INSERT INTO library_series_cover VALUES (?, ?, ?, 30, '2026-01-01', '001.png', ?)",
+                             (root, group, path, digest))
+        database.commit()
+
+    run_migrations(app, data)
+    verified_snapshot(data, 92, target_version)
+    schema = entries(data)
+    run_migrations(app, data)
+    assert entries(data) == schema
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        assert database.execute("""
+            SELECT series_key, canonical_key, metadata_id, relative_path, sha256
+            FROM published_series_cover ORDER BY series_key
+            """).fetchall() == [("chapter", "chapter", "work", "Aoi Canon v01.cbz", bytes([1]) * 32),
+                                ("volume", "chapter", "work", None, None)]
+        assert database.execute("SELECT * FROM published_cover_dirty").fetchall() == []
+
+
 def verify(app, fixture, previous_app=None):
     fresh = fixture / "fresh"
     run_migrations(app, fresh)
@@ -632,6 +669,7 @@ def verify(app, fixture, previous_app=None):
     run_migrations(app, fresh)
     assert entries(fresh) == installed
     assert not (fresh / "upgrade-backups").exists()
+    verify_published_cover_upgrade(app, fresh, fixture / "published-cover", len(installed))
     verify_structure_source_upgrade(app, fresh, fixture / "structure-source", len(installed))
     verify_retired_structure_map_upgrade(app, fresh, fixture / "retired-structure-map", len(installed))
     verify_canonical_upgrade(app, fresh, fixture / "pre-canonical", len(installed))

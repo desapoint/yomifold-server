@@ -6,6 +6,7 @@ import { AssignVolumeEditor, EditionCoverage, SeriesChapterList } from './Editio
 import type { ChapterVolumeSelection } from './EditionCoverage';
 import { ChapterIdentityReview } from './ChapterMappingEditor';
 import { ChapterNumberingDialog } from './ChapterNumberingDialog';
+import { ChapterStartDialog } from './ChapterStartDialog';
 import { ROOTS_URL } from './library';
 import { providerNames } from './MetadataSearch';
 import type { Details } from './SeriesInfo';
@@ -52,6 +53,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   const [editionVolume, setEditionVolume] = useState(initialContext?.volume);
   const [editingEdition, setEditingEdition] = useState(false);
   const [numberingFile, setNumberingFile] = useState<string | null>(null);
+  const [chapterStartFile, setChapterStartFile] = useState<MapFile | null>(null);
   const notify = useToast();
   const currentVersion = `${version}:${revision}`;
   const changed = () => { setRevision(value => value + 1); onChange?.(); };
@@ -136,7 +138,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
     } finally { setSaving(false); }
   }
 
-  return <><Modal title="Chapter and volume management" wide onClose={() => { if (!editing && !numberingFile) onClose(); }}>
+  return <><Modal title="Chapter and volume management" wide onClose={() => { if (!editing && !numberingFile && !chapterStartFile) onClose(); }}>
     <div className="grid gap-4">
       <SegmentedControl label="Chapter map views" value={view} disabled={editing} compactOnNarrowScreens
         options={mapViews.map(option => ({ ...option, disabled: drafts.size > 0 && option.value !== 'files' }))}
@@ -196,6 +198,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
             const value = drafts.get(keyFor(file)) ?? initial(file);
             const detected = coverageLabels(localEvidence(file));
             const locked = saving || !editable(file) || !!error;
+            const hasChapterStarts = published && file.contentId && ((file.coverage?.chapters.length ?? 0) > 1 ||
+              editions.some(edition => edition.chapters.length > 1 && edition.contentIds.includes(file.contentId!)));
             return <li key={file.id} className="grid gap-3 rounded-lg border border-line p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <div className="min-w-0">
                 <strong className="text-sm wrap-anywhere">{file.relativePath}</strong>
@@ -210,6 +214,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
                 <div className="action-row col-span-2 justify-end">
                   <Button variant="ghost" size="compact" disabled={saving || !file.contentId}
                     aria-label={`Review numbering for ${file.relativePath}`} onClick={() => setNumberingFile(file.id)}>Review numbering</Button>
+                  {hasChapterStarts && <Button variant="ghost" size="compact" disabled={locked || drafts.has(keyFor(file))}
+                    aria-label={`Set chapter starts for ${file.relativePath}`} onClick={() => setChapterStartFile(file)}>Set chapter starts</Button>}
                   <Button variant="ghost" size="compact" disabled={locked} onClick={() => restoreEvidence([file])}>Restore evidence</Button>
                 </div>
               </div>
@@ -227,5 +233,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   </Modal>
     {numberingFile && <ChapterNumberingDialog endpoint={`${seriesUrl}/chapter-numbering/${encodeURIComponent(numberingFile)}?published=${published}`}
       onClose={() => setNumberingFile(null)} onSignedOut={onSignedOut} />}
+    {chapterStartFile?.contentId && <ChapterStartDialog rootId={rootId} seriesKey={chapterStartFile.seriesKey}
+      fileId={chapterStartFile.id} contentId={chapterStartFile.contentId} path={chapterStartFile.relativePath}
+      onClose={() => setChapterStartFile(null)} onSignedOut={onSignedOut} />}
   </>;
 }

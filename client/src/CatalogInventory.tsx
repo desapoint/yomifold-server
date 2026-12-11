@@ -959,6 +959,7 @@ type IntakeReview = ReturnType<typeof useIntakeReview>;
 
 function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision?: number) {
   const [reviews, setReviews] = useState<IntakeReviewState>({});
+  const [refresh, setRefresh] = useState(0);
   const version = useRef(0);
   const notify = useToast();
   const url = `${ROOTS_URL}/${rootId}/import-drafts`;
@@ -981,7 +982,7 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
     void reload();
     const timer = window.setInterval(reload, 5000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [url, importRevision, onSignedOut]);
+  }, [url, importRevision, onSignedOut, refresh]);
 
   async function persist(key: string, draft: IntakeReviewDraft) {
     if (importRevision === undefined) return false;
@@ -1041,7 +1042,7 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
       },
     };
   }
-  return { props, setCover, clear };
+  return { props, setCover, clear, refresh: () => setRefresh(value => value + 1) };
 }
 
 function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, coverColumns, search, sort, filters, catalogView, focusSeriesKey, reading = 'all',
@@ -1118,11 +1119,17 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
       </StickyActionBar>}
       {grouping && <IntakeGroupingDialog rootId={rootId} series={grouping}
         pendingTargets={grouping.filter(item => !intakeReview?.props(item.key).intakeDraft && !item.libraryMatches?.length && hasIntakeSuggestion(item))}
+        draftSources={grouping.flatMap(item => {
+          const review = intakeReview?.props(item.key);
+          return review?.draftRevision ? [{ seriesKey: item.key, revision: review.draftRevision, label: item.title }] : [];
+        })}
         libraryTargets={[...new Map(grouping.flatMap(item => {
           const selected = selectedLibraryMatch(item, intakeReview?.props(item.key));
           return [...(item.libraryMatches ?? []), ...(selected ? [selected] : [])].map(match => [match.id, match] as const);
         })).values()]} onSignedOut={onSignedOut}
-        onClose={() => setGrouping(null)} onSaved={() => { setGrouping(null); selection.stop(); inventory.onDataChanged(); }} />}
+        onClose={() => setGrouping(null)} onSaved={() => {
+          setGrouping(null); selection.stop(); inventory.onDataChanged(); intakeReview?.refresh();
+        }} />}
       {page?.total === 0 && (focusSeriesKey ? <p>This series is no longer in this Import folder.</p> :
         search || reading !== 'all' || filterCounts(filters).total ?
         <p>No series match these filters.</p> : scanComplete && (catalogView === 'library' ?

@@ -23,6 +23,8 @@ internal sealed partial class LibraryStore
                     JOIN content_metadata cm ON cm.content_id = f.content_id
                     JOIN series_metadata linked ON linked.id = cm.metadata_id AND
                 """ + " " + LinkedSeriesScope("f", "linked") + " AND " + ReviewedLocation("f", "cm");
+            // Start with the resolved work and then each peer key. Grouping or sorting by f.series_key
+            // otherwise lets SQLite lead both joins with every file in the root on a cold catalog.
             command.CommandText = $$"""
                 WITH current_work AS (
                     SELECT {{SharedSeriesId}} AS metadata_id
@@ -31,11 +33,11 @@ internal sealed partial class LibraryStore
                     WHERE f.root_id = $root AND f.series_key = $series AND folder.kind IN ('library', 'both')
                 ), peers AS (
                     SELECT DISTINCT f.series_key FROM current_work w
-                    JOIN content_metadata c ON c.metadata_id = w.metadata_id
-                    JOIN library_file f ON f.content_id = c.content_id AND f.root_id = $root
+                    CROSS JOIN content_metadata c INDEXED BY content_metadata_series ON c.metadata_id = w.metadata_id
+                    CROSS JOIN library_file f INDEXED BY library_file_content ON f.content_id = c.content_id AND f.root_id = $root
                 )
                 SELECT f.series_key FROM peers p
-                JOIN library_file f ON f.root_id = $root AND f.series_key = p.series_key
+                CROSS JOIN library_file f INDEXED BY library_file_series_lookup ON f.root_id = $root AND f.series_key = p.series_key
                 {{confirmedLinks}}
                 GROUP BY f.series_key HAVING {{SharedSeriesId}} = (SELECT metadata_id FROM current_work)
                 ORDER BY f.series_key;

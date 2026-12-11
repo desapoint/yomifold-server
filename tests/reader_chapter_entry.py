@@ -21,6 +21,7 @@ def verify_chapter_entry(executable, fixture):
     flat = "Flat Entry Vol.03.cbz"
     ambiguous = "Ambiguous Entry Vol.03.cbz"
     wrong_volume = "Wrong Volume Entry Vol.03.cbz"
+    manual = "Manual Entry.cbz"
     write_archive(media / volume, [("cover.png", 10), ("00-preface.png", 11), ("Ch.1/01.png", 12),
         ("Ch.2/01.png", 13), ("Ch.2/02.png", 14), ("Ch.2/03.png", 15), ("ZZ-afterword.png", 16)])
     write_archive(media / flat, [("Ch.1 - Page 01.png", 31), ("Ch.1 - Page 02.png", 32),
@@ -28,6 +29,8 @@ def verify_chapter_entry(executable, fixture):
     write_archive(media / ambiguous, [("01/Ch.2/01.png", 41), ("01/Ch.2/02.png", 42),
         ("02/Ch.2/01.png", 43), ("02/Ch.2/02.png", 44)])
     write_archive(media / wrong_volume, [("Vol.2/Ch.2/01.png", 51), ("Vol.2/Ch.2/02.png", 52), ("cover.png", 53)])
+    write_archive(media / manual, [("001.png", 61), ("002.png", 62), ("003.png", 63), ("004.png", 64),
+        ("005.png", 65), ("006.png", 66), ("cover.png", 67)])
 
     with start_app(executable, data, media.parent, password) as url:
         wait_for_server(url)
@@ -36,13 +39,13 @@ def verify_chapter_entry(executable, fixture):
         root = owner.roots()[0]["id"]
         owner.scan(root)
         files = {file["relativePath"]: file for file in owner.files(root, "?view=all")["items"]}
-        for filename in (volume, flat, ambiguous, wrong_volume):
+        for filename in (volume, flat, ambiguous, wrong_volume, manual):
             file = files[filename]
             series = f"{LIBRARY_ROOTS}/{root}/series/{file['seriesKey']}"
             owner.request(series + "/metadata", 200, method="PUT", token=owner.csrf(),
-                          body={"title": filename.split(" Vol.")[0], "kind": "manga"})
+                          body={"title": Path(filename).stem.split(" Vol.")[0], "kind": "manga"})
             owner.request(series + "/coverage?published=true", 204, method="PUT", token=owner.csrf(),
-                          body={"contentId": file["contentId"], "volume": "3", "chapters": ["1", "2"]})
+                          body={"contentId": file["contentId"], "volume": None if filename == manual else "3", "chapters": ["1", "2"]})
 
         def path(filename):
             return f"/api/reader/{files[filename]['contentId']}"
@@ -53,10 +56,10 @@ def verify_chapter_entry(executable, fixture):
             if chapter is not None:
                 query["chapter"] = chapter
                 query.setdefault("volume", "3")
-            return json.loads(owner.request(path(filename) + "?" + urlencode(query), 200))
+            return json.loads(owner.request(path(filename) + "?" + urlencode({key: val for key, val in query.items() if val is not None}), 200))
 
-        def save(page, revision, offset):
-            return json.loads(owner.request(path(volume) + "/progress", 200, method="PUT", token=owner.csrf(),
+        def save(page, revision, offset, filename=volume):
+            return json.loads(owner.request(path(filename) + "/progress", 200, method="PUT", token=owner.csrf(),
                 body={"pageIndex": page, "baseRevision": revision, "updateId": str(uuid4()), "scrollOffset": offset}))
 
         full = read(volume)
@@ -88,6 +91,63 @@ def verify_chapter_entry(executable, fixture):
         assert stale["pageCount"] == 4 and "chapterEntryPage" not in stale["continuity"]
         assert stale["progress"] == flat_entry["progress"]
 
+        def editor_path(filename):
+            file = files[filename]
+            return (f"{LIBRARY_ROOTS}/{root}/series/{file['seriesKey']}/chapter-starts/{file['id']}"
+                    f"?contentId={file['contentId']}")
+
+        def review(filename):
+            return json.loads(owner.request(editor_path(filename), 200))
+
+        def update(filename, revision, starts, status=204):
+            owner.request(editor_path(filename), status, method="PUT", token=owner.csrf(),
+                          body={"revision": revision, "starts": starts})
+
+        before = review(manual)
+        assert before["pageCount"] == 7 and [row["chapter"] for row in before["chapters"]] == ["1", "2"]
+        first, second = (chapter["chapterId"] for chapter in before["chapters"])
+        assert "chapterEntryPage" not in read(manual, "2", volume=None)["continuity"]
+        update(manual, before["revision"], {first: 4, second: 4}, 400)
+        update(manual, before["revision"], {first: 0, second: 5}, 400)
+        update(manual, before["revision"], {second: 8}, 400)
+        update(manual, before["revision"], {"0" * 32: 4}, 409)
+        owner.request(editor_path(manual), 400, method="PUT", body={"revision": before["revision"], "starts": {second: 5}})
+        update(manual, before["revision"], {second: 5})
+        assert read(manual, "2", volume=None)["continuity"]["chapterEntryPage"] == 4
+        assert owner.request(path(manual) + "/pages/0", 200) == synthetic_png(67, 30, 40)
+        assert owner.request(path(manual) + "/pages/4", 200) == synthetic_png(64, 30, 40)
+        assert "chapterEntryPage" not in read(manual, "1", volume=None)["continuity"]
+        assert "chapterEntryPage" not in read(manual, "2", volume="3")["continuity"]
+        update(manual, before["revision"], {}, 409)
+        current = review(manual)
+        assert [row["page"] for row in current["chapters"]] == [None, 5]
+        update(manual, current["revision"], {first: 2, second: 5})
+
+        saved_first = save(2, 0, 95, manual)
+        assert "chapterEntryPage" not in read(manual, "1", volume=None)["continuity"]
+        opening = read(manual, "2", volume=None)
+        assert opening["continuity"]["chapterEntryPage"] == 4 and opening["progress"] == saved_first
+        saved_second = save(5, saved_first["revision"], 43, manual)
+        owner.scan(root)
+        assert [row["page"] for row in review(manual)["chapters"]] == [2, 5]
+        reopening = read(manual, "2", volume=None)
+        assert "chapterEntryPage" not in reopening["continuity"] and reopening["progress"] == saved_second
+        assert read(manual, "1", volume=None)["continuity"]["chapterEntryPage"] == 1
+        assert "chapterEntryPage" not in read(manual)["continuity"]
+
+        detected = review(volume)
+        detected_second = next(row["chapterId"] for row in detected["chapters"] if row["chapter"] == "2")
+        update(volume, detected["revision"], {detected_second: 3})
+        assert read(volume, "2")["continuity"]["chapterEntryPage"] == 2
+        update(volume, review(volume)["revision"], {})
+        assert "chapterEntryPage" not in read(volume, "2")["continuity"]  # existing progress inside the indexed span
+
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
+            database.execute("UPDATE reader_chapter_starts SET manifest = ? WHERE content_id = ?", ("0" * 64, files[manual]["contentId"]))
+        assert "chapterEntryPage" not in read(manual, "1", volume=None)["continuity"]
+        assert [row["page"] for row in review(manual)["chapters"]] == [None, None]
+        assert read(manual)["progress"] == saved_second
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -95,4 +155,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory(prefix="yomifold-reader-chapter-entry-") as temporary:
         verify_chapter_entry(args.app.resolve(), Path(temporary))
-    print("Indexed chapter entry, saved positions, and full-file fallback passed.")
+    print("Indexed and manual chapter entry, saved positions, and full-file fallback passed.")

@@ -99,12 +99,14 @@ export function IntakeChanges({ rootId, version, onSignedOut }: {
 type IntakeNumbering = { fileId: string; path: string; revision: string; inferred: boolean };
 type NumberingPreview = IntakeNumbering & { chapter: string | null; volume: string | null };
 type NumberingEdit = Pick<IntakeNumbering, 'fileId' | 'revision'> & CoverageNumbers;
+type DraftSource = { seriesKey: string; revision: string; label: string };
 
-export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTargets = [], onClose, onSaved, onSignedOut }: {
+export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTargets = [], draftSources, onClose, onSaved, onSignedOut }: {
   rootId: string;
   series: Series[];
   pendingTargets: Series[];
   libraryTargets?: SavedSeriesMatch[];
+  draftSources: DraftSource[];
   onClose: () => void;
   onSaved: () => void;
   onSignedOut: () => void;
@@ -115,6 +117,7 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
   const [confirm, setConfirm] = useState(false);
   const [tags, setTags] = useState(() => draftForTags([]));
   const [numbering, setNumbering] = useState<(IntakeNumbering & CoverageFields)[] | null>(null);
+  const [draftSourceKey, setDraftSourceKey] = useState('');
   const [busy, setBusy] = useState(false);
   const notify = useToast();
   const saved = series.filter(item => item.hasMetadata);
@@ -124,9 +127,13 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
   const pendingTarget = saved.length === 0 ? pendingTargets.find(item => item.key === pendingTargetKey) : undefined;
   const target = saved.length === 1 ? saved[0] : pendingTarget;
   const pendingMatch = pendingTarget && intakeSuggestion(pendingTarget);
+  const publish = confirm && !pendingTarget;
+  const draftSource = publish ? undefined : draftSources.length === 1 ? draftSources[0] :
+    draftSources.find(source => source.seriesKey === draftSourceKey);
   const reviewed = series.flatMap(item => (item.reviewFiles ?? []).map(file => ({ ...file, seriesKey: item.key })));
   const canReview = series.every(item => item.fileCount > 0 && item.reviewFiles?.length === item.fileCount);
-  const canGroup = canReview && (libraryTarget ? confirm : !!target || !!title.trim());
+  const canGroup = canReview && (libraryTarget ? confirm : !!target || !!title.trim()) &&
+    (publish || draftSources.length < 2 || !!draftSource);
   const edits = (numbering ?? []).map(({ fileId, revision, volume, chapters }) =>
     ({ fileId, revision, ...coverageValues({ volume, chapters }) }))
     .filter(({ volume, chapters }) => volume || chapters.length);
@@ -138,7 +145,8 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
       const manualTags = confirm && !target && !libraryTarget ? tagsFromDraft(tags) : [];
       const token = await getCsrfToken();
       const group = { seriesKeys: series.map(item => item.key), reviewFiles: reviewed, title: libraryTarget?.title ?? title.trim(), kind,
-        targetSeriesKey: target?.key, libraryWorkId: libraryTarget?.id, confirm: confirm && !pendingTarget,
+        targetSeriesKey: target?.key, libraryWorkId: libraryTarget?.id, confirm: publish,
+        draftSource: draftSource ? { seriesKey: draftSource.seriesKey, revision: draftSource.revision } : undefined,
         pendingMatch: pendingMatch?.cachedSuggestion && pendingMatch.references?.[0] ? {
           revision: pendingMatch.cachedSuggestion.revision, reference: pendingMatch.references[0] } : undefined,
         tags: manualTags.length > 0 ? manualTags : undefined };
@@ -206,6 +214,12 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
         {confirm && !target && !libraryTarget && <>
           <Select label="Publication type" value={kind} onChange={setKind} options={kinds} />
           <SeriesTagFields draft={tags} onChange={setTags} disabled={busy} />
+        </>}
+        {!publish && draftSources.length > 1 && <>
+          <Select label="Metadata draft for the grouped files" value={draftSourceKey} disabled={busy}
+            placeholder="Choose a draft" options={draftSources.map(source => ({ value: source.seriesKey, label: source.label }))}
+            onChange={key => { setDraftSourceKey(key); setNumbering(null); }} />
+          <p className="m-0 text-sm text-muted">The chosen draft supplies the metadata and artwork for the new group.</p>
         </>}
         {!target && !libraryTarget && <p className="m-0 text-sm text-muted">You can link the grouped series to a metadata provider from its Import row.</p>}
         {numbering && <section aria-label="Review chapter and volume assignments" className="grid gap-2">

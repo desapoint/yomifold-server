@@ -10,7 +10,8 @@ internal sealed record PendingMetadataMatch(string Revision, MetadataCandidateRe
 internal sealed record IntakeNumberingChange(string? FileId, string? Revision, string? Volume, string? Chapter, string[]? Chapters);
 internal sealed record IntakeGroupChange(string[]? SeriesKeys, string? Title, string? TargetSeriesKey, bool Confirm, string? Kind,
     SeriesTag?[]? Tags = null, PendingMetadataMatch? PendingMatch = null, IntakeFileReview[]? ReviewFiles = null,
-    bool PreviewNumbering = false, IntakeNumberingChange?[]? Numbering = null, string? LibraryWorkId = null);
+    bool PreviewNumbering = false, IntakeNumberingChange?[]? Numbering = null, string? LibraryWorkId = null,
+    IntakeGroupingDraftChoice? DraftSource = null);
 
 internal static class LibraryEndpoints
 {
@@ -25,6 +26,7 @@ internal static class LibraryEndpoints
         library.MapSeriesCovers();
         library.MapSeriesReaderProfiles();
         library.MapChapterEditions();
+        library.MapChapterStarts();
         api.MapCollections();
         api.MapGet("/appearance", (LibraryStore store) => Results.Ok(store.ReadAppearance()));
         api.MapPut("/appearance", async (AppearanceChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
@@ -166,6 +168,10 @@ internal static class LibraryEndpoints
                 return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
             if (tags is not null && (!change.Confirm || target is not null || libraryWork is not null)) return Results.BadRequest();
 
+            var draftSource = change.DraftSource;
+            if (draftSource is not null && (change.Confirm || draftSource.SeriesKey is null || draftSource.Revision is null ||
+                !selected.Contains(draftSource.SeriesKey, StringComparer.Ordinal) || !IsFileId(draftSource.Revision)))
+                return Results.BadRequest(new { message = "Choose a current draft from the selected entries." });
             var reviewed = change.ReviewFiles;
             List<IntakeNumberingEdit>? numbering = null;
             if (change.Numbering is { } submitted)
@@ -199,7 +205,7 @@ internal static class LibraryEndpoints
                     return Results.BadRequest();
             }
             var result = store.GroupIntakeSeries(id, selected, reviewed,
-                new(title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch, numbering?.ToArray(), libraryWork),
+                new(title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch, numbering?.ToArray(), libraryWork, draftSource),
                 change.PreviewNumbering);
             return IntakeReviewResponse(result);
         }).WithMetadata(new RequestSizeLimitAttribute(4 * 1024 * 1024));

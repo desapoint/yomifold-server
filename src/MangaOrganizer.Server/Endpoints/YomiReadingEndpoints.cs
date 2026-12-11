@@ -63,8 +63,8 @@ internal static class YomiReadingEndpoints
         reading.MapGet("/series/{root:guid}/{key}/cover", async (Guid root, string key, LibraryStore store, ProviderArtworkService agent,
             HttpContext context, CancellationToken cancellation) =>
         {
-            if (ReadPublishedSeries(store, root, key) is not { CoverSeriesKey: { } coverKey } ||
-                store.ReadCover(root, coverKey) is not { } cover)
+            if (!LibraryEndpoints.IsSeriesKey(key) ||
+                store.ReadCover(root, key.ToLowerInvariant(), publishedOnly: true) is not { } cover)
                 return LibraryEndpoints.CoverResult(context, null);
             var data = cover.Data;
             if (data is null && cover is { ProviderUrl: { } providerUrl, Provider: { } provider })

@@ -32,6 +32,12 @@ internal sealed partial class LibraryStore
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
+        return ReadContinuityAssets(database, transaction, source, owner);
+    }
+
+    private static IReadOnlyList<ContinuityAsset> ReadContinuityAssets(SqliteConnection database, SqliteTransaction transaction,
+        ReaderSource source, Guid owner)
+    {
         using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published: true);
         command.Parameters.AddWithValue("$file", source.FileId);
         command.Parameters.AddWithValue("$owner", owner);

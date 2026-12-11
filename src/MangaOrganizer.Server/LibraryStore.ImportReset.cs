@@ -91,6 +91,6 @@ internal sealed partial class LibraryStore
                 AND state IN ('queued', 'review');
             """;
         command.ExecuteNonQuery();
-        transaction.Commit();
+        CommitCoverChanges(transaction);
     }
 }

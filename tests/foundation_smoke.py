@@ -99,8 +99,18 @@ class Browser:
             time.sleep(0.25)
 
 
+def drop_published_cover_schema(database):
+    triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'published_cover_*'").fetchall()
+    for (trigger,) in triggers:
+        database.execute(f'DROP TRIGGER "{trigger}"')
+    database.execute("DROP TABLE IF EXISTS published_cover_dirty")
+    database.execute("DROP TABLE IF EXISTS published_series_cover")
+
+
 def drop_structure_source_schema(database):
+    drop_published_cover_schema(database)
     # Only for synthetic fixtures deliberately restoring an earlier schema.
+    database.execute("DROP TABLE IF EXISTS reader_chapter_starts")
     for table, columns in (("reader_chapter_alignment", ("chapter_manifest", "release_manifest")),
                            ("yomi_chapter_slice", ("manifest",)), ("reading_progress", ("manifest",))):
         installed = {column[1] for column in database.execute(f"PRAGMA table_info({table})")}
@@ -1464,6 +1474,7 @@ def verify_external_metadata(executable, fixture):
 
     shared_work = {"id": 789, "title": {"english": "Shared work fixture"}, "chapters": 4, "volumes": 2}
     shared_cover_work = {"id": 790, "title": {"english": "Linked cover fixture"}, "chapters": 26, "volumes": 1}
+    grouping_work_ids = (191, 192, 193)
     bulk_works = {identifier: {"id": identifier, "title": {"english": f"Batch refresh fixture {label}"},
                               "description": "Provider description" if identifier == 142 else None}
                   for identifier, label in ((142, "North"), (143, "South"), (144, "Matched Local"))}
@@ -1513,6 +1524,10 @@ def verify_external_metadata(executable, fixture):
                 response = {"data": {"Media": shared_work}}
             elif variables == {"id": 790}:
                 response = {"data": {"Media": shared_cover_work}}
+            elif variables.get("id") in grouping_work_ids:
+                identifier = variables["id"]
+                response = {"data": {"Media": {"id": identifier, "title": {"english": f"Draft fixture {identifier}"},
+                                                "coverImage": {"large": larger_cover}}}}
             elif variables.get("id") in bulk_works:
                 bulk_reads.append(variables["id"])
                 response = {"data": {"Media": bulk_works[variables["id"]]}}
@@ -1731,10 +1746,12 @@ def verify_external_metadata(executable, fixture):
                 assert item["chapter"] == "1" and item["contentId"] and item["readableFiles"] == 1
                 assert json.loads(browser.request(single + "/chapter-releases?chapter=1&published=true", 200))[0]["contentId"] == item["contentId"]
                 verify_same_provider_group(browser, root_id, media / "primary")
-                verify_linked_automatic_cover(browser, root_id, media / "primary")
+                verify_linked_automatic_cover(browser, root_id, media / "primary", fixture / "metadata-data")
                 root = next(root for root in browser.roots() if root["id"] == root_id)
                 browser.request(f"{LIBRARY_ROOTS}/{root_id}", 200, method="PUT", token=browser.csrf(),
                                 body={"path": root["path"], "kind": "both"})
+                verify_grouped_provider_drafts(browser, root_id, media / "primary",
+                                              fixture / "metadata-data" / "organizer.sqlite", grouping_work_ids)
                 with ZipFile(media / "primary" / "Later grouping fixture Ch.4.cbz", "w") as archive:
                     archive.writestr("01.png", synthetic_png(110, 61, 169))
                 browser.scan(root_id)
@@ -2222,7 +2239,7 @@ def verify_same_provider_group(browser, root, path):
     assert browser.request(canonical + "/cover", 200) == browser.request(peer_url + "/cover", 200)
 
 
-def verify_linked_automatic_cover(browser, root, path):
+def verify_linked_automatic_cover(browser, root, path, appdata):
     chapter, volume = "Blue Box Ch.026.cbz", "Aoi Canon v01.cbz"
     for filename, width, height in ((chapter, 19, 23), (volume, 29, 37)):
         with ZipFile(path / filename, "w") as archive:
@@ -2235,13 +2252,24 @@ def verify_linked_automatic_cover(browser, root, path):
         assert row["relativePath"] == filename
         releases[filename] = row
         series = f"{LIBRARY_ROOTS}/{root}/series/{row['seriesKey']}"
+        image = browser.request(series + "/cover?localOnly=true", 200)
         browser.request(series + "/metadata", 200, method="PUT", token=browser.csrf(),
                         body=reviewed_provider_values(browser, series, "anilist", 790))
+        assert browser.request(series + "/cover?localOnly=true", 200) == image
 
     work, = browser.series(root, "?view=library&search=Linked+cover+fixture")["items"]
     assert work["fileCount"] == 2 and work["key"] == releases[chapter]["seriesKey"], work
     assert releases[chapter]["seriesKey"] != releases[volume]["seriesKey"]
     series = f"{LIBRARY_ROOTS}/{root}/series/{work['key']}"
+    cover_key = work["key"]
+    with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
+        saved = database.execute("""
+            SELECT member.series_key, chosen.relative_path FROM published_series_cover member JOIN published_series_cover chosen
+                ON chosen.root_id = member.root_id AND chosen.series_key = member.canonical_key
+            WHERE lower(chosen.root_id) = ? AND chosen.series_key = ?
+            """, (root.lower(), cover_key)).fetchall()
+        assert set(saved) == {(row["seriesKey"], volume) for row in releases.values()}, saved
+        assert database.execute("SELECT * FROM published_cover_dirty").fetchall() == []
     options = json.loads(browser.request(series + "/cover-options?published=true", 200))
     assert options["guessedCover"] == options["items"][0] and options["guessedCover"]["label"] == volume, options
     chapter_cover = next(candidate for candidate in options["items"] if candidate["label"] == chapter)
@@ -3126,6 +3154,70 @@ def verify_file_identity(owner, media):
 
     owner.scan(primary["id"])
     assert entries(primary)[chapter_path]["contentId"] == identity
+
+
+def verify_grouped_provider_drafts(owner, root, path, database_path, provider_ids):
+    cases = ("Fresh draft grouping", "Legacy draft grouping", "Conflicting draft grouping")
+    for index, title in enumerate(cases):
+        for side in ("north", "south"):
+            with ZipFile(path / f"{title} {side}.cbz", "w") as book:
+                book.writestr("001.png", synthetic_png(64 + index, 35, 60 if side == "north" else 90))
+    owner.scan(root)
+    base = f"{LIBRARY_ROOTS}/{root}"
+    drafts = base + "/import-drafts"
+
+    def import_revision():
+        return next(folder["importRevision"] for folder in owner.roots() if folder["id"] == root)
+
+    for index, (title, identifier) in enumerate(zip(cases, provider_ids, strict=True)):
+        query = "?" + urlencode({"search": title, "view": "pending"})
+        north, south = sorted(owner.series(root, query)["items"], key=lambda item: item["title"])
+        source_url = base + "/series/" + north["key"]
+        proof = reviewed_provider_values(owner, source_url, "anilist", identifier)["providerReview"]
+        key = f"anilist/{identifier}/single/false"
+        cover = {"kind": "provider", "sourceKey": key, "source": "anilist", "id": str(identifier)}
+        link = {"provider": "anilist", "id": str(identifier), "review": proof}
+        values = {"title": f"Reviewed {title}", "kind": "manga", "summary": "Manual notes for the grouped edition",
+                  "providerReview": proof, "providerLinks": [link], "fieldReviews": {"genres": [proof]}}
+        selected = {"providerReview": proof, "values": values, "reviewFiles": north["reviewFiles"], "cover": cover,
+                    "snapshot": {"linkEdits": [link], "fieldReviews": {"genres": [proof]}}}
+        document = {"selected": key, "cover": cover, "drafts": {key: selected}}
+        source = json.loads(owner.request(drafts + "/" + north["key"], 200, method="PUT", token=owner.csrf(),
+                                          body={"importRevision": import_revision(), "draft": document}))
+        request = {"seriesKeys": [north["key"], south["key"]], "title": title, "numbering": [],
+                   "reviewFiles": [{"seriesKey": item["key"], **file} for item in (north, south) for file in item["reviewFiles"]]}
+        if index == 2:
+            owner.request(drafts + "/" + south["key"], 200, method="PUT", token=owner.csrf(),
+                          body={"importRevision": import_revision(), "draft": {"selected": "local", "drafts": {
+                              "local": {"values": {"title": "Different draft"}, "reviewFiles": south["reviewFiles"]}}}})
+            assert "Choose which metadata draft" in json.loads(owner.request(base + "/group-series", 409,
+                method="POST", token=owner.csrf(), body=request))["message"]
+            request["draftSource"] = {"seriesKey": north["key"], "revision": "0" * 32}
+            owner.request(base + "/group-series", 409, method="POST", token=owner.csrf(), body=request)
+            request["draftSource"]["revision"] = source["revision"]
+        owner.request(base + "/group-series", 204, method="POST", token=owner.csrf(), body=request)
+        (group,) = owner.series(root, query)["items"]
+        assert len(group["reviewFiles"]) == 2 and group["key"] not in request["seriesKeys"]
+        if index == 1:
+            # Recreate an already grouped draft stored by the previous implementation.
+            with closing(sqlite3.connect(database_path)) as database, database:
+                database.execute("UPDATE import_series_draft SET draft = ? WHERE series_key = ?",
+                                 (json.dumps(document), group["key"]))
+        saved = json.loads(owner.request(drafts, 200))[group["key"]]
+        assert saved["draft"]["cover"] == cover and saved["draft"]["selected"] == key
+        chosen = saved["draft"]["drafts"][key]
+        assert {tuple(sorted(item.items())) for item in chosen["reviewFiles"]} == {
+            tuple(sorted(item.items())) for item in group["reviewFiles"]}, (chosen["reviewFiles"], group["reviewFiles"])
+        assert chosen["providerReview"] != proof
+        assert chosen["snapshot"]["linkEdits"][0]["review"] == chosen["providerReview"]
+        assert chosen["snapshot"]["fieldReviews"]["genres"] == [chosen["providerReview"]]
+        confirm = {**chosen["values"], "cover": cover, "reviewFiles": chosen["reviewFiles"],
+                   "draftRevision": saved["revision"], "importRevision": import_revision()}
+        endpoint = base + "/series/" + group["key"]
+        published = json.loads(owner.request(endpoint + "/metadata", 200, method="PUT", token=owner.csrf(), body=confirm))
+        assert published["title"] == values["title"] and published["summary"] == values["summary"]
+        assert provider_links(owner, endpoint) == {"anilist": str(identifier)}
+        assert owner.series(root, "?" + urlencode({"search": values["title"], "view": "library"}))["items"][0]["fileCount"] == 2
 
 
 def verify_volume_chapters(owner, root_id, path):

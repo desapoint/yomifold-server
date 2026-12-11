@@ -96,13 +96,13 @@ if (identity is null)
 }
 WebUi.ConfigureListener(builder, installation);
 
-builder.Services.AddSingleton(new LibraryStore(dataDirectory, () =>
+builder.Services.AddSingleton(services => new LibraryStore(dataDirectory, () =>
 {
     var configuredPaths = LibraryScanner.ReadRoots(builder.Configuration, dataDirectory);
     return configuredPaths.Count == 0 && identity.LibraryPath is { } libraryPath
         ? [LibraryScanner.NormalizeRoot(libraryPath, dataDirectory, configuredPaths)]
         : configuredPaths;
-}));
+}, MetadataCompositionEndpoints.Protector(services.GetRequiredService<IDataProtectionProvider>())));
 builder.Services.AddSingleton<LibraryScanQueue>();
 builder.Services.AddSingleton<BookReader>();
 builder.Services.AddSingleton<ReaderProfileDetector>();
