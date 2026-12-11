@@ -55,13 +55,13 @@ internal sealed partial class BookReader
                 loose.Size == source.Size && loose.ModifiedAt == source.ModifiedAt;
         try
         {
-            // Check the indexed location and stamp without decompressing or hashing other files in the sequence.
-            return RegularFile.Read(file, source.Size, source.ModifiedAt.UtcDateTime, handle =>
-            {
-                var stamp = RegularFile.ScanStamp(handle);
-                return stamp is null || source.ScanStamp is null || stamp == source.ScanStamp ||
-                    verifiedStamps.TryGetValue((content, stamp), out _) ? source : null;
-            }) is not null;
+            // Stat and open unchanged sources without hashing. A moved or restored archive can have a new stamp
+            // and still contain the same bytes. Verify that change once through the regular reader cache.
+            var stamp = RegularFile.Read(file, source.Size, source.ModifiedAt.UtcDateTime,
+                handle => RegularFile.ScanStamp(handle) ?? "");
+            return stamp is not null && (stamp.Length == 0 || stamp == source.ScanStamp ||
+                verifiedStamps.TryGetValue((content, stamp), out _) ||
+                ReadVerified(file, source, content, cancellationToken, _ => source) is not null);
         }
         catch (Exception error) when (ArchivePages.IsUnreadable(error))
         {
