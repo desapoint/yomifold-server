@@ -7,9 +7,10 @@ namespace MangaOrganizer.Server;
 
 internal sealed record IntakeTargetChange(Guid? TargetRoot);
 internal sealed record PendingMetadataMatch(string Revision, MetadataCandidateRef? Reference = null);
+internal sealed record IntakeNumberingChange(string? FileId, string? Revision, string? Volume, string? Chapter, string[]? Chapters);
 internal sealed record IntakeGroupChange(string[]? SeriesKeys, string? Title, string? TargetSeriesKey, bool Confirm, string? Kind,
     SeriesTag?[]? Tags = null, PendingMetadataMatch? PendingMatch = null, IntakeFileReview[]? ReviewFiles = null,
-    bool PreviewNumbering = false, IntakeNumberingEdit[]? Numbering = null, string? LibraryWorkId = null);
+    bool PreviewNumbering = false, IntakeNumberingChange?[]? Numbering = null, string? LibraryWorkId = null);
 
 internal static class LibraryEndpoints
 {
@@ -166,23 +167,24 @@ internal static class LibraryEndpoints
             if (tags is not null && (!change.Confirm || target is not null || libraryWork is not null)) return Results.BadRequest();
 
             var reviewed = change.ReviewFiles;
-            var numbering = change.Numbering;
-            if (change.PreviewNumbering && numbering is not null) return Results.BadRequest();
-            if (numbering is not null)
+            List<IntakeNumberingEdit>? numbering = null;
+            if (change.Numbering is { } submitted)
             {
+                if (change.PreviewNumbering) return Results.BadRequest();
+                numbering = new(submitted.Length);
                 var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (var index = 0; index < numbering.Length; index++)
+                foreach (var edit in submitted)
                 {
-                    var edit = numbering[index];
                     if (edit is null || edit.FileId is null || !IsFileId(edit.FileId) || !ids.Add(edit.FileId)
                         || edit.Revision is not { Length: 64 } coverageRevision || !coverageRevision.All(char.IsAsciiHexDigit)
-                        || edit is { Volume: null, Chapter: null }
-                        || edit.Volume is { } volume && !BookNumbers.IsNumber(volume)
-                        || edit.Chapter is { } chapter && !BookNumbers.IsChapter(chapter))
+                        || edit is { Chapter: not null, Chapters: not null })
                         return Results.BadRequest(new { message = "Review the proposed chapter and volume numbers." });
-                    numbering[index] = new(edit.FileId.ToLowerInvariant(), coverageRevision.ToLowerInvariant(),
-                        edit.Volume is null ? null : BookNumbers.Canonical(edit.Volume),
-                        edit.Chapter is null ? null : BookNumbers.ChapterLabel(edit.Chapter));
+                    var chapters = edit.Chapters ?? (string.IsNullOrWhiteSpace(edit.Chapter) ? [] : [edit.Chapter]);
+                    if (MetadataEndpoints.NormalizeCoverage(edit.Volume, chapters) is not { } labels)
+                        return Results.BadRequest(new { message = MetadataEndpoints.InvalidCoverage });
+                    if (labels.Volume.Length > 0 || labels.Chapters.Length > 0)
+                        numbering.Add(new(edit.FileId.ToLowerInvariant(), coverageRevision.ToLowerInvariant(),
+                            labels.Volume, Chapters: labels.Chapters));
                 }
             }
             if (reviewed is { } files)
@@ -197,7 +199,7 @@ internal static class LibraryEndpoints
                     return Results.BadRequest();
             }
             var result = store.GroupIntakeSeries(id, selected, reviewed,
-                new(title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch, numbering, libraryWork),
+                new(title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch, numbering?.ToArray(), libraryWork),
                 change.PreviewNumbering);
             return IntakeReviewResponse(result);
         }).WithMetadata(new RequestSizeLimitAttribute(4 * 1024 * 1024));

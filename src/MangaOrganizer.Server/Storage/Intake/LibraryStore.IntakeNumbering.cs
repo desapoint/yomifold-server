@@ -3,7 +3,8 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record IntakeNumberingEdit(string FileId, string Revision, string? Volume, string? Chapter);
+internal sealed record IntakeNumberingEdit(string FileId, string Revision, string? Volume, string? Chapter = null,
+    SeriesChapter[]? Chapters = null);
 internal sealed record IntakeNumberingRow(string FileId, string Path, string Revision, string? Volume, string? Chapter, bool Inferred);
 
 internal sealed partial class LibraryStore
@@ -90,9 +91,11 @@ internal sealed partial class LibraryStore
         {
             command.Parameters.Clear();
             command.Parameters.AddWithValue("$content", files[edit.FileId].ContentId!);
-            var chapters = edit.Chapter is { } chapter ? new[] { new SeriesChapter(edit.Volume, chapter) } : [];
             command.Parameters.AddWithValue("$root", root);
-            StageImportCoverage(command, edit.FileId, edit.Volume ?? "", chapters, edit.Chapter is null);
+            // Older queued reviews stored a single canonical chapter.
+            var chapters = edit.Chapters ?? (edit.Chapter is { } chapter ? [new(edit.Volume, chapter)] : []);
+            var volume = edit.Volume ?? "";
+            StageImportCoverage(command, edit.FileId, volume, chapters, volume.Length > 0 && chapters.Length == 0);
         }
     }
 }

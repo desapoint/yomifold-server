@@ -37,8 +37,8 @@ export function CoverageFieldInputs({ relativePath, value, onChange, disabled, i
   </>;
 }
 
-export function CoverageHelp() {
-  return <p className="m-0 text-sm text-muted">Enter a volume alone for a whole volume. Use commas or + to separate labels, such as 1-12, 7 Part 2, Extra: Afterword, or 2:7 for volume 2, chapter 7. You can enter qualified groups such as Vol.1 Ch.1-3 + Vol.2 Ch.4-6. Clear both fields to restore detected coverage.</p>;
+export function CoverageHelp({ clearHint = 'Clear both fields to restore detected coverage.' }: { clearHint?: string }) {
+  return <p className="m-0 text-sm text-muted">Enter a volume alone for a whole volume. Use commas or + to separate labels, such as 1-12, 7 Part 2, Extra: Afterword, or 2:7 for volume 2, chapter 7. You can enter qualified groups such as Vol.1 Ch.1-3 + Vol.2 Ch.4-6. {clearHint}</p>;
 }
 
 export function SingleFileCoverageDialog({ rootId, file, published, title, onSignedOut, onSaved, onClose }: {

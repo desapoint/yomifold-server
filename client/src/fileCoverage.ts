@@ -22,7 +22,11 @@ export function coverageTarget(file: CoverageFile): CoverageTarget | null {
 
 // The server owns the numbering grammar. Preserve comma-delimited groups
 // intact so a volume's scope is not lost before server-side validation.
+export function coverageValues(fields: CoverageFields) {
+  return { volume: fields.volume.trim(), chapters: fields.chapters.split(/\r?\n/).map(value => value.trim()).filter(Boolean) };
+}
+
 export function coverageChange(target: CoverageTarget, fields: CoverageFields): CoverageChange {
-  return { fileId: target.fileId, contentId: target.contentId, seriesKey: target.seriesKey, revision: target.revision,
-    volume: fields.volume.trim(), chapters: fields.chapters.split(/\r?\n/).map(value => value.trim()).filter(Boolean) };
+  const { fileId, contentId, seriesKey, revision } = target;
+  return { fileId, contentId, seriesKey, revision, ...coverageValues(fields) };
 }

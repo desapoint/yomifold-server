@@ -4717,7 +4717,10 @@ def verify_group_numbering_review(owner, root, path):
           "[Circle] Journal of the Bay 8 At the Harbor - Part Two (x3200).pdf": "8"}),
     ]
     route = f"{LIBRARY_ROOTS}/{root}/group-series"
-    files = [name for _, names, _ in cases for name in names]
+    range_file, bundle_file, volume_file, blank_file = (
+        f"Grouping Coverage Fixture {suffix}.pdf" for suffix in ("Range", "Bundle", "Complete", "Unassigned"))
+    coverage_files = [range_file, bundle_file, volume_file, blank_file]
+    files = [name for _, names, _ in cases for name in names] + coverage_files
     for name in files:
         (path / name).write_bytes(name.encode())
     owner.scan(root)
@@ -4769,7 +4772,32 @@ def verify_group_numbering_review(owner, root, path):
         else:
             owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": edits})
 
+    indexed = inventory("Grouping")
+    reviewed = [{"fileId": indexed[name]["id"], "contentId": indexed[name]["contentId"], "seriesKey": indexed[name]["seriesKey"]}
+                for name in coverage_files]
+    group = {"seriesKeys": [row["seriesKey"] for row in reviewed], "reviewFiles": reviewed, "title": "Grouping Coverage Fixture"}
+    preview = json.loads(owner.request(route, 200, method="POST", token=owner.csrf(), body={**group, "previewNumbering": True}))
+    proposed = {row["path"]: {"fileId": row["fileId"], "revision": row["revision"]} for row in preview}
+    numbering = [
+        {**proposed[range_file], "volume": "02", "chapters": ["4-6, 5.5"]},
+        {**proposed[bundle_file], "chapters": ["Vol.1 Ch.1-2 + Vol.2 Ch.3-4", "2:Extra: Afterword"]},
+        {**proposed[volume_file], "volume": "03", "chapters": []},
+        {**proposed[blank_file], "volume": "", "chapters": []},
+    ]
+    bad = [*numbering[:-1], {**numbering[-1], "chapters": ["bad range !!!"]}]
+    owner.request(route, 400, method="POST", token=owner.csrf(), body={**group, "numbering": bad})
+    assert {row["seriesKey"] for row in inventory("Grouping").values()} == set(group["seriesKeys"])
+    owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": numbering})
+
     owner.scan(root)
+    grouped = inventory("Grouping")
+    assert len({grouped[name]["seriesKey"] for name in coverage_files}) == 1
+    assert grouped[range_file]["coverage"]["volume"] == "2"
+    assert set(grouped[range_file]["coverage"]["chapters"]) == {"4", "5", "5.5", "6"}
+    bundle = grouped[bundle_file]["coverage"]
+    assert bundle["multipleVolumes"] and set(bundle["chapters"]) == {"1:1", "1:2", "2:3", "2:4", "2:Extra: Afterword"}, bundle
+    assert grouped[volume_file]["coverage"]["volume"] == "3" and grouped[volume_file]["coverage"]["chapters"] == []
+    assert grouped[blank_file]["coverage"]["volume"] is None and grouped[blank_file]["coverage"]["chapters"] == []
     for title, names, expected in cases:
         indexed = inventory(title)
         assert len({indexed[name]["seriesKey"] for name in names}) == 1
