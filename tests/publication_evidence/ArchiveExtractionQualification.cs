@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using MangaOrganizer.Server;
+using Microsoft.Extensions.Caching.Memory;
 
 internal static class ArchiveExtractionQualification
 {
@@ -165,6 +166,27 @@ internal static class ArchiveExtractionQualification
             Require(hash is { Length: 32 } && evidence is { State: ArchiveExtractionState.Complete, PageCount: 3,
                 Structure: { Unassigned: [{ FirstPage: 0, LastPage: 0 }], PageLabels: [{ Span: { FirstPage: 1, LastPage: 2 } }] } },
                 "Loose release uses the existing content identity and physical page rules");
+
+            using var digests = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
+            var bytesRead = 0;
+            using var firstPass = LooseImagePages.Open(path, facts.Size, facts.ModifiedAt, default, out var indexed,
+                read => bytesRead += read, pageDigests: digests);
+            Require(firstPass is not null && bytesRead == facts.Size && indexed.AsSpan().SequenceEqual(hash), "Indexing hashes every loose page");
+
+            bytesRead = 0;
+            using var secondPass = LooseImagePages.Open(path, facts.Size, facts.ModifiedAt, default, out var verified,
+                read => bytesRead += read, pageDigests: digests);
+            Require(secondPass is not null && verified.AsSpan().SequenceEqual(hash) &&
+                bytesRead == facts.Size - digests.Count * Png.Length, "Verification reuses trusted page digests and hashes pages without a trusted stamp");
+
+            var pagePath = Path.Combine(directory.FullName, "Chapter 6 - Scene 01.png");
+            var modified = File.GetLastWriteTimeUtc(pagePath);
+            var changed = Png.ToArray();
+            changed[^1] ^= 1;
+            File.WriteAllBytes(pagePath, changed);
+            File.SetLastWriteTimeUtc(pagePath, modified);
+            using var changedPass = LooseImagePages.Open(path, facts.Size, facts.ModifiedAt, default, out var current, pageDigests: digests);
+            Require(changedPass is not null && !current.AsSpan().SequenceEqual(indexed), "Verification detects changed page bytes with the same size and timestamp");
         }
         finally { directory.Delete(recursive: true); }
     }

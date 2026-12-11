@@ -1,10 +1,12 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using SkiaSharp;
 
 namespace MangaOrganizer.Server;
 
 internal sealed record EncodedCoverFingerprint(string Sha256, int Width, int Height);
+internal sealed record CachedCoverImage(byte[]? Data, string? ETag);
 
 internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? transaction = null)
 {
@@ -14,8 +16,9 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
     public const string CurrentImageEncoding = "(image.encoder_version = $imageEncoderVersion OR substr(image.data, 1, 2) <> X'FFD8')";
     public static string MediaType(byte[] bytes) =>
         bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? "image/jpeg" : "image/webp";
-    public static EncodedCoverFingerprint? Fingerprint(byte[]? data) => data is not null && RasterImage.Inspect(data) is { } image
-        ? new(Convert.ToHexStringLower(SHA256.HashData(data)), image.Width, image.Height) : null;
+    public static EncodedCoverFingerprint? Fingerprint(byte[]? data, string? etag = null) => data is not null && RasterImage.Inspect(data) is { } image
+        ? new(etag ?? EntityTag(data), image.Width, image.Height) : null;
+    public static string EntityTag(byte[] encoded) => Convert.ToHexStringLower(SHA256.HashData(encoded));
     private const int MaxEdge = 2048;
     private const int PreferredBytes = 512 * 1024;
     private const int MaxCachedBytes = 8 * 1024 * 1024;
@@ -37,7 +40,8 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
             CREATE TABLE IF NOT EXISTS artwork.image (
                 sha256 BLOB PRIMARY KEY CHECK (length(sha256) = 32),
                 data BLOB NOT NULL,
-                encoder_version INTEGER NOT NULL DEFAULT 0
+                encoder_version INTEGER NOT NULL DEFAULT 0,
+                etag TEXT
             ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS artwork.archive_cover (
                 archive_sha BLOB PRIMARY KEY CHECK (length(archive_sha) = 32),
@@ -69,11 +73,32 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
             command.CommandText = $"ALTER TABLE artwork.{table} ADD COLUMN codec_version INTEGER NOT NULL DEFAULT 0;";
             command.ExecuteNonQuery();
         }
+
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('image', 'artwork') WHERE name = 'etag';";
+        if ((long)command.ExecuteScalar()! != 0) return;
+
+        using var upgrade = database.BeginTransaction(deferred: false);
+        command.Transaction = upgrade;
+        database.CreateFunction<byte[], string>("cover_etag", EntityTag, isDeterministic: true);
+        command.CommandText = """
+            ALTER TABLE artwork.image ADD COLUMN etag TEXT;
+            UPDATE artwork.image SET etag = cover_etag(data);
+            """;
+        command.ExecuteNonQuery();
+        upgrade.Commit();
     }
 
-    public byte[]? Store(RasterImage image)
+    internal static void BackfillPreferredEntityTags(SqliteConnection database, SqliteCommand command)
     {
-        var digest = SHA256.HashData(image.Bytes);
+        database.CreateFunction<byte[], string>("cover_etag", EntityTag, isDeterministic: true);
+        command.CommandText = "UPDATE series_cover_preference SET etag = cover_etag(data) WHERE data IS NOT NULL;";
+        command.ExecuteNonQuery();
+    }
+
+    public byte[]? Store(RasterImage image) => StoreVerified(image, SHA256.HashData(image.Bytes));
+
+    public byte[]? StoreVerified(RasterImage image, byte[] digest)
+    {
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT 1 FROM artwork.image image WHERE sha256 = $digest AND " + CurrentImageEncoding + ";";
@@ -84,11 +109,12 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         var encoded = Encode(image);
         if (encoded is null) return null;
         command.CommandText = """
-            INSERT INTO artwork.image(sha256, data, encoder_version) VALUES ($digest, $data, $imageEncoderVersion)
-            ON CONFLICT(sha256) DO UPDATE SET data = excluded.data, encoder_version = excluded.encoder_version
+            INSERT INTO artwork.image(sha256, data, encoder_version, etag) VALUES ($digest, $data, $imageEncoderVersion, $etag)
+            ON CONFLICT(sha256) DO UPDATE SET data = excluded.data, encoder_version = excluded.encoder_version, etag = excluded.etag
             WHERE excluded.encoder_version > image.encoder_version;
             """;
         command.Parameters.AddWithValue("$data", encoded);
+        command.Parameters.AddWithValue("$etag", EntityTag(encoded));
         command.ExecuteNonQuery();
         return digest;
     }
@@ -139,13 +165,32 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         return bitmap.Resize(size, new SKSamplingOptions(SKCubicResampler.Mitchell));
     }
 
-    public byte[]? Read(byte[] digest)
+    public CachedCoverImage? Read(byte[] digest, string[]? knownTags = null)
     {
         using var command = database.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT data FROM artwork.image WHERE sha256 = $digest;";
+        command.CommandText = $"SELECT {SelectPayload(command, "image", knownTags)}, image.etag FROM artwork.image image WHERE sha256 = $digest;";
         command.Parameters.AddWithValue("$digest", digest);
-        return command.ExecuteScalar() as byte[];
+        return ReadImage(command);
+    }
+
+    internal static CachedCoverImage? ReadImage(SqliteCommand command)
+    {
+        using var rows = command.ExecuteReader();
+        return rows.Read() ? new(rows.IsDBNull(0) ? null : rows.GetFieldValue<byte[]>(0),
+            rows.IsDBNull(1) ? null : rows.GetString(1)) : null;
+    }
+
+    internal static string SelectPayload(SqliteCommand command, string alias, string[]? knownTags)
+    {
+        if (knownTags is not { Length: > 0 }) return alias + ".data";
+        command.Parameters.AddWithValue("$knownCoverTags", JsonSerializer.Serialize(knownTags));
+        // Let SQLite skip the BLOB entirely when the client already has this representation.
+        return $$"""
+            CASE WHEN {{alias}}.etag IS NOT NULL AND EXISTS (
+                SELECT 1 FROM json_each($knownCoverTags) WHERE value = {{alias}}.etag OR value = '*')
+            THEN NULL ELSE {{alias}}.data END
+            """;
     }
 
     public CoverSource? FindArchive(byte[] archiveDigest, string path, long size, DateTimeOffset modified)

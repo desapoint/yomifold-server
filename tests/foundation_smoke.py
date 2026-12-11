@@ -100,6 +100,8 @@ class Browser:
 
 
 def drop_published_cover_schema(database):
+    if any(column[1] == "etag" for column in database.execute("PRAGMA table_info(series_cover_preference)")):
+        database.execute("ALTER TABLE series_cover_preference DROP COLUMN etag")
     triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'published_cover_*'").fetchall()
     for (trigger,) in triggers:
         database.execute(f'DROP TRIGGER "{trigger}"')
@@ -1616,6 +1618,11 @@ def verify_external_metadata(executable, fixture):
                 assert browser.request(url + "/cover?localOnly=true", 200) == local_cover != cached_cover
                 (imported,) = browser.series(root_id, "?view=all&search=Synthetic+provider+title")["items"]
                 assert imported["hasLocalCover"] and any(link["provider"] == "anilist" and link["id"] == "123" for link in imported["savedProviderLinks"])
+                provider_preview = "/api/providers/metadata/cover-preview?" + urlencode({"url": larger_cover})
+                preview = browser.request(provider_preview, 200)
+                provider_etag = browser.headers["ETag"]
+                assert provider_etag == f'"{sha256(preview).hexdigest()}"'
+                assert browser.request(provider_preview, 304, headers={"If-None-Match": provider_etag}) == b""
                 assert cover_requests == ["/file/anilistcdn/media/manga/cover/large/fixture.jpg"]
                 assert browser.series(root_id, "?view=library&search=fixture+alias")["total"] == 1
                 assert browser.files(root_id, "?view=library&search=legacy+alternate")["total"] == 1
@@ -2285,7 +2292,7 @@ def verify_linked_automatic_cover(browser, root, path, appdata):
     assert webp_dimensions(browser.request(f"/api/yomi/v1/series/{root}/{work['key']}/cover", 200)) == (29, 37)
 
 
-def verify_yomi_reading(owner, root_id, path):
+def verify_yomi_reading(owner, root_id, path, data_directory=None):
     api = "/api/yomi/v1"
     reader_name = "Native Bridge"
     pages = (synthetic_png(90, 167, 200), synthetic_png(91, 168, 200))
@@ -2360,35 +2367,58 @@ def verify_yomi_reading(owner, root_id, path):
     assert details["hasCover"]
     automatic = owner.request(cover_url, 200)
     automatic_etag = owner.headers["ETag"]
-    assert automatic_etag and owner.headers["Cache-Control"] == "private, no-cache"
+    assert automatic_etag == f'"{sha256(automatic).hexdigest()}"'
+    assert owner.headers["Cache-Control"] == "private, no-cache"
+    assert details["coverRevision"] == automatic_etag.strip('"')
+    catalog = owner.series(root_id, "?view=library&search=Native+Bridge")
+    assert catalog["items"][0]["coverRevision"] == details["coverRevision"]
+    assert owner.series(root_id, "?view=library&search=Native+Bridge&offset=50") == {"total": 1, "items": []}
+    owner.scan(root_id)
+    assert owner.series(root_id, "?view=library&search=Native+Bridge")["items"][0]["coverRevision"] == details["coverRevision"]
+    if data_directory is not None:
+        with closing(sqlite3.connect(data_directory / "cover-cache.sqlite")) as artwork:
+            assert artwork.execute("SELECT etag FROM image WHERE data = ? LIMIT 1", (automatic,)).fetchone() == (
+                sha256(automatic).hexdigest(),)
     assert automatic == owner.request(url + "/cover", 200)
     assert owner.headers["ETag"] == automatic_etag
     cached_automatic = {"If-None-Match": automatic_etag}
     assert owner.request(url + "/cover", 304, headers=cached_automatic) == b""
     assert owner.headers["ETag"] == automatic_etag and owner.headers["Cache-Control"] == "private, no-cache"
     anonymous.request(url + "/cover", 401, headers=cached_automatic)
+    assert owner.request(url + "/cover", 304, headers={"If-None-Match": "*"}) == b""
+    assert owner.request(url + "/cover", 200, headers={"If-None-Match": '"*"'}) == automatic
+    owner.request(url + "/cover", 412, headers={**cached_automatic, "If-Match": '"other-image"'})
     file_cover = f"{LIBRARY_ROOTS}/{root_id}/files/{archive['id']}/cover"
-    owner.request(file_cover, 200)
+    image = owner.request(file_cover, 200)
+    assert owner.headers["ETag"] == f'"{sha256(image).hexdigest()}"'
     assert owner.request(file_cover, 304, headers={"If-None-Match": owner.headers["ETag"]}) == b""
     options = json.loads(owner.request(url + "/cover-options?published=true", 200))
     selected = next(cover for cover in options["items"] if "Ch.10" in cover["label"])
     candidate = url + f"/cover-options/{selected['id']}?published=true"
-    owner.request(candidate, 200)
-    assert owner.request(candidate, 304, headers={"If-None-Match": owner.headers["ETag"]}) == b""
+    candidate_image = owner.request(candidate, 200)
+    candidate_etag = owner.headers["ETag"]
+    assert candidate_etag == f'"{sha256(candidate_image).hexdigest()}"'
+    assert owner.request(candidate, 304, headers={"If-None-Match": candidate_etag}) == b""
     preference = url + "/cover-preference?published=true"
     owner.request(preference, 204, method="PUT", token=owner.csrf(), body={"candidateId": selected["id"]})
     chosen = owner.request(url + "/cover", 200, headers=cached_automatic)
     chosen_etag = owner.headers["ETag"]
-    assert chosen_etag and chosen_etag != automatic_etag
+    assert chosen_etag == candidate_etag and chosen_etag != automatic_etag
     assert owner.request(url + "/cover", 304, headers={"If-None-Match": "W/" + chosen_etag}) == b""
     assert owner.headers["ETag"] == chosen_etag
     assert chosen != automatic and owner.request(cover_url, 200) == chosen, "Android should receive the selected cover"
     chosen_details = json.loads(owner.request(series_url, 200))
-    assert chosen_details["coverRevision"] != details["coverRevision"]
+    assert chosen_details["coverRevision"] == chosen_etag.strip('"')
+    assert owner.series(root_id, "?view=library&search=Native+Bridge")["items"][0]["coverRevision"] == chosen_details["coverRevision"]
     assert json.loads(owner.request(f"{api}/series{query}", 200))["items"][0]["coverRevision"] == chosen_details["coverRevision"]
     owner.request(url + "/cover-upload?published=true", 204, method="PUT", token=owner.csrf(),
                   body=synthetic_png(48, 20, 190, 73, 101))
     uploaded = owner.request(url + "/cover", 200)
+    assert owner.headers["ETag"] == f'"{sha256(uploaded).hexdigest()}"'
+    if data_directory is not None:
+        with closing(sqlite3.connect(data_directory / "organizer.sqlite")) as database:
+            assert database.execute("SELECT etag FROM series_cover_preference WHERE data = ? LIMIT 1", (uploaded,)).fetchone() == (
+                sha256(uploaded).hexdigest(),)
     assert uploaded != chosen and owner.request(cover_url, 200) == uploaded
     assert json.loads(owner.request(series_url, 200))["coverRevision"] != chosen_details["coverRevision"]
     owner.request(preference, 204, method="DELETE", token=owner.csrf())
@@ -5267,7 +5297,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         timed_check("verify_audit_fixtures", verify_audit_fixtures, first, roots[-1]["id"], media / "intake",
                     synthetic_png, LIBRARY_ROOTS)
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
-        verify_yomi_reading(first, roots[-1]["id"], media / "intake")
+        verify_yomi_reading(first, roots[-1]["id"], media / "intake", data_directory)
         verify_chapter_crosswalk(first, second, roots[-1]["id"], media / "intake")
         verify_chapter_work_rename(first, roots[-1]["id"], media / "intake")
         verify_library_releases(first, roots[-1]["id"], media / "intake", filesystem_mutations=not readonly)

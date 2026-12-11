@@ -40,9 +40,12 @@ internal static class SeriesCoverEndpoints
 
         series.MapGet("/cover-options/{candidate}", (Guid root, string seriesKey, string candidate, bool? published, LibraryStore store,
             HttpContext context) =>
-            LibraryEndpoints.IsSeriesKey(seriesKey) && LibraryEndpoints.IsSeriesKey(candidate)
-                ? LibraryEndpoints.CoverResult(context, store.ReadCoverCandidate(root, seriesKey.ToLowerInvariant(), candidate, published == true))
-                : Results.NotFound());
+        {
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !LibraryEndpoints.IsSeriesKey(candidate)) return Results.NotFound();
+            var cover = store.ReadCoverCandidate(root, seriesKey.ToLowerInvariant(), candidate, published == true,
+                LibraryEndpoints.KnownCoverTags(context));
+            return LibraryEndpoints.CoverResult(context, cover?.Data, cover?.ETag);
+        });
 
         series.MapPut("/cover-preference", async (Guid root, string seriesKey, bool? published, SeriesCoverChange change,
             LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>

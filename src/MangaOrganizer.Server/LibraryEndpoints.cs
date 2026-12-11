@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
@@ -141,7 +140,8 @@ internal static class LibraryEndpoints
                     view == "library" && sort is ("added" or "oldest-added") ||
                     LibraryStore.IsIntakeView(view) && sort is ("indexed" or "oldest-indexed")) &&
                 (seriesKey is null || IsSeriesKey(seriesKey))
-                ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view, advanced: advanced, owner: owner, includeReading: includeReading == true))
+                ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view,
+                    advanced: advanced, owner: owner, includeReading: includeReading == true, includeCoverRevision: view == "library"))
                 : Results.BadRequest();
         });
 
@@ -228,13 +228,15 @@ internal static class LibraryEndpoints
 
         library.MapGet("/{id:guid}/series/{seriesKey}/cover", async (Guid id, string seriesKey, bool? highResolution, bool? localOnly, LibraryStore store, ProviderArtworkService artwork, HttpContext context) =>
             IsSeriesKey(seriesKey)
-                ? await SeriesCoverResult(context, artwork, store.ReadCover(id, seriesKey.ToLowerInvariant(), highResolution == true, localOnly == true), highResolution == true)
+                ? await SeriesCoverResult(context, artwork, store.ReadCover(id, seriesKey.ToLowerInvariant(), highResolution == true,
+                    localOnly == true, knownTags: KnownCoverTags(context)), highResolution == true)
                 : Results.NotFound());
 
         library.MapGet("/{id:guid}/files/{fileId}/cover", (Guid id, string fileId, LibraryStore store, HttpContext context) =>
         {
             if (!IsFileId(fileId)) return Results.NotFound();
-            return CoverResult(context, store.ReadFileCover(id, fileId.ToLowerInvariant()));
+            var cover = store.ReadFileCover(id, fileId.ToLowerInvariant(), KnownCoverTags(context));
+            return CoverResult(context, cover?.Data, cover?.ETag);
         });
 
         library.MapPost("/{id:guid}/scan", async (Guid id, bool? full, LibraryStore store, LibraryScanQueue scans,
@@ -277,7 +279,7 @@ internal static class LibraryEndpoints
     private static async Task<IResult> SeriesCoverResult(HttpContext context, ProviderArtworkService artwork, SeriesCoverPicture? cover, bool action)
     {
         if (cover?.ProviderUrl is not { } url || ProviderArtworkUrls.Resolve(url) is not { } source)
-            return CoverResult(context, cover?.Data);
+            return CoverResult(context, cover?.Data, cover?.ETag);
         var result = await artwork.DownloadCoverDetailed(null, source.Url, context.RequestAborted, null, source.Provider,
             priority: action ? ProviderRequestPriority.Interactive : ProviderRequestPriority.Display);
         return MetadataProviderEndpoints.ArtworkResponse(context, result);
@@ -300,12 +302,31 @@ internal static class LibraryEndpoints
         return keys.Length == submitted.Length;
     }
 
-    internal static IResult CoverResult(HttpContext context, byte[]? cover)
+    internal static string[]? KnownCoverTags(HttpContext context)
+    {
+        var headers = context.Request.GetTypedHeaders();
+        if (headers.IfNoneMatch.Count == 0 || headers.IfMatch.Count != 0 || headers.IfUnmodifiedSince.HasValue) return null;
+        var tags = new List<string>();
+        foreach (var tag in headers.IfNoneMatch)
+        {
+            if (tag == EntityTagHeaderValue.Any) return ["*"];
+            if (tag.Tag.Value is { Length: 66 } quoted && IsSeriesKey(quoted[1..^1]))
+                tags.Add(quoted[1..^1]);
+        }
+        return tags.Count == 0 ? null : tags.ToArray();
+    }
+
+    internal static IResult CoverResult(HttpContext context, byte[]? cover, string? entityTag = null)
     {
         context.Response.Headers.CacheControl = "private, no-cache";
-        if (cover is null) return Results.NotFound();
+        if (cover is null && entityTag is null) return Results.NotFound();
         context.Response.Headers.XContentTypeOptions = "nosniff";
-        var etag = new EntityTagHeaderValue($"\"{Convert.ToHexStringLower(SHA256.HashData(cover))}\"");
+        var etag = new EntityTagHeaderValue($"\"{entityTag ?? CoverCache.EntityTag(cover!)}\"");
+        if (cover is null)
+        {
+            context.Response.GetTypedHeaders().ETag = etag;
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
         return Results.File(cover, CoverCache.MediaType(cover), entityTag: etag);
     }
 

@@ -27,7 +27,7 @@ internal sealed record ReviewedProviderCover(string Provider, string Id, string 
         if (result.Failure is { } failure) return (null, MetadataProviderEndpoints.LookupFailure(failure));
         var image = result.Image;
         return image is null ? (null, Results.Json(new { message = "Could not save the reviewed provider cover. Try again." }, statusCode: 502)) :
-            (new(null, new(image.Encoded, null, Label + " cover", image.SourceSha256), Origin: Origin), null);
+            (new(null, new(image.Encoded, null, Label + " cover", image.SourceSha256, ETag: image.ETag), Origin: Origin), null);
     }
 }
 
@@ -135,7 +135,8 @@ internal static class ProviderCoverEndpoints
         var (review, error) = await ReadLatest(root, key, provider, id, store, catalog, agent, cancellationToken, reviewed.Revision);
         if (review is null) return error!;
         if (review.Fingerprint.Sha256 != reviewed.Digest) return Changed();
-        var picture = new SeriesCoverPicture(review.Download.Encoded, null, review.Cover.Label + " cover", review.Download.SourceSha256);
+        var picture = new SeriesCoverPicture(review.Download.Encoded, null, review.Cover.Label + " cover", review.Download.SourceSha256,
+            ETag: review.Download.ETag);
         return store.ApplyReviewedProviderCover(root, key, review.Work, review.Identity, picture, review.Cover.Origin)
             ? Results.NoContent() : Changed();
     }
@@ -167,7 +168,7 @@ internal static class ProviderCoverEndpoints
             var result = await agent.DownloadCoverDetailed(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true);
             if (result.Failure is { } failure) return (null, MetadataProviderEndpoints.LookupFailure(failure));
             var download = result.Image;
-            if (download is null || CoverCache.Fingerprint(download.Encoded) is not { } fingerprint)
+            if (download is null || CoverCache.Fingerprint(download.Encoded, download.ETag) is not { } fingerprint)
                 return (null, Results.Json(new { message = "Could not download the updated provider cover." }, statusCode: 502));
             await agent.DownloadCover(null, cover.Thumbnail, cancellationToken, null, cover.Provider);
             return (new(work, identity, revision, cover, download, fingerprint), null);

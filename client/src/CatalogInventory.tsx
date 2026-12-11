@@ -76,7 +76,7 @@ type CatalogEntry = {
 
 export type Series = { metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
   metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
-  savedMetadata?: Metadata; savedProviderLinks?: import("./MetadataSearch").ProviderIdentity[]; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
+  savedMetadata?: Metadata; savedProviderLinks?: import("./MetadataSearch").ProviderIdentity[]; lookupQueued?: boolean; coverSeriesKey?: string; coverRevision?: string; localCoverCandidateId?: string;
   lookupTitle?: string; reviewFiles?: ReviewedFile[]; existingMatchId?: string; pendingMatchFiles?: ReviewedFile[]; libraryMatches?: SavedSeriesMatch[]; readingProgress?: CoverReading };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
 type InventoryProps = { rootId: string; version: string; onSignedOut: () => void };
@@ -699,7 +699,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
       className="surface grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-3 p-3
         hover:bg-nav-hover sm:px-4 [&:has(:checked)]:border-accent [&:has(:checked)]:bg-nav-active">
       {series.hasCover ? <SeriesCover rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
-        available revision={coverVersion} className="h-14 w-10 rounded-md" />
+        available revision={series.coverRevision ?? coverVersion} className="h-14 w-10 rounded-md" />
         : <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon"><Library className="size-4" aria-hidden="true" /></span>}
       <span className="min-w-0 wrap-anywhere">
         <span className="block font-semibold">{series.title}</span>
@@ -713,7 +713,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
       p-3 hover:bg-nav-hover sm:gap-3 sm:px-4">
       {series.hasCover ? <div className="relative z-10">
         <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
-          available revision={coverVersion} className="h-14 w-10 rounded-md" />
+          available revision={series.coverRevision ?? coverVersion} className="h-14 w-10 rounded-md" />
       </div> : <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon">
         <Library className="size-4" aria-hidden="true" />
       </span>}
@@ -745,7 +745,7 @@ export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverCol
         const contents = <>
           <LibraryCoverFrame reading={item.readingProgress}>
             <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
-              revision={coverVersion} gridThumbnail className="aspect-[2/3]" />
+              revision={item.coverRevision ?? coverVersion} gridThumbnail className="aspect-[2/3]" />
           </LibraryCoverFrame>
           <span className="line-clamp-2 min-h-10 px-1 pt-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
           <span className="px-1 pb-1 text-xs text-muted">{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</span>
@@ -844,7 +844,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
         {series?.hasCover && <Button variant="ghost" className="w-24 justify-self-start p-0 sm:w-37" aria-label="Enlarge cover"
           aria-description={coverDescription} onClick={() => setDialog('cover')}>
           <span className="relative block w-full">
-            <SeriesCover rootId={rootId} seriesKey={series.coverSeriesKey ?? seriesKey} available revision={coverVersion} className="aspect-[2/3] w-full rounded-lg" />
+            <SeriesCover rootId={rootId} seriesKey={series.coverSeriesKey ?? seriesKey} available revision={series.coverRevision ?? coverVersion} className="aspect-[2/3] w-full rounded-lg" />
             <CoverReadingBadge status={readingStatus} />
           </span>
         </Button>}
@@ -922,14 +922,14 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {series && published && <SeriesCollectionMembership rootId={rootId} seriesKey={seriesKey} onSignedOut={onSignedOut} />}
       {dialog === 'info' && <SeriesMetadataDialog metadata={metadata} fallbackTitle={title}
         cover={series?.hasCover ? {
-          src: seriesCoverUrl(rootId, series.coverSeriesKey ?? seriesKey) + '/cover?revision=' + encodeURIComponent(coverVersion),
+          src: seriesCoverUrl(rootId, series.coverSeriesKey ?? seriesKey) + '/cover?revision=' + encodeURIComponent(series.coverRevision ?? coverVersion),
           source: published ? 'Library' : 'Import',
         } : undefined}
         providerLinkScope={published ? { rootId, seriesKey, onSignedOut } : undefined}
         reviewActions={rootPath && <p className="me-auto text-sm text-muted wrap-anywhere">Library folder <code>{rootPath}</code></p>}
         onClose={() => setDialog(null)} />}
       {dialog === 'cover' && <SeriesCoverDialog title={title} onClose={() => setDialog(null)}
-        rootId={rootId} seriesKey={series?.coverSeriesKey ?? seriesKey} available revision={coverVersion} />}
+        rootId={rootId} seriesKey={series?.coverSeriesKey ?? seriesKey} available revision={series?.coverRevision ?? coverVersion} />}
       {dialog === 'cover-editor' && <Modal title="Change series cover" wide onClose={() => setDialog(null)}>
         <SeriesCoverEditor pinActions url={seriesUrl} title={title} published={published} onSaved={onDataChanged} onSignedOut={onSignedOut} />
       </Modal>}

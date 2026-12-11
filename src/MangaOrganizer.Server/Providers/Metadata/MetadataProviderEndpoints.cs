@@ -192,7 +192,7 @@ internal static class MetadataProviderEndpoints
                 context.Response.Headers["Retry-After"] = Math.Max(0, (long)Math.Ceiling((retry - DateTimeOffset.UtcNow).TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
             return LookupFailure(failure);
         }
-        return LibraryEndpoints.CoverResult(context, result.Image?.Encoded);
+        return LibraryEndpoints.CoverResult(context, result.Image?.Encoded, result.Image?.ETag);
     }
 
     internal static IResult LookupFailure(MetadataLookupException error) =>

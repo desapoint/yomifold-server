@@ -10,7 +10,7 @@ internal sealed record CoverReadingProgress(string Status, string? Unit, long Re
     public string Scope => Unit switch { "chapters" => "identified-chapters", "volumes" => "volume-progress", _ => "local-files" };
 }
 internal sealed record RecentlyAddedSeries(Guid RootId, string SeriesKey, string Title, bool HasCover,
-    string? CoverSeriesKey, DateTimeOffset AddedAt);
+    string? CoverSeriesKey, DateTimeOffset AddedAt, string? CoverRevision);
 internal sealed record LibrarySeriesLocation(Guid RootId, string SeriesKey);
 internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long FileCount, bool Suggested, bool HasCover, bool HasMetadata,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LookupQueued = false,
@@ -78,11 +78,11 @@ internal sealed partial class LibraryStore
 
     public IReadOnlyList<RecentlyAddedSeries> ReadRecentlyAddedSeries()
     {
-        using var database = OpenDatabase();
+        using var database = OpenCoverDatabase();
         using var command = database.CreateCommand();
-        command.CommandText = SeriesQuery("library", sort: "first-added") + """
-            SELECT root_id, series_key, title, has_cover, cover_key, addition_date
-            FROM folder_series WHERE addition_date IS NOT NULL
+        command.CommandText = SeriesQuery("library", sort: "first-added") + $$"""
+            SELECT root_id, series_key, title, has_cover, cover_key, addition_date, {{PublishedCoverRevision}}
+            FROM folder_series candidate WHERE addition_date IS NOT NULL
             ORDER BY addition_date DESC, title COLLATE NOCASE, series_key, root_id LIMIT 12;
             """;
         command.Parameters.AddWithValue("$id", DBNull.Value);
@@ -91,9 +91,17 @@ internal sealed partial class LibraryStore
         var items = new List<RecentlyAddedSeries>();
         while (rows.Read())
             items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3),
-                ReadText(rows, 4), rows.GetDateTimeOffset(5)));
+                ReadText(rows, 4), rows.GetDateTimeOffset(5), ReadText(rows, 6)));
         return items;
     }
+
+    private const string PublishedCoverRevision = """
+        COALESCE((SELECT COALESCE(pref.etag, pref.revision) FROM series_cover_preference pref
+                  WHERE pref.series_id = candidate.work_key),
+            (SELECT COALESCE(image.etag, lower(hex(cover.sha256))) FROM published_series_cover cover
+             LEFT JOIN artwork.image image ON image.sha256 = cover.sha256
+             WHERE cover.root_id = candidate.root_id AND cover.series_key = candidate.series_key))
+        """;
 
     private static string SeriesQuery(string? view = null, bool review = false, string? sort = null)
     {
@@ -182,10 +190,11 @@ internal sealed partial class LibraryStore
         string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null, Guid? owner = null,
         bool includeReading = false, bool includeCoverRevision = false, YomiCatalogFilters? readerFilters = null)
     {
-        using var database = view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
+        var published = view == "library";
+        includeCoverRevision = includeCoverRevision && published;
+        using var database = includeCoverRevision || view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
         RegisterTitleSearch(database);
         RegisterTagMatch(database);
-        var published = view == "library";
         includeReading = includeReading && published && owner.HasValue;
         var readingCache = owner is { } reader && (includeReading || advanced?.Reading is not null)
             ? new CoverReadingCache(database, reader) : null;
@@ -231,8 +240,12 @@ internal sealed partial class LibraryStore
             if (!command.Parameters.Contains("$readingOwner")) command.Parameters.AddWithValue("$readingOwner", owner!.Value);
             filter = readingCache.BindStatusFilter(command, query, filter, advanced?.Reading);
         }
-        command.CommandText = query + " SELECT COUNT(*)" + filter;
-        var total = (long)command.ExecuteScalar()!;
+        long total = 0;
+        if (!published)
+        {
+            command.CommandText = query + " SELECT COUNT(*)" + filter;
+            total = (long)command.ExecuteScalar()!;
+        }
         var lookupQueued = false;
         if (view == "close")
         {
@@ -254,6 +267,8 @@ internal sealed partial class LibraryStore
             "oldest-indexed" => "addition_date IS NULL, addition_date, latest, ",
             _ => ""
         };
+        var ordered = order + "title COLLATE NOCASE" + (sort == "title-desc" ? " DESC" : "") +
+            ", candidate.series_key, candidate.root_id";
         var matchFields = """
             , (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 (SELECT candidates FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
@@ -264,16 +279,25 @@ internal sealed partial class LibraryStore
                 (SELECT lookup_state FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
             """ + " " + SuggestionArchiveEvidence.Replace("groups.", "candidate.", StringComparison.Ordinal);
         var readingFields = includeReading ? ", " + CoverReadingResultFields : "";
-        includeCoverRevision = includeCoverRevision && published;
-        var coverRevision = includeCoverRevision ? """
-            , COALESCE((SELECT revision FROM series_cover_preference WHERE series_id = candidate.work_key),
-                (SELECT lower(hex(sha256)) FROM published_series_cover
-                 WHERE root_id = candidate.root_id AND series_key = candidate.series_key))
-            """ : "";
-        command.CommandText = query + " SELECT candidate.root_id, candidate.series_key, title, file_count, suggested, has_cover, has_metadata"
-            + ", cover_key" + (includeMatches ? matchFields : "") + readingFields + coverRevision + filter +
-            " ORDER BY " + order + "title COLLATE NOCASE" + (sort == "title-desc" ? " DESC" : "") +
-            ", candidate.series_key, candidate.root_id LIMIT $limit OFFSET $offset;";
+        var coverRevision = includeCoverRevision ? ", " + PublishedCoverRevision : "";
+        const string selectRows = " SELECT candidate.root_id, candidate.series_key, title, file_count, suggested, has_cover, has_metadata, cover_key";
+        if (published)
+        {
+            // A left join keeps the count visible even when the requested page has no rows.
+            var pageQuery = $$"""
+                , filtered_series AS MATERIALIZED (SELECT candidate.* {{filter}}),
+                series_page AS (SELECT * FROM filtered_series candidate ORDER BY {{ordered}} LIMIT $limit OFFSET $offset),
+                series_total AS (SELECT COUNT(*) AS total FROM filtered_series)
+                """;
+            command.CommandText = query + pageQuery + selectRows + readingFields + coverRevision +
+                ", series_total.total FROM series_total LEFT JOIN series_page candidate ON 1 " +
+                (includeReading ? CoverReadingJoin : "") + " ORDER BY " + ordered + ";";
+        }
+        else
+        {
+            command.CommandText = query + selectRows + (includeMatches ? matchFields : "") + filter +
+                " ORDER BY " + ordered + " LIMIT $limit OFFSET $offset;";
+        }
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogSeries>(limit);
@@ -283,6 +307,8 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
+            if (published) total = rows.GetInt64(rows.FieldCount - 1);
+            if (rows.IsDBNull(0)) break;
             var title = rows.GetString(2);
             var proposals = includeMatches && rows.GetBoolean(11) ? ReadMetadataProposals(ReadText(rows, 9)) : null;
             var suggested = rows.GetBoolean(4);
@@ -307,7 +333,7 @@ internal sealed partial class LibraryStore
                 published ? ReadText(rows, 7) : null, lookupTitle,
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(12)) ?? [] : null,
                 includeMatches && rows.GetBoolean(13), includeMatches ? ReadText(rows, 14) : null,
-                ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null,
+                ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 2) : null,
                 MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, settled: !rows.GetBoolean(10) && !rows.GetBoolean(16)),
                 MetadataSuggestionRevision: proposals is null ? null : ReadText(rows, 8),
                 AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, automaticOnly: true, settled: !rows.GetBoolean(10) && !rows.GetBoolean(16))?.FirstOrDefault(),
