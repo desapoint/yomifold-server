@@ -184,6 +184,13 @@ internal static class AuditRegression
             Case(id, component + "/", "unknown category/partition; no claim or physical member",
                 () => ReleaseNameParser.ParseArchiveFolder(component).Claims.Length == 0 &&
                     ReleaseNameParser.LegacyArchiveFolderMember(component) is null);
+        Case("F07.10", "Harbor Tale/Chapter Oneshot/Chapter Oneshot.cbz", "parent series and named chapter",
+            () => SeriesSuggestions.ScanName("Harbor Tale/Chapter Oneshot/Chapter Oneshot.cbz", "intake") is
+                { Title: "Harbor Tale", Chapter: "Oneshot" });
+        Case("F07.11", "Chapter Oneshot.cbz", "named chapter without an inferred series in flat intake",
+            () => SeriesSuggestions.ScanName("Chapter Oneshot.cbz", "intake") is { Title: null, Chapter: "Oneshot" });
+        Case("F07.12", "Harbor Tale/A New Chapter Oneshot.cbz", "preserve a filename with independent title words",
+            () => SeriesSuggestions.ScanName("Harbor Tale/A New Chapter Oneshot.cbz", "intake").Title == "A New Chapter Oneshot");
 
         // Explicitly accepted ambiguity / no-association cases; never treat
         // null compatibility hints as failures when evidence is insufficient.

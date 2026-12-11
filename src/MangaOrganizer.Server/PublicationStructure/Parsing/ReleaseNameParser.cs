@@ -298,10 +298,11 @@ internal static partial class ReleaseNameParser
                 NumericPublicationLabel.Parse(stem) is { } bare)
                 claims.Add(new(NumberingKind.Chapter, NumberingNamespace.Unknown, basis,
                     NumberingConfidence.Explicit, stem, 0, stem.Length, stem, bare, null));
-            if (claims.Count == 0 && seriesTitle is null && basis is NumberingBasis.Filename or NumberingBasis.ArchiveFolder)
+            if (claims.Count == 0 && seriesTitle is null &&
+                basis is NumberingBasis.Filename or NumberingBasis.ArchiveFolder or NumberingBasis.AncestorFolder)
             {
-                // Named folder observations do not enable physical spans.
-                var extraStart = basis == NumberingBasis.ArchiveFolder ? NamedChapterPrefix().Match(stem).Length : 0;
+                // A named chapter can be a standalone release or an observation inside an archive.
+                var extraStart = NamedChapterPrefix().Match(stem).Length;
                 if (TryReadNamedExtra(stem, extraStart, basis, null, allowListJoin: false, out var standaloneExtra, out var extraEnd))
                     claims.Add(standaloneExtra with { Offset = 0, Length = extraEnd, RawText = stem[..extraEnd] });
             }
