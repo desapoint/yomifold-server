@@ -50,7 +50,9 @@ internal sealed partial class BookReader
         cancellationToken.ThrowIfCancellationRequested();
         var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
         if (file is null) return false;
-        if (source.Format == LooseImagePages.Format) return Directory.Exists(file.FullName);
+        if (source.Format == LooseImagePages.Format)
+            return LooseImagePages.Describe(file, source.RelativePath) is { } loose &&
+                loose.Size == source.Size && loose.ModifiedAt == source.ModifiedAt;
         try
         {
             // Check the indexed location and stamp without decompressing or hashing other files in the sequence.

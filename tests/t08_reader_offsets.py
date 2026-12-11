@@ -479,8 +479,9 @@ def verify_ordered_releases(executable, fixture):
         mobile_url = f"{mobile}/pages/1?revision={mobile_manifest['pageRevision']}"
         assert yomi.request(mobile_url, 200, bearer=token) == synthetic_png(101, 30, 40)
 
-        hidden = loose_path.with_name("hidden loose artwork")
-        loose_path.rename(hidden)
+        contributing_page = loose_path / "1.png"
+        hidden = contributing_page.with_suffix(".hidden")
+        contributing_page.rename(hidden)
         try:
             assert not get(sequence + query)["available"]
             failure = get(alternate + "/overview")
@@ -488,7 +489,7 @@ def verify_ordered_releases(executable, fixture):
             yomi.request(mobile, 422, bearer=token)
             yomi.request(mobile_url, 422, bearer=token)
         finally:
-            hidden.rename(loose_path)
+            hidden.rename(contributing_page)
 
         changes = {combined_pages[0]["id"]: {"extra": True}, combined["id"]: {"label": "2.5"}}
         changed = {**layout, "items": [{**item, **changes.get(item["id"], {})} for item in layout["items"]]}
