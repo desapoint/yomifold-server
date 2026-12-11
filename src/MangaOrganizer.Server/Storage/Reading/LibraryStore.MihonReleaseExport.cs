@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
@@ -25,7 +26,11 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, series, published: true);
-        if (ReleaseLayoutWork(command, root) is null) return null;
+        return ReleaseLayoutWork(command, root) is null ? null : ReadMihonReleaseExport(command);
+    }
+
+    private static MihonReleaseExport? ReadMihonReleaseExport(SqliteCommand command)
+    {
         command.CommandText = """
             SELECT export.release_id, export.sort_order, export.numbering
             FROM mihon_release_export export JOIN publication_release release ON release.id = export.release_id
@@ -75,10 +80,25 @@ internal sealed partial class LibraryStore
 
     public IReadOnlyList<MihonReleaseEntry>? ReadMihonReleaseEntries(Guid root, string series)
     {
-        var export = ReadMihonReleaseExport(root, series);
-        if (export is null) return null;
-        var release = ReadReleaseLayout(root, series, export.ReleaseId, null);
-        if (release is null) return [];
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (ReleaseLayoutWork(command, root) is not { } work || ReadMihonReleaseExport(command) is not { } export) return null;
+        if (ReadReleaseLayout(command, work, export.ReleaseId, null) is not { Revision: > 0 } release) return [];
+        command.Parameters.AddWithValue("$pageRevision", BookReader.PageRevision);
+        command.CommandText = """
+            WITH sources AS (
+                SELECT page.node, page.content_id, page.manifest, MAX(page.page_index) AS last_page
+                FROM publication_release_page page JOIN mihon_release_entry entry
+                    ON entry.release_id = page.release_id AND entry.node = page.node
+                WHERE page.release_id = $release AND page.extra = 0
+                GROUP BY page.node, page.content_id, page.manifest
+            )
+            SELECT sources.node FROM sources GROUP BY sources.node HAVING MIN(
+            """ + " " + ValidReleaseSource + ");";
+        var available = new HashSet<string>(StringComparer.Ordinal);
+        using (var rows = command.ExecuteReader())
+            while (rows.Read()) available.Add(rows.GetString(0));
         var nodes = release.Layout.Items.Where(item => item.Kind != "page").ToLookup(item => item.ParentId, StringComparer.Ordinal);
         var readable = release.Layout.Items.Where(item => item.Page is not null && !item.Extra)
             .Select(item => item.ParentId).ToHashSet(StringComparer.Ordinal);
@@ -91,14 +111,15 @@ internal sealed partial class LibraryStore
                 .ThenBy(item => BookNumbers.SortKey(item.Chapter.Label!), StringComparer.Ordinal);
 
         var result = new List<MihonReleaseEntry>();
-        if (readable.Contains(null) || nodes[null].Any(item => item.Kind == "volume" && readable.Contains(item.Id)))
+        if (available.Contains(ReleaseLayout.OtherPages))
             result.Add(new(MihonLayoutId(release.Id, ReleaseLayout.OtherPages), "Other mapped pages", null));
         var ordinal = 1;
         foreach (var (chapter, volume) in chapters)
         {
             var heading = volume is null ? $"Chapter {chapter.Label}" : $"Vol. {volume} · Chapter {chapter.Label}";
-            result.Add(new(MihonLayoutId(release.Id, chapter.Id), chapter.Title is { Length: > 0 } title ? $"{heading} · {title}" : heading,
-                export.Numbering == "sequential" ? ordinal.ToString(CultureInfo.InvariantCulture) : chapter.Label));
+            if (available.Contains(chapter.Id))
+                result.Add(new(MihonLayoutId(release.Id, chapter.Id), chapter.Title is { Length: > 0 } title ? $"{heading} · {title}" : heading,
+                    export.Numbering == "sequential" ? ordinal.ToString(CultureInfo.InvariantCulture) : chapter.Label));
             ordinal++;
         }
         result.Reverse();
