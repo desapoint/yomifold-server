@@ -197,7 +197,7 @@ api.MapFileOperations();
 api.MapMetadataQueue();
 api.MapMetadataProviders();
 api.MapProviderRegistry();
-api.MapMaintenance();
+api.MapMaintenance(dataDirectory);
 api.MapVersions();
 api.MapFileAssociations();
 api.MapUpdates();

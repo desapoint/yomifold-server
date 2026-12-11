@@ -34,6 +34,7 @@ Type: files; Name: "{userprograms}\Modify Manga Organizer.lnk"; Check: IsRegiste
 
 [UninstallDelete]
 Type: files; Name: "{app}\MangaOrganizer.Setup.exe"
+Type: files; Name: "{app}\.yomifold-payload-cleanup.json"
 
 [Run]
 Filename: "{app}\MangaOrganizer.exe"; Description: "Start Yomifold Server"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser

@@ -119,8 +119,9 @@ internal static class PortableUpdate
             }
             var obsolete = existing.Except(incoming, PathComparer).ToArray();
             VerifyPayload(target, incoming);
-            RemoveObsolete(target, obsolete, relative => touched.Add(relative));
+            var cleanup = RemoveObsolete(target, obsolete, relative => touched.Add(relative));
             VerifyPayload(target, incoming, obsolete);
+            BackupMaintenance.RecordPayloadCleanup(target, cleanup);
             UpdateProcess.Restart(target, startupArguments, Path.GetDirectoryName(source));
             Console.WriteLine($"Updated Yomifold Server. Previous portable binaries: {backup}");
         }
@@ -157,8 +158,9 @@ internal static class PortableUpdate
         var existing = previousManifest == "-" ? new HashSet<string>(PathComparer) : ReadManifest(root, previousManifest);
         var obsolete = existing.Except(incoming, PathComparer).ToArray();
         VerifyPayload(root, incoming);
-        RemoveObsolete(root, obsolete);
+        var cleanup = RemoveObsolete(root, obsolete);
         VerifyPayload(root, incoming, obsolete);
+        BackupMaintenance.RecordPayloadCleanup(root, cleanup);
     }
 
     internal static void VerifyInstalledPayload(string root)
@@ -166,15 +168,22 @@ internal static class PortableUpdate
         if (File.Exists(ResolvePath(root, Manifest))) VerifyPayload(root, ReadManifest(root));
     }
 
-    private static void RemoveObsolete(string root, IEnumerable<string> obsolete, Action<string>? removed = null)
+    private static PayloadCleanup RemoveObsolete(string root, IEnumerable<string> obsolete, Action<string>? removed = null)
     {
+        int count = 0;
+        long bytes = 0;
         foreach (var relative in obsolete)
         {
             var path = ResolvePath(root, relative);
             if (Directory.Exists(path)) throw new IOException("An obsolete payload file is now a directory.");
+            if (!File.Exists(path)) continue;
+            var size = new FileInfo(path).Length;
             File.Delete(path);
             removed?.Invoke(relative);
+            count++;
+            bytes += size;
         }
+        return new(count, bytes, DateTimeOffset.UtcNow);
     }
 
     private static void VerifyPayload(string root, IEnumerable<string> incoming, IEnumerable<string>? obsolete = null)

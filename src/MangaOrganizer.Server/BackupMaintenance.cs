@@ -5,18 +5,51 @@ using System.Text.RegularExpressions;
 namespace MangaOrganizer.Server;
 
 internal sealed record BackupStorage(int Count, long Bytes);
+internal sealed record PayloadCleanup(int RemovedFiles, long RemovedBytes, DateTimeOffset CompletedAt);
 internal sealed record BackupRetentionSettings(int KeepDays = 0);
 internal sealed record BackupMaintenanceReport(int KeepDays, BackupStorage UpgradeBackups,
-    BackupStorage MaintenanceBackups, int StagingDirectories, long StagingBytes);
+    BackupStorage MaintenanceBackups, int StagingDirectories, long StagingBytes, PayloadCleanup? LastPayloadCleanup);
 
 internal static class BackupMaintenance
 {
     private static readonly object Gate = new();
     private const string SettingsName = "upgrade-backup-retention.json";
+    private const string CleanupName = ".yomifold-payload-cleanup.json";
     private static readonly Regex BackupName = new(
         @"^([0-9]{8}T[0-9]{9}Z)-schema-[0-9]+-[a-f0-9]{32}$", RegexOptions.CultureInvariant);
 
     private sealed record Snapshot(string Path, DateTimeOffset Created, long Bytes);
+
+    internal static void RecordPayloadCleanup(string installation, PayloadCleanup cleanup)
+    {
+        try
+        {
+            var path = Path.Combine(installation, CleanupName);
+            UpgradeBackup.RequireOrdinaryPath(path);
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".part";
+            try
+            {
+                using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    JsonSerializer.Serialize(output, cleanup);
+                File.Move(temporary, path, overwrite: true);
+            }
+            finally { File.Delete(temporary); }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { Console.Error.WriteLine("Could not save payload cleanup report: " + error.Message); }
+    }
+
+    private static PayloadCleanup? ReadPayloadCleanup()
+    {
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, CleanupName);
+            UpgradeBackup.RequireOrdinaryPath(path);
+            return File.Exists(path) && new FileInfo(path).Length <= 4096
+                ? JsonSerializer.Deserialize<PayloadCleanup>(File.ReadAllText(path)) : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
 
     private static BackupRetentionSettings ReadSettings(string dataDirectory)
     {
@@ -71,11 +104,27 @@ internal static class BackupMaintenance
                 UpgradeBackup.RequireOrdinaryPath(database);
                 if (!File.Exists(manifest) || !File.Exists(database) || new FileInfo(manifest).Length > 4 * 1024 * 1024) continue;
                 using var document = JsonDocument.Parse(File.ReadAllBytes(manifest));
-                if (!document.RootElement.TryGetProperty("Format", out var format) ||
+                if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                    !document.RootElement.TryGetProperty("Format", out var format) ||
                     format.ValueKind != JsonValueKind.Number || !format.TryGetInt32(out var version) || version != 1 ||
                     !document.RootElement.TryGetProperty("Files", out var files) || files.ValueKind != JsonValueKind.Array)
                     continue;
-                result.Add(new(path, created, UpdateStaging.OrdinaryFiles(path).Sum(file => new FileInfo(file).Length)));
+                // Only automatically manage snapshots consisting of the original manifest inventory.
+                var expected = new HashSet<string>(StringComparer.Ordinal) { "manifest.json" };
+                var valid = true;
+                foreach (var file in files.EnumerateArray())
+                {
+                    if (file.ValueKind != JsonValueKind.Object || !file.TryGetProperty("Path", out var relative) ||
+                        relative.ValueKind != JsonValueKind.String || relative.GetString() is not { } entry ||
+                        (entry != "organizer.sqlite" && (!entry.StartsWith("keys/", StringComparison.Ordinal) ||
+                            entry[5..].Contains('/') || entry.Contains('\\') || !entry.EndsWith(".xml", StringComparison.Ordinal))) ||
+                        !expected.Add(entry))
+                    { valid = false; break; }
+                }
+                if (!valid || !expected.Contains("organizer.sqlite")) continue;
+                var actual = UpdateStaging.OrdinaryFiles(path).ToArray();
+                if (!expected.SetEquals(actual.Select(file => Path.GetRelativePath(path, file).Replace('\\', '/')))) continue;
+                result.Add(new(path, created, actual.Sum(file => new FileInfo(file).Length)));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         }
@@ -92,7 +141,7 @@ internal static class BackupMaintenance
             return new(ReadSettings(dataDirectory).KeepDays,
                 new(upgrades.Count, upgrades.Sum(snapshot => snapshot.Bytes)),
                 new(maintenance.Count, maintenance.Sum(snapshot => snapshot.Bytes)),
-                staging.Count, staging.Bytes);
+                staging.Count, staging.Bytes, ReadPayloadCleanup());
         }
     }
 

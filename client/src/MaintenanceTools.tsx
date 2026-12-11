@@ -5,6 +5,7 @@ import { getCsrfToken } from './api';
 import { formatSize, scanIsActive } from './library';
 import type { LibraryRoot } from './library';
 import { MaintenanceResets } from './MaintenanceResets';
+import { MaintenanceStorage } from './MaintenanceStorage';
 import { ScanStatus } from './ScanStatus';
 import { Select } from './Select';
 import { SoftwareUpdates } from './SoftwareUpdates';
@@ -113,6 +114,7 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
 
   return <>
     <SoftwareUpdates onSignedOut={onSignedOut} />
+    <MaintenanceStorage onSignedOut={onSignedOut} />
     <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-scans">
       <SectionHeader id="maintenance-scans" title="Library scans" />
       {!roots && <p role="status" className="m-0">Loading library folders…</p>}
