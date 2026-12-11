@@ -34,6 +34,7 @@ Type: files; Name: "{userprograms}\Modify Manga Organizer.lnk"; Check: IsRegiste
 
 [UninstallDelete]
 Type: files; Name: "{app}\MangaOrganizer.Setup.exe"
+Type: files; Name: "{app}\.yomifold-payload-cleanup.json"
 
 [Run]
 Filename: "{app}\MangaOrganizer.exe"; Description: "Start Yomifold Server"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser
@@ -51,6 +52,7 @@ var
   PreviousLan: Cardinal;
   NewPort: Integer;
   NewLan: Boolean;
+  PreviousManifest: String;
 
 function IsRegisteredUpgrade(): Boolean;
 begin
@@ -146,17 +148,28 @@ begin
      not FileExists(ExpandConstant('{app}\MangaOrganizer.Server.exe')) or
      (NewPort <> PreviousPort) or (NewLan <> (PreviousLan = 1))) then
     Result := 'An unattended update requires the registered installation and its saved network settings.';
+  PreviousManifest := '-';
+  if (Result = '') and IsRegisteredUpgrade() and FileExists(ExpandConstant('{app}\.manga-organizer-payload')) then
+  begin
+    PreviousManifest := ExpandConstant('{tmp}\previous-payload.txt');
+    if not FileCopy(ExpandConstant('{app}\.manga-organizer-payload'), PreviousManifest, False) then
+      Result := 'Could not save the previous installed file manifest.';
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   AppPath, SourceSetup, CachedSetup, FirewallWarning: String;
   UpdateInPlace: Boolean;
+  PayloadResult: Integer;
 begin
   if CurStep <> ssPostInstall then
     Exit;
 
   AppPath := ExpandConstant('{app}');
+  if not Exec(AppPath + '\MangaOrganizer.Server.exe', '--reconcile-installed-payload "' + PreviousManifest + '"',
+    AppPath, SW_HIDE, ewWaitUntilTerminated, PayloadResult) or (PayloadResult <> 0) then
+    RaiseException('The installed application files could not be reconciled or verified.');
   UpdateInPlace := (ExpandConstant('{param:MOUPDATE|0}') = '1') and
     (CompareText(AppPath, PreviousPath) = 0) and (NewPort = PreviousPort) and (NewLan = (PreviousLan = 1));
 

@@ -38,6 +38,16 @@ if (args is [PortableUpdate.ApplyArgument, var installPath, var parentId, .. var
     }
     return;
 }
+if (args is ["--reconcile-installed-payload", var previousManifest])
+{
+    try { PortableUpdate.ReconcileInstalledPayload(AppContext.BaseDirectory, previousManifest); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+    {
+        Console.Error.WriteLine($"Installed payload validation failed: {error.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 var migrationOnly = args is ["--migrate"];
 var builder = WebUi.CreateBuilder(migrationOnly ? [] : args);
 
@@ -49,6 +59,7 @@ if (dataLease is null) return;
 using var backgroundLog = WindowsAppLauncher.RedirectBackgroundLog(dataDirectory, out var backgroundLogPath);
 try
 {
+    if (!migrationOnly) PortableUpdate.VerifyInstalledPayload(AppContext.BaseDirectory);
     var schemaVersion = DatabaseMigrations.Apply(dataDirectory);
     if (migrationOnly)
     {
@@ -140,6 +151,16 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+UpdateStaging.RegisterStartup(app.Lifetime, app.Logger);
+app.Lifetime.ApplicationStarted.Register(() =>
+{
+    _ = Task.Run(() =>
+    {
+        try { BackupMaintenance.ApplyRetention(dataDirectory); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        { app.Logger.LogWarning(error, "Upgrade backup retention was not completed."); }
+    });
+});
 app.UseWebUi();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -176,7 +197,7 @@ api.MapFileOperations();
 api.MapMetadataQueue();
 api.MapMetadataProviders();
 api.MapProviderRegistry();
-api.MapMaintenance();
+api.MapMaintenance(dataDirectory);
 api.MapVersions();
 api.MapFileAssociations();
 api.MapUpdates();

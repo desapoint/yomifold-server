@@ -95,6 +95,13 @@ def verify(installation, setup, port):
                     else:
                         shutil.copy2(setup, staged_setup)
                         (data / "failed-windows-update.txt").unlink()
+                    if not failing:
+                        # Simulate a previously shipped asset and an unrelated user file.
+                        (installation / "obsolete-ci-asset.txt").write_text("old payload")
+                        (installation / "user-ci-note.txt").write_text("keep")
+                        manifest = installation / ".manga-organizer-payload"
+                        with manifest.open("a", encoding="utf-8") as inventory:
+                            inventory.write("obsolete-ci-asset.txt\n")
                     old_pid = listener_pid(port)
                     assert old_pid is not None
                     command = [str(backup / executable.name), "--apply-windows-update", str(installation), str(old_pid), str(data), tag, *args]
@@ -113,6 +120,12 @@ def verify(installation, setup, port):
                     assert status["lastFailedTag"] == (tag if failing else None), status
                     assert status["version"] == current["version"], status
                     assert listener_pid(port) != old_pid
+                    if not failing:
+                        assert not (installation / "obsolete-ci-asset.txt").exists()
+                        assert (installation / "user-ci-note.txt").read_text() == "keep"
+                        (installation / "user-ci-note.txt").unlink()
+                        report = json.loads((installation / ".yomifold-payload-cleanup.json").read_text())
+                        assert report["RemovedFiles"] >= 1 and report["RemovedBytes"] >= len("old payload")
                 verify_launcher(installation / "MangaOrganizer.exe", browser, server_id, data, port,
                                 {**env, "MANGA_ORGANIZER_DATA_DIR": str(data)})
             finally:

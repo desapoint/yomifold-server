@@ -16,10 +16,30 @@ internal sealed record AuthorizedReset(Guid Owner, ResetScope Scope, string Fing
 
 internal static class MaintenanceEndpoints
 {
-    public static void MapMaintenance(this RouteGroupBuilder api)
+    public static void MapMaintenance(this RouteGroupBuilder api, string dataDirectory)
     {
         var maintenance = api.MapGroup("/maintenance").RequireAuthorization();
         MapResets(maintenance);
+        maintenance.MapGet("/storage", (HttpContext context) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            try { return Results.Ok(BackupMaintenance.ReadReport(dataDirectory)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+            { return Results.Problem("Storage inventory could not be read.", statusCode: 503); }
+        });
+        maintenance.MapPost("/backup-retention", async (BackupRetentionSettings settings, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || settings.KeepDays is < 0 or > 3650) return Results.BadRequest();
+            try
+            {
+                BackupMaintenance.SaveSettings(dataDirectory, settings.KeepDays);
+                // Saving changes the policy; actual deletion occurs only after successful startup.
+                return Results.Ok(BackupMaintenance.ReadReport(dataDirectory));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+            { return Results.Problem("Backup retention settings could not be saved.", statusCode: 503); }
+        }).WithMetadata(new RequestSizeLimitAttribute(1024));
         maintenance.MapPost("/scans", async (MaintenanceScans request, LibraryStore store, LibraryScanQueue scans,
             HttpContext context, IAntiforgery antiforgery) =>
         {
@@ -62,6 +82,14 @@ internal static class MaintenanceEndpoints
                 return Results.Conflict(new { message = error.Message });
             }
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
+
+        maintenance.MapPost("/cache/maintain", async (LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+            return store.MaintainCaches() is { } result ? Results.Ok(result) :
+                Results.Conflict(new { message = "Finish scans and file operations before maintaining caches." });
+        }).WithMetadata(new RequestSizeLimitAttribute(1024));
 
         maintenance.MapPost("/artwork-cache/clear", async (LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
         {

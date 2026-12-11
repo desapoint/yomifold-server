@@ -28,13 +28,18 @@ internal static class UpdateProcess
             await parent.WaitForExitAsync(deadline.Token);
     }
 
-    internal static void Restart(string target, string[] startupArguments)
+    internal static void Restart(string target, string[] startupArguments, string? completedStage = null)
     {
         var start = ServerProcess(target);
         if (OperatingSystem.IsWindows())
         {
             start.CreateNoWindow = true;
             start.Environment[WindowsAppLauncher.BackgroundSetting] = "1";
+        }
+        if (completedStage is not null && UpdateStaging.IsOwned(completedStage, target))
+        {
+            start.Environment[UpdateStaging.StageVariable] = completedStage;
+            start.Environment[UpdateStaging.HelperVariable] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
         }
         foreach (var argument in startupArguments) start.ArgumentList.Add(argument);
         using var restarted = Process.Start(start) ?? throw new IOException("Could not restart Yomifold Server.");
