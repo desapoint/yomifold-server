@@ -6,20 +6,21 @@ internal sealed record SeriesCoverCandidate(string Id, string Label);
 internal sealed record SeriesCoverChoices(long Total, IReadOnlyList<SeriesCoverCandidate> Items, string? PreferredLabel,
     string? PreferredCandidateId, bool HasLocalCover, bool HasMetadata,
     SeriesCoverCandidate? GuessedCover, SeriesCoverCandidate? ReleaseCover);
-internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null, byte[]? SourceSha256 = null, string? Provider = null);
+internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null, byte[]? SourceSha256 = null,
+    string? Provider = null, string? ETag = null);
 internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPicture? Picture, MetadataFieldOrigin? Origin = null);
 
 internal sealed partial class LibraryStore
 {
     private static SeriesCoverPicture? ReadPreferredCover(SqliteCommand command, string? metadataId = null)
     {
-        command.CommandText = "SELECT data, provider_url, label FROM series_cover_preference WHERE series_id = " + (metadataId ?? MetadataIdForGroup);
+        command.CommandText = "SELECT data, provider_url, label, etag FROM series_cover_preference WHERE series_id = " + (metadataId ?? MetadataIdForGroup);
         using var rows = command.ExecuteReader();
         if (!rows.Read()) return null;
 
         var data = rows.IsDBNull(0) ? null : rows.GetFieldValue<byte[]>(0);
         var artwork = ProviderArtworkUrls.Resolve(ReadText(rows, 1));
-        return data is null && artwork is null ? null : new(data, artwork?.Url, rows.GetString(2), Provider: artwork?.Provider);
+        return data is null && artwork is null ? null : new(data, artwork?.Url, rows.GetString(2), Provider: artwork?.Provider, ETag: ReadText(rows, 3));
     }
 
     private static string CoverCandidates(bool published) => "WITH linked_files AS MATERIALIZED (" + """
@@ -119,19 +120,19 @@ internal sealed partial class LibraryStore
     {
         command.Parameters.AddWithValue("$candidate", Convert.FromHexString(id));
         command.CommandText = CoverCandidates(published) + """
-             SELECT image.data, c.label FROM candidates c JOIN artwork.image image ON image.sha256 = c.image_sha
+             SELECT image.data, c.label, image.etag FROM candidates c JOIN artwork.image image ON image.sha256 = c.image_sha
              WHERE c.image_sha = $candidate;
             """;
         using var rows = command.ExecuteReader();
-        return rows.Read() ? new(rows.GetFieldValue<byte[]>(0), null, rows.GetString(1)) : null;
+        return rows.Read() ? new(rows.GetFieldValue<byte[]>(0), null, rows.GetString(1), ETag: ReadText(rows, 2)) : null;
     }
 
-    public byte[]? ReadCoverCandidate(Guid root, string seriesKey, string candidate, bool published)
+    public SeriesCoverPicture? ReadCoverCandidate(Guid root, string seriesKey, string candidate, bool published)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
-        return GroupExists(command, published) ? ReadCoverCandidate(command, candidate, published)?.Data : null;
+        return GroupExists(command, published) ? ReadCoverCandidate(command, candidate, published) : null;
     }
 
     public bool SetSeriesCover(Guid root, string seriesKey, bool published, string? candidate = null, byte[]? upload = null)
@@ -200,16 +201,17 @@ internal sealed partial class LibraryStore
         else
         {
             command.CommandText = """
-                INSERT INTO series_cover_preference(series_id, label, data, provider_url, revision, source_sha256)
-                VALUES ($coverSeries, $label, $data, $url, lower(hex(randomblob(16))), $sourceSha256)
+                INSERT INTO series_cover_preference(series_id, label, data, provider_url, revision, source_sha256, etag)
+                VALUES ($coverSeries, $label, $data, $url, lower(hex(randomblob(16))), $sourceSha256, $etag)
                 ON CONFLICT(series_id) DO UPDATE
                     SET label = excluded.label, data = excluded.data, provider_url = excluded.provider_url, revision = excluded.revision,
-                        source_sha256 = excluded.source_sha256;
+                        source_sha256 = excluded.source_sha256, etag = excluded.etag;
                 """;
             command.Parameters.AddWithValue("$label", picture.Label!);
             command.Parameters.AddWithValue("$data", (object?)picture.Data ?? DBNull.Value);
             command.Parameters.AddWithValue("$url", (object?)picture.ProviderUrl ?? DBNull.Value);
             command.Parameters.AddWithValue("$sourceSha256", (object?)picture.SourceSha256 ?? DBNull.Value);
+            command.Parameters.AddWithValue("$etag", picture.Data is { } bytes ? picture.ETag ?? CoverCache.EntityTag(bytes) : DBNull.Value);
         }
         command.ExecuteNonQuery();
         command.Parameters.AddWithValue("$coverOrigin", picture is null ? DBNull.Value :

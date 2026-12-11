@@ -77,7 +77,8 @@ internal sealed partial class LibraryStore
         }
 
         if (source is null) return null;
-        if (new CoverCache(database, transaction).Read(source.Sha256) is { } image) return new(image, null);
+        if (new CoverCache(database, transaction).Read(source.Sha256) is { } image)
+            return new(image.Data, null, ETag: image.ETag);
 
         // Populate older series cover records on their first request after an upgrade.
         command.CommandText = "SELECT path FROM library_folder WHERE root_id = $root;";
@@ -85,15 +86,15 @@ internal sealed partial class LibraryStore
         transaction.Commit();
         var cache = new CoverCache(database);
         return path is not null && CoverArt.Read(path, source) is { } original && cache.Store(original) is { } digest
-            && cache.Read(digest) is { } data ? new(data, null) : null;
+            && cache.Read(digest) is { } rebuilt ? new(rebuilt.Data, null, ETag: rebuilt.ETag) : null;
     }
 
-    public byte[]? ReadFileCover(Guid rootId, string fileId)
+    public CachedCoverImage? ReadFileCover(Guid rootId, string fileId)
     {
         using var database = OpenCoverDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT image.data FROM library_file file JOIN library_folder folder ON folder.root_id = file.root_id
+            SELECT image.data, image.etag FROM library_file file JOIN library_folder folder ON folder.root_id = file.root_id
             JOIN library_content content ON content.id = file.content_id
             JOIN artwork.archive_cover cover ON cover.archive_sha = content.sha256
             JOIN artwork.image image ON image.sha256 = cover.image_sha
@@ -101,7 +102,7 @@ internal sealed partial class LibraryStore
             """;
         command.Parameters.AddWithValue("$root", rootId);
         command.Parameters.AddWithValue("$file", fileId);
-        return command.ExecuteScalar() as byte[];
+        return CoverCache.ReadImage(command);
     }
 
     private SqliteConnection OpenCoverDatabase()

@@ -57,7 +57,7 @@ internal sealed partial class LibraryStore
         if (ReadAutomaticSeriesCover(command) is not { } local) return new(null, null, null, null, null, null, null);
         var cache = new CoverCache(command.Connection!, command.Transaction);
         return new(null, null, null, (string)command.Parameters["$series"].Value!, Convert.ToHexStringLower(local.Sha256),
-            CoverCache.Fingerprint(cache.Read(local.Sha256)), null, local.RelativePath);
+            CoverCache.Fingerprint(cache.Read(local.Sha256)?.Data), null, local.RelativePath);
     }
 
     internal ReaderDetectionSource[]? ReadProviderArchives(Guid root, string key, bool published, bool readArchives)

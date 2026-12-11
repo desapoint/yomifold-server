@@ -24,6 +24,7 @@ try
         PRAGMA foreign_keys = ON;
         DROP TABLE published_cover_dirty;
         DROP TABLE published_series_cover;
+        ALTER TABLE series_cover_preference DROP COLUMN etag;
         ALTER TABLE reader_chapter_alignment DROP COLUMN chapter_manifest;
         ALTER TABLE reader_chapter_alignment DROP COLUMN release_manifest;
         ALTER TABLE yomi_chapter_slice DROP COLUMN manifest;

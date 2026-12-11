@@ -5,7 +5,10 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record ProviderCoverDownload(byte[] Encoded, byte[] SourceSha256, string Url);
+internal sealed record ProviderCoverDownload(byte[] Encoded, byte[] SourceSha256, string Url)
+{
+    public string ETag { get; } = CoverCache.EntityTag(Encoded);
+}
 internal sealed record ProviderArtworkResult(ProviderCoverDownload? Image, MetadataLookupException? Failure = null);
 
 internal sealed class ProviderArtworkService : IDisposable

@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
@@ -234,7 +233,8 @@ internal static class LibraryEndpoints
         library.MapGet("/{id:guid}/files/{fileId}/cover", (Guid id, string fileId, LibraryStore store, HttpContext context) =>
         {
             if (!IsFileId(fileId)) return Results.NotFound();
-            return CoverResult(context, store.ReadFileCover(id, fileId.ToLowerInvariant()));
+            var cover = store.ReadFileCover(id, fileId.ToLowerInvariant());
+            return CoverResult(context, cover?.Data, cover?.ETag);
         });
 
         library.MapPost("/{id:guid}/scan", async (Guid id, bool? full, LibraryStore store, LibraryScanQueue scans,
@@ -277,7 +277,7 @@ internal static class LibraryEndpoints
     private static async Task<IResult> SeriesCoverResult(HttpContext context, ProviderArtworkService artwork, SeriesCoverPicture? cover, bool action)
     {
         if (cover?.ProviderUrl is not { } url || ProviderArtworkUrls.Resolve(url) is not { } source)
-            return CoverResult(context, cover?.Data);
+            return CoverResult(context, cover?.Data, cover?.ETag);
         var result = await artwork.DownloadCoverDetailed(null, source.Url, context.RequestAborted, null, source.Provider,
             priority: action ? ProviderRequestPriority.Interactive : ProviderRequestPriority.Display);
         return MetadataProviderEndpoints.ArtworkResponse(context, result);
@@ -300,12 +300,12 @@ internal static class LibraryEndpoints
         return keys.Length == submitted.Length;
     }
 
-    internal static IResult CoverResult(HttpContext context, byte[]? cover)
+    internal static IResult CoverResult(HttpContext context, byte[]? cover, string? entityTag = null)
     {
         context.Response.Headers.CacheControl = "private, no-cache";
         if (cover is null) return Results.NotFound();
         context.Response.Headers.XContentTypeOptions = "nosniff";
-        var etag = new EntityTagHeaderValue($"\"{Convert.ToHexStringLower(SHA256.HashData(cover))}\"");
+        var etag = new EntityTagHeaderValue($"\"{entityTag ?? CoverCache.EntityTag(cover)}\"");
         return Results.File(cover, CoverCache.MediaType(cover), entityTag: etag);
     }
 

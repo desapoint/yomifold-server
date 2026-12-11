@@ -66,10 +66,10 @@ internal static class YomiReadingEndpoints
             if (!LibraryEndpoints.IsSeriesKey(key) ||
                 store.ReadCover(root, key.ToLowerInvariant(), publishedOnly: true) is not { } cover)
                 return LibraryEndpoints.CoverResult(context, null);
-            var data = cover.Data;
-            if (data is null && cover is { ProviderUrl: { } providerUrl, Provider: { } provider })
-                data = (await agent.DownloadCover(null, providerUrl, cancellation, null, provider))?.Encoded;
-            return LibraryEndpoints.CoverResult(context, data);
+            if (cover.Data is not null) return LibraryEndpoints.CoverResult(context, cover.Data, cover.ETag);
+            var image = cover is { ProviderUrl: { } providerUrl, Provider: { } provider }
+                ? await agent.DownloadCover(null, providerUrl, cancellation, null, provider) : null;
+            return LibraryEndpoints.CoverResult(context, image?.Encoded, image?.ETag);
         });
 
         reading.MapGet("/chapters/{root:guid}/{contentId}", (Guid root, string contentId, BookReader books,

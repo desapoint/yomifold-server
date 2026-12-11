@@ -494,9 +494,9 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                     if (download.Failure is { } failure) throw failure;
                     var image = download.Image;
                     if (image is null) throw new MetadataLookupException("Could not save the selected cover. Try again.");
-                    if (CoverCache.Fingerprint(image.Encoded)?.Sha256 != approved.Fingerprint.Sha256)
+                    if (image.ETag != approved.Fingerprint.Sha256)
                         throw new MetadataLookupException("The provider cover changed after the scan. Run the update again to review it.");
-                    artwork = new(image.Encoded, null, cover.Label + " cover", image.SourceSha256);
+                    artwork = new(image.Encoded, null, cover.Label + " cover", image.SourceSha256, ETag: image.ETag);
                 }
                 var embeddedEvidence = choices.SelectMany(choice =>
                 {

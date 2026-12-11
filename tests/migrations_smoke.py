@@ -636,6 +636,8 @@ def verify_published_cover_upgrade(app, fresh, data, target_version):
         database.execute("INSERT INTO library_folder(root_id, path, kind) VALUES (?, ?, 'both')", (root, str(data)))
         database.execute("""INSERT INTO series_metadata(id, series_key, title, kind, updated_at)
                             VALUES ('work', 'chapter', 'Linked cover', 'manga', '2026-01-01')""")
+        database.execute("INSERT INTO series_cover_preference(series_id, label, data) VALUES ('work', 'Existing cover', ?)",
+                         (b"cached preference",))
         database.execute("INSERT INTO series_metadata_binding VALUES (?, 'volume', 'work')", (root,))
         for group, path, number in (("chapter", "Blue Box Ch.026.cbz", 26), ("volume", "Aoi Canon v01.cbz", 1)):
             digest = bytes([number]) * 32
@@ -659,6 +661,8 @@ def verify_published_cover_upgrade(app, fresh, data, target_version):
             """).fetchall() == [("chapter", "chapter", "work", "Aoi Canon v01.cbz", bytes([1]) * 32),
                                 ("volume", "chapter", "work", None, None)]
         assert database.execute("SELECT * FROM published_cover_dirty").fetchall() == []
+        assert database.execute("SELECT data, etag FROM series_cover_preference WHERE series_id = 'work'").fetchone() == (
+            b"cached preference", sha256(b"cached preference").hexdigest())
 
 
 def verify(app, fixture, previous_app=None):
