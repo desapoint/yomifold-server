@@ -35,8 +35,7 @@ internal sealed partial class LibraryStore
             while (rows.Read()) dirtyGroups.Add((rows.GetString(0), rows.GetString(1)));
         if (dirtyGroups.Count == 0) return;
 
-        changes.CommandText = "SELECT 1 FROM pragma_table_list WHERE schema = 'artwork' AND name = 'archive_cover';";
-        var hasArtwork = changes.ExecuteScalar() is not null;
+        bool? hasArtwork = null;
         using var save = database.CreateCommand();
         save.Transaction = transaction;
         save.CommandText = """
@@ -69,7 +68,13 @@ internal sealed partial class LibraryStore
 
             group.CommandText = "SELECT " + MetadataIdForGroup;
             var metadataId = group.ExecuteScalar();
-            var cover = SelectPublishedCover(group, keys.Length > 1, hasArtwork);
+            var linked = keys.Length > 1;
+            if (linked && hasArtwork is null)
+            {
+                changes.CommandText = "SELECT 1 FROM pragma_table_list WHERE schema = 'artwork' AND name = 'archive_cover';";
+                hasArtwork = changes.ExecuteScalar() is not null;
+            }
+            var cover = SelectPublishedCover(group, linked, hasArtwork == true);
             save.Parameters.Clear();
             save.Parameters.AddWithValue("$root", root);
             save.Parameters.AddWithValue("$series", keys[0]);

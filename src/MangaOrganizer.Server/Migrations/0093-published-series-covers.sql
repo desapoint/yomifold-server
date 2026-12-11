@@ -24,9 +24,11 @@ CREATE TABLE published_cover_dirty (
 INSERT INTO published_cover_dirty
 SELECT DISTINCT f.root_id, f.series_key FROM library_folder folder
 JOIN library_file f ON f.root_id = folder.root_id
+JOIN content_metadata link ON link.content_id = f.content_id
 WHERE folder.kind IN ('library', 'both') AND f.series_key IS NOT NULL;
 
-CREATE TRIGGER published_cover_file_insert AFTER INSERT ON library_file WHEN new.series_key IS NOT NULL BEGIN
+CREATE TRIGGER published_cover_file_insert AFTER INSERT ON library_file
+WHEN new.series_key IS NOT NULL AND EXISTS (SELECT 1 FROM content_metadata WHERE content_id = new.content_id) BEGIN
     INSERT INTO published_cover_dirty VALUES (new.root_id, new.series_key) ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER published_cover_file_update AFTER UPDATE OF root_id, series_key, content_id, relative_path, size, modified_at,
@@ -35,22 +37,31 @@ WHEN (old.root_id, old.series_key, old.content_id, old.relative_path, old.size, 
         old.volume_hint, old.chapter_hint, old.scan_chapters, old.scan_chapter_source)
     IS NOT (new.root_id, new.series_key, new.content_id, new.relative_path, new.size, new.modified_at, new.series_title,
         new.volume_hint, new.chapter_hint, new.scan_chapters, new.scan_chapter_source) BEGIN
-    INSERT INTO published_cover_dirty SELECT old.root_id, old.series_key WHERE old.series_key IS NOT NULL
-        UNION SELECT new.root_id, new.series_key WHERE new.series_key IS NOT NULL ON CONFLICT DO NOTHING;
+    INSERT INTO published_cover_dirty
+    SELECT old.root_id, old.series_key WHERE EXISTS (
+        SELECT 1 FROM published_series_cover WHERE root_id = old.root_id AND series_key = old.series_key)
+    UNION SELECT new.root_id, new.series_key WHERE new.series_key IS NOT NULL AND (
+        EXISTS (SELECT 1 FROM content_metadata WHERE content_id = new.content_id)
+        OR EXISTS (SELECT 1 FROM published_series_cover WHERE root_id = new.root_id AND series_key = new.series_key))
+    ON CONFLICT DO NOTHING;
 END;
-CREATE TRIGGER published_cover_file_delete AFTER DELETE ON library_file WHEN old.series_key IS NOT NULL BEGIN
+CREATE TRIGGER published_cover_file_delete AFTER DELETE ON library_file
+WHEN EXISTS (SELECT 1 FROM published_series_cover WHERE root_id = old.root_id AND series_key = old.series_key) BEGIN
     INSERT INTO published_cover_dirty VALUES (old.root_id, old.series_key) ON CONFLICT DO NOTHING;
 END;
 
-CREATE TRIGGER published_cover_source_insert AFTER INSERT ON library_series_cover BEGIN
+CREATE TRIGGER published_cover_source_insert AFTER INSERT ON library_series_cover
+WHEN EXISTS (SELECT 1 FROM published_series_cover WHERE root_id = new.root_id AND series_key = new.series_key) BEGIN
     INSERT INTO published_cover_dirty VALUES (new.root_id, new.series_key) ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER published_cover_source_update AFTER UPDATE ON library_series_cover
 WHEN (old.relative_path, old.size, old.modified_at, old.archive_entry, old.sha256)
-    IS NOT (new.relative_path, new.size, new.modified_at, new.archive_entry, new.sha256) BEGIN
+    IS NOT (new.relative_path, new.size, new.modified_at, new.archive_entry, new.sha256)
+AND EXISTS (SELECT 1 FROM published_series_cover WHERE root_id = new.root_id AND series_key = new.series_key) BEGIN
     INSERT INTO published_cover_dirty VALUES (new.root_id, new.series_key) ON CONFLICT DO NOTHING;
 END;
-CREATE TRIGGER published_cover_source_delete AFTER DELETE ON library_series_cover BEGIN
+CREATE TRIGGER published_cover_source_delete AFTER DELETE ON library_series_cover
+WHEN EXISTS (SELECT 1 FROM published_series_cover WHERE root_id = old.root_id AND series_key = old.series_key) BEGIN
     INSERT INTO published_cover_dirty VALUES (old.root_id, old.series_key) ON CONFLICT DO NOTHING;
 END;
 
@@ -89,12 +100,16 @@ END;
 
 CREATE TRIGGER published_cover_folder_insert AFTER INSERT ON library_folder WHEN new.kind IN ('library', 'both') BEGIN
     INSERT INTO published_cover_dirty
-    SELECT DISTINCT root_id, series_key FROM library_file WHERE root_id = new.root_id AND series_key IS NOT NULL ON CONFLICT DO NOTHING;
+    SELECT DISTINCT f.root_id, f.series_key FROM library_file f JOIN content_metadata link ON link.content_id = f.content_id
+    WHERE f.root_id = new.root_id AND f.series_key IS NOT NULL ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER published_cover_folder_update AFTER UPDATE OF root_id, kind ON library_folder
 WHEN old.root_id IS NOT new.root_id OR (old.kind = 'import') <> (new.kind = 'import') BEGIN
     INSERT INTO published_cover_dirty
-    SELECT DISTINCT root_id, series_key FROM library_file WHERE root_id IN (old.root_id, new.root_id) AND series_key IS NOT NULL ON CONFLICT DO NOTHING;
+    SELECT root_id, series_key FROM published_series_cover WHERE root_id = old.root_id
+    UNION SELECT f.root_id, f.series_key FROM library_file f JOIN content_metadata link ON link.content_id = f.content_id
+    WHERE f.root_id = new.root_id AND new.kind IN ('library', 'both') AND f.series_key IS NOT NULL
+    ON CONFLICT DO NOTHING;
 END;
 CREATE TRIGGER published_cover_folder_delete AFTER DELETE ON library_folder BEGIN
     INSERT INTO published_cover_dirty SELECT root_id, series_key FROM published_series_cover WHERE root_id = old.root_id ON CONFLICT DO NOTHING;
