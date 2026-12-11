@@ -609,7 +609,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
           {chapter.mapped || chapter.readableFiles > 1 ? <Button variant="secondary" onClick={() => setChosen(chapter)}>
             {chapter.mapped ? 'Choose release' : `Choose release (${chapter.readableFiles})`}
           </Button> :
-            chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey, published === false, chapter)}>Read file</ActionLink>}
+            chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey, published === false, chapter)}>
+              {published === false ? 'Read file' : 'Read chapter'}</ActionLink>}
           <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
             onClick={() => void mark([chapter], !chapter.completed)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>
           </>}

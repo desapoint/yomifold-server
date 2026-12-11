@@ -38,6 +38,7 @@ internal sealed partial class LibraryStore
         ClearTable("yomi_chapter_slice", "Mihon chapter ranges", "root_id, id"),
         ClearTable("reading_progress_event", "Reading progress events", "owner_id, content_id, update_id"),
         ClearTable("reading_progress", "Reading positions and file completion", "owner_id, content_id"),
+        ClearTable("reader_mapped_progress", "Saved chapter and release positions", "owner_id, window_id"),
         ClearTable("canonical_chapter_state", "Chapter completion and preferred releases", "owner_id, chapter_id"),
         ClearTable("canonical_chapter_title", "Saved chapter display titles", "chapter_id"),
         ClearTable("chapter_publication_declaration", "Reviewed publication declarations", "reference_id"),

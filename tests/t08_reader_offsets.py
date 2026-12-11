@@ -21,6 +21,11 @@ def write_archive(path, pages, comic_info=None):
             archive.writestr("ComicInfo.xml", comic_info)
 
 
+def window_path(opened, route):
+    mapping = opened["mapping"]
+    return mapping["endpoint"] + "/" + route + mapping["query"]
+
+
 def verify_offsets(executable, fixture):
     primary = fixture / "media" / "primary"
     primary.mkdir(parents=True)
@@ -237,6 +242,36 @@ def verify_offsets(executable, fixture):
         progress(first, 1, scrollOffset=120, expectedManifest=source_manifest)
         assert read(volume, chapter="1", volume="2")["continuity"]["resume"] == {"pageIndex": 2, "scrollOffset": 120}
 
+        chapter_one = read(volume, chapter="1", volume="2", bounded="true")
+        assert chapter_one["pageCount"] == 2 and chapter_one["mapping"]["physicalFirstPage"] == 1, chapter_one
+        assert chapter_one["progress"]["pageIndex"] == 0
+        switched = read(volume, chapter="1", volume="2", bounded="true", fromContent=first,
+                        fromPage=1, fromManifest=source_manifest)
+        assert switched["progress"]["pageIndex"] == 1
+        mismatched = read(volume, chapter="1", volume="2", bounded="true", fromContent=first,
+                          fromPage=1, fromManifest="0" * 64)
+        assert mismatched["progress"]["pageIndex"] == 0
+        assert owner.request(window_path(chapter_one, "pages/0"), 200) == synthetic_png(45, 30, 40)
+        assert owner.request(window_path(chapter_one, "pages/1"), 200) == synthetic_png(46, 30, 40)
+        owner.request(window_path(chapter_one, "pages/2"), 404)
+        chapter_next = get(window_path(chapter_one, "ending"))["next"]
+        assert chapter_next["chapter"] == "2" and chapter_next["contentId"] == volume
+        chapter_two = read(volume, chapter="2", volume="2", bounded="true")
+        assert chapter_two["pageCount"] == 2 and chapter_two["progress"]["pageIndex"] == 1
+        assert chapter_two["progress"]["scrollOffset"] == 275 and not chapter_two["progress"]["completed"]
+        finish = {"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1, "completed": True, "finishBoundary": True}
+        chapter_saved = json.loads(owner.request(window_path(chapter_one, "progress"), 200, method="PUT",
+                                  token=owner.csrf(), body=finish))
+        assert chapter_saved["completed"] and chapter_saved["revision"] == 1
+        assert get(f"/api/reader/{volume}")["progress"] == saved
+        assert not read(volume, chapter="2", volume="2", bounded="true")["progress"]["completed"]
+        assert json.loads(owner.request(window_path(chapter_one, "progress"), 200, method="PUT",
+                          token=owner.csrf(), body=finish)) == chapter_saved
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            completed = database.execute("SELECT chapter_id FROM canonical_chapter_state WHERE completed = 1").fetchall()
+            assert completed == [(chapter_one["mapping"]["canonicalChapterId"],)], completed
+        assert read(volume, chapter="1", volume="2", bounded="true", preview="true")["mapping"] is None
+
         prior_slices = catalog(folder_series)
         hidden_folder = folder_path.with_suffix(".hidden")
         folder_path.rename(hidden_folder)
@@ -262,6 +297,10 @@ def verify_offsets(executable, fixture):
         assert fallback["pageCount"] == 5 and fallback["progress"] == saved
         assert fallback["continuity"]["resume"] is None
         assert [span["chapter"] for span in fallback["continuity"]["chapters"]] == ["2"]
+        bounded_fallback = read(volume, chapter="1", volume="2", bounded="true")
+        assert bounded_fallback["mappingFallback"] and bounded_fallback["pageCount"] == 5
+        assert bounded_fallback["progress"]["pageIndex"] == 2
+        owner.request(window_path(chapter_one, "pages/0"), 409)
         stale_source.rename(first_path)
 
     # Exercise the real migration with persisted progress, alignments and virtual links from the old schema.
@@ -436,6 +475,28 @@ def verify_ordered_releases(executable, fixture):
         save(alternate, 0, {**layout, "correspondence": [bad_link, *portions[1:]]}, 409)
         saved = save(alternate, 0, layout)
         assert saved["revision"] == 1 and all(portion["binding"] for portion in saved["layout"]["correspondence"])
+        anchor = f"/api/reader/{first['contentId']}"
+        anchor_query = urlencode({"file": first["id"], "root": root, "series": series, "release": saved["id"]})
+        web_chapter = anchor + "?" + anchor_query + "&node=" + combined["id"]
+        physical_saved = json.loads(owner.request(anchor + "/progress", 200, method="PUT", token=owner.csrf(),
+            body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1}))
+        front = get(anchor + "?" + anchor_query)
+        assert front["pageCount"] == 1 and front["mapping"]["label"] == "Additional pages", front
+        assert owner.request(window_path(front, "pages/0"), 200) == synthetic_png(100, 30, 40)
+        assert get(window_path(front, "ending"))["next"]["node"] == part["id"]
+        web = get(web_chapter)
+        assert web["pageCount"] == 3 and web["progress"]["pageIndex"] == 0, web
+        assert any(option["id"] == saved["id"] and option["pages"] == 7 for option in get(anchor + "/releases")["layouts"])
+        shared_position = urlencode({"fromContent": first["contentId"], "fromManifest": first_source["manifestFingerprint"], "fromPage": 3})
+        assert get(anchor + "?" + anchor_query + "&" + shared_position)["mapping"]["node"] == combined["id"]
+        assert owner.request(window_path(web, "pages/1"), 200) == synthetic_png(101, 30, 40)
+        assert get(window_path(web, "ending"))["next"]["node"] == bonus["id"]
+        owner.request(window_path(web, "pages/3"), 404)
+        Browser(url).request(window_path(web, "pages/0"), 401)
+        owner.request(window_path(web, "progress"), 200, method="PUT", token=owner.csrf(),
+                      body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0, "scrollOffset": 390})
+        assert get(anchor)["progress"] == physical_saved
+        assert get("/api/reader/resume")["mapping"]["node"] == combined["id"]
         overview = get(alternate + "/overview")
         assert overview["canonicalChapters"] == overview["coveredCanonicalChapters"] == 2, overview
         assert overview["chapters"] == 4 and overview["normalPages"] == 7 and overview["extras"] == 1, overview
@@ -484,16 +545,27 @@ def verify_ordered_releases(executable, fixture):
         contributing_page.rename(hidden)
         try:
             assert not get(sequence + query)["available"]
+            web_fallback = get(web_chapter)
+            assert web_fallback["mappingFallback"] and web_fallback["pageCount"] == 4
+            assert web_fallback["progress"]["pageIndex"] == 3 and web_fallback["progress"]["scrollOffset"] == 390
             failure = get(alternate + "/overview")
             assert next(chapter for chapter in failure["chapterDetails"] if chapter["id"] == combined["id"])["availability"] == "partial"
             yomi.request(mobile, 422, bearer=token)
             yomi.request(mobile_url, 422, bearer=token)
         finally:
             hidden.rename(contributing_page)
+        owner.request(window_path(web, "progress"), 200, method="PUT", token=owner.csrf(),
+                      body={"updateId": str(uuid4()), "baseRevision": 1, "pageIndex": 1, "scrollOffset": 170})
 
         changes = {combined_pages[0]["id"]: {"extra": True}, combined["id"]: {"label": "2.5"}}
         changed = {**layout, "items": [{**item, **changes.get(item["id"], {})} for item in layout["items"]]}
         assert save(alternate, 1, changed)["revision"] == 2
+        owner.request(window_path(web, "pages/0"), 409)
+        relocated = get(web_chapter)
+        assert relocated["mapping"]["id"] == web["mapping"]["id"] and len(relocated["pageSizes"]) == 2
+        assert relocated["progress"]["pageIndex"] == 0 and relocated["progress"]["scrollOffset"] == 170
+        assert not relocated["mapping"]["canFinishFromResume"]
+        assert owner.request(window_path(relocated, "pages/0"), 200) == synthetic_png(101, 30, 40)
         now = query.replace("revision=1", "revision=2")
         assert get(sequence + now)["id"] == manifest["id"]
         assert get(position + now)["index"] == 0
@@ -509,21 +581,30 @@ def verify_ordered_releases(executable, fixture):
         default_position = default_url + "/sequence/positions/" + first_default["id"] + "?revision=1"
         assert get(default_position)["index"] >= 0
 
-    # Drop only the new index and column to exercise a populated 0097 database upgrade.
+    with start_app(executable, data, primary.parent, password) as url:
+        owner = sign_in(url)
+        assert get(web_chapter)["progress"] == relocated["progress"]
+        assert get(anchor)["progress"] == physical_saved
+
+    # Restore the legacy columns and re-run the migration against populated layout and full-file positions.
     target_schema = entries(data)[-1][0]
+    occurrence_schema = next(version for version, name, _ in entries(data) if name.startswith("0098"))
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        database.execute("DROP TABLE reader_mapped_progress_event")
+        database.execute("DROP TABLE reader_mapped_progress")
         database.execute("DROP INDEX publication_release_page_occurrence")
         database.execute("ALTER TABLE publication_release_page DROP COLUMN occurrence_id")
-        database.execute("DELETE FROM schema_migration WHERE version >= ?", (target_schema,))
+        database.execute("DELETE FROM schema_migration WHERE version >= ?", (occurrence_schema,))
         database.commit()
     run_migrations(executable, data)
-    verified_snapshot(data, target_schema - 1, target_schema)
+    verified_snapshot(data, occurrence_schema - 1, target_schema)
     with start_app(executable, data, primary.parent, password) as url:
         owner = sign_in(url)
         assert get(default_position)["page"] == first_default["page"]
         assert get(position + now)["index"] == 0
         assert owner.request(sequence + "/0" + now + "&extras=true", 200) == synthetic_png(83, 30, 40)
         assert get(alternate + "/overview")["partialCanonicalChapters"] == 1
+        assert get(anchor)["progress"] == physical_saved
 
 
 if __name__ == "__main__":

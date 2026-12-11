@@ -24,7 +24,10 @@ import { currentWebLocation, navigate, replaceReaderLocation } from './navigatio
 
 type ReadingPosition = { pageIndex: number; scrollOffset?: number };
 type Progress = ReadingPosition & { revision: number; completed: boolean };
+type Mapping = { id: string; revision: string; label: string; endpoint: string; query: string; chapter?: string | null;
+  volume?: string | null; release?: string | null; node?: string | null; canFinishFromResume?: boolean };
 type Book = { title: string; pageCount: number; pageRevision: number; progress: Progress;
+  mapping?: Mapping | null; mappingFallback?: boolean;
   manifestFingerprint?: string;
   pageSizes: ReaderPageSize[];
   continuity?: { resume: ReadingPosition | null; chapterEntryPage?: number; discoveryPending?: boolean;
@@ -36,16 +39,19 @@ type Book = { title: string; pageCount: number; pageRevision: number; progress: 
 };
 type Update = ReadingPosition & { updateId: string; baseRevision: number; completed?: boolean; finishBoundary?: boolean };
 type ReaderRelease = {
-  id: string; book: Book; query: string; context: ReaderReleaseContext; href: string;
+  id: string; contentId: string; book: Book; query: string; context: ReaderReleaseContext; href: string;
   ending: ReaderEnding | null; endingFailed: boolean; followingFailed: boolean;
   chapterEntryPage?: number;
   progress: Progress; qualified: ReadingPosition | null; conflict: Progress | null; retry: Update | null;
   saving: boolean; finishing: boolean; finishWanted: boolean; serial: Promise<void>;
 };
 
-function readerRelease(id: string, book: Book, query: URLSearchParams, context: ReaderReleaseContext, href: string): ReaderRelease {
+function readerRelease(contentId: string, book: Book, query: URLSearchParams, context: ReaderReleaseContext, href: string): ReaderRelease {
+  const mapping = book.mapping;
   return {
-    id, book, query: query.toString(), context, href,
+    id: mapping?.id ?? contentId, contentId, book, query: query.toString(), href,
+    context: mapping ? { chapter: mapping.chapter ?? undefined, volume: mapping.volume, release: mapping.release, node: mapping.node }
+      : book.mappingFallback ? { whole: true } : context,
     ending: null, endingFailed: false, followingFailed: false,
     progress: book.progress, qualified: null, conflict: null, retry: null,
     saving: false, finishing: false, finishWanted: false, serial: Promise.resolve(),
@@ -54,9 +60,45 @@ function readerRelease(id: string, book: Book, query: URLSearchParams, context: 
 
 function releaseHeading(book: Book) {
   const { series } = book;
+  if (book.mapping) return [series?.title, book.mapping.label].filter(Boolean).join(' · ');
   const title = series?.releaseTitle ?? series?.title ?? book.title;
   const chapters = series && chapterLabel(series.chapters);
   return [title, series?.volume && `Vol. ${series.volume}`, chapters && `Ch. ${chapters}`].filter(Boolean).join(' · ');
+}
+
+function applyMappingQuery(query: URLSearchParams, context: ReaderReleaseContext) {
+  if (context.whole) {
+    if (context.fallbackWindow) query.set('fallbackWindow', context.fallbackWindow);
+    return;
+  }
+  if (context.chapter) {
+    query.set('bounded', 'true');
+    query.set('chapter', context.chapter);
+  }
+  if (context.volume) query.set('volume', context.volume);
+  if (context.release) query.set('release', context.release);
+  if (context.node) query.set('node', context.node);
+}
+
+function continuationContext(next: Continuation, doNotTrack: boolean) {
+  return { fileId: next.fileId || undefined, volume: next.volume, chapter: next.chapter ?? undefined,
+    release: next.release, node: next.node, doNotTrack };
+}
+
+function sameContinuation(current: ReaderRelease, next: Continuation) {
+  return current.contentId === next.contentId && (current.context.release ?? null) === (next.release ?? null) &&
+    (current.context.node ?? null) === (next.node ?? null) && (current.context.chapter ?? null) === next.chapter;
+}
+
+function readerEndpoint(current: ReaderRelease, path: string) {
+  const mapping = current.book.mapping;
+  const query = mapping?.query ?? (current.query ? '?' + current.query : '');
+  return (mapping?.endpoint ?? '/api/reader/' + current.contentId) + '/' + path + query;
+}
+
+function readerPageUrl(current: ReaderRelease, page: number) {
+  return current.book.mapping ? readerEndpoint(current, 'pages/' + page)
+    : `/api/reader/${current.contentId}/pages/${page}?revision=${current.book.pageRevision}`;
 }
 
 const headerButton = 'size-11 shrink-0 px-0 py-0';
@@ -98,11 +140,10 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   if (rootId) source.set('root', rootId);
   if (seriesKey) source.set('series', seriesKey);
   if (intake) source.set('preview', 'true');
-  if (!doNotTrack && !intake) {
+  else applyMappingQuery(source, releaseContext);
+  if (!doNotTrack && !intake && !releaseContext.whole) {
     source.set('continuity', 'true');
     source.set('deferDiscovery', 'true');
-    if (releaseContext.chapter) source.set('chapter', releaseContext.chapter);
-    if (releaseContext.volume) source.set('volume', releaseContext.volume);
     if (switchFrom && /^[a-f0-9]{32}$/i.test(switchFrom) && switchPage && /^\d{1,4}$/.test(switchPage)) {
       source.set('fromContent', switchFrom);
       source.set('fromPage', switchPage);
@@ -116,8 +157,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const [, redraw] = useReducer(value => value + 1, 0);
   const release = releases.find(item => item.id === visibleRelease);
   const book = release?.book;
-  const url = '/api/reader/' + visibleRelease;
+  const url = '/api/reader/' + (release?.contentId ?? contentId);
   const requests = useRef(new Map<string, AbortController>());
+  const fallingBack = useRef(false);
   const initialHref = useRef(currentWebLocation());
   const [{ page, forward }, setNavigation] = useState({ page: 0, forward: false });
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget>({ page: 0, offset: 0 });
@@ -162,10 +204,11 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const atEnd = !!book && last + 1 === book.pageCount;
   const continuation = ending?.next;
   const nextLabel = atEnding && continuation
-    ? ending?.gap ? 'Skip gap' : continuation.volumeArchive ? 'Next volume' : 'Next chapter'
+    ? ending?.gap ? 'Skip gap' : continuation.volumeArchive ? 'Next volume'
+      : continuation.release && !continuation.chapter ? 'Next section' : 'Next chapter'
     : atEnd ? 'Finish release' : 'Next page';
   const nextHref = continuation && seriesReaderHref(continuation.contentId, continuation.rootId, continuation.seriesKey, intake,
-    { fileId: continuation.fileId, volume: continuation.volume, chapter: continuation.chapter ?? undefined, doNotTrack });
+    continuationContext(continuation, doNotTrack));
   const nextBlocked = !!release?.finishing || saving && atEnding || !!conflict || failed;
   const skipTile = !continuous && atEnding && readerSettings.hideFinishTile && autoContinue && nextHref && !ending?.gap && !failed && !conflict;
 
@@ -224,23 +267,25 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       }
       const details = await response.json() as Book;
       if (request.signal.aborted) return;
+      const opened = readerRelease(contentId, details, source, releaseContext, initialHref.current);
+      setVisibleRelease(opened.id);
       setProfileChoice(chosenProfile(details.preferences));
       setReaderSettings(resolveReaderPreferences(details.preferences));
-      const synced = doNotTrack || resumeEnding ? null : details.continuity?.resume;
-      const chapterEntryPage = doNotTrack || resumeEnding ? undefined : details.continuity?.chapterEntryPage;
+      const reopenEnding = resumeEnding && !details.mappingFallback && (!details.mapping || details.progress.completed);
+      const synced = doNotTrack || reopenEnding ? null : details.continuity?.resume;
+      const chapterEntryPage = doNotTrack || reopenEnding ? undefined : details.continuity?.chapterEntryPage;
       if (!doNotTrack) {
         const savedPage = synced?.pageIndex ?? chapterEntryPage ?? details.progress.pageIndex;
-        const page = resumeEnding ? details.pageCount - 1 : Math.min(savedPage, details.pageCount - 1);
+        const page = reopenEnding ? details.pageCount - 1 : Math.min(savedPage, details.pageCount - 1);
         const savedOffset = synced ? synced.scrollOffset : chapterEntryPage === undefined ? details.progress.scrollOffset : 0;
         setNavigation({ page, forward: false });
-        setScrollTarget({ release: contentId, page: resumeEnding ? details.pageCount : page,
-          offset: resumeEnding ? 0 : savedOffset ?? 0, resume: true });
-        if (resumeEnding) setAtEnding(true);
+        setScrollTarget({ release: opened.id, page: reopenEnding ? details.pageCount : page,
+          offset: reopenEnding ? 0 : savedOffset ?? 0, resume: true });
+        if (reopenEnding) setAtEnding(true);
       }
-      const release = readerRelease(contentId, details, new URLSearchParams(bookUrl.split('?', 2)[1]), releaseContext, initialHref.current);
-      release.chapterEntryPage = chapterEntryPage;
-      if (synced) release.qualified = synced;
-      setReleases([release]);
+      opened.chapterEntryPage = chapterEntryPage;
+      if (synced) opened.qualified = synced;
+      setReleases([opened]);
     }
 
     void open().catch(error => {
@@ -265,7 +310,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     const query = new URLSearchParams({ file: book.file.id, root: book.file.rootId,
       series: book.file.seriesKey, manifest: book.manifestFingerprint });
     try {
-      const response = await fetch(`/api/reader/${current.id}/continuity?${query}`, { signal: request.signal });
+      const response = await fetch(`/api/reader/${current.contentId}/continuity?${query}`, { signal: request.signal });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) return;
       const chapters = await response.json() as NonNullable<Book['continuity']>['chapters'];
@@ -282,21 +327,23 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
 
   async function loadFollowing(current: ReaderRelease, next: Continuation) {
     const key = `following:${current.id}`;
-    if (current.followingFailed || requests.current.has(key) || releases.some(item => item.id === next.contentId)) return;
+    if (current.followingFailed || requests.current.has(key) || releases.some(item => sameContinuation(item, next))) return;
     const request = new AbortController();
     requests.current.set(key, request);
     const query = new URLSearchParams({ file: next.fileId, root: next.rootId, series: next.seriesKey });
     if (intake) query.set('preview', 'true');
-    const context = { fileId: next.fileId, chapter: next.chapter ?? undefined, volume: next.volume };
-    const href = seriesReaderHref(next.contentId, next.rootId, next.seriesKey, intake, { ...context, doNotTrack });
+    const context = continuationContext(next, doNotTrack);
+    if (!intake) applyMappingQuery(query, context);
+    const href = seriesReaderHref(next.contentId, next.rootId, next.seriesKey, intake, context);
     try {
       const response = await fetch(`/api/reader/${next.contentId}?${query}`, { signal: request.signal });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const details = await response.json() as Book;
       if (!request.signal.aborted) setReleases(previous => {
-        if (previous.at(-1)?.id !== current.id || previous.some(item => item.id === next.contentId)) return previous;
-        return [...previous, readerRelease(next.contentId, details, query, context, href)];
+        const following = readerRelease(next.contentId, details, query, context, href);
+        if (previous.at(-1)?.id !== current.id || previous.some(item => item.id === following.id)) return previous;
+        return [...previous, following];
       });
     } catch {
       if (!request.signal.aborted) { current.followingFailed = true; redraw(); }
@@ -313,8 +360,12 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       const request = new AbortController();
       requests.current.set(key, request);
       try {
-        const response = await fetch(`/api/reader/${current.id}/ending?${current.query}`, { signal: request.signal });
+        const response = await fetch(readerEndpoint(current, 'ending'), { signal: request.signal });
         if (response.status === 401) return onSignedOut();
+        if (response.status === 409 && current.book.mapping) {
+          fallBack(current);
+          return;
+        }
         if (!response.ok) throw new Error();
         const details = await response.json() as ReaderEnding;
         if (request.signal.aborted) return;
@@ -401,7 +452,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
 
   function recordBoundary(current: ReaderRelease) {
     const position = current.qualified ?? current.progress;
-    const readThrough = current.book.pageCount > 1 && position.pageIndex >= current.book.pageCount - 1;
+    const readThrough = current.book.pageCount > 1 && position.pageIndex >= current.book.pageCount - 1 &&
+      (!current.book.mapping || !!current.qualified || current.book.mapping.canFinishFromResume);
     if (current.id === visibleRelease) setAutoContinue(readThrough || doNotTrack || current.progress.completed);
     if (readThrough) markFinished(current);
   }
@@ -425,9 +477,24 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
 
   function openNext() {
     if (!nextHref || nextBlocked) return;
-    const following = continuous && !ending?.gap && releases.find(item => item.id === ending?.next?.contentId);
+    const next = ending?.next;
+    const following = continuous && !ending?.gap && next && releases.find(item => sameContinuation(item, next));
     if (following) jumpTo({ page: 0, offset: 0, forward: true }, following.id);
     else navigate(nextHref);
+  }
+
+  function fullFileHref(current: ReaderRelease, fallback = false) {
+    const file = current.book.file;
+    return seriesReaderHref(current.contentId, file.rootId, file.seriesKey, intake, {
+      fileId: file.id, whole: true, doNotTrack,
+      fallbackWindow: fallback ? current.book.mapping?.id : undefined,
+    });
+  }
+
+  function fallBack(current: ReaderRelease) {
+    if (!current.book.mapping || fallingBack.current || current.id !== visibleRelease) return;
+    fallingBack.current = true;
+    navigate(fullFileHref(current, true));
   }
 
   function move(amount: number) {
@@ -500,7 +567,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     current.saving = true;
     if (active.current) redraw();
     try {
-      const response = await fetch(`/api/reader/${current.id}/progress?${current.query}`, {
+      const response = await fetch(readerEndpoint(current, 'progress'), {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
         body: JSON.stringify({ ...update, expectedManifest: current.book.manifestFingerprint }),
       });
@@ -509,8 +576,17 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         return;
       }
       if (response.status === 409) {
-        current.conflict = await response.json() as Progress;
+        const result = await response.json() as Progress & { mappingChanged?: boolean };
+        if (result.mappingChanged) {
+          fallBack(current);
+          return;
+        }
+        current.conflict = result;
         current.retry = null;
+        return;
+      }
+      if (current.book.mapping && (response.status === 404 || response.status === 422)) {
+        fallBack(current);
         return;
       }
       if (!response.ok) throw new Error();
@@ -588,6 +664,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     setAtEnding(boundary);
     if (!boundary) setAutoContinue(false);
     if (!boundary && status === 'ready') void discoverContinuity(current);
+    if (status === 'error') fallBack(current);
     setNavigation(previous => previous.page === position.page ? previous : { page: position.page, forward: false });
     if (status === 'loading') setSettled(null);
     else setSettled(previous => previous?.view === view && previous.readable === (status === 'ready')
@@ -599,13 +676,12 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     const ending = current.ending;
     const next = ending?.next;
     return <ReaderFinishTile ending={ending} failed={current.endingFailed || current.followingFailed}
-      kind={book.series?.volumeArchive ? 'Volume' : book.series?.chapters.length ? 'Chapter' : 'File'}
-      releaseName={releaseHeading(book)} nextName={following?.book.series?.releaseTitle ?? undefined}
+      kind={book.mapping ? book.mapping.chapter ? 'Chapter' : 'Section' : book.series?.volumeArchive ? 'Volume' : book.series?.chapters.length ? 'Chapter' : 'File'}
+      releaseName={releaseHeading(book)} nextName={following?.book.mapping?.label ?? next?.label ?? following?.book.series?.releaseTitle ?? undefined}
       tracked={!doNotTrack} completed={current.progress.completed}
       blocked={current.finishing || current.saving || !!current.conflict || !!current.retry} rtl={forwardOnLeft}
       continuous={!!following} onNext={() => {
-        if (next) navigate(seriesReaderHref(next.contentId, next.rootId, next.seriesKey, intake,
-          { fileId: next.fileId, chapter: next.chapter ?? undefined, volume: next.volume, doNotTrack }));
+        if (next) navigate(seriesReaderHref(next.contentId, next.rootId, next.seriesKey, intake, continuationContext(next, doNotTrack)));
       }} onMark={() => markFinished(current)} onRetry={() => retryEnding(current)} />;
   }
 
@@ -613,12 +689,12 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     ? <ReaderLoadingCard>{progress.completed || doNotTrack ? 'Opening next release…' : 'Saving completion…'}</ReaderLoadingCard>
     : release && finishCard(release);
   const nextDisabled = atEnding ? !nextHref || nextBlocked || !!skipTile : atEnd && pageStatus !== 'ready';
-  const pageUrl = (page: number) => `${url}/pages/${page}?revision=${book?.pageRevision}`;
+  const pageUrl = (page: number) => release ? readerPageUrl(release, page) : '';
   const scrollReleases: ScrollRelease[] = (continuous ? releases : release ? [release] : []).map((current, index) => {
     const following = continuous ? releases[index + 1] : undefined;
     return {
       id: current.id, pages: current.book.pageSizes,
-      pageUrl: page => `/api/reader/${current.id}/pages/${page}?revision=${current.book.pageRevision}`,
+      pageUrl: page => readerPageUrl(current, page),
       followed: !!following,
       ending: continuous ? finishCard(current, following) : atEnding ? finishTile : undefined,
     };
@@ -634,14 +710,17 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         <div className="order-last w-full min-w-0 text-center lg:order-0">
           {doNotTrack && <p className="m-0 text-xs text-muted">{intake ? 'Import preview' : 'Progress tracking off'}</p>}
           <h1 className="m-0 line-clamp-2 text-lg leading-tight font-semibold wrap-anywhere" title={heading}>{heading}</h1>
-          {book && <p className="m-0 truncate text-sm text-muted" title={book.title}>{book.title}</p>}
+          {book && <p className="m-0 truncate text-sm text-muted" title={book.title}>{book.title}
+            {book.mapping && release && <> · <ActionLink variant="ghost" size="compact" href={fullFileHref(release)}>Open full file</ActionLink></>}
+          </p>}
         </div>
         {book && <div className="ms-auto flex gap-0.5 justify-self-end">
           <Button className={headerButton} variant="ghost" icon={Settings2} aria-label="Reader settings" title="Reader settings" onClick={() => setDialog('settings')} />
           <Button className={headerButton} ref={visibilityButton} variant="ghost" icon={EyeOff} aria-label="Hide controls" title="Hide controls" onClick={toggleControls} />
           <Button className={headerButton} variant="ghost" icon={BookOpen} aria-label="Series metadata" title="Series metadata" onClick={() => setDialog('series')} />
-          <ReaderReleaseMenu url={url + '/releases'} source={release?.query ?? ''} contentId={visibleRelease}
+          <ReaderReleaseMenu url={url + '/releases'} source={release?.query ?? ''} contentId={release?.contentId ?? contentId}
             manifest={book.manifestFingerprint}
+            positionUrl={book.mapping && release ? readerEndpoint(release, 'position/' + page) : undefined}
             preview={intake} doNotTrack={doNotTrack} context={activeReleaseContext} page={page} revision={releaseRevision} className={headerButton} onSignedOut={onSignedOut} />
           <EditReleaseTags rootId={book.file.rootId} fileId={book.file.id} iconOnly className={headerButton}
             onSignedOut={onSignedOut} onSaved={() => setReleaseRevision(value => value + 1)} />
@@ -652,6 +731,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         <ReaderLoadingCard>Checking archive pages…</ReaderLoadingCard>
       </div>}
       {bookError && <p role="alert" className="px-4 text-danger">{bookError}</p>}
+      {book?.mappingFallback && <p role="status" className="m-0 bg-sidebar px-4 py-1 text-center text-sm text-muted">
+        The mapped pages changed or are unavailable. Showing the full file.
+      </p>}
       {progressProblem?.conflict && <div className="mx-auto my-3 flex w-fit flex-wrap items-center gap-3 rounded-xl border border-warning p-3">
         <span role="status">Another device saved page {progressProblem.conflict.pageIndex + 1} in {releaseHeading(progressProblem.book)}.</span>
         <Button onClick={() => acceptSavedPosition(progressProblem)}>Use saved position</Button>
@@ -686,7 +768,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
               if (readable && release) {
                 void discoverContinuity(release);
                 if (forward) recordRead(release, first, { pageIndex: last });
-              }
+              } else if (release) fallBack(release);
             }} /> : <ReaderScroll canvas={canvas} releases={scrollReleases} settings={readerSettings} zoom={zoom}
             target={scrollTarget} onPosition={(id, position, status, boundary) => {
               const current = releases.find(item => item.id === id);

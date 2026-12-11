@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Button } from './ui';
 
 export type Continuation = { contentId: string; fileId: string; rootId: string; seriesKey: string;
-  volume: string | null; chapter: string | null; volumeArchive: boolean };
+  volume: string | null; chapter: string | null; volumeArchive: boolean; release?: string | null; node?: string | null; label?: string | null };
 type Range = { first: number; last: number };
 type ChapterLabel = { volume: string | null; chapter: string; chapterId: string };
 export type ReaderEnding = { next: Continuation | null; gap: boolean;
@@ -49,7 +49,8 @@ export function ReaderFinishTile({ ending, failed, kind, releaseName, nextName, 
   const next = ending?.next;
   const nextKind = next?.volumeArchive ? 'volume' : 'chapter';
   const nextNumber = next?.volumeArchive ? next.volume : next?.chapter;
-  const nextRelease = `${nextKind}${nextNumber ? ' ' + nextNumber : ''}`;
+  const nextRelease = next?.release && !next.chapter ? next.label?.toLowerCase() ?? 'section'
+    : `${nextKind}${nextNumber ? ' ' + nextNumber : ''}`;
   const nextLabel = ending?.gap ? `Skip to ${nextRelease}` : `Next ${nextRelease}`;
   const atLocalEnd = ending && !next;
   const hasWarning = ending?.gap || Boolean(missing || possible || unplaced);

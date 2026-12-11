@@ -14,6 +14,7 @@ internal static class ReaderEndpoints
     public static void MapReader(this RouteGroupBuilder api)
     {
         var reader = api.MapGroup("/reader").RequireAuthorization();
+        reader.MapMappedReader();
 
         reader.MapGet("/resume", (HttpContext context, LibraryStore store) =>
         {
@@ -49,16 +50,21 @@ internal static class ReaderEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, bool? preview, bool? continuity,
-            string? chapter, string? volume, string? fromContent, int? fromPage, string? fromManifest, bool? deferDiscovery, HttpContext context,
+            string? chapter, string? volume, string? fromContent, int? fromPage, string? fromManifest, bool? deferDiscovery,
+            bool? bounded, string? release, string? node, string? fallbackWindow, HttpContext context,
             LibraryStore store, BookReader books, ReaderProfileDetector detector, CancellationToken cancellationToken) =>
         {
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!TryContentId(contentId, out var content)) return Results.NotFound();
+            var request = preview != true && (bounded == true || release is not null)
+                ? new ReaderWindowRequest(chapter, volume, release, node) : null;
+            if (request?.IsValid() == false || fallbackWindow is not null && !ReleaseLayout.IsId(fallbackWindow, 32))
+                return Results.BadRequest();
             if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
             var workKey = preview == true ? null : store.PublishedReaderDetectionKey(book.Source);
             if (workKey is not null) detector.Check(workKey, cancellationToken);
             ReaderContinuity? readingContinuity = null;
-            if (continuity == true && preview != true)
+            if (continuity == true && preview != true && request?.Release is null && fallbackWindow is null)
             {
                 if (chapter is not null && !BookNumbers.IsChapter(chapter) || volume is not null && !BookNumbers.IsNumber(volume) ||
                     fromContent is not null && !TryContentId(fromContent, out _) || fromPage < 0 ||
@@ -71,15 +77,38 @@ internal static class ReaderEndpoints
                     fromManifest: fromManifest?.ToLowerInvariant());
             }
 
+            var switchPosition = fromContent is not null && fromPage is >= 0 && fromManifest is not null &&
+                TryContentId(fromContent, out var origin) && fromManifest.Length == 64 && fromManifest.All(char.IsAsciiHexDigit)
+                ? new PhysicalReleasePage(origin, fromManifest.ToLowerInvariant(), fromPage.Value) : null;
+            var opening = ReaderMappedEndpoints.Open(books, store, book, content, owner, request,
+                preview == true ? null : fallbackWindow, readingContinuity, switchPosition, cancellationToken);
+            var window = opening.Window;
+            var physicalPages = opening.Pages ?? book.Pages;
+            var mapping = window is null ? null : new
+            {
+                window.Id, window.Revision, window.Label, window.Route.Chapter, window.Route.Volume,
+                window.Route.Release, window.Route.Node, CanonicalChapterId = window.Canonical,
+                opening.CanFinishFromResume,
+                PhysicalFirstPage = window.Sequence is null ? (int?)window.First : null,
+                Endpoint = $"/api/reader/{content}/mapped/{window.Revision}",
+                Query = QueryString.Create(new Dictionary<string, string?>
+                {
+                    ["file"] = book.Source.FileId, ["root"] = book.Source.RootId.ToString(), ["series"] = book.Source.SeriesKey,
+                    ["chapter"] = window.Route.Chapter, ["volume"] = window.Route.Volume, ["release"] = window.Route.Release,
+                    ["node"] = window.Route.Node,
+                }.Where(part => part.Value is not null)).Value,
+            };
             return Results.Ok(new
             {
                 book.Title,
-                PageCount = book.Pages.Count,
+                PageCount = physicalPages.Count,
                 BookReader.PageRevision,
                 ManifestFingerprint = book.Manifest.Fingerprint,
-                PageSizes = book.Pages.Select(page => new { page.Width, page.Height }),
-                Progress = store.ReadProgress(owner, content),
-                Continuity = readingContinuity,
+                PageSizes = physicalPages.Select(page => new { page.Width, page.Height }),
+                Progress = opening.Progress,
+                Continuity = window is null && !opening.Fallback ? readingContinuity : null,
+                Mapping = mapping,
+                MappingFallback = opening.Fallback,
                 Series = store.ReadReaderSeries(book.Source, content, owner),
                 Preferences = store.ReadReaderPreferences(owner, book.Source),
                 CanSaveProfile = workKey is not null,
@@ -133,8 +162,10 @@ internal static class ReaderEndpoints
             if (volume is not null && !BookNumbers.IsNumber(volume) || chapter is not null && !BookNumbers.IsChapter(chapter))
                 return Results.BadRequest();
             if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
-            return Results.Ok(store.ReadReaderReleases(book.Source, content, owner,
-                volume is null ? null : BookNumbers.Canonical(volume), chapter is null ? null : BookNumbers.ChapterLabel(chapter), preview != true));
+            var options = store.ReadReaderReleases(book.Source, content, owner,
+                volume is null ? null : BookNumbers.Canonical(volume), chapter is null ? null : BookNumbers.ChapterLabel(chapter), preview != true);
+            var layouts = preview == true ? [] : store.ReadReaderLayoutChoices(book.Source.RootId, book.Source.SeriesKey);
+            return Results.Ok(options with { Layouts = layouts });
         });
 
         reader.MapGet("/{contentId}/next", (string contentId, string? file, Guid? root, string? series, bool? preview,

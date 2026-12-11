@@ -1,0 +1,151 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace MangaOrganizer.Server;
+
+internal sealed record ReaderWindowRequest(string? Chapter, string? Volume, string? Release, string? Node)
+{
+    public bool IsValid() => (Chapter is null || BookNumbers.IsChapter(Chapter)) &&
+        (Volume is null || BookNumbers.IsNumber(Volume)) &&
+        (Release is null ? Node is null && Chapter is not null :
+            ReleaseLayout.IsId(Release, 32) && (Node is null || ReleaseLayout.IsId(Node, 32)));
+}
+
+internal sealed record ReaderWindowPage(string? Occurrence, PhysicalReleasePage Physical);
+internal sealed record ReaderWindow(string Id, string Revision, ReaderSource Source, string Anchor, ReaderWindowRequest Route,
+    string Label, int First, ReaderWindowPage[] Pages, string? Canonical, ReleaseSequenceKey? Sequence, string? Segment);
+internal sealed record ReaderWindowSegment(string Id, string Label, string? Chapter, string? Volume, int First, int Count);
+internal sealed record ReaderLayoutPlan(ReleaseLayoutEdition Edition, ReaderWindowPage[] Pages, ReaderWindowSegment[] Segments);
+internal sealed record MappedReading(ReadingProgress Progress, ReaderWindowPage Page, string MappingRevision);
+
+internal sealed partial class BookReader
+{
+    private readonly MemoryCache readerLayouts = new(new MemoryCacheOptions { SizeLimit = 48_000 });
+
+    internal ReaderWindow? ResolveReaderWindow(ReaderBook anchor, string content, ReaderWindowRequest request, CancellationToken cancellationToken,
+        PhysicalReleasePage? switchPosition = null)
+    {
+        var source = anchor.Source;
+        if (!request.IsValid() || !store.IsLayoutSource(source.RootId, source.SeriesKey, source.FileId, content)) return null;
+        if (request.Release is { } release)
+        {
+            var plan = ReadReaderLayoutPlan(source, release);
+            var projected = switchPosition is not null && plan is not null
+                ? Array.FindIndex(plan.Pages, page => page.Physical == switchPosition) : -1;
+            var segment = request.Node is null
+                ? plan?.Segments.FirstOrDefault(segment => projected >= segment.First && projected < segment.First + segment.Count)
+                    ?? plan?.Segments.FirstOrDefault()
+                : plan?.Segments.FirstOrDefault(segment => segment.Id == request.Node);
+            if (plan is null || segment is null) return null;
+            var key = new ReleaseSequenceKey(source.RootId, source.SeriesKey, release, plan.Edition.Revision, null, false);
+            var pageRange = plan.Pages.AsSpan(segment.First, segment.Count).ToArray();
+            return new(WindowHash($"release:{release}:{segment.Id}")[..32],
+                WindowHash($"{key.Id}:{key.Revision}:{segment.Id}"), source, content,
+                new(segment.Chapter, segment.Volume, release, segment.Id), segment.Label, segment.First, pageRange, null, key, segment.Id);
+        }
+
+        var requested = BookNumbers.ChapterLabel(request.Chapter!);
+        var volume = request.Volume is null ? null : BookNumbers.Canonical(request.Volume);
+        var spans = ReadLayoutSourceSpans(anchor, content, cancellationToken).Where(span =>
+            span.Chapter == requested && (volume is null || span.Volume == volume)).ToArray();
+        if (spans is not [var span] || span.FirstPage < 0 || span.LastPage < span.FirstPage || span.LastPage >= anchor.Pages.Count)
+            return null;
+        var pages = Enumerable.Range(span.FirstPage, span.LastPage - span.FirstPage + 1)
+            .Select(index => new ReaderWindowPage(null, new(content, anchor.Manifest.Fingerprint, index))).ToArray();
+        return new(WindowHash($"chapter:{content}:{span.ChapterId}")[..32],
+            WindowHash($"{anchor.Manifest.Fingerprint}:{span.ChapterId}:{span.FirstPage}:{span.LastPage}"),
+            source, content, new(span.Chapter, span.Volume.Length == 0 ? null : span.Volume, null, null),
+            $"Chapter {span.Chapter}", span.FirstPage, pages, span.ChapterId, null, null);
+    }
+
+    internal ReaderBook? ReadMappedAnchor(Guid root, string series, string content, string file)
+    {
+        if (!store.IsLayoutSource(root, series, file, content)) return null;
+        return ReadIndexedBook(content, file, root);
+    }
+
+    internal ArchivePage[]? ReadWindowPages(ReaderWindow window, CancellationToken cancellationToken)
+    {
+        var sources = store.ReadReleaseAssets(window.Source.RootId, window.Source.SeriesKey,
+            window.Pages.Select(page => page.Physical.ContentId));
+        var manifests = new Dictionary<string, ReaderManifest>(StringComparer.Ordinal);
+        var result = new ArchivePage[window.Pages.Length];
+        for (var index = 0; index < result.Length; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var page = window.Pages[index].Physical;
+            if (!manifests.TryGetValue(page.ContentId, out var manifest))
+            {
+                manifest = IndexedManifest(page.ContentId);
+                if (manifest is null || !sources[page.ContentId].Any(source => SourcePresent(source, page.ContentId, cancellationToken)))
+                    return null;
+                manifests.Add(page.ContentId, manifest);
+            }
+            if (page.Manifest != manifest.Fingerprint || page.Index >= manifest.Pages.Count) return null;
+            result[index] = manifest.Pages[page.Index];
+        }
+        return result;
+    }
+
+    internal string[] WindowCompletions(ReaderWindow window, CancellationToken cancellationToken)
+    {
+        if (window.Canonical is { } canonical) return [canonical];
+        if (window.Sequence is not { } key || window.Segment is null || ReadReaderLayoutPlan(window.Source, key.Release) is not { } plan ||
+            plan.Edition.Revision != key.Revision) return [];
+        var portions = plan.Edition.Layout.Correspondence?.Where(item => item.Node == window.Segment).ToArray() ?? [];
+        if (portions.Length == 0) return [];
+        var overview = ReadReleaseOverview(key.Root, key.Series, plan.Edition, cancellationToken);
+        var verified = overview.Correspondence.Where(item => item.Verified).Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        return portions.Where(item => verified.Contains(item.Id))
+            .GroupBy(item => item.ChapterId, StringComparer.Ordinal)
+            .Where(chapter => chapter.GroupBy(item => (item.ContentId, item.Manifest, item.SpanFirst, item.SpanLast)).Any(CoversSpan))
+            .Select(chapter => chapter.Key).ToArray();
+    }
+
+    internal ReaderContinuation? NextLayoutWindow(ReaderWindow window)
+    {
+        if (window.Sequence is not { } key || ReadReaderLayoutPlan(window.Source, key.Release) is not { } plan ||
+            plan.Edition.Revision != key.Revision) return null;
+        var current = Array.FindIndex(plan.Segments, segment => segment.Id == window.Segment);
+        if (current < 0 || current + 1 >= plan.Segments.Length) return null;
+        var next = plan.Segments[current + 1];
+        var content = plan.Pages[next.First].Physical.ContentId;
+        var candidate = store.ReadReleaseAssets(key.Root, key.Series, [content])[content].FirstOrDefault();
+        return new(content, candidate?.FileId ?? "", key.Root, key.Series, next.Volume, next.Chapter, false,
+            key.Release, next.Id, next.Label);
+    }
+
+    private ReaderLayoutPlan? ReadReaderLayoutPlan(ReaderSource source, string release)
+    {
+        if (store.ReadActiveReaderLayoutRevision(source.RootId, source.SeriesKey, release) is not { } revision) return null;
+        var cacheKey = (source.RootId, source.SeriesKey, release, revision);
+        if (readerLayouts.TryGetValue<ReaderLayoutPlan>(cacheKey, out var cached)) return cached;
+        if (store.ReadReleaseLayout(source.RootId, source.SeriesKey, release, revision) is not { } edition) return null;
+        var flat = edition.Layout.PageSequences().FirstOrDefault(sequence => sequence.Node == "" && !sequence.Extra)?.Pages;
+        if (flat is not { Count: > 0 }) return null;
+        var items = edition.Layout.Items.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var pages = flat.Select(page => new ReaderWindowPage(page.Occurrence, new(page.ContentId, page.Manifest, page.Index))).ToArray();
+        var segments = new List<ReaderWindowSegment>();
+        for (var start = 0; start < pages.Length;)
+        {
+            var item = items[pages[start].Occurrence!];
+            var end = start + 1;
+            while (end < pages.Length && items[pages[end].Occurrence!].ParentId == item.ParentId) end++;
+            var parent = item.ParentId is { } id ? items[id] : null;
+            var chapter = parent?.Kind == "chapter" ? parent : null;
+            var volume = parent?.Kind == "volume" ? parent.Label
+                : chapter?.ParentId is { } volumeId ? items[volumeId].Label : null;
+            var label = chapter is null ? "Additional pages" : chapter.Title is { Length: > 0 } title
+                ? $"Chapter {chapter.Label} · {title}" : $"Chapter {chapter.Label}";
+            segments.Add(new(chapter?.Id ?? item.Id, label, chapter?.Label, volume, start, end - start));
+            start = end;
+        }
+        var plan = new ReaderLayoutPlan(edition, pages, [.. segments]);
+        readerLayouts.Set(cacheKey, plan, new MemoryCacheEntryOptions
+            { Size = edition.Layout.Items.Length, SlidingExpiration = TimeSpan.FromMinutes(10) });
+        return plan;
+    }
+
+    private static string WindowHash(string input) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+}

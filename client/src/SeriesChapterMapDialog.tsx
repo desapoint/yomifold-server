@@ -234,7 +234,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       </Button>
     </ModalFooter> : <ModalFooter><Button variant="secondary" disabled={editing} onClick={onClose}>Close</Button></ModalFooter>}
   </Modal>
-    {releaseLayouts && files && <ReleaseLayoutEditor url={seriesUrl + '/release-layouts'} files={files}
+    {releaseLayouts && files && <ReleaseLayoutEditor url={seriesUrl + '/release-layouts'} rootId={rootId} seriesKey={seriesKey} files={files}
       onClose={() => setReleaseLayouts(false)} onSignedOut={onSignedOut} />}
     {numberingFile && <ChapterNumberingDialog endpoint={`${seriesUrl}/chapter-numbering/${encodeURIComponent(numberingFile)}?published=${published}`}
       onClose={() => setNumberingFile(null)} onSignedOut={onSignedOut} />}
