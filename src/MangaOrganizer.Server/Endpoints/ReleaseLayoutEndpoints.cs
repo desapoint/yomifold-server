@@ -42,7 +42,8 @@ internal static class ReleaseLayoutEndpoints
             var book = books.Open(contentId, cancellationToken, file, root, series, root);
             if (book?.Source.FileId != file) return Results.NotFound();
             return Results.Ok(new { ManifestFingerprint = book.Manifest.Fingerprint, PageCount = book.Pages.Count,
-                Spans = books.ReadLayoutSourceSpans(book, contentId, cancellationToken) });
+                Spans = books.ReadLayoutSourceSpans(book, contentId, cancellationToken),
+                Roles = books.ReadLayoutSourceRoles(book, contentId) });
         });
 
         releases.MapGet("/{id}", (Guid root, string seriesKey, string id, long? revision, LibraryStore store, BookReader books,
@@ -60,6 +61,16 @@ internal static class ReleaseLayoutEndpoints
             Valid(seriesKey, id) && store.ReadReleaseLayoutHistory(root, seriesKey.ToLowerInvariant(), id) is { } history
                 ? Results.Ok(history) : Results.NotFound());
 
+        releases.MapGet("/{id}/overview", (Guid root, string seriesKey, string id, LibraryStore store, BookReader books,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Valid(seriesKey, id)) return Results.NotFound();
+            var series = seriesKey.ToLowerInvariant();
+            if (store.ReadReleaseLayout(root, series, id, null) is not { } edition) return Results.NotFound();
+            if (edition is { IsDefault: true, Revision: 0 }) edition = books.PreviewDefaultRelease(root, series, edition, cancellationToken);
+            return Results.Ok(books.ReadReleaseOverview(root, series, edition, cancellationToken));
+        });
+
         releases.MapPut("", async (Guid root, string seriesKey, ReleaseLayoutMutation?[] changes,
             LibraryStore store, BookReader books, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
@@ -69,8 +80,9 @@ internal static class ReleaseLayoutEndpoints
                 changes.Select(change => change!.Id).Distinct(StringComparer.Ordinal).Count() != changes.Length)
                 return Results.BadRequest();
             var batch = changes.Select(change => change!).ToArray();
-            if (!VerifySources(root, batch, books, cancellationToken)) return LayoutChanged();
-            return store.SaveReleaseLayouts(root, seriesKey.ToLowerInvariant(), owner, batch) is { } saved
+            var series = seriesKey.ToLowerInvariant();
+            var reviewed = Review(root, series, batch, store, books, cancellationToken);
+            return reviewed is not null && store.SaveReleaseLayouts(root, series, owner, reviewed) is { } saved
                 ? Results.Ok(saved) : LayoutChanged();
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
 
@@ -82,8 +94,9 @@ internal static class ReleaseLayoutEndpoints
                 change.Revision < 0 || change.Revision == long.MaxValue || change.Layout?.IsValid() != true)
                 return Results.BadRequest();
             ReleaseLayoutMutation[] batch = [new(id, change.Revision, change.Layout)];
-            if (!VerifySources(root, batch, books, cancellationToken)) return LayoutChanged();
-            return store.SaveReleaseLayouts(root, seriesKey.ToLowerInvariant(), owner, batch) is { } saved
+            var series = seriesKey.ToLowerInvariant();
+            var reviewed = Review(root, series, batch, store, books, cancellationToken);
+            return reviewed is not null && store.SaveReleaseLayouts(root, series, owner, reviewed) is { } saved
                 ? Results.Ok(saved[0]) : LayoutChanged();
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
 
@@ -96,34 +109,49 @@ internal static class ReleaseLayoutEndpoints
                 ? Results.NoContent() : Results.Conflict(new { message = "This release changed, is the current Default, or is selected for Mihon export." });
         });
 
-        releases.MapGet("/{id}/sequence", ([AsParameters] ReleaseSequenceRequest query, LibraryStore store) =>
-            ValidSequence(query) && store.ReadReleasePageCount(query.Root, query.SeriesKey.ToLowerInvariant(), query.Id,
-                query.Revision, query.Node, query.Extras == true) is { } count
-                ? Results.Ok(new { PageCount = count }) : Results.NotFound());
+        releases.MapGet("/{id}/sequence", ([AsParameters] ReleaseSequenceRequest query, BookReader books,
+            CancellationToken cancellationToken) =>
+            ValidSequence(query) && books.OpenReleaseSequence(query.ToKey(), cancellationToken) is { } sequence
+                ? Results.Ok(sequence) : Results.NotFound());
+
+        releases.MapGet("/{id}/sequence/positions/{occurrence}", ([AsParameters] ReleaseSequenceRequest query, string occurrence,
+            LibraryStore store) =>
+            ValidSequence(query) && ReleaseLayout.IsId(occurrence, 32) && store.ReadReleasePosition(query.ToKey(), null, occurrence) is { } position
+                ? Results.Ok(position) : Results.NotFound());
 
         releases.MapGet("/{id}/sequence/{index:int}", ([AsParameters] ReleaseSequenceRequest query, int index,
             LibraryStore store, BookReader books, HttpContext context, CancellationToken cancellationToken) =>
         {
-            if (!ValidSequence(query) || index < 0 ||
-                store.ReadReleasePage(query.Root, query.SeriesKey.ToLowerInvariant(), query.Id,
-                    query.Revision, query.Node, query.Extras == true, index) is not { } page)
-                return Results.NotFound();
-            return ReaderEndpoints.ReadPage(context, books, store, page.ContentId, page.Index, null, cancellationToken,
-                publishedRoot: query.Root, virtualManifest: page.Manifest);
+            return !ValidSequence(query) || index < 0 ? Results.NotFound()
+                : ReaderEndpoints.ReadReleasePage(context, books, store, query.ToKey(), index, cancellationToken);
         });
 
         releases.MapGet("/{id}/cover", (Guid root, string seriesKey, string id, long revision, LibraryStore store,
             BookReader books, HttpContext context, CancellationToken cancellationToken) =>
-            Valid(seriesKey, id) && revision > 0 &&
-            store.ReadReleasePage(root, seriesKey.ToLowerInvariant(), id, revision, ReleaseLayout.CoverPages, false, 0) is { } cover
-                ? ReaderEndpoints.ReadPage(context, books, store, cover.ContentId, cover.Index, null, cancellationToken,
-                    publishedRoot: root, virtualManifest: cover.Manifest)
+            Valid(seriesKey, id) && revision > 0
+                ? ReaderEndpoints.ReadReleasePage(context, books, store,
+                    new(root, seriesKey.ToLowerInvariant(), id, revision, ReleaseLayout.CoverPages, false), 0, cancellationToken)
                 : Results.NotFound());
     }
 
-    private static bool VerifySources(Guid root, IReadOnlyList<ReleaseLayoutMutation> batch, BookReader books, CancellationToken cancellationToken) =>
-        batch.SelectMany(change => change.Layout!.ReferencedPages()).Select(page => page.ContentId).Distinct(StringComparer.Ordinal)
-            .All(content => books.VerifyArchive(content, cancellationToken, root));
+    private static ReleaseLayoutMutation[]? Review(Guid root, string series, IReadOnlyList<ReleaseLayoutMutation> batch,
+        LibraryStore store, BookReader books, CancellationToken cancellationToken)
+    {
+        if (!batch.SelectMany(change => change.Layout!.ReferencedPages()).Select(page => page.ContentId).Distinct(StringComparer.Ordinal)
+            .All(content => books.VerifyArchive(content, cancellationToken, root))) return null;
+        var reviewed = new List<ReleaseLayoutMutation>(batch.Count);
+        foreach (var change in batch)
+        {
+            var previous = change.Layout!.Correspondence is { Length: > 0 } ?
+                store.ReadReleaseLayout(root, series, change.Id, null) : null;
+            if (previous is { IsDefault: true, Revision: 0 })
+                previous = books.PreviewDefaultRelease(root, series, previous, cancellationToken);
+            var layout = books.ReviewReleaseCorrespondence(root, series, change.Layout, previous?.Layout, cancellationToken);
+            if (layout is null) return null;
+            reviewed.Add(change with { Layout = layout });
+        }
+        return [.. reviewed];
+    }
 
     private static IResult LayoutChanged() => Results.Conflict(new
     {
@@ -137,4 +165,7 @@ internal static class ReleaseLayoutEndpoints
         Valid(query.SeriesKey, query.Id) && query.Revision > 0 && (query.Node is null || ReleaseLayout.IsId(query.Node, 32));
 }
 
-internal sealed record ReleaseSequenceRequest(Guid Root, string SeriesKey, string Id, long Revision, string? Node, bool? Extras);
+internal sealed record ReleaseSequenceRequest(Guid Root, string SeriesKey, string Id, long Revision, string? Node, bool? Extras)
+{
+    public ReleaseSequenceKey ToKey() => new(Root, SeriesKey.ToLowerInvariant(), Id, Revision, Node, Extras == true);
+}

@@ -59,8 +59,8 @@ internal sealed partial class LibraryStore
             command.CommandText = """
                 INSERT OR IGNORE INTO mihon_release_entry(id, release_id, node)
                 SELECT value ->> 'Id', $release, value ->> 'Node' FROM json_each($exportEntries);
-                INSERT OR IGNORE INTO publication_release_page(release_id, node, extra, ordinal, content_id, manifest, page_index)
-                SELECT $release, 'other-pages', 0, key, value ->> 'ContentId', value ->> 'Manifest', value ->> 'Index'
+                INSERT OR IGNORE INTO publication_release_page(release_id, node, extra, ordinal, content_id, manifest, page_index, occurrence_id)
+                SELECT $release, 'other-pages', 0, key, value ->> 'ContentId', value ->> 'Manifest', value ->> 'Index', value ->> 'Occurrence'
                 FROM json_each($otherPages);
                 INSERT INTO mihon_release_export(root_id, work_id, release_id, series_key, sort_order, numbering)
                 VALUES ($root, $workId, $release, $series, $sort, $numbering)

@@ -3,10 +3,11 @@ namespace MangaOrganizer.Server;
 internal sealed record PhysicalReleasePage(string ContentId, string Manifest, int Index);
 
 internal sealed record ReleaseLayoutItem(string Id, string? ParentId, string Kind, string? Label, string? Title,
-    PhysicalReleasePage? Page = null, bool Extra = false);
+    PhysicalReleasePage? Page = null, bool Extra = false, string? Role = null, bool Exclusive = false);
 
 internal sealed record ReleaseLayout(string Name, string? Language, string? Publisher, string? Description, ReleaseLayoutItem[] Items,
-    string? Edition = null, string? Group = null, PhysicalReleasePage? Cover = null)
+    string? Edition = null, string? Group = null, PhysicalReleasePage? Cover = null,
+    ReleaseChapterPortion[]? Correspondence = null)
 {
     public const int MaxItems = 16_000;
     public const string OtherPages = "other-pages";
@@ -27,29 +28,41 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
             if (item is null || !IsId(item.Id, 32) || !byId.TryAdd(item.Id, item)) return false;
             switch (item.Kind)
             {
-                case "volume" when !item.Extra && item.ParentId is null && item.Page is null && item.Label is { } volume && BookNumbers.IsNumber(volume):
-                case "chapter" when !item.Extra && item.Page is null && item.Label is { } chapter && BookNumbers.IsChapter(chapter):
+                case "volume" when !item.Extra && !item.Exclusive && item.Role is null && item.ParentId is null &&
+                    item.Page is null && item.Label is { } volume && BookNumbers.IsNumber(volume):
+                case "chapter" when !item.Extra && item.Role is null && item.Page is null && item.Label is { } chapter && BookNumbers.IsChapter(chapter):
                     if (!ValidText(item.Title, 200)) return false;
                     break;
-                case "page" when item.Label is null && item.Title is null && item.Page is { } page:
+                case "page" when !item.Exclusive && item.Label is null && item.Title is null && item.Page is { } page:
                     if (!ValidPage(page) || !physicalPages.Add(page)) return false;
+                    if (item.Role is not (null or "front-cover" or "back-cover" or "contents" or "credits" or "story")) return false;
                     break;
                 default:
                     return false;
             }
         }
 
-        return Items.All(item => item.ParentId is null || byId.TryGetValue(item.ParentId, out var parent) &&
-            (parent.Kind == "volume" || parent.Kind == "chapter" && item.Kind == "page"));
+        if (Items.Any(item => item.ParentId is not null && (!byId.TryGetValue(item.ParentId, out var parent) ||
+            parent.Kind != "volume" && (parent.Kind != "chapter" || item.Kind != "page")))) return false;
+
+        var reviews = new HashSet<string>(StringComparer.Ordinal);
+        var occurrences = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var portion in Correspondence ?? [])
+        {
+            if (portion?.IsValid() != true || !reviews.Add(portion.Id) || !byId.TryGetValue(portion.Node, out var chapter) ||
+                chapter.Kind != "chapter" || chapter.Exclusive || !portion.Occurrences.All(occurrences.Add) ||
+                occurrences.Count > MaxItems) return false;
+        }
+        return true;
     }
 
     public IEnumerable<ReleasePageSequence> PageSequences()
     {
         var children = Items.ToLookup(item => item.ParentId, StringComparer.Ordinal);
-        var sequences = new Dictionary<(string Node, bool Extra), List<PhysicalReleasePage>>();
+        var sequences = new Dictionary<(string Node, bool Extra), List<ReleaseSequencePage>>();
         var ancestors = new List<string> { "" };
 
-        void Append(string node, bool extra, PhysicalReleasePage page)
+        void Append(string node, bool extra, ReleaseSequencePage page)
         {
             if (!sequences.TryGetValue((node, extra), out var pages)) sequences.Add((node, extra), pages = []);
             pages.Add(page);
@@ -61,11 +74,12 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
             {
                 if (item.Page is { } page)
                 {
-                    if (item.Extra) Append(node, true, page);
+                    var occurrence = new ReleaseSequencePage(page.ContentId, page.Manifest, page.Index, item.Id);
+                    if (item.Extra) Append(node, true, occurrence);
                     else
                     {
-                        foreach (var ancestor in ancestors) Append(ancestor, false, page);
-                        if (!chapter) Append(OtherPages, false, page);
+                        foreach (var ancestor in ancestors) Append(ancestor, false, occurrence);
+                        if (!chapter) Append(OtherPages, false, occurrence);
                     }
                 }
                 else
@@ -78,7 +92,7 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
         }
 
         Visit("", chapter: false);
-        if (Cover is { } cover) Append(CoverPages, false, cover);
+        if (Cover is { } cover) Append(CoverPages, false, new(cover.ContentId, cover.Manifest, cover.Index, null));
         return sequences.Select(entry => new ReleasePageSequence(entry.Key.Node, entry.Key.Extra, entry.Value));
     }
 
@@ -106,4 +120,5 @@ internal sealed record ReleaseLayoutRevision(long Revision, DateTimeOffset Saved
 internal sealed record ReleaseLayoutSummary(string Id, long Revision, bool IsDefault, string Name, string? Language,
     int Chapters, int Pages);
 
-internal sealed record ReleasePageSequence(string Node, bool Extra, IReadOnlyList<PhysicalReleasePage> Pages);
+internal sealed record ReleasePageSequence(string Node, bool Extra, IReadOnlyList<ReleaseSequencePage> Pages);
+internal sealed record ReleaseSequencePage(string ContentId, string Manifest, int Index, string? Occurrence);

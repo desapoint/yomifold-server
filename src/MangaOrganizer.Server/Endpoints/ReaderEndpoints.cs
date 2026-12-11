@@ -225,11 +225,22 @@ internal static class ReaderEndpoints
     internal static bool TryOwner(HttpContext context, out Guid owner) =>
         Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out owner);
 
+    internal static IResult ReadReleasePage(HttpContext context, BookReader books, LibraryStore store, ReleaseSequenceKey key,
+        int index, CancellationToken cancellationToken)
+    {
+        if (store.ReadReleasePosition(key, index) is not { } position) return Results.NotFound();
+        if (position.Occurrence is { } occurrence) context.Response.Headers["X-Reader-Occurrence"] = occurrence;
+        var page = position.Page;
+        return ReadPage(context, books, store, page.ContentId, page.Index, null, cancellationToken,
+            publishedRoot: key.Root, virtualManifest: page.Manifest);
+    }
+
     internal static IResult ReadPage(HttpContext context, BookReader books, LibraryStore store, string contentId,
         int index, string? revision, CancellationToken cancellationToken, Guid? publishedRoot = null, string? virtualManifest = null)
     {
         context.Response.Headers.CacheControl = "no-store";
         if (!TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
+        if (virtualManifest is not null && !books.MatchesIndexedPage(content, virtualManifest, index)) return Unavailable();
 
         var currentRevision = BookReader.PageRevision;
         var cacheKey = virtualManifest is null ? $"{content}-{currentRevision}-{index}" : $"{content}-{currentRevision}-{index}-{virtualManifest}";
@@ -245,7 +256,8 @@ internal static class ReaderEndpoints
             return Results.StatusCode(StatusCodes.Status304NotModified);
         }
 
-        var page = books.Page(content, index, cancellationToken, out var pageCount, publishedRoot);
+        var page = books.Page(content, index, cancellationToken, out var pageCount, out _, publishedRoot,
+            expectedManifest: virtualManifest);
         if (page is null) return index >= pageCount ? Results.NotFound() : Unavailable();
         if (!delivered) store.RecordReaderPageDelivery(content, currentRevision, index);
         SetPageCacheHeaders(context, revision, currentRevision);

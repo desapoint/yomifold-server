@@ -105,9 +105,9 @@ internal sealed partial class LibraryStore
             DELETE FROM publication_release_source WHERE release_id = $release;
             INSERT INTO publication_release_source(release_id, content_id)
             SELECT $release, value FROM json_each($sources);
-            INSERT INTO publication_release_page(release_id, node, extra, ordinal, content_id, manifest, page_index)
+            INSERT INTO publication_release_page(release_id, node, extra, ordinal, content_id, manifest, page_index, occurrence_id)
             SELECT $release, sequence.value ->> 'Node', sequence.value ->> 'Extra', page.key,
-                page.value ->> 'ContentId', page.value ->> 'Manifest', page.value ->> 'Index'
+                page.value ->> 'ContentId', page.value ->> 'Manifest', page.value ->> 'Index', page.value ->> 'Occurrence'
             FROM json_each($sequences) sequence JOIN json_each(sequence.value, '$.Pages') page;
             DELETE FROM mihon_release_entry WHERE release_id = $release;
             INSERT INTO mihon_release_entry(id, release_id, node)
@@ -138,50 +138,105 @@ internal sealed partial class LibraryStore
         return true;
     }
 
-    public int? ReadReleasePageCount(Guid root, string series, string id, long revision, string? node, bool extras)
+    public ReleaseSequenceIndex? ReadReleaseSequence(ReleaseSequenceKey key)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
-        using var command = GroupCommand(database, transaction, root, series, published: true);
-        if (!BindReleaseSequence(command, root, id, revision, node, extras)) return null;
-        command.CommandText = """
-            SELECT COUNT(*) FROM publication_release_page
-            WHERE release_id = $release AND node = $node AND extra = $extra;
-            """;
-        return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    public PhysicalReleasePage? ReadReleasePage(Guid root, string series, string id, long revision, string? node, bool extras, int index)
-    {
-        using var database = OpenDatabase();
-        using var transaction = database.BeginTransaction(deferred: true);
-        using var command = GroupCommand(database, transaction, root, series, published: true);
-        if (!BindReleaseSequence(command, root, id, revision, node, extras)) return null;
-        command.Parameters.AddWithValue("$index", index);
+        using var command = GroupCommand(database, transaction, key.Root, key.Series, published: true);
+        if (!BindReleaseSequence(command, key)) return null;
         command.Parameters.AddWithValue("$pageRevision", BookReader.PageRevision);
         command.CommandText = """
-            SELECT page.content_id, page.manifest, page.page_index
+            WITH sources AS (
+                SELECT content_id, manifest, COUNT(*) AS pages, MAX(page_index) AS last_page
+                FROM publication_release_page
+                WHERE release_id = $release AND node = $node AND extra = $extra
+                GROUP BY content_id, manifest
+            )
+            SELECT sources.content_id, sources.pages, EXISTS (
+                SELECT 1 FROM reader_page_manifest manifest
+                WHERE manifest.content_id = sources.content_id AND manifest.page_revision = $pageRevision
+                    AND manifest.fingerprint = sources.manifest AND json_array_length(manifest.pages) > sources.last_page
+                    AND EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.content_id = sources.content_id AND
+            """ + " " + GroupSeriesKeys + LibraryVisibility + ")) FROM sources;";
+        var sources = new List<string>();
+        var count = 0;
+        var valid = true;
+        using var rows = command.ExecuteReader();
+        while (rows.Read())
+        {
+            count += rows.GetInt32(1);
+            valid &= rows.GetBoolean(2);
+            sources.Add(rows.GetString(0));
+        }
+        return new(count, valid, sources);
+    }
+
+    public ReleasePosition? ReadReleasePosition(ReleaseSequenceKey key, int? index, string? occurrence = null)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, key.Root, key.Series, published: true);
+        if (!BindReleaseSequence(command, key)) return null;
+        command.Parameters.AddWithValue("$pageRevision", BookReader.PageRevision);
+        var positionFilter = occurrence is null ? "page.ordinal = $position" : "page.occurrence_id = $position";
+        command.Parameters.AddWithValue("$position", (object?)occurrence ?? index!.Value);
+        command.CommandText = """
+            SELECT page.ordinal, page.occurrence_id, page.content_id, page.manifest, page.page_index
             FROM publication_release_page page JOIN reader_page_manifest manifest
                 ON manifest.content_id = page.content_id AND manifest.page_revision = $pageRevision AND manifest.fingerprint = page.manifest
-            WHERE page.release_id = $release AND page.node = $node AND page.extra = $extra AND page.ordinal = $index
+            WHERE page.release_id = $release AND page.node = $node AND page.extra = $extra AND
+            """ + " " + positionFilter + """
                 AND EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.content_id = page.content_id AND
             """ + " " + GroupSeriesKeys + LibraryVisibility + ");";
         using var rows = command.ExecuteReader();
-        return rows.Read() ? new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2)) : null;
+        return rows.Read() ? new(rows.GetInt32(0), ReadText(rows, 1), new(rows.GetString(2), rows.GetString(3), rows.GetInt32(4))) : null;
     }
 
-    private static bool BindReleaseSequence(SqliteCommand command, Guid root, string id, long revision, string? node, bool extras)
+    private static bool BindReleaseSequence(SqliteCommand command, ReleaseSequenceKey key)
     {
-        if (ReleaseLayoutWork(command, root) is null) return false;
-        command.Parameters.AddWithValue("$release", id);
-        command.Parameters.AddWithValue("$revision", revision);
-        command.Parameters.AddWithValue("$node", node ?? "");
-        command.Parameters.AddWithValue("$extra", extras);
+        if (ReleaseLayoutWork(command, key.Root) is null) return false;
+        command.Parameters.AddWithValue("$release", key.Release);
+        command.Parameters.AddWithValue("$revision", key.Revision);
+        command.Parameters.AddWithValue("$node", key.Node ?? "");
+        command.Parameters.AddWithValue("$extra", key.Extras);
         command.CommandText = """
             SELECT 1 FROM publication_release release
             WHERE release.id = $release AND release.revision = $revision AND
             """ + " " + ReleaseLayoutScope + ";";
         return command.ExecuteScalar() is not null;
+    }
+
+    public ILookup<string, ReaderSource> ReadReleaseAssets(Guid root, string series, IEnumerable<string> contents)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        command.Parameters.AddWithValue("$contents", JsonSerializer.Serialize(contents.Distinct(StringComparer.Ordinal)));
+        command.CommandText = """
+            SELECT f.id, f.root_id, f.series_key, folder.path, f.relative_path, f.size, f.modified_at, content.sha256,
+                f.scan_stamp, f.extension, content.id
+            FROM json_each($contents) selected JOIN library_file f ON f.content_id = selected.value AND f.root_id = $root
+            JOIN library_content content ON content.id = f.content_id JOIN library_folder folder ON folder.root_id = f.root_id
+            WHERE
+            """ + " " + GroupSeriesKeys + LibraryVisibility + " ORDER BY f.relative_path, f.id;";
+        using var rows = command.ExecuteReader();
+        var assets = new List<(string Content, ReaderSource Source)>();
+        while (rows.Read())
+            assets.Add((rows.GetString(10), new(rows.GetString(0), rows.GetGuid(1), rows.GetString(2), rows.GetString(3),
+                rows.GetString(4), rows.GetInt64(5), rows.GetDateTimeOffset(6), rows.GetFieldValue<byte[]>(7),
+                ReadText(rows, 8), rows.GetString(9))));
+        return assets.ToLookup(asset => asset.Content, asset => asset.Source, StringComparer.Ordinal);
+    }
+
+    public int ReadReleaseCanonicalCount(Guid root, string series)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        AddWorkKey(command, root);
+        command.Parameters.AddWithValue("$owner", Guid.Empty);
+        command.CommandText = "WITH " + ChapterStateQueries + " SELECT COUNT(DISTINCT canonical_id) FROM chapter_tuples;";
+        return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     public bool HasLayoutSource(string content)
