@@ -1,6 +1,7 @@
 """Verify manifest-bound offsets, full-file fallback and preservation of saved progress."""
 import argparse
 from contextlib import closing
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -9,7 +10,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 from zipfile import ZipFile
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, drop_published_cover_schema, start_app, synthetic_png, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, drop_published_cover_schema, drop_yomi_registry_schema, start_app, synthetic_png, wait_for_server
 from migrations_smoke import entries, run_migrations, verified_snapshot
 
 
@@ -214,6 +215,17 @@ def verify_offsets(executable, fixture):
         other_metadata = json.loads(yomi.request(other_pages, 200, bearer=token))
         assert other_metadata["pageCount"] == 1
         assert yomi.request(other_pages + f"/pages/0?revision={other_metadata['pageRevision']}", 200, bearer=token) == synthetic_png(44, 30, 40)
+        # A stale source invalidates its entire exported chapter while leaving independent pages readable.
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            with database:
+                database.execute("UPDATE reader_page_manifest SET fingerprint = ? WHERE content_id = ?", ("0" * 64, second))
+            try:
+                assert json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"] == [other_item]
+                yomi.request(mobile_chapter, 422, bearer=token)
+            finally:
+                with database:
+                    database.execute("UPDATE reader_page_manifest SET fingerprint = ? WHERE content_id = ?", (chapter_two_manifest, second))
+        assert json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"] == exported
         owner.request(mobile_chapter, 422)
         assert save_layout(other_url, "Alternate", 3, list(reversed(layout["items"])))["revision"] == 4
         assert json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"] == exported
@@ -272,6 +284,16 @@ def verify_offsets(executable, fixture):
             assert completed == [(chapter_one["mapping"]["canonicalChapterId"],)], completed
         assert read(volume, chapter="1", volume="2", bounded="true", preview="true")["mapping"] is None
 
+        folder_book = read(folder_content)
+        folder_span = next(span for span in folder_book["continuity"]["chapters"] if span["chapter"] == "2")
+        legacy_key = f"yomi-chapter:{folder_content}:{folder_span['chapterId']}:1:2:3"
+        legacy_id = sha256(legacy_key.encode()).hexdigest()[:32]
+        unverifiable_id = uuid4().hex
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
+            database.executemany("""INSERT INTO yomi_chapter_slice(root_id, id, content_id, page_revision, first_page, page_count, manifest)
+                                      VALUES (?, ?, ?, 1, 2, 2, ?)""",
+                                 [(root.upper(), legacy_id, folder_content, folder_manifest),
+                                  (root.upper(), unverifiable_id, folder_content, "0" * 64)])
         prior_slices = catalog(folder_series)
         hidden_folder = folder_path.with_suffix(".hidden")
         folder_path.rename(hidden_folder)
@@ -281,6 +303,7 @@ def verify_offsets(executable, fixture):
         finally:
             hidden_folder.rename(folder_path)
         virtual_id = next(item["contentId"] for item in prior_slices if item["chapter"] == "2")
+        assert virtual_id == legacy_id
         virtual = f"/api/yomi/v1/chapters/{root}/{virtual_id}"
         assert get(virtual, bearer=token)["pageCount"] == 2
         assert owner.request(virtual + "/pages/0", 200, bearer=token) == synthetic_png(53, 30, 40)
@@ -333,7 +356,8 @@ def verify_offsets(executable, fixture):
         assert [chapter["chapter"] for chapter in unlisted_chapters] == ["4", "3"], unlisted_chapters
         chapter_path = f"/api/yomi/v1/chapters/{root}/{unlisted_chapters[0]['contentId']}"
         assert json.loads(mihon.request(chapter_path, 200, bearer=token))["pageCount"] == 2
-        assert mihon.request(chapter_path + "/pages/0", 200, bearer=token) == synthetic_png(72, 30, 40)
+        revision = json.loads(mihon.request(chapter_path, 200, bearer=token))["pageRevision"]
+        assert mihon.request(chapter_path + f"/pages/0?revision={revision}", 200, bearer=token) == synthetic_png(72, 30, 40)
         with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
             assert database.execute("SELECT fingerprint FROM reader_page_manifest WHERE content_id = ?",
                                     (unlisted["contentId"],)).fetchone()[0]
@@ -356,23 +380,24 @@ def verify_offsets(executable, fixture):
         assert resume["pageIndex"] == 1 and resume.get("scrollOffset") is None, after["continuity"]
         assert read(first)["progress"]["scrollOffset"] == 120
 
-        # An old virtual URL can still reach the full parent before the catalog verifies and binds its slice again.
+        # The old URL verifies its exact slice on demand, even before the upgraded catalog lists the series.
         yomi = Browser(url)
         meta = json.loads(yomi.request(virtual, 200, bearer=token))
-        assert meta["pageCount"] == 4
+        assert meta["pageCount"] == 2
         page = virtual + f"/pages/0?revision={meta['pageRevision']}"
-        assert yomi.request(page, 200, bearer=token, headers={"If-None-Match": old_etag}) == synthetic_png(51, 30, 40)
+        yomi.request(page, 304, bearer=token, headers={"If-None-Match": old_etag})
         assert yomi.headers["Cache-Control"] == "private, no-cache"
-        assert catalog(folder_series) == prior_slices
+        assert next(item["contentId"] for item in catalog(folder_series) if item["chapter"] == "2") == virtual_id
         assert yomi.request(page, 200, bearer=token) == synthetic_png(53, 30, 40)
 
-        for test_manifest, test_revision in (("f" * 64, meta["pageRevision"]), (folder_manifest, meta["pageRevision"] + 1)):
-            with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
-                database.execute("UPDATE yomi_chapter_slice SET manifest = ?, page_revision = ? WHERE id = ?",
-                    (test_manifest, test_revision, virtual_id))
-                database.commit()
-            assert json.loads(yomi.request(virtual, 200, bearer=token))["pageCount"] == 4
-            assert yomi.request(virtual + "/pages/3", 200, bearer=token) == synthetic_png(54, 30, 40)
+        yomi.request(virtual.rsplit("/", 1)[0] + "/" + unverifiable_id, 422, bearer=token)
+        yomi.request(virtual + f"/pages/0?revision={meta['pageRevision'] + 1}", 409, bearer=token)
+        yomi.request(virtual + f"/pages/3?revision={meta['pageRevision']}", 404, bearer=token)
+        archive = virtual.rsplit("/", 1)[0] + "/" + folder_content
+        assert json.loads(yomi.request(archive, 200, bearer=token))["pageCount"] == 4
+        audit = f"/api/yomi/virtual-chapters/{root}/audit"
+        yomi.request(audit, 401, bearer=token)
+        assert next(item for item in get(audit) if item["id"] == unverifiable_id)["state"] == "unverified"
 
         # Replacing the archive at the same path and with the same number of pages never inherits offsets from its old ID.
         write_archive(folder_path, [(f"{index:02}.png", 60 + index) for index in range(4)])
@@ -590,6 +615,7 @@ def verify_ordered_releases(executable, fixture):
     target_schema = entries(data)[-1][0]
     occurrence_schema = next(version for version, name, _ in entries(data) if name.startswith("0098"))
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        drop_yomi_registry_schema(database)
         database.execute("DROP TABLE reader_mapped_progress_event")
         database.execute("DROP TABLE reader_mapped_progress")
         database.execute("DROP INDEX publication_release_page_occurrence")
@@ -607,6 +633,113 @@ def verify_ordered_releases(executable, fixture):
         assert get(anchor)["progress"] == physical_saved
 
 
+def verify_yomi_registry(executable, fixture):
+    primary = fixture / "media" / "primary"
+    primary.mkdir(parents=True)
+    data = fixture / "data"
+    password = uuid4().hex
+    archive = primary / "Registry Story Vol.01.cbz"
+    write_archive(archive, [("cover.png", 100), *((f"{index:03}.png", 100 + index) for index in range(1, 9))])
+    labels = ["999999.000001", "999999.000002", "999999.000003", "Omake"]
+    with start_app(executable, data, primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        file, = owner.files(root, "?view=all")["items"]
+        content, series = file["contentId"], file["seriesKey"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{series}"
+        catalog_path = f"/api/yomi/v1/series/{root}/{series}"
+
+        def put(path, payload, status=204):
+            return owner.request(path, status, method="PUT", body=payload, token=owner.csrf())
+
+        put(base + "/metadata", {"title": "Registry Story", "kind": "manga"}, 200)
+        put(base + "/coverage?published=true", {"contentId": content, "volume": "1", "chapters": labels})
+        editor = f"{base}/chapter-starts/{file['id']}?contentId={content}"
+
+        def set_starts(starts):
+            review = json.loads(owner.request(editor, 200))
+            assert [row["chapter"] for row in review["chapters"]] == labels
+            put(editor, {"revision": review["revision"], "starts": {
+                row["chapterId"]: page for row, page in zip(review["chapters"], starts, strict=True)}})
+
+        set_starts([2, 4, 7, 9])
+        token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        reader = Browser(url)
+
+        def get(path):
+            return json.loads(reader.request(path, 200, bearer=token))
+
+        initial = get(catalog_path)["chapters"]
+        assert [row["chapter"] for row in initial] == list(reversed(labels)), initial
+        assert all(f"Chapter {row['chapter']}" in row["title"] for row in initial)
+        target = next(row["contentId"] for row in initial if row["chapter"] == labels[1])
+        path = f"/api/yomi/v1/chapters/{root}/{target}"
+        manifest = get(path)
+        old_revision = manifest["pageRevision"]
+        assert manifest["pageCount"] == 3
+        assert reader.request(path + f"/pages/0?revision={old_revision}", 200, bearer=token) == synthetic_png(103, 30, 40)
+        old_etag = reader.headers["ETag"]
+        reader.request(path + "/pages/0", 409, bearer=token)
+        reader.request(path + f"/pages/-1?revision={old_revision}", 404, bearer=token)
+        reader.request(path.replace(root, str(uuid4())), 422, bearer=token)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            projected = database.execute("SELECT generation, chapters FROM yomi_catalog_projection").fetchall()
+            assert len(projected) == 1 and json.loads(projected[0][1])
+        # A hit reads the persisted projection. The temporary media move does not cause an archive open.
+        hidden = archive.with_suffix(".hidden")
+        archive.rename(hidden)
+        try:
+            assert get(catalog_path)["chapters"] == initial
+            reader.request(path, 422, bearer=token)
+        finally:
+            hidden.rename(archive)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT generation, chapters FROM yomi_catalog_projection").fetchall() == projected
+
+        set_starts([2, 5, 7, 9])
+        # Refreshing the chapter directly must detect the edit even before the catalog is fetched again.
+        changed = get(path)
+        assert changed["pageCount"] == 2 and changed["pageRevision"] > old_revision
+        reader.request(path + f"/pages/0?revision={old_revision}", 409, bearer=token, headers={"If-None-Match": old_etag})
+        assert reader.request(path + f"/pages/0?revision={changed['pageRevision']}", 200, bearer=token) == synthetic_png(104, 30, 40)
+        assert [row["contentId"] for row in get(catalog_path)["chapters"]] == [row["contentId"] for row in initial]
+        put(base + "/metadata", {"title": "Registry Story Revised", "kind": "manga"}, 200)
+        assert get(catalog_path)["title"] == "Registry Story Revised" and get(path) == changed
+        renamed = primary / "Registry Story Vol.01 (Digital).cbz"
+        archive.rename(renamed)
+        owner.scan(root)
+        assert [row["contentId"] for row in get(catalog_path)["chapters"]] == [row["contentId"] for row in initial]
+        assert get(path) == changed
+
+    with start_app(executable, data, primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        reader = Browser(url)
+        assert get(path) == changed
+        assert [row["contentId"] for row in get(catalog_path)["chapters"]] == [row["contentId"] for row in initial]
+        folder = next(item for item in owner.roots() if item["id"] == root)
+        put(f"{LIBRARY_ROOTS}/{root}", {"path": folder["path"], "kind": "import"}, 200)
+        reader.request(catalog_path, 404, bearer=token)
+        reader.request(path, 422, bearer=token)
+        put(f"{LIBRARY_ROOTS}/{root}", {"path": folder["path"], "kind": "library"}, 200)
+        assert get(path) == changed
+
+        write_archive(primary / "Unrelated Control.cbz", [("01.png", 209)])
+        renamed.unlink()
+        owner.scan(root)
+        reader.request(catalog_path, 404, bearer=token)
+        reader.request(path, 422, bearer=token)
+        reader.request(path + f"/pages/0?revision={changed['pageRevision']}", 422, bearer=token)
+        audit = json.loads(owner.request(f"/api/yomi/virtual-chapters/{root}/audit", 200))
+        assert next(row for row in audit if row["id"] == target)["state"] == "retired"
+        owner.request("/api/yomi/reader-token", 204, method="DELETE", token=owner.csrf())
+        reader.request(path, 401, bearer=token)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
@@ -615,4 +748,6 @@ if __name__ == "__main__":
         verify_offsets(args.app.resolve(), Path(temporary))
     with TemporaryDirectory(prefix="yomifold-t17-") as temporary:
         verify_ordered_releases(args.app.resolve(), Path(temporary))
-    print("Reader offsets, Default consolidation, ordered releases, correspondence, and migration passed")
+    with TemporaryDirectory(prefix="yomifold-t09-") as temporary:
+        verify_yomi_registry(args.app.resolve(), Path(temporary))
+    print("Reader offsets, ordered releases, stable Yomi chapter URLs, range revisions, and migration passed")

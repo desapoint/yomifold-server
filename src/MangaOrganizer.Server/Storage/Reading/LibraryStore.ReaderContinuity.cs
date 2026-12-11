@@ -1,5 +1,4 @@
 using Microsoft.Data.Sqlite;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
@@ -17,11 +16,7 @@ internal sealed record ChapterAlignment(string ChapterId, string ChapterContentI
             && FirstPage >= 0 && ChapterPages > 0 && FirstPage <= ReleasePages - ChapterPages;
 }
 internal sealed record ChapterSpan(string ChapterId, string Chapter, string Volume, int FirstPage, int LastPage);
-internal sealed record YomiChapterSlice(string Id, string ContentId, int FirstPage, int PageCount, int PageRevision, string? Manifest)
-{
-    public bool Matches(ReaderManifest manifest) => PageRevision == BookReader.PageRevision && Manifest == manifest.Fingerprint
-        && FirstPage >= 0 && PageCount > 0 && FirstPage <= manifest.Pages.Count - PageCount;
-}
+internal sealed record YomiChapterSlice(string Id, string ContentId, int FirstPage, int PageCount, int PageRevision, string? Manifest);
 internal sealed record ReaderResumePosition(int PageIndex, int? ScrollOffset = null);
 internal sealed record ReaderContinuity(ReaderResumePosition? Resume, ChapterSpan[] Chapters,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ChapterEntryPage = null,
@@ -143,25 +138,4 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         return rows.Read() ? new(id, rows.GetString(0), rows.GetInt32(1), rows.GetInt32(2), rows.GetInt32(3), ReadText(rows, 4)) : null;
     }
-
-    public void SaveYomiChapterSlices(Guid root, IReadOnlyList<YomiChapterSlice> slices)
-    {
-        if (slices.Count == 0) return;
-        using var database = OpenDatabase();
-        using var command = database.CreateCommand();
-        command.Parameters.AddWithValue("$root", root);
-        command.Parameters.AddWithValue("$slices", JsonSerializer.Serialize(slices));
-        command.CommandText = """
-            INSERT INTO yomi_chapter_slice(root_id, id, content_id, page_revision, first_page, page_count, manifest)
-            SELECT $root, item.value ->> 'Id', item.value ->> 'ContentId', item.value ->> 'PageRevision',
-                item.value ->> 'FirstPage', item.value ->> 'PageCount', item.value ->> 'Manifest'
-            FROM json_each($slices) item JOIN library_content c ON c.id = item.value ->> 'ContentId'
-            ON CONFLICT(root_id, id) DO UPDATE SET manifest = excluded.manifest
-            WHERE yomi_chapter_slice.content_id = excluded.content_id AND yomi_chapter_slice.page_revision = excluded.page_revision
-                AND yomi_chapter_slice.first_page = excluded.first_page AND yomi_chapter_slice.page_count = excluded.page_count
-                AND yomi_chapter_slice.manifest IS NOT excluded.manifest;
-            """;
-        command.ExecuteNonQuery();
-    }
-
 }

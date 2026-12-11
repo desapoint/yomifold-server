@@ -152,12 +152,8 @@ internal sealed partial class LibraryStore
                 WHERE release_id = $release AND node = $node AND extra = $extra
                 GROUP BY content_id, manifest
             )
-            SELECT sources.content_id, sources.pages, EXISTS (
-                SELECT 1 FROM reader_page_manifest manifest
-                WHERE manifest.content_id = sources.content_id AND manifest.page_revision = $pageRevision
-                    AND manifest.fingerprint = sources.manifest AND json_array_length(manifest.pages) > sources.last_page
-                    AND EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.content_id = sources.content_id AND
-            """ + " " + GroupSeriesKeys + LibraryVisibility + ")) FROM sources;";
+            SELECT sources.content_id, sources.pages,
+            """ + " " + ValidReleaseSource + " FROM sources;";
         var sources = new List<string>();
         var count = 0;
         var valid = true;
@@ -170,6 +166,14 @@ internal sealed partial class LibraryStore
         }
         return new(count, valid, sources);
     }
+
+    private static string ValidReleaseSource => """
+        EXISTS (
+            SELECT 1 FROM reader_page_manifest manifest
+            WHERE manifest.content_id = sources.content_id AND manifest.page_revision = $pageRevision
+                AND manifest.fingerprint = sources.manifest AND json_array_length(manifest.pages) > sources.last_page
+                AND EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.content_id = sources.content_id AND
+        """ + " " + GroupSeriesKeys + LibraryVisibility + "))";
 
     public ReleasePosition? ReadReleasePosition(ReleaseSequenceKey key, int? index, string? occurrence = null)
     {

@@ -99,7 +99,16 @@ class Browser:
             time.sleep(0.25)
 
 
+def drop_yomi_registry_schema(database):
+    triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'yomi_catalog_epoch_*'").fetchall()
+    for (trigger,) in triggers:
+        database.execute(f'DROP TRIGGER "{trigger}"')
+    for table in ("yomi_catalog_projection", "yomi_virtual_chapter", "yomi_catalog_epoch"):
+        database.execute(f"DROP TABLE IF EXISTS {table}")
+
+
 def drop_published_cover_schema(database):
+    drop_yomi_registry_schema(database)
     database.execute("DROP TABLE IF EXISTS reader_mapped_progress_event")
     database.execute("DROP TABLE IF EXISTS reader_mapped_progress")
     for table in ("mihon_release_entry", "mihon_release_export", "publication_release_page", "publication_release_source", "publication_release_revision", "publication_release"):
@@ -7734,10 +7743,12 @@ def verify_exact_reader_alignment(executable, fixture, verify_web=None):
         token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
         mihon = Browser(url)
         first = "/api/yomi/v1/chapters/" + root + "/" + slices[1]["contentId"]
-        assert json.loads(mihon.request(first, 200, bearer=token))["pageCount"] == 2
-        assert mihon.request(first + "/pages/0", 200, bearer=token) == synthetic_png(45, 30, 40)
-        assert mihon.request(first + "/pages/1", 200, bearer=token) == synthetic_png(46, 30, 40)
-        mihon.request(first + "/pages/2", 404, bearer=token)
+        manifest = json.loads(mihon.request(first, 200, bearer=token))
+        assert manifest["pageCount"] == 2
+        revision = "?revision=" + str(manifest["pageRevision"])
+        assert mihon.request(first + "/pages/0" + revision, 200, bearer=token) == synthetic_png(45, 30, 40)
+        assert mihon.request(first + "/pages/1" + revision, 200, bearer=token) == synthetic_png(46, 30, 40)
+        mihon.request(first + "/pages/2" + revision, 404, bearer=token)
         old_url = f"/api/yomi/v1/chapters/{root}/{volume['contentId']}"
         assert json.loads(mihon.request(old_url, 200, bearer=token))["pageCount"] == 5
 
@@ -7838,14 +7849,21 @@ def verify_archive_chapter_folders(executable, fixture):
         assert file["contentId"] not in {chapter["contentId"] for chapter in yomi}
         for chapter, entry in zip(range(9, 0, -1), yomi):
             endpoint = f"/api/yomi/v1/chapters/{root}/{entry['contentId']}"
-            assert json.loads(owner.request(endpoint, 200))["pageCount"] == 2
-            assert owner.request(endpoint + "/pages/0", 200) == synthetic_png(chapter * 2, 30, 40)
-            assert owner.request(endpoint + "/pages/1", 200) == synthetic_png(chapter * 2 + 1, 30, 40)
+            manifest = json.loads(owner.request(endpoint, 200))
+            assert manifest["pageCount"] == 2
+            revision = "?revision=" + str(manifest["pageRevision"])
+            assert owner.request(endpoint + "/pages/0" + revision, 200) == synthetic_png(chapter * 2, 30, 40)
+            assert owner.request(endpoint + "/pages/1" + revision, 200) == synthetic_png(chapter * 2 + 1, 30, 40)
         invalid = by_path[incomplete_name]
         owner.request(f"{LIBRARY_ROOTS}/{root}/series/{invalid['seriesKey']}/metadata", 200, method="PUT",
                       token=owner.csrf(), body={"title": "Incomplete Layout", "kind": "manga"})
         fallback = json.loads(owner.request(f"/api/yomi/v1/series/{root}/{invalid['seriesKey']}", 200))["chapters"]
-        assert [entry["contentId"] for entry in fallback] == [invalid["contentId"]], fallback
+        assert [entry["chapter"] for entry in fallback] == ["1", None], fallback
+        assert fallback[1]["contentId"] == invalid["contentId"] and "Full archive" in fallback[1]["title"]
+        partial = f"/api/yomi/v1/chapters/{root}/{fallback[0]['contentId']}"
+        manifest = json.loads(owner.request(partial, 200))
+        assert manifest["pageCount"] == 1
+        assert owner.request(partial + f"/pages/0?revision={manifest['pageRevision']}", 200) == synthetic_png(38, 30, 40)
 
 
 def verify_existing_intake_match(executable, fixture):

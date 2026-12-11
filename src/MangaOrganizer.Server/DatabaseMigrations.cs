@@ -111,6 +111,7 @@ internal static class DatabaseMigrations
         new("0097-mihon-release-export"),
         new("0098-release-page-occurrences"),
         new("0099-reader-mapped-progress"),
+        new("0100-yomi-virtual-chapter-registry", (_, command, _) => LibraryStore.CreateYomiCatalogTriggers(command)),
     ];
 
     public static int Apply(string dataDirectory)

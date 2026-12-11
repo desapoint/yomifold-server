@@ -68,10 +68,18 @@ Mapped reading stores a separate owner-scoped resume keyed by the stable chapter
 
 Migration `0099-reader-mapped-progress` adds logical position and idempotent event tables without rewriting the physical progress records. The reader integration suite verifies next chapter within one archive, exact scoped pages across mixed sources, isolated completion, verified release switching, stale URLs, full-file fallback and recovery through restart and database upgrade. Chromium exercised chapter navigation, resume and stale-layout fallback through the full reader.
 
+## T09 Yomi virtual chapter registry
+
+The Yomi v1 catalog persists its projection from published work associations, verified chapter spans and indexed manifests. Current projections require no archive opens. Legacy archives without a manifest use the existing verified indexing path when first needed. A registry entry keeps its opaque ID across metadata edits, verified remaps and range corrections in the same source. Each changed range receives a new integer revision.
+
+Legacy IDs are retained when the stored manifest proves the same range, or when an older ID without a stored manifest can be reconstructed from an exact current span. Unverified aliases and retired entries remain identifiable and are listed in an owner-only audit. Old range revisions are rejected. An incomplete layout can list its full archive separately from any verified chapters.
+
+Migration `0100-yomi-virtual-chapter-registry` preserves existing aliases and backfills the catalog on demand. The server tests cover upgrade and restart, stable IDs across a rename and a boundary correction, exact page bytes, revalidation, ambiguous legacy IDs, removal, token revocation and catalog reuse without archive I/O. Explicit Mihon layout exports validate every published source before listing an entry. The Mihon and Android device gates remain in T10 and T21.
+
 ## Remaining gates
 
-- [ ] T09: finish virtual-entry lifecycle and compatibility across all native readers. Legacy slices and Mihon layout entries already have separate resolution and regression coverage.
 - [ ] T11, T18 and T22: full source trees, search and reciprocal locate, Auto-map conflict confirmation and scan/import integration, cross-release Move and correspondence review. The first editor handles manual assignments and explicit revision saves.
+- [ ] T11: surface the reported chapter total in the series summary and offer a provisional numbering preview. [Plan and acceptance tests](plans/plan-2026-12-11.md#721-reported-chapter-total-and-provisional-numbering-preview-t11)
 - [ ] T19–T20: release-scoped Import and scan assignment, release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
 - [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.

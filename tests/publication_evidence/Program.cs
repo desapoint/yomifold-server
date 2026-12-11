@@ -14,7 +14,10 @@ try
     db.Open();
     using (var drop = db.CreateCommand())
     {
-        drop.CommandText = "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'published_cover_*';";
+        drop.CommandText = """
+            SELECT name FROM sqlite_schema WHERE type = 'trigger'
+                AND (name GLOB 'published_cover_*' OR name GLOB 'yomi_catalog_epoch_*');
+            """;
         var triggers = new List<string>();
         using (var rows = drop.ExecuteReader())
             while (rows.Read()) triggers.Add(rows.GetString(0));
@@ -22,6 +25,9 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE yomi_catalog_projection;
+        DROP TABLE yomi_virtual_chapter;
+        DROP TABLE yomi_catalog_epoch;
         DROP TABLE reader_mapped_progress_event;
         DROP TABLE reader_mapped_progress;
         DROP TABLE mihon_release_entry;
