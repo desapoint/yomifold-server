@@ -27,6 +27,8 @@ T08 binds existing reader offsets and cross-release transfers to the ordered man
 
 Opening a chapter at a verified boundary starts there if no chapter-specific resume exists. A saved physical resume for another chapter in the same volume does not override it. A missing or uncertain range keeps the archive readable and clearly offers full-file open or manual review.
 
+The Web reader can use explicit indexed folders and page-name runs to find an initial page inside a volume. [Chapter entry rules](WEB-READER-CHAPTER-ENTRY.md)
+
 ## Switching inside the reader
 
 The reader offers an explicit local release picker for a known chapter or volume. The picker opens on hover or activation and shows artwork, release tags, format, page count and the filename. The reader can transfer the current page when the local chapter images align exactly. Without a verified alignment, the chosen file opens at its own saved position. In Import preview it opens at page one. Edit release tags opens the same file-tag editor used in Library and Import.

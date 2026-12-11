@@ -96,6 +96,14 @@ internal sealed partial class BookReader
         var scopedChapters = verifiedSpans.Where(span => span.Chapter == requestedChapter &&
             (requestedVolume is null || span.Volume == requestedVolume)).ToArray();
         var requested = scopedChapters is [var single] ? single : null;
+        if (requested is null && requestedChapter is not null &&
+            IndexedChapterEntry(book, contentId, target, requestedChapter, requestedVolume, spans) is { } entry)
+        {
+            var savedAtEntry = targetSaved.SavedAt is not null && targetSaved.SavedPage >= entry.FirstPage &&
+                targetSaved.SavedPage <= entry.LastPage;
+            return new(null, verifiedSpans, savedAtEntry ? null : entry.FirstPage);
+        }
+
         var matched = new List<(ReaderResumePosition Position, ContinuityAsset Source, ChapterAlignment Alignment, bool Explicit)>();
         foreach (var alignment in scoped)
         {
@@ -125,6 +133,49 @@ internal sealed partial class BookReader
             .FirstOrDefault(item => OpenSibling(item.Source) is { } opened && item.Alignment.Matches(item.Source.ContentId, opened.Manifest)).Position;
         return new(projected ?? (requested is not null && !savedInChapter ? new(requested.FirstPage) : null), verifiedSpans);
     }
+
+    private ArchivePageSpan? IndexedChapterEntry(ReaderBook book, string contentId, ContinuityAsset[] expected,
+        string chapter, string? requestedVolume, ChapterSpan[] verified)
+    {
+        var matches = expected.Where(asset => asset.Chapter == chapter && !asset.WholeChapter && asset.Volume.Length > 0 &&
+            (requestedVolume is null || asset.Volume == requestedVolume)).ToArray();
+        if (matches is not [var selected] || expected.Any(asset => asset.Volume != selected.Volume) ||
+            store.ReadReaderArchiveExtraction(book.Source, contentId) is not
+                { State: ArchiveExtractionState.Complete, Structure: { } structure } extraction ||
+            extraction.PageCount != book.Pages.Count) return null;
+
+        // The extraction and live manifest are both derived from the verified content and page-order revision.
+        // A folder can also carry its volume in any ancestor, even when the chapter label has no volume.
+        var otherVolumeFolders = extraction.Folders.Where(folder => HasOtherVolume(folder.Numbering, selected.Volume))
+            .Select(folder => folder.Path + "/").ToArray();
+        var candidates = new List<ArchivePageSpan>();
+        foreach (var folder in extraction.Folders)
+        {
+            if (folder.FirstPage is not { } first || folder.LastPage is not { } last ||
+                ArchiveStructureExtractor.SingleChapter(folder.Numbering) != chapter) continue;
+            var prefix = folder.Path + "/";
+            if (otherVolumeFolders.Any(other => prefix.StartsWith(other, StringComparison.Ordinal)) ||
+                !book.Pages[first].Name.StartsWith(prefix, StringComparison.Ordinal) ||
+                !book.Pages[last].Name.StartsWith(prefix, StringComparison.Ordinal)) return null;
+            candidates.Add(new(first, last));
+        }
+
+        foreach (var label in structure.PageLabels)
+        {
+            if (ArchiveStructureExtractor.SingleChapter(label.Numbering) != chapter) continue;
+            if (HasOtherVolume(label.Numbering, selected.Volume) ||
+                otherVolumeFolders.Any(other => label.Path.StartsWith(other, StringComparison.Ordinal)) ||
+                book.Pages[label.Span.FirstPage].Name != label.Path) return null;
+            candidates.Add(label.Span);
+        }
+
+        return candidates.Distinct().ToArray() is [var only] && !verified.Any(span => span.ChapterId == selected.ChapterId ||
+            span.FirstPage <= only.LastPage && span.LastPage >= only.FirstPage) ? only : null;
+    }
+
+    private static bool HasOtherVolume(ParsedReleaseName numbering, string volume) =>
+        numbering.Claims.Any(claim => claim.Kind == NumberingKind.Volume && claim.Confidence == NumberingConfidence.Explicit &&
+            claim.Label is { } label && label.Value != volume);
 
     private static ChapterSpan[] FolderChapterSpans(ReaderBook book, ContinuityAsset[] expected, CancellationToken cancellationToken)
     {
