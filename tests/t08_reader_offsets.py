@@ -13,10 +13,12 @@ from foundation_smoke import Browser, LIBRARY_ROOTS, drop_published_cover_schema
 from migrations_smoke import entries, run_migrations, verified_snapshot
 
 
-def write_archive(path, pages):
+def write_archive(path, pages, comic_info=None):
     with ZipFile(path, "w") as archive:
         for name, red in pages:
             archive.writestr(name, synthetic_png(red, 30, 40))
+        if comic_info is not None:
+            archive.writestr("ComicInfo.xml", comic_info)
 
 
 def verify_offsets(executable, fixture):
@@ -345,10 +347,190 @@ def verify_offsets(executable, fixture):
         yomi.request(virtual, 422, bearer=token)
 
 
+def verify_ordered_releases(executable, fixture):
+    primary = fixture / "media" / "primary"
+    primary.mkdir(parents=True)
+    data = fixture / "data"
+    password = uuid4().hex
+    first_path, second_path = (primary / f"Layout Story Ch.0{number}.cbz" for number in (1, 2))
+    write_archive(first_path, [(f"{i}.png", 80 + i) for i in range(4)],
+                  '<ComicInfo><Pages><Page Image="0" Type="Story"/></Pages></ComicInfo>')
+    write_archive(second_path, [(f"{i}.png", 90 + i) for i in range(2)])
+    loose_path = primary / "Layout Story"
+    loose_path.mkdir()
+    for i in range(2):
+        (loose_path / f"{i}.png").write_bytes(synthetic_png(100 + i, 30, 40))
+
+    def sign_in(url):
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        return owner
+
+    with start_app(executable, data, primary.parent, password) as url:
+        owner = sign_in(url)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        files = {file["relativePath"]: file for file in owner.files(root, "?view=all")["items"]}
+        first, second, loose = (files[path.name] for path in (first_path, second_path, loose_path))
+        series = first["seriesKey"]
+        assert series == loose["seriesKey"], (first, loose)
+        series_url = f"{LIBRARY_ROOTS}/{root}/series/{series}"
+        owner.request(series_url + "/metadata", 200, method="PUT", token=owner.csrf(),
+                      body={"title": "Layout Story", "kind": "manga"})
+        layouts = series_url + "/release-layouts"
+
+        def get(path):
+            return json.loads(owner.request(path, 200))
+
+        def source(entry):
+            return get(f"{layouts}/source/{entry['contentId']}?file={entry['id']}")
+
+        first_source, second_source, loose_source = map(source, (first, second, loose))
+        assert loose["extension"] == "images" and first_source["pageCount"] == 4
+        assert first_source["roles"] == {"0": "story"}
+        assert len(first_source["spans"]) == len(second_source["spans"]) == 1
+        implicit, = get(layouts)
+        default_url = layouts + "/" + implicit["id"]
+        assert get(default_url + "/overview")["coveredCanonicalChapters"] == 2
+
+        def node(kind, label, parent=None, **attributes):
+            return {"id": uuid4().hex, "kind": kind, "label": label, "parentId": parent, **attributes}
+
+        def page(entry, indexed, index, parent, **attributes):
+            return {"id": uuid4().hex, "kind": "page", "parentId": parent,
+                    "page": {"contentId": entry["contentId"], "manifest": indexed["manifestFingerprint"], "index": index},
+                    **attributes}
+
+        def link(node, entry, indexed, first_page, last_page, pages):
+            span, = indexed["spans"]
+            return {"id": uuid4().hex, "node": node, "chapterId": span["chapterId"], "contentId": entry["contentId"],
+                    "manifest": indexed["manifestFingerprint"], "spanFirst": span["firstPage"], "spanLast": span["lastPage"],
+                    "first": first_page, "last": last_page, "occurrences": [page["id"] for page in pages]}
+
+        volume = node("volume", "1")
+        part, combined, bonus, empty = (node("chapter", label, volume["id"], exclusive=label == "99")
+                                        for label in ("1", "2", "99", "100"))
+        toc = page(loose, loose_source, 0, volume["id"], role="contents")
+        part_pages = [page(first, first_source, index, part["id"]) for index in (0, 2)]
+        combined_pages = [page(first, first_source, 3, combined["id"], role="credits"),
+                          page(loose, loose_source, 1, combined["id"]), page(second, second_source, 0, combined["id"])]
+        bonus_page = page(first, first_source, 1, bonus["id"])
+        extra = page(second, second_source, 1, combined["id"], extra=True, role="front-cover")
+        portions = [link(part["id"], first, first_source, 0, 1, part_pages),
+                    link(combined["id"], first, first_source, 2, 3, combined_pages[:1]),
+                    link(combined["id"], second, second_source, 0, 1, combined_pages[1:])]
+        layout = {"name": "Chronological", "items": [volume, toc, part, *part_pages, combined, *combined_pages,
+                                                     bonus, bonus_page, empty, extra], "correspondence": portions}
+        alternate = layouts + "/" + uuid4().hex
+
+        def save(path, revision, draft, status=200):
+            response = owner.request(path, status, method="PUT", token=owner.csrf(), body={"revision": revision, "layout": draft})
+            return json.loads(response) if response else None
+
+        default = get(default_url)["layout"]
+        # A 0097 snapshot had the same occurrence IDs and lacked reviewed portions.
+        legacy = dict(default, correspondence=None)
+        assert save(default_url, 0, legacy)["revision"] == 1
+        bad_link = {**portions[0], "chapterId": uuid4().hex}
+        save(alternate, 0, {**layout, "correspondence": [bad_link, *portions[1:]]}, 409)
+        saved = save(alternate, 0, layout)
+        assert saved["revision"] == 1 and all(portion["binding"] for portion in saved["layout"]["correspondence"])
+        overview = get(alternate + "/overview")
+        assert overview["canonicalChapters"] == overview["coveredCanonicalChapters"] == 2, overview
+        assert overview["chapters"] == 4 and overview["normalPages"] == 7 and overview["extras"] == 1, overview
+        status = {chapter["id"]: chapter for chapter in overview["chapterDetails"]}
+        assert status[bonus["id"]]["exclusive"] and status[empty["id"]]["availability"] == "missing"
+        assert all(review["verified"] for review in overview["correspondence"])
+        sequence = alternate + "/sequence"
+        query = f"?revision=1&node={combined['id']}"
+        manifest = get(sequence + query)
+        assert manifest["pageCount"] == 3 and manifest["available"] and manifest["revision"] == 1
+        assert owner.request(sequence + "/0?revision=1", 200) == synthetic_png(100, 30, 40)
+        for index, red in enumerate((83, 101, 90)):
+            assert owner.request(f"{sequence}/{index}{query}", 200) == synthetic_png(red, 30, 40)
+            assert owner.headers["X-Reader-Occurrence"] == combined_pages[index]["id"]
+            if index == 1:
+                loose_etag = owner.headers["ETag"]
+        owner.request(f"{sequence}/3{query}", 404)
+        assert owner.request(f"{sequence}/0{query}&extras=true", 200) == synthetic_png(91, 30, 40)
+        position = sequence + "/positions/" + combined_pages[1]["id"]
+        assert get(position + query)["index"] == 1
+        Browser(url).request(position + query, 401)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            database.execute("UPDATE reader_page_manifest SET fingerprint = ? WHERE content_id = ?", ("0" * 64, loose["contentId"]))
+            database.commit()
+            try:
+                assert not get(sequence + query)["available"]
+                owner.request(sequence + "/1" + query, 404, headers={"If-None-Match": loose_etag})
+            finally:
+                database.execute("UPDATE reader_page_manifest SET fingerprint = ? WHERE content_id = ?",
+                                 (loose_source["manifestFingerprint"], loose["contentId"]))
+                database.commit()
+
+        export = {"releaseId": saved["id"], "order": "layout", "numbering": "sequential"}
+        owner.request(layouts + "/mihon", 204, method="PUT", token=owner.csrf(), body={"export": export})
+        token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        yomi = Browser(url)
+        catalog = json.loads(yomi.request(f"/api/yomi/v1/series/{root}/{series}", 200, bearer=token))["chapters"]
+        target = next(chapter for chapter in catalog if chapter["chapter"] == "2")
+        mobile = f"/api/yomi/v1/chapters/{root}/{target['contentId']}"
+        mobile_manifest = json.loads(yomi.request(mobile, 200, bearer=token))
+        mobile_url = f"{mobile}/pages/1?revision={mobile_manifest['pageRevision']}"
+        assert yomi.request(mobile_url, 200, bearer=token) == synthetic_png(101, 30, 40)
+
+        hidden = loose_path.with_name("hidden loose artwork")
+        loose_path.rename(hidden)
+        try:
+            assert not get(sequence + query)["available"]
+            failure = get(alternate + "/overview")
+            assert next(chapter for chapter in failure["chapterDetails"] if chapter["id"] == combined["id"])["availability"] == "partial"
+            yomi.request(mobile, 422, bearer=token)
+            yomi.request(mobile_url, 422, bearer=token)
+        finally:
+            hidden.rename(loose_path)
+
+        changes = {combined_pages[0]["id"]: {"extra": True}, combined["id"]: {"label": "2.5"}}
+        changed = {**layout, "items": [{**item, **changes.get(item["id"], {})} for item in layout["items"]]}
+        assert save(alternate, 1, changed)["revision"] == 2
+        now = query.replace("revision=1", "revision=2")
+        assert get(sequence + now)["id"] == manifest["id"]
+        assert get(position + now)["index"] == 0
+        owner.request(position + query, 404)
+        yomi.request(mobile_url, 409, bearer=token)
+        assert owner.request(sequence + "/0" + now, 200) == synthetic_png(101, 30, 40)
+        assert owner.request(sequence + "/0" + now + "&extras=true", 200) == synthetic_png(83, 30, 40)
+        overview = get(alternate + "/overview")
+        assert overview["coveredCanonicalChapters"] == 1 and overview["partialCanonicalChapters"] == 1, overview
+        assert next(review for review in overview["correspondence"] if review["id"] == portions[1]["id"])["reason"] == "Release pages changed"
+        assert get(default_url)["layout"]["items"] == legacy["items"]
+        first_default = next(item for item in legacy["items"] if item.get("page") and not item["extra"])
+        default_position = default_url + "/sequence/positions/" + first_default["id"] + "?revision=1"
+        assert get(default_position)["index"] >= 0
+
+    # Drop only the new index and column to exercise a populated 0097 database upgrade.
+    target_schema = entries(data)[-1][0]
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        database.execute("DROP INDEX publication_release_page_occurrence")
+        database.execute("ALTER TABLE publication_release_page DROP COLUMN occurrence_id")
+        database.execute("DELETE FROM schema_migration WHERE version >= ?", (target_schema,))
+        database.commit()
+    run_migrations(executable, data)
+    verified_snapshot(data, target_schema - 1, target_schema)
+    with start_app(executable, data, primary.parent, password) as url:
+        owner = sign_in(url)
+        assert get(default_position)["page"] == first_default["page"]
+        assert get(position + now)["index"] == 0
+        assert owner.request(sequence + "/0" + now + "&extras=true", 200) == synthetic_png(83, 30, 40)
+        assert get(alternate + "/overview")["partialCanonicalChapters"] == 1
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="yomifold-t08-") as temporary:
         verify_offsets(args.app.resolve(), Path(temporary))
-    print("T08 reader offsets, full-file fallback, and T16 Default release consolidation passed")
+    with TemporaryDirectory(prefix="yomifold-t17-") as temporary:
+        verify_ordered_releases(args.app.resolve(), Path(temporary))
+    print("Reader offsets, Default consolidation, ordered releases, correspondence, and migration passed")

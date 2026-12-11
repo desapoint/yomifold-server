@@ -10,6 +10,7 @@ internal sealed partial class BookReader
     {
         var files = DefaultReleaseFiles(root, series, cancellationToken);
         var items = new List<ReleaseLayoutItem>();
+        var portions = new List<ReleaseChapterPortion>();
         var volumeNodes = new Dictionary<string, string>(StringComparer.Ordinal);
         var coveredChapters = new HashSet<(string Volume, string Chapter)>();
         var chapterIds = new HashSet<string>(StringComparer.Ordinal);
@@ -70,6 +71,7 @@ internal sealed partial class BookReader
             }
 
             var range = 0;
+            var roles = ReadLayoutSourceRoles(book, content);
             string? chapterId = null;
             for (var index = 0; index < book.Pages.Count; index++)
             {
@@ -79,12 +81,16 @@ internal sealed partial class BookReader
                     var span = spans[range];
                     chapterId = LayoutId(edition.Id, "chapter", span.ChapterId);
                     items.Add(new(chapterId, volumeId, "chapter", span.Chapter, null));
+                    var occurrences = Enumerable.Range(span.FirstPage, span.LastPage - span.FirstPage + 1)
+                        .Select(page => LayoutId(edition.Id, content, page.ToString(CultureInfo.InvariantCulture))).ToArray();
+                    portions.Add(new(LayoutId(edition.Id, "portion", span.ChapterId), chapterId, span.ChapterId, content,
+                        book.Manifest.Fingerprint, span.FirstPage, span.LastPage, span.FirstPage, span.LastPage, occurrences));
                     chapterIds.Add(span.ChapterId);
                     coveredChapters.Add((scope, BookNumbers.ChapterLabel(span.Chapter)));
                 }
                 var page = new PhysicalReleasePage(content, book.Manifest.Fingerprint, index);
                 items.Add(new(LayoutId(edition.Id, content, index.ToString(CultureInfo.InvariantCulture)),
-                    chapterId ?? volumeId, "page", null, null, page));
+                    chapterId ?? volumeId, "page", null, null, page, Role: roles.GetValueOrDefault(index)));
                 if (range < spans.Length && index == spans[range].LastPage)
                 {
                     chapterId = null;
@@ -97,15 +103,17 @@ internal sealed partial class BookReader
         }
 
         var tags = store.ReadPublishedLayoutTags(mapped);
+        var projected = edition.Layout with
+        {
+            Items = [.. items],
+            Language = SharedReleaseTag(tags, mapped.Count, tag => tag.Language),
+            Edition = SharedReleaseTag(tags, mapped.Count, tag => tag.Edition),
+            Group = SharedReleaseTag(tags, mapped.Count, tag => tag.Group),
+        };
+        var chapterPages = new ReleaseChapterPages(projected);
         return edition with
         {
-            Layout = edition.Layout with
-            {
-                Items = [.. items],
-                Language = SharedReleaseTag(tags, mapped.Count, tag => tag.Language),
-                Edition = SharedReleaseTag(tags, mapped.Count, tag => tag.Edition),
-                Group = SharedReleaseTag(tags, mapped.Count, tag => tag.Group),
-            },
+            Layout = projected with { Correspondence = portions.Select(portion => portion with { Binding = chapterPages.Bind(portion) }).ToArray() },
             DefaultSources = new(mapped.Count, alternatives, unavailable, beyondLayoutLimit),
         };
     }

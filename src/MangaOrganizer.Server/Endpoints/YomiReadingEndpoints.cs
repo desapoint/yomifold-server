@@ -85,9 +85,10 @@ internal static class YomiReadingEndpoints
             if (!ReaderEndpoints.TryContentId(contentId, out var content)) return Results.NotFound();
             if (context.Items.ContainsKey(MihonRequest) && store.ReadMihonLayoutIdentity(root, content) is { } layout)
             {
-                var count = store.ReadReleasePageCount(root, layout.SeriesKey, layout.ReleaseId, layout.Revision, layout.Node, extras: false);
-                return count is > 0 && layout.PageRevision is { } revision
-                    ? Results.Ok(new { PageCount = count, PageRevision = revision }) : ReaderEndpoints.Unavailable();
+                var key = new ReleaseSequenceKey(root, layout.SeriesKey, layout.ReleaseId, layout.Revision, layout.Node, false);
+                var sequence = books.OpenReleaseSequence(key, cancellation);
+                return sequence is { Available: true, PageCount: > 0 } && layout.PageRevision is { } revision
+                    ? Results.Ok(new { sequence.PageCount, PageRevision = revision }) : ReaderEndpoints.Unavailable();
             }
             var slice = store.ReadYomiChapterSlice(root, content);
             var book = books.Open(slice?.ContentId ?? content, cancellation, publishedRoot: root);
@@ -103,9 +104,8 @@ internal static class YomiReadingEndpoints
             {
                 if (layout.PageRevision is not { } active ||
                     revision != active.ToString(System.Globalization.CultureInfo.InvariantCulture)) return Results.Conflict();
-                var page = store.ReadReleasePage(root, layout.SeriesKey, layout.ReleaseId, layout.Revision, layout.Node, extras: false, index);
-                return page is null ? Results.NotFound() : ReaderEndpoints.ReadPage(context, books, store, page.ContentId,
-                    page.Index, null, cancellation, publishedRoot: root, virtualManifest: page.Manifest);
+                return ReaderEndpoints.ReadReleasePage(context, books, store,
+                    new(root, layout.SeriesKey, layout.ReleaseId, layout.Revision, layout.Node, false), index, cancellation);
             }
             var slice = store.ReadYomiChapterSlice(root, content);
             if (slice is null) return ReaderEndpoints.ReadPage(context, books, store, content, index, revision, cancellation, publishedRoot: root);

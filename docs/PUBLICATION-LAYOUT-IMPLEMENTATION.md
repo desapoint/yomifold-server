@@ -52,10 +52,18 @@ A series can opt into exporting one saved release layout to token-authenticated 
 
 Local API smoke covers legacy catalog parity, cookie-versus-token scope, exact cross-archive bytes, supplementary pages, stale revisions, stable IDs and switching back to the existing catalog. Stock Mihon sort behavior and actual device reading and downloads still need qualification.
 
+## T17 ordered sequences and correspondence
+
+Migration `0098-release-page-occurrences` indexes each occurrence by its stable layout item ID and backfills existing saved layouts without changing their revisions. Web and Yomi resolve the same authorized ordered sequence, keyed by release, node, Extras and revision. The reader checks the manifest named by the reference before sending image bytes or accepting a conditional request. Missing sources leave the affected sequence unavailable. Valid source files remain accessible through their existing reader entries. Moving an occurrence preserves its identity and page role, while duplicating a layout creates separate occurrence identities over shared archive pages.
+
+Chapter correspondence records a reviewed contiguous list of release occurrences and a portion of a known canonical chapter span in a specific source manifest. A complete canonical span can be split across release chapters, and one release chapter can contain portions of multiple canonical chapters. Verification uses the existing canonical chapter IDs and verified source spans. Changed page membership or order and changed source evidence leave the affected review unresolved. A release-specific chapter can be explicitly marked exclusive. The overview separates actual release chapters and pages from work-wide distinct canonical counts, and only calls a canonical span covered when reviewed portions cover the whole of one reference span. Reading progress and cross-release position transfer consume these contracts in the later reader tasks.
+
+The Library layout editor can preview the saved order at series, volume, chapter and Extras scope. It supports moving a contiguous range, optional ComicInfo/manual page roles, copying the layout independently and reviewing correspondence against a source with verified chapter boundaries. The combined reader regression covers RL06–RL10, RL16–RL17 and RL29 API and storage behavior, including a populated 0097 upgrade, noncontiguous mixed archive and loose-page assembly, independent layout revision and lost source or stale manifest. Chromium exercises range drag, copy, role editing, the correspondence form and saved Web preview. Full reader navigation and per-user progress remain in the expanded T08, T09 and T21 work.
+
 ## Remaining gates
 
 - [ ] T09: finish virtual-entry lifecycle and compatibility across all native readers. Legacy slices and Mihon layout entries already have separate resolution and regression coverage.
-- [ ] T17: finish the shared ordered sequence resolver and canonical chapter-portion correspondence. T16 supplies the editable Default and consolidates release metadata on the existing layout model.
+- [ ] Expanded T08: consume the T17 ordered sequence and occurrence IDs in the full Web reader for chapter navigation, resume, continuation and alternative switching.
 - [ ] T11, T18 and T22: full source trees, search and reciprocal locate, Auto-map conflict confirmation and scan/import integration, cross-release Move and correspondence review. The first editor handles manual assignments and explicit revision saves.
 - [ ] T19–T20: release-scoped Import and scan assignment, release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
 - [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.

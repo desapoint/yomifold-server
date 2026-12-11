@@ -66,16 +66,20 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
         => Page(contentId, index, cancellationToken, out pageCount, out _, publishedRoot);
 
     internal RasterImage? Page(string contentId, int index, CancellationToken cancellationToken, out int? pageCount,
-        out string? manifestFingerprint, Guid? publishedRoot = null)
+        out string? manifestFingerprint, Guid? publishedRoot = null, string? expectedManifest = null)
     {
         var manifest = CachedManifest(contentId);
         if (manifest is null || index < 0 || index >= manifest.Pages.Count)
             manifest = Open(contentId, cancellationToken, publishedRoot: publishedRoot)?.Manifest;
         pageCount = manifest?.Pages.Count;
         manifestFingerprint = manifest?.Fingerprint;
-        return manifest is not null && index >= 0 && index < manifest.Pages.Count
+        return manifest is not null && (expectedManifest is null || manifest.Fingerprint == expectedManifest) &&
+            index >= 0 && index < manifest.Pages.Count
             ? Page(contentId, manifest.Pages[index], cancellationToken, publishedRoot) : null;
     }
+
+    internal bool MatchesIndexedPage(string content, string manifest, int index) =>
+        IndexedManifest(content) is { } indexed && indexed.Fingerprint == manifest && index < indexed.Pages.Count;
 
     private RasterImage? Page(string contentId, ArchivePage expected, CancellationToken cancellationToken, Guid? publishedRoot)
     {

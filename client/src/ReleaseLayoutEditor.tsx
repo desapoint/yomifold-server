@@ -1,15 +1,18 @@
-import { ArrowDown, ArrowUp, Copy, Plus, Redo2, Trash2, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, ListChecks, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getCsrfToken } from './api';
 import { Select } from './Select';
+import { pageRoles, ReleaseCorrespondenceEditor } from './ReleaseCorrespondenceEditor';
+import type { ReleaseOverview, ReleasePortion, SourceSpan } from './ReleaseCorrespondenceEditor';
+import { ReleaseSequencePreview } from './ReleaseSequencePreview';
 import type { MapFile } from './seriesStructure';
 import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
 type PageReference = { contentId: string; manifest: string; index: number };
 type LayoutItem = { id: string; parentId: string | null; kind: 'volume' | 'chapter' | 'page'; label?: string;
-  title?: string; page?: PageReference; extra?: boolean };
+  title?: string; page?: PageReference; extra?: boolean; role?: string; exclusive?: boolean };
 type Layout = { name: string; language?: string; publisher?: string; description?: string; edition?: string;
-  group?: string; cover?: PageReference; items: LayoutItem[] };
+  group?: string; cover?: PageReference; items: LayoutItem[]; correspondence?: ReleasePortion[] };
 type DefaultSources = { mapped: number; alternatives: number; unavailable: number; beyondLayoutLimit: number };
 type Edition = { id: string; revision: number; isDefault: boolean; layout: Layout; defaultSources?: DefaultSources };
 type Summary = { id: string; revision: number; name: string; isDefault?: boolean };
@@ -20,8 +23,8 @@ type Draft = { baseline: Layout | null; revision: number; past: Layout[]; curren
 const visibleLimit = 80;
 const assignmentModes = [{ value: 'move', label: 'Move' }, { value: 'add', label: 'Add' }] as const;
 
-type SourceSpan = { chapter: string; volume: string; firstPage: number; lastPage: number };
-type Book = { manifestFingerprint: string; pageCount: number; spans: SourceSpan[] };
+type Book = { manifestFingerprint: string; pageCount: number; spans: SourceSpan[]; roles: Record<number, string> };
+type RangeSelection = { start: string; end: string };
 
 function releaseId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -49,6 +52,11 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
   const [destination, setDestination] = useState('');
   const [assignmentMode, setAssignmentMode] = useState<'move' | 'add'>('add');
   const [dragged, setDragged] = useState<string | null>(null);
+  const [range, setRange] = useState<RangeSelection | null>(null);
+  const [rolePage, setRolePage] = useState<string | null>(null);
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const [overview, setOverview] = useState<ReleaseOverview | null>(null);
+  const [sequenceOpen, setSequenceOpen] = useState(false);
   const [offset, setOffset] = useState(0);
   const [selectedFile, setSelectedFile] = useState('');
   const [book, setBook] = useState<Book | null>(null);
@@ -80,7 +88,15 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
   const destinationId = destination.split(':')[0] ?? '';
   const parent = nodesById.has(destinationId) ? destinationId : null;
   const extras = destination.endsWith(':extra');
+  const previewQuery = new URLSearchParams({ revision: String(revision), ...(parent && { node: parent }), ...(extras && { extras: 'true' }) });
   const items = layout?.items.filter(item => item.parentId === parent && !!item.extra === extras) ?? [];
+  const activeChapter = parent && nodesById.get(parent)?.kind === 'chapter' && !extras ? nodesById.get(parent) : undefined;
+  const chapterStatus = overview?.chapterDetails.find(chapter => chapter.id === activeChapter?.id);
+  const rangeA = range ? items.findIndex(item => item.id === range.start) : -1;
+  const rangeB = range ? items.findIndex(item => item.id === range.end) : -1;
+  const rangeItems = rangeA >= 0 && rangeB >= 0 ? items.slice(Math.min(rangeA, rangeB), Math.max(rangeA, rangeB) + 1) : [];
+  const selectedRange = rangeItems.every(item => item.kind === 'page') ? rangeItems : [];
+  const selectedIds = new Set(selectedRange.map(item => item.id));
   const changed = Object.entries(drafts).filter(([, value]) => dirty(value));
   const canSave = changed.length > 0 && changed.length <= 50 && changed.every(([, value]) => !!value.current.name.trim());
   const pageOffset = Math.min(offset, Math.max(0, Math.ceil(items.length / visibleLimit) - 1) * visibleLimit);
@@ -129,6 +145,19 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
     return () => abort.abort();
   }, [url, selected, hasDraft, onSignedOut]);
 
+  useEffect(() => {
+    if (!selected || !overviewOpen || summary?.revision === undefined || !draft || draft.baseline === null) return;
+    const abort = new AbortController();
+    setOverview(null);
+    void fetch(`${url}/${selected}/overview`, { signal: abort.signal }).then(async response => {
+      if (response.status === 401) onSignedOut();
+      if (!response.ok) throw new Error('Could not load release coverage.');
+      const details = await response.json() as ReleaseOverview;
+      if (!abort.signal.aborted) setOverview(details);
+    }).catch(failure => { if (!abort.signal.aborted) failed(failure); });
+    return () => abort.abort();
+  }, [url, selected, overviewOpen, summary?.revision, draft?.baseline, onSignedOut]);
+
   const contentId = source?.contentId;
   useEffect(() => {
     if (!contentId) return;
@@ -173,6 +202,9 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
     setHistory(null);
     setConfirmRemoval(false);
     setDestination('');
+    setRange(null);
+    setRolePage(null);
+    setOverview(null);
     setOffset(0);
     setSelected(id);
   }
@@ -183,6 +215,13 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
     const ids = new Map(source.map(item => [item.id, releaseId()]));
     const next = { ...copy, cover: includePages ? copy?.cover : undefined,
       name: copy ? `${copy.name.slice(0, 154)} copy` : 'New release',
+      correspondence: includePages ? copy?.correspondence?.flatMap(portion => {
+        const chapter = source.filter(item => item.parentId === portion.node && item.page && !item.extra);
+        const start = chapter.findIndex(item => item.id === portion.occurrences[0]);
+        return start >= 0 && portion.occurrences.every((id, index) => chapter[start + index]?.id === id)
+          ? [{ ...portion, id: releaseId(), node: ids.get(portion.node)!,
+            occurrences: portion.occurrences.map(id => ids.get(id)!), binding: undefined }] : [];
+      }) : undefined,
       items: source.map(item => ({ ...item, id: ids.get(item.id)!, parentId: item.parentId ? ids.get(item.parentId)! : null })) };
     setReleases(current => [...current, { id, name: next.name, revision: 0 }]);
     setDrafts(current => ({ ...current, [id]: emptyDraft(next, 0, true) }));
@@ -211,6 +250,7 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
       if (existing && assignmentMode === 'add') continue;
       if (existing) moved.add(existing.id);
       pages.push({ id: existing?.id ?? releaseId(), kind: 'page', parentId: parent, extra: extras,
+        role: existing ? existing.role : book.roles?.[index],
         page: { contentId, manifest: book.manifestFingerprint, index } });
     }
     if (pages.length === 0) return setError('Those pages are already in this release.');
@@ -265,7 +305,7 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
       if (!chapter) draftItems.push({ id: chapterId, parentId: volumeId, kind: 'chapter', label: span.chapter });
       for (const index of indices.filter(index => !assignedPages.has(index))) {
         const item: LayoutItem = { id: releaseId(), parentId: chapterId, kind: 'page',
-          page: { index, contentId, manifest: book.manifestFingerprint } };
+          role: book.roles?.[index], page: { index, contentId, manifest: book.manifestFingerprint } };
         draftItems.push(item);
         assignedPages.set(index, item);
         added++;
@@ -279,9 +319,12 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
   }
 
   function move(item: LayoutItem, next: LayoutItem | undefined, after = false) {
-    if (!layout || !next || next === item) return;
-    const reordered = layout.items.filter(candidate => candidate !== item);
-    reordered.splice(reordered.indexOf(next) + Number(after), 0, item);
+    if (!layout || !next) return;
+    const moving = selectedIds.has(item.id) ? selectedRange : [item];
+    const movingIds = new Set(moving.map(entry => entry.id));
+    if (movingIds.has(next.id)) return;
+    const reordered = layout.items.filter(candidate => !movingIds.has(candidate.id));
+    reordered.splice(reordered.indexOf(next) + Number(after), 0, ...moving);
     update({ ...layout, items: reordered });
   }
 
@@ -384,6 +427,8 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
         <Button icon={Undo2} variant="ghost" disabled={!draft?.past.length} onClick={() => step(true)}>Undo</Button>
         <Button icon={Redo2} variant="ghost" disabled={!draft?.future.length} onClick={() => step(false)}>Redo</Button>
         <Button variant="ghost" disabled={!draft?.revision} onClick={() => void prior()}>History</Button>
+        <Button variant="ghost" disabled={!draft || draft.baseline === null} aria-expanded={overviewOpen}
+          onClick={() => setOverviewOpen(open => !open)}>Release overview</Button>
         <Button variant="ghost" onClick={() => void openExport()}>Mihon export</Button>
         {summary && !summary.isDefault && <Button icon={Trash2} variant="ghost" disabled={!draft?.revision || dirty(draft)}
           onClick={() => setConfirmRemoval(true)}>Remove release</Button>}
@@ -412,6 +457,21 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
       {history && <section aria-label="Saved revisions" className="action-row">
         {history.map(revision => <Button key={revision.revision} variant="secondary" size="compact" onClick={() => void prior(revision.revision)}>
           Revision {revision.revision} · {new Date(revision.savedAt).toLocaleDateString()}</Button>)}
+      </section>}
+      {overviewOpen && draft?.baseline && <section aria-label="Release overview" className="grid gap-1 rounded-lg border border-line p-3 text-sm">
+        {overview ? <>
+          <strong>{overview.volumes} volumes · {overview.chapters} chapters · {overview.normalPages} reading pages · {overview.extras} extras</strong>
+          <span>{overview.chapterDetails.filter(chapter => chapter.availability === 'available').length} available ·
+            {' '}{overview.chapterDetails.filter(chapter => chapter.availability === 'partial').length} partial ·
+            {' '}{overview.chapterDetails.filter(chapter => chapter.availability === 'missing').length} missing ·
+            {' '}{overview.chapterDetails.filter(chapter => chapter.availability === 'unavailable').length} unavailable</span>
+          <span className="text-muted">{overview.canonicalChapters} canonical chapters in the work ·
+            {' '}{overview.coveredCanonicalChapters} fully covered here · {overview.partialCanonicalChapters} partially covered</span>
+          {overview.unassignedPages > 0 && <span className="text-muted">
+            {overview.unassignedPages} unassigned pages in mapped sources
+          </span>}
+          {draft && dirty(draft) && <span className="text-muted">Save the draft to update these counts.</span>}
+        </> : <span role="status">Checking release coverage…</span>}
       </section>}
       {layout && <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <section aria-label="Source files" className="grid content-start gap-3 rounded-lg border border-line p-3">
@@ -466,20 +526,49 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
             <label className="grid gap-1 text-sm">Description<textarea value={layout.description ?? ''} maxLength={8000}
               onChange={event => update({ ...layout, description: event.target.value })} /></label>
           </div>
-          <Select label="Destination" value={(parent ?? '') + (extras ? ':extra' : '')} onChange={value => { setDestination(value); setOffset(0); }} options={[
+          <Select label="Destination" value={(parent ?? '') + (extras ? ':extra' : '')} onChange={value => {
+            setDestination(value); setOffset(0); setRange(null); setRolePage(null);
+          }} options={[
             { value: '', label: 'Series pages' }, { value: ':extra', label: 'Series Extras' },
             ...nodes.flatMap(item => [
               { value: item.id, label: itemLabel(item) },
               { value: item.id + ':extra', label: itemLabel(item) + ' · Extras' },
             ]),
           ]} />
+          {activeChapter && <ReleaseCorrespondenceEditor key={activeChapter.id + ':' + (contentId ?? '')}
+            chapter={activeChapter}
+            source={contentId && source && book ? { contentId, path: source.relativePath,
+              manifest: book.manifestFingerprint, spans: book.spans } : undefined}
+            occurrences={items.filter(item => !!item.page).map(item => item.id)}
+            portions={(layout.correspondence ?? []).filter(portion => portion.node === activeChapter.id)}
+            reviews={overview?.correspondence ?? []}
+            onAdd={portion => update({ ...layout, correspondence: [...(layout.correspondence ?? []), { ...portion, id: releaseId() }] })}
+            onRemove={id => update({ ...layout, correspondence: layout.correspondence?.filter(portion => portion.id !== id) })}
+            onExclusive={() => editItem(activeChapter, { exclusive: !activeChapter.exclusive })} />}
+          {chapterStatus && <p className="m-0 text-sm text-muted">
+            {chapterStatus.pages} mapped pages · {chapterStatus.availability}
+            {chapterStatus.exclusive ? ' · Release exclusive' : ` · ${chapterStatus.unresolvedPages} pages without verified correspondence`}
+          </p>}
           <div className="action-row">
             <Button variant="secondary" disabled={!!parent || extras} onClick={() => addNode('volume')}>Add volume</Button>
             <Button variant="secondary" disabled={extras || !!parent && nodesById.get(parent)?.kind !== 'volume'}
               onClick={() => addNode('chapter')}>Add chapter</Button>
+            <Button variant="ghost" disabled={!revision} aria-expanded={sequenceOpen}
+              onClick={() => setSequenceOpen(open => !open)}>Preview saved order</Button>
+            {selectedRange.length > 0 && <Button variant="ghost" onClick={() => setRange(null)}>
+              Clear page selection ({selectedRange.length})
+            </Button>}
           </div>
+          {sequenceOpen && revision > 0 && <ReleaseSequencePreview key={selected + previewQuery.toString()}
+            url={`${url}/${selected}/sequence`} query={previewQuery.toString()} onSignedOut={onSignedOut} />}
           <ul className="m-0 grid max-h-80 list-none content-start gap-1 overflow-auto p-0" aria-label="Mapped pages and publication entries">
-            {items.slice(pageOffset, pageOffset + visibleLimit).map((item, row) => <li key={item.id} draggable
+            {items.slice(pageOffset, pageOffset + visibleLimit).map((item, row) => {
+              const selectedPage = selectedIds.has(item.id);
+              const selectLabel = range?.start === range?.end && range?.start !== item.id && selectedRange.length === 1
+                ? 'Select as range end' : 'Select page';
+              const before = selectedPage ? Math.min(rangeA, rangeB) - 1 : pageOffset + row - 1;
+              const after = selectedPage ? Math.max(rangeA, rangeB) + 1 : pageOffset + row + 1;
+              return <li key={item.id} draggable
               onDragStart={event => { setDragged(item.id); event.dataTransfer.effectAllowed = 'move'; }}
               onDragEnd={() => setDragged(null)}
               onDragOver={event => { if (dragged) event.preventDefault(); }}
@@ -490,8 +579,13 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
                 if (source) move(source, item, event.clientY > (bounds.top + bounds.bottom) / 2);
                 setDragged(null);
               }}
-              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-line p-2">
-              {item.page ? <span className="text-sm wrap-anywhere">Page {item.page.index + 1} · {filesByContent.get(item.page.contentId) ?? 'Unavailable source'}</span> :
+              className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-line p-2 ${selectedPage ? 'bg-accent/10' : ''}`}>
+              {item.page ? <div className="grid gap-1">
+                <span className="text-sm wrap-anywhere">Page {item.page.index + 1} · {filesByContent.get(item.page.contentId) ?? 'Unavailable source'}
+                  {item.role && <span className="text-muted"> · {pageRoles.find(role => role.value === item.role)?.label}</span>}</span>
+                {rolePage === item.id && <Select label="Page role" value={item.role ?? ''} options={pageRoles}
+                  onChange={role => { editItem(item, { role: role || undefined }); setRolePage(null); }} />}
+              </div> :
                 <div className="grid gap-1 sm:grid-cols-[5rem_minmax(0,1fr)]">
                   <input aria-label={item.kind === 'volume' ? 'Volume number' : 'Chapter number'} maxLength={100}
                     value={item.label ?? ''} onChange={event => editItem(item, { label: event.target.value })} />
@@ -499,15 +593,23 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
                     value={item.title ?? ''} onChange={event => editItem(item, { title: event.target.value })} />
                 </div>}
               <div className="action-row">
-                <Button icon={ArrowUp} variant="ghost" size="compact" aria-label="Move up" disabled={pageOffset + row === 0}
-                  onClick={() => move(item, items[pageOffset + row - 1])} />
-                <Button icon={ArrowDown} variant="ghost" size="compact" aria-label="Move down" disabled={pageOffset + row === items.length - 1}
-                  onClick={() => move(item, items[pageOffset + row + 1], true)} />
+                {item.page && <>
+                  <Button icon={ListChecks} variant="ghost" size="compact" aria-pressed={selectedPage} title={selectLabel} aria-label={selectLabel}
+                    onClick={() => setRange(current => current && current.start === current.end && current.start !== item.id
+                      ? { start: current.start, end: item.id } : selectedPage ? null : { start: item.id, end: item.id })} />
+                  <Button icon={Tag} variant="ghost" size="compact" aria-expanded={rolePage === item.id}
+                    title="Page role" aria-label="Page role" onClick={() => setRolePage(rolePage === item.id ? null : item.id)} />
+                </>}
+                <Button icon={ArrowUp} variant="ghost" size="compact" aria-label="Move up" disabled={before < 0}
+                  onClick={() => move(item, items[before])} />
+                <Button icon={ArrowDown} variant="ghost" size="compact" aria-label="Move down" disabled={after >= items.length}
+                  onClick={() => move(item, items[after], true)} />
                 <Button icon={Trash2} variant="ghost" size="compact" aria-label="Remove assignment"
                   disabled={parentsWithChildren.has(item.id)}
-                  onClick={() => update({ ...layout, items: layout.items.filter(entry => entry.id !== item.id) })} />
+                  onClick={() => update({ ...layout, items: layout.items.filter(entry => entry.id !== item.id),
+                    correspondence: layout.correspondence?.filter(portion => portion.node !== item.id) })} />
               </div>
-            </li>)}
+            </li>; })}
           </ul>
           {items.length > visibleLimit && <div className="action-row">
             <Button variant="secondary" size="compact" disabled={pageOffset === 0} onClick={() => setOffset(pageOffset - visibleLimit)}>Previous entries</Button>
