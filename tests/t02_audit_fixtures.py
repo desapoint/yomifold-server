@@ -200,12 +200,32 @@ def verify_audit_fixtures(owner, root, path, png, library_roots, *, cleanup_scan
     """Invoked by the existing foundation smoke on Windows/Linux and Docker."""
     cases = (*AUDIT_RELEASES, *RESET, *CONTINUATION, *EVOLVING)
     entries = {case.path: write_release(path, case, png, 1200 + i * 17) for i, case in enumerate(cases)}
+    named_works = ("AuditFixture Harbor Tale", "AuditFixture Hillside Story")
+    named_paths = {}
+    for seed, work in enumerate(named_works, 2300):
+        chapter = Release("F07.grouping", work, "Chapter Oneshot.cbz", None, "Oneshot")
+        archive_pages = write_release(path, chapter, png, seed)
+        loose = path / work / "Chapter Oneshot"
+        loose.mkdir()
+        for name, page in archive_pages.items():
+            (loose / name).write_bytes(page)
+        named_paths[chapter.path] = work
+        named_paths[loose.relative_to(path).as_posix()] = work
     naming = f"{library_roots}/{root}/intake-naming"
     settings = json_get(owner, naming)
     work_urls = {}
     try:
         owner.scan(root)
         rows = inventory(owner, root, entries)
+        named_rows = inventory(owner, root, named_paths)
+        for relative_path, row in named_rows.items():
+            assert row["seriesTitle"] == named_paths[relative_path] and row["chapter"] == "Oneshot", row
+            assert row["extension"] == ("cbz" if relative_path.endswith(".cbz") else "images"), row
+            assert row["pageCount"] == 2, row
+        named_keys = [{row["seriesKey"] for relative_path, row in named_rows.items() if named_paths[relative_path] == work}
+                      for work in named_works]
+        assert all(len(keys) == 1 for keys in named_keys) and named_keys[0].isdisjoint(named_keys[1]), named_keys
+        named_ids = {relative_path: stable_file(row) for relative_path, row in named_rows.items()}
         failures = []
         for case in cases:
             row = rows[case.path]
@@ -360,6 +380,7 @@ def verify_audit_fixtures(owner, root, path, png, library_roots, *, cleanup_scan
         for full in (False, True, False):
             owner.scan(root, full=full)
             rows = inventory(owner, root, entries)
+            assert {relative_path: stable_file(row) for relative_path, row in inventory(owner, root, named_paths).items()} == named_ids
             for case in cases:
                 row = rows[case.path]
                 if case.path in reviewed_states:
@@ -388,7 +409,7 @@ def verify_audit_fixtures(owner, root, path, png, library_roots, *, cleanup_scan
               "catalog, naming, pages and reviewed multi-volume state passed.", flush=True)
     finally:
         owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"blocks": settings["blocks"]})
-        for work in sorted({case.work for case in cases}):
+        for work in sorted({case.work for case in cases}.union(named_works)):
             rmtree(path / work)
         if cleanup_scan:
             owner.scan(root)
