@@ -27,7 +27,7 @@ T08 binds existing reader offsets and cross-release transfers to the ordered man
 
 Opening a chapter at a verified boundary starts there if no chapter-specific resume exists. A saved physical resume for another chapter in the same volume does not override it. A missing or uncertain range keeps the archive readable and clearly offers full-file open or manual review.
 
-The Web reader can use explicit indexed folders and page-name runs to find an initial page inside a volume. [Chapter entry rules](WEB-READER-CHAPTER-ENTRY.md)
+The Web reader can use explicit indexed folders and page-name runs to find an initial page inside a volume. The owner can also set manual starts for individual chapters of a Library file. These starts are versioned by the reader manifest and apply to Web chapter entry. [Chapter entry rules](WEB-READER-CHAPTER-ENTRY.md)
 
 ## Switching inside the reader
 

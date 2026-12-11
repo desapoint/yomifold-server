@@ -34,6 +34,7 @@ internal sealed partial class LibraryStore
         ClearTable("release_tag", "Release tags", "content_id"),
         ClearTable("duplicate_review_decision", "Duplicate review decisions", "id"),
         ClearTable("reader_chapter_alignment", "Verified chapter page ranges", "chapter_id, chapter_content_id, release_content_id, page_revision"),
+        ClearTable("reader_chapter_starts", "Manual chapter start pages", "content_id"),
         ClearTable("yomi_chapter_slice", "Mihon chapter ranges", "root_id, id"),
         ClearTable("reading_progress_event", "Reading progress events", "owner_id, content_id, update_id"),
         ClearTable("reading_progress", "Reading positions and file completion", "owner_id, content_id"),

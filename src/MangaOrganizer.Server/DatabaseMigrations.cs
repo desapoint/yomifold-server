@@ -103,6 +103,7 @@ internal static class DatabaseMigrations
         new("0089-chapter-title-source"),
         new("0090-canonical-chapter-titles"),
         new("0091-reader-offset-manifests"),
+        new("0092-manual-chapter-starts"),
     ];
 
     public static int Apply(string dataDirectory)

@@ -106,16 +106,18 @@ def verify_offsets(executable, fixture):
         stale_source.rename(first_path)
 
     # Exercise the real migration with persisted progress, alignments and virtual links from the old schema.
+    target_schema = entries(data)[-1][0]
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
         for table, columns in (("reading_progress", ["manifest"]), ("reader_chapter_alignment", ["chapter_manifest", "release_manifest"]),
                                ("yomi_chapter_slice", ["manifest"])):
             for column in columns:
                 database.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
-        database.execute("DELETE FROM schema_migration WHERE version = 91")
+        database.execute("DROP TABLE IF EXISTS reader_chapter_starts")
+        database.execute("DELETE FROM schema_migration WHERE version >= 91")
         database.commit()
     assert entries(data)[-1][0] == 90
     run_migrations(executable, data)
-    verified_snapshot(data, 90, 91)
+    verified_snapshot(data, 90, target_schema)
 
     with start_app(executable, data, primary.parent, password) as url:
         owner = signed_in(url)
