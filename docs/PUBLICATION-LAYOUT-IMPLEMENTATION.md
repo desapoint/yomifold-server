@@ -19,6 +19,12 @@ The [December 11 specification](plans/plan-2026-12-11.md) preserves the historic
 | Mobile | `yomi_chapter_slice`, `YomiReadingEndpoints`, Yomifold built-in source, Mihon extension | Preserve opaque IDs and existing physical page URLs. Extend catalog and page resolution to multiple assets and qualify unchanged clients plus any client changes in their normal readers. |
 | Import and deletion | `import_release_draft`, catalog confirmation, file operations and `managed_trash_entry` | Add per-file release destinations and transactionally protect files used by another live release before admitting them to trash. |
 
+## Reader performance slice
+
+Migration `0095-reader-page-manifests` stores immutable physical page maps by content and reader page revision. Scans reuse the page order they already compute and publish it with the verified inventory. Older files without a valid map are indexed on first verified read. A catalog with existing Mihon virtual links can rebuild only their missing maps, preserving those chapter IDs through upgrade. New slices still require proved page ranges. Archive identity and published-root access are checked when opening or serving pages.
+
+The Web reader starts at its verified chapter entry or saved position and defers optional cross-release alignment until the first visible images load. A deferred alignment updates chapter indicators without moving the reader. Explicit edition switches retain their verified position transfer. Browser and mobile readers retain their existing full-file fallback when legacy offsets are stale.
+
 ## Remaining gates
 
 - [ ] T09: persisted, revisioned reading entries from stable layouts and verified legacy slice compatibility.

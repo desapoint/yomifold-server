@@ -71,8 +71,15 @@ def verify_offsets(executable, fixture):
         for content, chapters in ((first, ["1"]), (second, ["2"]), (volume, ["1", "2"])):
             update(coverage, {"contentId": content, "volume": "2", "chapters": chapters})
 
-        baseline = read(volume)
-        assert [(span["firstPage"], span["lastPage"]) for span in baseline["continuity"]["chapters"]] == [(1, 2), (3, 4)]
+        baseline = read(volume, deferDiscovery="true")
+        assert baseline["continuity"]["chapters"] == [] and baseline["continuity"]["discoveryPending"] is True
+        assert owner.request(f"/api/reader/{volume}/pages/0", 200) == synthetic_png(44, 30, 40)
+        query = urlencode({"file": files[volume_path.name]["id"], "root": root, "series": offset_series,
+                           "manifest": baseline["manifestFingerprint"]})
+        defer = f"/api/reader/{volume}/continuity?{query}"
+        owner.request(defer.replace(baseline["manifestFingerprint"], "f" * 64), 409)
+        assert [(span["firstPage"], span["lastPage"]) for span in get(defer)] == [(1, 2), (3, 4)]
+        assert "discoveryPending" not in read(volume, deferDiscovery="true")["continuity"]
         source_manifest = read(first)["manifestFingerprint"]
         folder_manifest = read(folder_content)["manifestFingerprint"]
         assert read(volume, chapter="1", volume="2", fromContent=first, fromPage=1,
@@ -85,6 +92,13 @@ def verify_offsets(executable, fixture):
         assert read(volume, chapter="1", volume="2")["continuity"]["resume"] == {"pageIndex": 2, "scrollOffset": 120}
 
         prior_slices = catalog(folder_series)
+        hidden_folder = folder_path.with_suffix(".hidden")
+        folder_path.rename(hidden_folder)
+        try:
+            # Listing an indexed slice uses its persisted page map independently of media I/O.
+            assert catalog(folder_series) == prior_slices
+        finally:
+            hidden_folder.rename(folder_path)
         virtual_id = next(item["contentId"] for item in prior_slices if item["chapter"] == "2")
         virtual = f"/api/yomi/v1/chapters/{root}/{virtual_id}"
         token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
@@ -124,6 +138,10 @@ def verify_offsets(executable, fixture):
         owner = signed_in(url)
         after = read(volume, chapter="1", volume="2")
         assert after["manifestFingerprint"] == baseline["manifestFingerprint"] and after["progress"] == saved
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT fingerprint FROM reader_page_manifest WHERE content_id = ?", (volume,)).fetchall() == [
+                (baseline["manifestFingerprint"],)
+            ]
         # Reverification can find the chapter start, while a legacy resume without a manifest stays with its own file.
         resume = after["continuity"]["resume"]
         assert resume["pageIndex"] == 1 and resume.get("scrollOffset") is None, after["continuity"]

@@ -48,6 +48,11 @@ def verify_scan_archive_evidence(executable, fixture):
             FROM structure_archive_extraction e JOIN library_content c ON e.content_id = c.id
             WHERE c.sha256 = ? ORDER BY e.extractor_revision, e.page_revision""", (hash_value,))
 
+    def page_maps(hash_value):
+        return read("""SELECT m.page_revision, m.fingerprint, m.pages
+            FROM reader_page_manifest m JOIN library_content c ON m.content_id = c.id
+            WHERE c.sha256 = ? ORDER BY m.page_revision""", (hash_value,))
+
     def paths(hash_value):
         return read("""SELECT s.relative_path, s.id, s.revision, s.source, folder.relative_path, s.root_id
             FROM structure_current_path_snapshot s JOIN structure_folder_context folder ON folder.id = s.folder_id
@@ -74,6 +79,12 @@ def verify_scan_archive_evidence(executable, fixture):
             WHERE lower(root_id) = ? AND relative_path = 'Series/First Edition'""", (root.lower(),)) == [("Series",)]
         before, = observations(digest)
         evidence = json.loads(before[3])
+        manifest, = page_maps(digest)
+        assert manifest[0] == before[1] and len(manifest[1]) == 64, manifest
+        assert [page["Name"] for page in json.loads(manifest[2])] == [
+            "Ch.1/001.png", "Ch.1/002.png", "Ch.4/001.png", "Ch.4/002.png"
+        ]
+        assert page_maps(sha256(b"not an archive").digest()) == [(before[1], None, None)]
         assert evidence["PageCount"] == 4 and [(row["Path"], row["FirstPage"], row["LastPage"]) for row in evidence["Folders"]] == [
             ("Ch.1", 0, 1), ("Ch.4", 2, 3)], evidence
         assert json.loads(observations(sha256(b"not an archive").digest())[0][3])["State"] == 2
@@ -84,6 +95,7 @@ def verify_scan_archive_evidence(executable, fixture):
         owner.scan(root)
         owner.scan(import_root, full=True)
         assert observations(digest) == [before] and paths(digest) == initial_paths
+        assert page_maps(digest) == [manifest]
 
         # A different page-order revision cannot satisfy a cache lookup.
         with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
@@ -135,7 +147,10 @@ def verify_scan_archive_evidence(executable, fixture):
         assert json.loads(new[3])["Folders"][0]["Path"] == "Ch.3"
         new_path, = paths(new_digest)
         assert new_path[2] == 2 and new_path[0] == renamed.relative_to(primary).as_posix(), new_path
-        assert observations(discarded) == [] and paths(discarded) == []
+        assert observations(discarded) == [] and paths(discarded) == [] and page_maps(discarded) == []
+        assert [page["Name"] for page in json.loads(page_maps(new_digest)[0][2])][:2] == [
+            "Ch.3/001.png", "Ch.3/002.png"
+        ]
         assert [row[0] for row in paths(digest)] == [copy.name]
         assert read("PRAGMA foreign_key_check") == []
     print("T05 passed: library/import scopes, shared and versioned extraction, unchanged and renamed paths, loose images, and same-size replacement retry.", flush=True)

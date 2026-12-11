@@ -49,7 +49,7 @@ internal static class ReaderEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, bool? preview, bool? continuity,
-            string? chapter, string? volume, string? fromContent, int? fromPage, string? fromManifest, HttpContext context,
+            string? chapter, string? volume, string? fromContent, int? fromPage, string? fromManifest, bool? deferDiscovery, HttpContext context,
             LibraryStore store, BookReader books, ReaderProfileDetector detector, CancellationToken cancellationToken) =>
         {
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
@@ -65,7 +65,8 @@ internal static class ReaderEndpoints
                     fromManifest is not null && (fromManifest.Length != 64 || !fromManifest.All(char.IsAsciiHexDigit))) return Results.BadRequest();
                 readingContinuity = books.ReadContinuity(book, content, owner,
                     chapter is null ? null : BookNumbers.ChapterLabel(chapter), volume is null ? null : BookNumbers.Canonical(volume),
-                    fromContent?.ToLowerInvariant(), fromPage, cancellationToken, fromManifest: fromManifest?.ToLowerInvariant());
+                    fromContent?.ToLowerInvariant(), fromPage, cancellationToken, discover: deferDiscovery != true || fromContent is not null,
+                    fromManifest: fromManifest?.ToLowerInvariant());
             }
 
             return Results.Ok(new
@@ -93,6 +94,18 @@ internal static class ReaderEndpoints
                     Sha256 = Convert.ToHexStringLower(book.Source.Hash),
                 },
             });
+        });
+
+        reader.MapGet("/{contentId}/continuity", (string contentId, string file, Guid root, string series, string manifest,
+            HttpContext context, BookReader books, CancellationToken cancellationToken) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!TryContentId(contentId, out var content)) return Results.NotFound();
+            var book = books.Open(content, cancellationToken, file, root, series, root);
+            if (book is null || book.Source.FileId != file || book.Source.SeriesKey != series) return Unavailable();
+            if (book.Manifest.Fingerprint != manifest) return Results.Conflict();
+            var continuity = books.ReadContinuity(book, content, owner, null, null, null, null, cancellationToken, resolvePosition: false);
+            return Results.Ok(continuity.Chapters);
         });
 
         reader.MapPut("/{contentId}/preferences", async (string contentId, string? file, Guid? root, string? series,
@@ -176,7 +189,8 @@ internal static class ReaderEndpoints
             {
                 release = books.Open(content, cancellationToken, file, releaseRoot, series, releaseRoot);
                 if (release?.Source.FileId == file)
-                    chapters = books.ReadContinuity(release, content, owner, null, null, null, null, cancellationToken, discover: false).Chapters;
+                    chapters = books.ReadContinuity(release, content, owner, null, null, null, null, cancellationToken,
+                        discover: false, resolvePosition: false).Chapters;
             }
             var result = store.SaveProgress(owner, content, change, count, manifest, release?.Source, chapters);
             return result.Conflict ? Results.Conflict(result.Progress) : Results.Ok(result.Progress);

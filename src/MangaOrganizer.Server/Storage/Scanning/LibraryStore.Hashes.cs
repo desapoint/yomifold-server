@@ -63,7 +63,9 @@ internal sealed partial class LibraryStore
         cachedExtraction.Transaction = transaction;
         cachedExtraction.CommandText = """
             SELECT EXISTS(SELECT 1 FROM scan_archive_extraction WHERE sha256 = $digest)
-                OR EXISTS(SELECT 1 FROM library_content content JOIN structure_archive_extraction stored ON stored.content_id = content.id
+                OR EXISTS(SELECT 1 FROM library_content content
+                    JOIN structure_archive_extraction stored ON stored.content_id = content.id
+                    JOIN reader_page_manifest manifest ON manifest.content_id = content.id AND manifest.page_revision = $page
                     WHERE content.sha256 = $digest AND stored.extractor_revision = $extractor AND stored.page_revision = $page);
             """;
         var lookupDigest = cachedExtraction.Parameters.Add("$digest", SqliteType.Blob);
@@ -73,9 +75,11 @@ internal sealed partial class LibraryStore
 
         using var stageExtraction = database.CreateCommand();
         stageExtraction.Transaction = transaction;
-        stageExtraction.CommandText = "INSERT INTO scan_archive_extraction VALUES ($digest, $evidence);";
+        stageExtraction.CommandText = "INSERT INTO scan_archive_extraction VALUES ($digest, $evidence, $fingerprint, $pages);";
         var stageDigest = stageExtraction.Parameters.Add("$digest", SqliteType.Blob);
         var evidence = stageExtraction.Parameters.Add("$evidence", SqliteType.Text);
+        var fingerprint = stageExtraction.Parameters.Add("$fingerprint", SqliteType.Text);
+        var pages = stageExtraction.Parameters.Add("$pages", SqliteType.Text);
         stageExtraction.Prepare();
 
         bool NeedsExtraction(byte[] digest)
@@ -108,10 +112,13 @@ internal sealed partial class LibraryStore
                 stamp.Value = (object?)result?.Stamp ?? DBNull.Value;
                 observation.Value = (object?)result?.ObservationStamp ?? DBNull.Value;
                 insert.ExecuteNonQuery();
-                if (result?.Extraction is { } extraction && SerializeArchiveExtraction(extraction) is { } payload)
+                if (result?.Extraction is { } extraction)
                 {
+                    var payload = SerializePageManifest(extraction.PageManifest);
                     stageDigest.Value = result.Digest;
-                    evidence.Value = payload;
+                    evidence.Value = (object?)SerializeArchiveExtraction(extraction) ?? DBNull.Value;
+                    fingerprint.Value = payload is null ? DBNull.Value : extraction.PageManifest!.Fingerprint;
+                    pages.Value = (object?)payload ?? DBNull.Value;
                     stageExtraction.ExecuteNonQuery();
                 }
                 scan.FinishedFile(result is not null, result?.Reused == true);

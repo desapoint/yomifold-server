@@ -34,20 +34,32 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
         var sources = store.ReadSources(contentId, publishedRoot).OrderByDescending(source => source.FileId == preferredFile)
             .ThenByDescending(source => source.RootId == root && source.SeriesKey == series)
             .ThenByDescending(source => source.RootId == root);
+        var indexed = IndexedManifest(contentId);
         foreach (var source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
             if (file is null) continue;
             var manifest = source.Format == LooseImagePages.Format
-                ? ReadLoose(file, source, cancellationToken, archive => CachedManifest(contentId) ?? BuildReaderManifest(BuildManifest(archive, cancellationToken)))
+                ? ReadLoose(file, source, cancellationToken, archive => indexed ?? BuildReaderManifest(BuildManifest(archive, cancellationToken)))
                 : ReadVerified(file, source, contentId, cancellationToken, stream =>
-                CachedManifest(contentId) ?? BuildReaderManifest(BuildManifest(stream, cancellationToken)));
+                    indexed ?? BuildReaderManifest(BuildManifest(stream, cancellationToken)));
             if (manifest is null) continue;
-            manifests.Set(contentId, manifest, new MemoryCacheEntryOptions { Size = manifest.Pages.Count, SlidingExpiration = TimeSpan.FromMinutes(12) });
+            if (indexed is null)
+            {
+                store.SavePageManifest(contentId, manifest);
+                CacheManifest(contentId, manifest);
+            }
             return new(file.Name, manifest, source);
         }
         return null;
+    }
+
+    internal ReaderBook? ReadIndexedBook(string contentId, string fileId, Guid publishedRoot)
+    {
+        var source = store.ReadSources(contentId, publishedRoot).FirstOrDefault(item => item.FileId == fileId);
+        return source is not null && IndexedManifest(contentId) is { } manifest
+            ? new(Path.GetFileName(source.RelativePath), manifest, source) : null;
     }
 
     public RasterImage? Page(string contentId, int index, CancellationToken cancellationToken, out int? pageCount, Guid? publishedRoot = null)
@@ -118,6 +130,22 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
 
     internal ReaderManifest? CachedManifest(string contentId) =>
         manifests.TryGetValue<ReaderManifest>(contentId, out var manifest) ? manifest : null;
+
+    private ReaderManifest? IndexedManifest(string contentId)
+    {
+        var cached = CachedManifest(contentId);
+        if (cached is not null) return cached;
+        var stored = store.ReadPageManifest(contentId);
+        if (stored is not null) CacheManifest(contentId, stored);
+        return stored;
+    }
+
+    private void CacheManifest(string contentId, ReaderManifest manifest) =>
+        manifests.Set(contentId, manifest, new MemoryCacheEntryOptions
+        {
+            Size = manifest.Pages.Count,
+            SlidingExpiration = TimeSpan.FromMinutes(12),
+        });
 
     private static ReaderManifest? BuildReaderManifest(IReadOnlyList<ArchivePage>? pages) =>
         pages is null ? null : ReaderManifest.Create(pages);

@@ -52,7 +52,8 @@ def verify_chapter_entry(executable, fixture):
 
         def read(filename, chapter=None, **overrides):
             file = files[filename]
-            query = {"file": file["id"], "root": root, "series": file["seriesKey"], "continuity": "true", **overrides}
+            query = {"file": file["id"], "root": root, "series": file["seriesKey"], "continuity": "true",
+                     "deferDiscovery": "true", **overrides}
             if chapter is not None:
                 query["chapter"] = chapter
                 query.setdefault("volume", "3")

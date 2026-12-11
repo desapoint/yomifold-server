@@ -22,6 +22,8 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP INDEX yomi_chapter_slice_content;
+        DROP TABLE reader_page_manifest;
         DROP TABLE published_cover_dirty;
         DROP TABLE published_series_cover;
         ALTER TABLE series_cover_preference DROP COLUMN etag;

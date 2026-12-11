@@ -62,6 +62,7 @@ internal sealed partial class LibraryStore
         ClearTable("structure_candidate_lookup", "Publication candidate and dependency keys", "root_id, group_id, kind, lookup_key"),
         ClearTable("structure_candidate_group", "Publication candidate proposals", "id"),
         ClearTable("structure_path_snapshot", "Indexed structure path history", "id"),
+        ClearTable("reader_page_manifest", "Reader page manifests", "content_id, page_revision"),
         ClearTable("structure_archive_extraction", "Archive structure observations", "content_id, extractor_revision, page_revision"),
         ClearTable("structure_folder_context", "Indexed structure folder context", "id"),
         ClearTable("library_file", "Indexed files", "id"),

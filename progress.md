@@ -4,6 +4,7 @@
 
 - Versioned the [expanded specification](docs/plans/plan-2026-12-11.md) on `codex/publication-layout-plan`, based on main `aefd9e5` (PR #180).
 - Reused the merged Phase 0 and T01–T08 slices. The [implementation tracker](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md) records their remaining expanded acceptance requirements and the schema/consumer audit.
+- Implemented persisted physical reader page maps and deferred optional Web reader alignment. Local Linux server build and packaged-app T05, T08 and chapter-entry smoke passed during development. The WebUI production build also passed. Expanded multi-asset release layout and device qualification remain open.
 
 ## T02 — fourth slice: edition context, revision evidence and season/episode aliases (qualification pending)
 

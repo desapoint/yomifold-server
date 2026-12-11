@@ -160,7 +160,10 @@ internal static class YomiReadingEndpoints
             var content = file.ContentId!;
             var verified = store.ReadChapterAlignments(content);
             if (file.Coverage?.Chapters.Length is not > 0 && !verified.Any(item => item.ReleaseContentId == content)) continue;
-            var book = books.Open(content, cancellation, file.Id, root, file.SeriesKey, root);
+            var book = books.ReadIndexedBook(content, file.Id, root);
+            // Existing virtual links can predate the indexed manifest. Rebuild it once after verifying their source.
+            if (book is null && store.HasYomiChapterSlices(root, content))
+                book = books.Open(content, cancellation, file.Id, root, file.SeriesKey, root);
             if (book?.Source.FileId != file.Id) continue;
             var chapters = books.WholeVolumeChapters(book, content, volume, verified, standalone, cancellation);
             if (chapters.Count == 0) continue;

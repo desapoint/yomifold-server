@@ -100,6 +100,8 @@ class Browser:
 
 
 def drop_published_cover_schema(database):
+    database.execute("DROP INDEX IF EXISTS yomi_chapter_slice_content")
+    database.execute("DROP TABLE IF EXISTS reader_page_manifest")
     if any(column[1] == "etag" for column in database.execute("PRAGMA table_info(series_cover_preference)")):
         database.execute("ALTER TABLE series_cover_preference DROP COLUMN etag")
     triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'published_cover_*'").fetchall()

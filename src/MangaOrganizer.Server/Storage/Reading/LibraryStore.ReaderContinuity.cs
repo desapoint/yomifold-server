@@ -24,7 +24,8 @@ internal sealed record YomiChapterSlice(string Id, string ContentId, int FirstPa
 }
 internal sealed record ReaderResumePosition(int PageIndex, int? ScrollOffset = null);
 internal sealed record ReaderContinuity(ReaderResumePosition? Resume, ChapterSpan[] Chapters,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ChapterEntryPage = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ChapterEntryPage = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DiscoveryPending = false);
 
 internal sealed partial class LibraryStore
 {
@@ -126,6 +127,16 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$sourceManifest", alignment.ChapterManifest);
         command.Parameters.AddWithValue("$targetManifest", alignment.ReleaseManifest);
         command.ExecuteNonQuery();
+    }
+
+    public bool HasYomiChapterSlices(Guid root, string contentId)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$root", root);
+        command.Parameters.AddWithValue("$content", contentId);
+        command.CommandText = "SELECT 1 FROM yomi_chapter_slice WHERE root_id = $root AND content_id = $content LIMIT 1;";
+        return command.ExecuteScalar() is not null;
     }
 
     public YomiChapterSlice? ReadYomiChapterSlice(Guid root, string id)
