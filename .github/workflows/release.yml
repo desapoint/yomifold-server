@@ -2,7 +2,7 @@ name: Development release
 
 on:
   pull_request:
-    paths: ['src/**', 'client/**', 'packaging/**', 'docs/INSTALL.md', 'tests/foundation_smoke.py', 'tests/t02_audit_fixtures.py', 'tests/release_plan_smoke.py', 'tests/windows_update_smoke.py', 'tests/*.test.mjs', 'tests/metadata_architecture.py', 'Dockerfile', '.dockerignore', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', '.github/workflows/release.yml']
+    paths: ['src/**', 'client/**', 'packaging/**', 'docs/INSTALL.md', 'tests/**', 'Dockerfile', '.dockerignore', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', '.github/workflows/**']
   push:
     branches: [main]
     tags: ['v*']
@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: development-release-${{ github.event_name }}-${{ github.sha }}
-  cancel-in-progress: false
+  group: development-release-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   plan:
@@ -72,7 +72,7 @@ jobs:
     needs: [plan, web]
     name: Package ${{ matrix.rid }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -112,6 +112,21 @@ jobs:
           cp docs/INSTALL.md release-payload/INSTALL.md
           python packaging/portable-manifest.py release-payload
           mkdir -p release-out release-check
+      - name: Run native regression and migration suites
+        if: matrix.rid != 'linux-arm64'
+        shell: bash
+        run: |
+          dotnet run --project tests/provider_scheduling --configuration Release
+          dotnet run --project tests/publication_parser --configuration Release
+          python tests/t04_archive_fixtures.py "$RUNNER_TEMP/t04-archives"
+          dotnet run --project tests/publication_evidence --configuration Release -- "$RUNNER_TEMP/t04-archives"
+          executable=release-payload/MangaOrganizer.Server
+          if [[ "$RUNNER_OS" == Windows ]]; then executable+=.exe; fi
+          python tests/migrations_smoke.py --app "$executable"
+          python tests/t05_scan_evidence.py --app "$executable"
+          python tests/t06_numbering_review.py --app "$executable"
+          python tests/t07_chapter_titles.py --app "$executable"
+          python tests/maintenance_smoke.py --app "$executable"
       - name: Package and smoke-test Windows ZIP
         if: runner.os == 'Windows'
         shell: pwsh

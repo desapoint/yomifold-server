@@ -47,7 +47,8 @@ internal static class WindowsInstallerUpdate
             using var installer = Process.Start(setup) ?? throw new IOException("Could not start the Windows installer.");
             await installer.WaitForExitAsync();
             if (installer.ExitCode != 0) throw new IOException($"Windows setup exited with code {installer.ExitCode}.");
-            UpdateProcess.Restart(target, startupArguments);
+            PortableUpdate.VerifyInstalledPayload(target);
+            UpdateProcess.Restart(target, startupArguments, staging);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or OperationCanceledException)
         {
