@@ -17,7 +17,8 @@ type Draft = { baseline: Layout | null; revision: number; past: Layout[]; curren
 const visibleLimit = 80;
 const assignmentModes = [{ value: 'move', label: 'Move' }, { value: 'add', label: 'Add' }] as const;
 
-type Book = { manifestFingerprint: string; pageCount: number; file: { id: string } };
+type SourceSpan = { chapter: string; volume: string; firstPage: number; lastPage: number };
+type Book = { manifestFingerprint: string; pageCount: number; spans: SourceSpan[] };
 
 function releaseId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -36,8 +37,8 @@ function dirty(draft: Draft) {
   return JSON.stringify(draft.current) !== JSON.stringify(draft.baseline);
 }
 
-export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }: {
-  url: string; rootId: string; files: MapFile[]; onClose: () => void; onSignedOut: () => void;
+export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
+  url: string; files: MapFile[]; onClose: () => void; onSignedOut: () => void;
 }) {
   const [releases, setReleases] = useState<Summary[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -52,6 +53,7 @@ export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }
   const [last, setLast] = useState('1');
   const [history, setHistory] = useState<Revision[] | null>(null);
   const [error, setError] = useState('');
+  const [autoMapResult, setAutoMapResult] = useState<{ assigned: number; unresolved: number; issues: string[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmRemoval, setConfirmRemoval] = useState(false);
@@ -115,23 +117,21 @@ export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }
   }, [url, selected, hasDraft, onSignedOut]);
 
   const contentId = source?.contentId;
-  const seriesKey = source?.seriesKey;
   useEffect(() => {
-    if (!contentId || !seriesKey) return;
+    if (!contentId) return;
     const abort = new AbortController();
-    const query = new URLSearchParams({ root: rootId, series: seriesKey, file: selectedFile, preview: 'true' });
-    void fetch(`/api/reader/${contentId}?${query}`, { signal: abort.signal }).then(async response => {
+    const query = new URLSearchParams({ file: selectedFile });
+    void fetch(`${url}/source/${contentId}?${query}`, { signal: abort.signal }).then(async response => {
       if (response.status === 401) onSignedOut();
       if (!response.ok) throw new Error('Could not inspect this source file.');
       const details = await response.json() as Book;
-      if (details.file.id !== selectedFile) throw new Error('This source file is unavailable.');
       if (!abort.signal.aborted) {
         setBook(details);
         setLast(String(details.pageCount));
       }
     }).catch(failure => { if (!abort.signal.aborted) failed(failure); });
     return () => abort.abort();
-  }, [contentId, seriesKey, rootId, selectedFile, onSignedOut]);
+  }, [contentId, url, selectedFile, onSignedOut]);
 
   function update(next: Layout) {
     setError('');
@@ -156,6 +156,7 @@ export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }
 
   function select(id: string) {
     setError('');
+    setAutoMapResult(null);
     setHistory(null);
     setConfirmRemoval(false);
     setDestination('');
@@ -202,6 +203,65 @@ export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }
     if (layout.items.length + pages.length - moved.size > 16000) return setError('A release can contain up to 16,000 mapped items.');
     update({ ...layout, items: [...layout.items.filter(item => !moved.has(item.id)), ...pages] });
     setOffset(Math.floor((items.filter(item => !moved.has(item.id)).length + pages.length - 1) / visibleLimit) * visibleLimit);
+  }
+
+  function autoMap() {
+    if (!layout || !book || !contentId) return;
+    const destinationNode = parent ? nodesById.get(parent) : undefined;
+    const destinationVolume = destinationNode?.kind === 'volume' ? destinationNode
+      : destinationNode?.parentId ? nodesById.get(destinationNode.parentId) : undefined;
+    const draftItems = [...layout.items];
+    const assignedPages = new Map(layout.items.flatMap(item =>
+      item.page?.contentId === contentId ? [[item.page.index, item] as const] : []));
+    const issues: string[] = [];
+    let added = 0;
+
+    for (const span of book.spans) {
+      const heading = span.volume ? `Volume ${span.volume} · Chapter ${span.chapter}` : `Chapter ${span.chapter}`;
+      if (destinationVolume && destinationVolume.label !== span.volume ||
+          destinationNode?.kind === 'chapter' && (destinationNode.label !== span.chapter ||
+            (destinationVolume?.label ?? '') !== span.volume)) {
+        issues.push(`${heading} is outside the selected destination.`);
+        continue;
+      }
+
+      const volumes = span.volume ? draftItems.filter(item => item.kind === 'volume' && item.label === span.volume) : [];
+      const volume = destinationVolume ?? volumes[0];
+      const chapters = draftItems.filter(item => item.kind === 'chapter' && item.parentId === (volume?.id ?? null) &&
+        item.label === span.chapter);
+      const chapter = destinationNode?.kind === 'chapter' ? destinationNode : chapters[0];
+      if ((!destinationVolume && volumes.length > 1) || (destinationNode?.kind !== 'chapter' && chapters.length > 1) ||
+          chapter && draftItems.some(item => item.parentId === chapter.id && item.page?.contentId !== contentId && !item.extra)) {
+        issues.push(`${heading} has a competing chapter or source assignment.`);
+        continue;
+      }
+
+      const indices = Array.from({ length: span.lastPage - span.firstPage + 1 }, (_, index) => span.firstPage + index);
+      if (indices.some(index => {
+        const item = assignedPages.get(index);
+        return item && (item.extra || item.parentId !== chapter?.id);
+      })) {
+        issues.push(`Pages for ${heading} are already assigned to another destination.`);
+        continue;
+      }
+
+      const volumeId = span.volume ? volume?.id ?? releaseId() : null;
+      if (volumeId && !volume) draftItems.push({ id: volumeId, parentId: null, kind: 'volume', label: span.volume });
+      const chapterId = chapter?.id ?? releaseId();
+      if (!chapter) draftItems.push({ id: chapterId, parentId: volumeId, kind: 'chapter', label: span.chapter });
+      for (const index of indices.filter(index => !assignedPages.has(index))) {
+        const item: LayoutItem = { id: releaseId(), parentId: chapterId, kind: 'page',
+          page: { index, contentId, manifest: book.manifestFingerprint } };
+        draftItems.push(item);
+        assignedPages.set(index, item);
+        added++;
+      }
+    }
+
+    if (draftItems.length > 16000) return setError('A release can contain up to 16,000 mapped items.');
+    if (added) update({ ...layout, items: draftItems });
+    if (!book.spans.length) issues.push('The source has no verified chapter page ranges.');
+    setAutoMapResult({ assigned: added, unresolved: book.pageCount - assignedPages.size, issues });
   }
 
   function move(item: LayoutItem, next: LayoutItem | undefined, after = false) {
@@ -333,7 +393,7 @@ export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }
       {layout && <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <section aria-label="Source files" className="grid content-start gap-3 rounded-lg border border-line p-3">
           <h3 className="m-0 text-sm">Source files</h3>
-          <Select label="Source file" value={selectedFile} onChange={id => { setBook(null); setSelectedFile(id); setFirst('1'); }}
+          <Select label="Source file" value={selectedFile} onChange={id => { setBook(null); setAutoMapResult(null); setSelectedFile(id); setFirst('1'); }}
             options={[{ value: '', label: 'Choose a file' }, ...files.filter(file => !!file.contentId)
               .map(file => ({ value: file.id, label: file.relativePath }))]} />
           {book && <><p className="m-0 text-sm text-muted">{assigned} of {book.pageCount} pages assigned in this release</p>
@@ -344,7 +404,14 @@ export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }
               value={last} onChange={event => setLast(event.target.value)} /></label>
           </div>
           <SegmentedControl label="Page assignment mode" value={assignmentMode} options={assignmentModes} onChange={setAssignmentMode} />
-          <Button variant="secondary" onClick={addPages}>{assignmentMode === 'add' ? 'Add' : 'Move'} pages to destination</Button></>}
+          <Button variant="secondary" onClick={addPages}>{assignmentMode === 'add' ? 'Add' : 'Move'} pages to destination</Button>
+          <Button variant="ghost" disabled={extras} onClick={autoMap}>Auto-map verified chapters</Button></>}
+          {autoMapResult && <details open className="rounded-lg border border-line p-2 text-sm">
+            <summary>{autoMapResult.assigned} pages added · {autoMapResult.unresolved} still unassigned</summary>
+            {!!autoMapResult.issues.length && <ul className="mb-0 grid gap-1 pl-5">
+              {autoMapResult.issues.map(issue => <li key={issue}>{issue}</li>)}
+            </ul>}
+          </details>}
         </section>
         <section aria-label="Mapped structure" className="grid min-w-0 gap-3 rounded-lg border border-line p-3">
           <div className="grid gap-2 sm:grid-cols-2">

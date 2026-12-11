@@ -28,6 +28,19 @@ internal static class ReleaseLayoutEndpoints
                 ? Results.NoContent() : Results.Conflict(new { message = "Choose a saved release layout with mapped pages." });
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
+        releases.MapGet("/source/{contentId}", (Guid root, string seriesKey, string contentId, string file,
+            BookReader books, LibraryStore store, CancellationToken cancellationToken) =>
+        {
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !ReleaseLayout.IsId(contentId, 32) || !ReleaseLayout.IsId(file, 32))
+                return Results.NotFound();
+            var series = seriesKey.ToLowerInvariant();
+            if (!store.IsLayoutSource(root, series, file, contentId)) return Results.NotFound();
+            var book = books.Open(contentId, cancellationToken, file, root, series, root);
+            if (book?.Source.FileId != file) return Results.NotFound();
+            return Results.Ok(new { ManifestFingerprint = book.Manifest.Fingerprint, PageCount = book.Pages.Count,
+                Spans = books.ReadLayoutSourceSpans(book, contentId, cancellationToken) });
+        });
+
         releases.MapGet("/{id}", (Guid root, string seriesKey, string id, long? revision, LibraryStore store) =>
             Valid(seriesKey, id) && revision is null or >= 0 && store.ReadReleaseLayout(root, seriesKey.ToLowerInvariant(), id, revision) is { } layout
                 ? Results.Ok(layout) : Results.NotFound());

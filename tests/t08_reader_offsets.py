@@ -83,6 +83,10 @@ def verify_offsets(executable, fixture):
         source_manifest = read(first)["manifestFingerprint"]
         chapter_two_manifest = read(second)["manifestFingerprint"]
         releases_url = f"{LIBRARY_ROOTS}/{root}/series/{offset_series}/release-layouts"
+        source_map = get(f"{releases_url}/source/{volume}?file={files[volume_path.name]['id']}")
+        assert source_map["manifestFingerprint"] == baseline["manifestFingerprint"]
+        assert [(row["chapter"], row["firstPage"], row["lastPage"]) for row in source_map["spans"]] == [("1", 1, 2), ("2", 3, 4)]
+        owner.request(f"{releases_url}/source/{folder_content}?file={files[folder_path.name]['id']}", 404)
         default, = get(releases_url)
         assert default["isDefault"] and default["revision"] == 0 and default["name"] == "Default"
         default_url = releases_url + "/" + default["id"]

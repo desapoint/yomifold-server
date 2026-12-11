@@ -171,6 +171,20 @@ internal sealed partial class LibraryStore
         return command.ExecuteScalar() is not null;
     }
 
+    public bool IsLayoutSource(Guid root, string series, string file, string content)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        command.Parameters.AddWithValue("$file", file);
+        command.Parameters.AddWithValue("$content", content);
+        command.CommandText = """
+            SELECT 1 FROM library_file f
+            WHERE f.root_id = $root AND f.id = $file AND f.content_id = $content AND
+            """ + " " + GroupSeriesKeys + LibraryVisibility + ";";
+        return command.ExecuteScalar() is not null;
+    }
+
     private static bool ValidateReleaseSources(SqliteCommand command, IEnumerable<IGrouping<string, PhysicalReleasePage>> sources)
     {
         command.Parameters.AddWithValue("$pageRevision", BookReader.PageRevision);

@@ -149,6 +149,27 @@ internal sealed partial class BookReader
             DiscoveryPending: discoveryPending);
     }
 
+    internal ChapterSpan[] ReadLayoutSourceSpans(ReaderBook book, string content, CancellationToken cancellationToken)
+    {
+        var expected = store.ReadContinuityAssets(book.Source, Guid.Empty)
+            .Where(asset => asset.ContentId == content && asset.FileId == book.Source.FileId).ToArray();
+        if (expected is [var chapter] && chapter.WholeChapter)
+            return [new(chapter.ChapterId, chapter.Chapter, chapter.Volume, 0, book.Pages.Count - 1)];
+
+        var spans = ReadContinuity(book, content, Guid.Empty, null, null, null, null, cancellationToken,
+            discover: false, resolvePosition: false).Chapters.ToList();
+        if (spans.Count == expected.Length || store.ReadReaderArchiveExtraction(book.Source, content) is not { } extraction)
+            return [.. spans];
+        foreach (var asset in expected)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (spans.Any(span => span.ChapterId == asset.ChapterId)) continue;
+            if (IndexedChapterEntry(book, content, expected, asset.Chapter, asset.Volume, [.. spans], extraction) is { } range)
+                spans.Add(new(asset.ChapterId, asset.Chapter, asset.Volume, range.FirstPage, range.LastPage));
+        }
+        return spans.OrderBy(span => span.FirstPage).ToArray();
+    }
+
     private ArchivePageSpan? ManualChapterEntry(ReaderBook book, string contentId, ContinuityAsset[] expected,
         string chapter, string? volume)
     {
@@ -167,12 +188,12 @@ internal sealed partial class BookReader
     }
 
     private ArchivePageSpan? IndexedChapterEntry(ReaderBook book, string contentId, ContinuityAsset[] expected,
-        string chapter, string? requestedVolume, ChapterSpan[] verified)
+        string chapter, string? requestedVolume, ChapterSpan[] verified, ArchiveExtractionEvidence? indexed = null)
     {
         var matches = expected.Where(asset => asset.Chapter == chapter && !asset.WholeChapter && asset.Volume.Length > 0 &&
             (requestedVolume is null || asset.Volume == requestedVolume)).ToArray();
         if (matches is not [var selected] || expected.Any(asset => asset.Volume != selected.Volume) ||
-            store.ReadReaderArchiveExtraction(book.Source, contentId) is not
+            (indexed ?? store.ReadReaderArchiveExtraction(book.Source, contentId)) is not
                 { State: ArchiveExtractionState.Complete, Structure: { } structure } extraction ||
             extraction.PageCount != book.Pages.Count) return null;
 
