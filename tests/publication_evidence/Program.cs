@@ -19,6 +19,7 @@ try
         ALTER TABLE yomi_chapter_slice DROP COLUMN manifest;
         ALTER TABLE reading_progress DROP COLUMN manifest;
         DROP TABLE canonical_chapter_title;
+        DROP TABLE reader_chapter_starts;
         ALTER TABLE series_release_metadata DROP COLUMN title_source;
         DROP VIEW existing_chapter_labels;
         CREATE VIEW existing_chapter_labels AS
