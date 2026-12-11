@@ -245,7 +245,7 @@ internal static class ArchiveStructureExtractor
         return observations.ToArray();
     }
 
-    private static string? SingleChapter(ParsedReleaseName parsed)
+    internal static string? SingleChapter(ParsedReleaseName parsed)
     {
         if (parsed.Diagnostics.Length != 0 || parsed.Claims.Length is < 1 or > 2 ||
             parsed.Claims[^1] is not { Kind: NumberingKind.Chapter, Confidence: NumberingConfidence.Explicit, Interval: null } claim ||

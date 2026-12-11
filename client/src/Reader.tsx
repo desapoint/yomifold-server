@@ -27,7 +27,8 @@ type Progress = ReadingPosition & { revision: number; completed: boolean };
 type Book = { title: string; pageCount: number; pageRevision: number; progress: Progress;
   manifestFingerprint?: string;
   pageSizes: ReaderPageSize[];
-  continuity?: { resume: ReadingPosition | null; chapters: { chapter: string; volume: string; firstPage: number; lastPage: number }[] } | null;
+  continuity?: { resume: ReadingPosition | null; chapterEntryPage?: number;
+    chapters: { chapter: string; volume: string; firstPage: number; lastPage: number }[] } | null;
   canSaveProfile: boolean;
   preferences: ReaderPreferences;
   series: { title: string | null; releaseTitle: string | null; volume: string | null; chapters: string[]; metadata: Metadata | null; volumeArchive: boolean } | null;
@@ -37,6 +38,7 @@ type Update = ReadingPosition & { updateId: string; baseRevision: number; comple
 type ReaderRelease = {
   id: string; book: Book; query: string; context: ReaderReleaseContext; href: string;
   ending: ReaderEnding | null; endingFailed: boolean; followingFailed: boolean;
+  chapterEntryPage?: number;
   progress: Progress; qualified: ReadingPosition | null; conflict: Progress | null; retry: Update | null;
   saving: boolean; finishing: boolean; finishWanted: boolean; serial: Promise<void>;
 };
@@ -224,14 +226,18 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       setProfileChoice(chosenProfile(details.preferences));
       setReaderSettings(resolveReaderPreferences(details.preferences));
       const synced = doNotTrack || resumeEnding ? null : details.continuity?.resume;
+      const chapterEntryPage = doNotTrack || resumeEnding ? undefined : details.continuity?.chapterEntryPage;
       if (!doNotTrack) {
-        const page = resumeEnding ? details.pageCount - 1 : Math.min(synced?.pageIndex ?? details.progress.pageIndex, details.pageCount - 1);
+        const savedPage = synced?.pageIndex ?? chapterEntryPage ?? details.progress.pageIndex;
+        const page = resumeEnding ? details.pageCount - 1 : Math.min(savedPage, details.pageCount - 1);
+        const savedOffset = synced ? synced.scrollOffset : chapterEntryPage === undefined ? details.progress.scrollOffset : 0;
         setNavigation({ page, forward: false });
         setScrollTarget({ release: contentId, page: resumeEnding ? details.pageCount : page,
-          offset: resumeEnding ? 0 : (synced ? synced.scrollOffset : details.progress.scrollOffset) ?? 0, resume: true });
+          offset: resumeEnding ? 0 : savedOffset ?? 0, resume: true });
         if (resumeEnding) setAtEnding(true);
       }
       const release = readerRelease(contentId, details, new URLSearchParams(bookUrl.split('?', 2)[1]), releaseContext, initialHref.current);
+      release.chapterEntryPage = chapterEntryPage;
       if (synced) release.qualified = synced;
       setReleases([release]);
     }
@@ -381,7 +387,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   }
 
   function recordRead(current: ReaderRelease, firstPage: number, position: ReadingPosition) {
-    const saved = current.qualified ?? current.progress;
+    const entry = current.chapterEntryPage;
+    if (entry !== undefined && !current.qualified && position.pageIndex <= entry) return;
+    const saved = current.qualified ?? (entry === undefined ? current.progress : { pageIndex: entry });
     if (current.conflict || current.progress.completed || firstPage > saved.pageIndex + 1) return;
     if (position.pageIndex > saved.pageIndex || position.pageIndex === saved.pageIndex && position.scrollOffset !== undefined
       && position.scrollOffset > (saved.scrollOffset ?? -1)) {
@@ -509,6 +517,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     const saved = current.conflict;
     current.finishWanted = false;
     current.progress = saved;
+    current.chapterEntryPage = undefined;
     current.qualified = null;
     current.conflict = null;
     if (current.id === visibleRelease) {

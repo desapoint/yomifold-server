@@ -117,6 +117,21 @@ internal sealed partial class LibraryStore
         return ReadBoundArchiveExtraction(command);
     }
 
+    internal ArchiveExtractionEvidence? ReadReaderArchiveExtraction(ReaderSource source, string contentId)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = database.CreateCommand();
+        command.Transaction = transaction;
+        if (CurrentPublicationSource(command, source.RootId, source.FileId) is not { PathState: "indexed" } current ||
+            current.Revision.ContentId != contentId || current.Revision.Sha256 != Convert.ToHexStringLower(source.Hash)) return null;
+
+        command.Parameters.AddWithValue("$content", contentId);
+        command.Parameters.AddWithValue("$extractor", ArchiveStructureExtractor.Revision);
+        command.Parameters.AddWithValue("$page", BookReader.PageRevision);
+        return ReadBoundArchiveExtraction(command)?.Evidence;
+    }
+
     private static SavedArchiveExtraction? ReadBoundArchiveExtraction(SqliteCommand command)
     {
         command.CommandText = """

@@ -227,7 +227,8 @@ function MappedReleases({ url, chapter, rootId, seriesKey, preview, onSignedOut,
     <ul role="list" className="m-0 grid list-none gap-2 p-0">
       {files?.map(file => <li key={file.contentId} className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere">
         <span>{file.relativePath}{file.preferred && ' · Preferred'}</span>
-        <ActionLink variant="secondary" href={seriesReaderHref(file.contentId, rootId, seriesKey, preview)}>Read file</ActionLink>
+        <ActionLink variant="secondary" href={seriesReaderHref(file.contentId, rootId, seriesKey, preview,
+          { chapter: chapter.canonicalLabel, volume: chapter.canonicalVolume })}>Read file</ActionLink>
         {!preview && !file.preferred && <Button variant="secondary" disabled={saving}
           onClick={() => void update('preference', { contentId: file.contentId })}>Set as preferred</Button>}
       </li>)}

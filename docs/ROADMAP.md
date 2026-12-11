@@ -67,6 +67,7 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 - [x] T06: compare archive, sibling, ComicInfo and edition evidence in the chapter map, with review history that survives rescans. [Chapter numbering review](T06-NUMBERING-REVIEW.md)
 - [x] T07: compare and save chapter display titles from indexed releases, with source details and stale-review protection. [Chapter title review](T07-CHAPTER-TITLE-REVIEW.md)
 - [x] T08: bind reader offsets to ordered manifests, preserve per-file positions, and fall back to the full file when a slice is stale. [Reader offset versioning](T08-READER-OFFSET-VERSIONING.md)
+- [x] Use indexed archive page ranges when opening a chapter in the Web reader. [Chapter entry rules](WEB-READER-CHAPTER-ENTRY.md)
 
 See [publication structure impact](PUBLICATION-STRUCTURE-IMPACT.md) and [progress](../progress.md) for the current scope and evidence.
 

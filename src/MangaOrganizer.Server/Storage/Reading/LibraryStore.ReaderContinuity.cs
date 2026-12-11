@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
 
@@ -22,7 +23,8 @@ internal sealed record YomiChapterSlice(string Id, string ContentId, int FirstPa
         && FirstPage >= 0 && PageCount > 0 && FirstPage <= manifest.Pages.Count - PageCount;
 }
 internal sealed record ReaderResumePosition(int PageIndex, int? ScrollOffset = null);
-internal sealed record ReaderContinuity(ReaderResumePosition? Resume, ChapterSpan[] Chapters);
+internal sealed record ReaderContinuity(ReaderResumePosition? Resume, ChapterSpan[] Chapters,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ChapterEntryPage = null);
 
 internal sealed partial class LibraryStore
 {

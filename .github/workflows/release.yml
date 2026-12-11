@@ -127,6 +127,7 @@ jobs:
           python tests/t06_numbering_review.py --app "$executable"
           python tests/t07_chapter_titles.py --app "$executable"
           python tests/t08_reader_offsets.py --app "$executable"
+          python tests/reader_chapter_entry.py --app "$executable"
           python tests/maintenance_smoke.py --app "$executable"
       - name: Package and smoke-test Windows ZIP
         if: runner.os == 'Windows'
