@@ -23,7 +23,7 @@ internal static class CollectionEndpoints
             var collection = store.ReadCollections(id: id).SingleOrDefault();
             return collection is null ? Results.NotFound() : Results.Ok(store.ReadSeries(null, offset ?? 0, limit ?? 50,
                 collection.Filters ?? SeriesFilters.Empty, manualCollection: collection.Filters is null ? id : null,
-                view: published == true ? "library" : null));
+                view: published == true ? "library" : null, includeCoverRevision: published == true));
         });
 
         collections.MapPost("", (CollectionChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>

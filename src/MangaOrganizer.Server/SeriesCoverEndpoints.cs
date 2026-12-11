@@ -42,7 +42,8 @@ internal static class SeriesCoverEndpoints
             HttpContext context) =>
         {
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !LibraryEndpoints.IsSeriesKey(candidate)) return Results.NotFound();
-            var cover = store.ReadCoverCandidate(root, seriesKey.ToLowerInvariant(), candidate, published == true);
+            var cover = store.ReadCoverCandidate(root, seriesKey.ToLowerInvariant(), candidate, published == true,
+                LibraryEndpoints.KnownCoverTags(context));
             return LibraryEndpoints.CoverResult(context, cover?.Data, cover?.ETag);
         });
 

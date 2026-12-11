@@ -12,15 +12,18 @@ internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPictu
 
 internal sealed partial class LibraryStore
 {
-    private static SeriesCoverPicture? ReadPreferredCover(SqliteCommand command, string? metadataId = null)
+    private static SeriesCoverPicture? ReadPreferredCover(SqliteCommand command, string? metadataId = null, string[]? knownTags = null)
     {
-        command.CommandText = "SELECT data, provider_url, label, etag FROM series_cover_preference WHERE series_id = " + (metadataId ?? MetadataIdForGroup);
+        command.CommandText = $"SELECT {CoverCache.SelectPayload(command, "pref", knownTags)}, pref.provider_url, pref.label, pref.etag " +
+            "FROM series_cover_preference pref WHERE pref.series_id = " + (metadataId ?? MetadataIdForGroup);
         using var rows = command.ExecuteReader();
         if (!rows.Read()) return null;
 
         var data = rows.IsDBNull(0) ? null : rows.GetFieldValue<byte[]>(0);
         var artwork = ProviderArtworkUrls.Resolve(ReadText(rows, 1));
-        return data is null && artwork is null ? null : new(data, artwork?.Url, rows.GetString(2), Provider: artwork?.Provider, ETag: ReadText(rows, 3));
+        var etag = ReadText(rows, 3);
+        return data is null && artwork is null && etag is null ? null :
+            new(data, artwork?.Url, rows.GetString(2), Provider: artwork?.Provider, ETag: etag);
     }
 
     private static string CoverCandidates(bool published) => "WITH linked_files AS MATERIALIZED (" + """
@@ -116,23 +119,24 @@ internal sealed partial class LibraryStore
             automatic is not null, metadata is not null, guessedCover, releaseCover);
     }
 
-    private static SeriesCoverPicture? ReadCoverCandidate(SqliteCommand command, string id, bool published)
+    private static SeriesCoverPicture? ReadCoverCandidate(SqliteCommand command, string id, bool published, string[]? knownTags = null)
     {
         command.Parameters.AddWithValue("$candidate", Convert.FromHexString(id));
-        command.CommandText = CoverCandidates(published) + """
-             SELECT image.data, c.label, image.etag FROM candidates c JOIN artwork.image image ON image.sha256 = c.image_sha
+        command.CommandText = CoverCandidates(published) + $$"""
+             SELECT {{CoverCache.SelectPayload(command, "image", knownTags)}}, c.label, image.etag
+             FROM candidates c JOIN artwork.image image ON image.sha256 = c.image_sha
              WHERE c.image_sha = $candidate;
             """;
         using var rows = command.ExecuteReader();
-        return rows.Read() ? new(rows.GetFieldValue<byte[]>(0), null, rows.GetString(1), ETag: ReadText(rows, 2)) : null;
+        return rows.Read() ? new(rows.IsDBNull(0) ? null : rows.GetFieldValue<byte[]>(0), null, rows.GetString(1), ETag: ReadText(rows, 2)) : null;
     }
 
-    public SeriesCoverPicture? ReadCoverCandidate(Guid root, string seriesKey, string candidate, bool published)
+    public SeriesCoverPicture? ReadCoverCandidate(Guid root, string seriesKey, string candidate, bool published, string[]? knownTags)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
-        return GroupExists(command, published) ? ReadCoverCandidate(command, candidate, published) : null;
+        return GroupExists(command, published) ? ReadCoverCandidate(command, candidate, published, knownTags) : null;
     }
 
     public bool SetSeriesCover(Guid root, string seriesKey, bool published, string? candidate = null, byte[]? upload = null)

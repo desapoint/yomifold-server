@@ -168,7 +168,7 @@ internal static class ProviderCoverEndpoints
             var result = await agent.DownloadCoverDetailed(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, refresh: true);
             if (result.Failure is { } failure) return (null, MetadataProviderEndpoints.LookupFailure(failure));
             var download = result.Image;
-            if (download is null || CoverCache.Fingerprint(download.Encoded) is not { } fingerprint)
+            if (download is null || CoverCache.Fingerprint(download.Encoded, download.ETag) is not { } fingerprint)
                 return (null, Results.Json(new { message = "Could not download the updated provider cover." }, statusCode: 502));
             await agent.DownloadCover(null, cover.Thumbnail, cancellationToken, null, cover.Provider);
             return (new(work, identity, revision, cover, download, fingerprint), null);

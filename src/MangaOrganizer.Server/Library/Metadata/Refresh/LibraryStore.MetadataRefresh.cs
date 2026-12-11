@@ -47,17 +47,18 @@ internal sealed partial class LibraryStore
             SELECT preference.revision, preference.label, preference.provider_url, preference.data,
                 CASE WHEN preference.source_sha256 IS NOT NULL THEN lower(hex(preference.source_sha256)) END,
                 CASE WHEN EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.relative_path = preference.label)
-                    THEN preference.label END
+                    THEN preference.label END, preference.etag
             FROM series_cover_preference preference WHERE preference.series_id = ({{MetadataIdForGroup}});
             """;
         using (var rows = command.ExecuteReader())
             if (rows.Read()) return new(rows.GetString(0), rows.GetString(1), ProviderArtworkUrls.Resolve(ReadText(rows, 2))?.Url,
-                null, null, CoverCache.Fingerprint(rows.IsDBNull(3) ? null : rows.GetFieldValue<byte[]>(3)), ReadText(rows, 4), ReadText(rows, 5));
+                null, null, CoverCache.Fingerprint(rows.IsDBNull(3) ? null : rows.GetFieldValue<byte[]>(3), ReadText(rows, 6)),
+                ReadText(rows, 4), ReadText(rows, 5));
 
         if (ReadAutomaticSeriesCover(command) is not { } local) return new(null, null, null, null, null, null, null);
-        var cache = new CoverCache(command.Connection!, command.Transaction);
+        var image = new CoverCache(command.Connection!, command.Transaction).Read(local.Sha256);
         return new(null, null, null, (string)command.Parameters["$series"].Value!, Convert.ToHexStringLower(local.Sha256),
-            CoverCache.Fingerprint(cache.Read(local.Sha256)?.Data), null, local.RelativePath);
+            CoverCache.Fingerprint(image?.Data, image?.ETag), null, local.RelativePath);
     }
 
     internal ReaderDetectionSource[]? ReadProviderArchives(Guid root, string key, bool published, bool readArchives)

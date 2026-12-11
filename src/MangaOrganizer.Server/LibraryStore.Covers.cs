@@ -46,7 +46,7 @@ internal sealed partial class LibraryStore
     }
 
     public SeriesCoverPicture? ReadCover(Guid rootId, string seriesKey, bool highResolution = false, bool localOnly = false,
-        bool publishedOnly = false)
+        bool publishedOnly = false, string[]? knownTags = null)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
@@ -67,17 +67,18 @@ internal sealed partial class LibraryStore
         }
 
         command.Parameters.AddWithValue("$coverMetadata", (object?)metadataId ?? DBNull.Value);
-        if (!localOnly && metadataId is not null && ReadPreferredCover(command, "$coverMetadata") is { } preferred &&
-            (preferred.Data is not null || preferred.Provider is { } provider && MetadataProviderSettings.AllowsAutomatic(this, provider)))
+        if (!localOnly && metadataId is not null && ReadPreferredCover(command, "$coverMetadata", knownTags) is { } preferred &&
+            (preferred.Data is not null || preferred.ETag is not null ||
+                preferred.Provider is { } provider && MetadataProviderSettings.AllowsAutomatic(this, provider)))
         {
-            if (preferred.Data is not null) return preferred with { ProviderUrl = null };
+            if (preferred.Data is not null || preferred.ETag is not null) return preferred with { ProviderUrl = null };
             return highResolution && preferred.Provider is { } coverSource &&
                 ProviderArtworkUrls.Validate(coverSource, ReadMetadataById(command, "$coverMetadata")?.ProviderDetails?.CoverLargeUrl) is { } larger
                 ? preferred with { ProviderUrl = larger } : preferred;
         }
 
         if (source is null) return null;
-        if (new CoverCache(database, transaction).Read(source.Sha256) is { } image)
+        if (new CoverCache(database, transaction).Read(source.Sha256, knownTags) is { } image)
             return new(image.Data, null, ETag: image.ETag);
 
         // Populate older series cover records on their first request after an upgrade.
@@ -85,16 +86,17 @@ internal sealed partial class LibraryStore
         var path = command.ExecuteScalar() as string;
         transaction.Commit();
         var cache = new CoverCache(database);
-        return path is not null && CoverArt.Read(path, source) is { } original && cache.Store(original) is { } digest
-            && cache.Read(digest) is { } rebuilt ? new(rebuilt.Data, null, ETag: rebuilt.ETag) : null;
+        return path is not null && CoverArt.Read(path, source) is { } original && cache.StoreVerified(original, source.Sha256) is { } digest
+            && cache.Read(digest, knownTags) is { } rebuilt ? new(rebuilt.Data, null, ETag: rebuilt.ETag) : null;
     }
 
-    public CachedCoverImage? ReadFileCover(Guid rootId, string fileId)
+    public CachedCoverImage? ReadFileCover(Guid rootId, string fileId, string[]? knownTags)
     {
         using var database = OpenCoverDatabase();
         using var command = database.CreateCommand();
-        command.CommandText = """
-            SELECT image.data, image.etag FROM library_file file JOIN library_folder folder ON folder.root_id = file.root_id
+        command.CommandText = $$"""
+            SELECT {{CoverCache.SelectPayload(command, "image", knownTags)}}, image.etag
+            FROM library_file file JOIN library_folder folder ON folder.root_id = file.root_id
             JOIN library_content content ON content.id = file.content_id
             JOIN artwork.archive_cover cover ON cover.archive_sha = content.sha256
             JOIN artwork.image image ON image.sha256 = cover.image_sha

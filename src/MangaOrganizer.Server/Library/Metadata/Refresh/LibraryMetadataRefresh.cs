@@ -422,7 +422,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                 var saved = await artworkService.DownloadCoverDetailed(details?.CoverLargeUrl, savedUrl, cancellationToken,
                     details?.CoverIntermediateUrl, cover.Provider, priority: priority);
                 if (saved.Failure is { } failure) errors.Add($"{cover.Label} artwork: {failure.Message}");
-                if (CoverCache.Fingerprint(saved.Image?.Encoded)?.Sha256 == artwork.Fingerprint.Sha256) continue;
+                if (saved.Image?.ETag == artwork.Fingerprint.Sha256) continue;
             }
             candidates.Add(source, new(cover, artwork.Fingerprint));
         }
@@ -437,7 +437,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         var download = await artworkService.DownloadCoverDetailed(cover.Large, cover.Thumbnail, cancellationToken, cover.Intermediate, cover.Provider, priority: priority);
         if (download.Failure is { } failure) throw failure;
         var image = download.Image;
-        if (image is null || CoverCache.Fingerprint(image.Encoded) is not { } fingerprint) return null;
+        if (image is null || CoverCache.Fingerprint(image.Encoded, image.ETag) is not { } fingerprint) return null;
         var result = new CachedProviderArtwork(Convert.ToHexStringLower(image.SourceSha256), fingerprint);
         if (observed is { } time) store.CacheProviderArtwork(work, identity, time, result);
         return result;

@@ -1,10 +1,11 @@
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
-    private static void StageHashes(SqliteConnection database, LibraryRoot root, ScanProgress scan, bool resume,
+    private static void StageHashes(SqliteConnection database, LibraryRoot root, ScanProgress scan, bool resume, MemoryCache loosePageDigests,
         CancellationToken cancellationToken)
     {
         scan.StartPhase("hashing");
@@ -97,7 +98,7 @@ internal sealed partial class LibraryStore
                 var cached = rows.IsDBNull(7) || rows.IsDBNull(6) ? null : new IndexedDigest(rows.GetFieldValue<byte[]>(7), rows.GetString(6),
                     ReadText(rows, 8), ReadText(rows, 9));
                 var result = file is null ? null : rows.GetString(3) == LooseImagePages.Format
-                    ? ReadLoose(file, rows.GetInt64(1), rows.GetDateTimeOffset(2), cancellationToken, scan, NeedsExtraction)
+                    ? ReadLoose(file, rows.GetInt64(1), rows.GetDateTimeOffset(2), cancellationToken, scan, loosePageDigests, NeedsExtraction)
                     : LibraryFileHasher.ReadForIndex(file, rows.GetInt64(1), rows.GetDateTimeOffset(2).UtcDateTime,
                     buffer, cancellationToken, scan.ReadBytes, volumePath, cached, rows.GetBoolean(10), NeedsExtraction);
                 path.Value = relativePath;
@@ -126,9 +127,9 @@ internal sealed partial class LibraryStore
     }
 
     private static IndexedDigest? ReadLoose(FileInfo path, long size, DateTimeOffset modified, CancellationToken cancellationToken,
-        ScanProgress scan, Func<byte[], bool> needsExtraction)
+        ScanProgress scan, MemoryCache loosePageDigests, Func<byte[], bool> needsExtraction)
     {
-        using var archive = LooseImagePages.Open(path, size, modified, cancellationToken, out var digest, scan.ReadBytes);
+        using var archive = LooseImagePages.Open(path, size, modified, cancellationToken, out var digest, scan.ReadBytes, pageDigests: loosePageDigests);
         if (archive is null || digest is null) return null;
         return new(digest, null, null, null)
         {
@@ -136,7 +137,7 @@ internal sealed partial class LibraryStore
         };
     }
 
-    private static void VerifyStagedSources(SqliteConnection database, LibraryRoot root, CancellationToken cancellationToken)
+    private static void VerifyStagedSources(SqliteConnection database, LibraryRoot root, MemoryCache loosePageDigests, CancellationToken cancellationToken)
     {
         using var query = database.CreateCommand();
         query.CommandText = """
@@ -165,7 +166,7 @@ internal sealed partial class LibraryStore
             var digest = rows.GetFieldValue<byte[]>(4);
             if (loose)
             {
-                using var archive = LooseImagePages.Open(file, size, modified, cancellationToken, out var currentDigest);
+                using var archive = LooseImagePages.Open(file, size, modified, cancellationToken, out var currentDigest, pageDigests: loosePageDigests);
                 if (archive is null || !currentDigest.AsSpan().SequenceEqual(digest)) throw new ScanSourceChangedException();
             }
             else if (!LibraryFileHasher.MatchesObservation(file, size, modified.UtcDateTime, buffer, cancellationToken,

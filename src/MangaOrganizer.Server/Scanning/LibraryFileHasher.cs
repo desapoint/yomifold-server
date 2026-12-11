@@ -19,7 +19,7 @@ internal static class LibraryFileHasher
         RegularFile.Read(file, size, modifiedAt, handle => ReadDigest(handle, size, buffer, cancellationToken, onBytesRead));
 
     public static IndexedDigest? ReadForIndex(FileInfo file, long size, DateTime modifiedAt, byte[] buffer,
-        CancellationToken cancellationToken, Action<int> onBytesRead, string? volumePath, IndexedDigest? cached, bool refreshEvidence,
+        CancellationToken cancellationToken, Action<int>? onBytesRead, string? volumePath, IndexedDigest? cached, bool refreshEvidence,
         Func<byte[], bool>? needsExtraction = null)
     {
         var observed = false;

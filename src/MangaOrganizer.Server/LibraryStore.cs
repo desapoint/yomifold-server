@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
@@ -433,6 +434,8 @@ internal sealed partial class LibraryStore
             """;
         command.ExecuteNonQuery();
 
+        // Retain trusted loose-page identities through both passes of this scan.
+        using var loosePageDigests = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 * 1024 });
         long? completedDiscovery = null;
         try
         {
@@ -442,7 +445,7 @@ internal sealed partial class LibraryStore
             completedDiscovery = skippedLinks;
             if (count > 0)
             {
-                StageHashes(database, root, scan, resume, cancellationToken);
+                StageHashes(database, root, scan, resume, loosePageDigests, cancellationToken);
                 StageKnownSeries(database, root.Id);
                 StageIntakeSplits(database, root.Id);
             }
@@ -454,7 +457,7 @@ internal sealed partial class LibraryStore
                     StageCovers(database, artwork, root, scan, cancellationToken);
                 }
                 LibraryScanner.RequireRoot(root.Path);
-                VerifyStagedSources(database, root, cancellationToken);
+                VerifyStagedSources(database, root, loosePageDigests, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 scan.StartPhase("publishing");
             } while (!PublishScan(database, root.Id, count, skippedLinks, scan, cancellationToken));

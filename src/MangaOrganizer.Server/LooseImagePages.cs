@@ -78,7 +78,7 @@ internal static class LooseImagePages
                 {
                     pageDigests.TryGetValue<IndexedDigest>(page.FullName, out var cached);
                     var indexed = LibraryFileHasher.ReadForIndex(page, pageSize, pageDate, buffer, cancellationToken,
-                        _ => { }, null, cached, refreshEvidence: false);
+                        onBytesRead, null, cached, refreshEvidence: false);
                     pageDigest = indexed?.Digest;
                     if (indexed is { Stamp: not null, Reused: false })
                         pageDigests.Set(page.FullName, indexed, new MemoryCacheEntryOptions { Size = 1, SlidingExpiration = TimeSpan.FromMinutes(12) });

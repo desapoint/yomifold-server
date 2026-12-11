@@ -64,9 +64,9 @@ internal static class YomiReadingEndpoints
             HttpContext context, CancellationToken cancellation) =>
         {
             if (!LibraryEndpoints.IsSeriesKey(key) ||
-                store.ReadCover(root, key.ToLowerInvariant(), publishedOnly: true) is not { } cover)
+                store.ReadCover(root, key.ToLowerInvariant(), publishedOnly: true, knownTags: LibraryEndpoints.KnownCoverTags(context)) is not { } cover)
                 return LibraryEndpoints.CoverResult(context, null);
-            if (cover.Data is not null) return LibraryEndpoints.CoverResult(context, cover.Data, cover.ETag);
+            if (cover.Data is not null || cover.ETag is not null) return LibraryEndpoints.CoverResult(context, cover.Data, cover.ETag);
             var image = cover is { ProviderUrl: { } providerUrl, Provider: { } provider }
                 ? await agent.DownloadCover(null, providerUrl, cancellation, null, provider) : null;
             return LibraryEndpoints.CoverResult(context, image?.Encoded, image?.ETag);

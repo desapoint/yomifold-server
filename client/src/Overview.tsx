@@ -9,7 +9,7 @@ import { WebLink } from './navigation';
 
 type SeriesCard = { title: string; rootId: string; seriesKey: string; hasCover: boolean };
 type Resume = SeriesCard & { contentId: string; lastScannedAt: string | null; pageIndex: number; pageCount: number; fileId?: string; atEnding?: boolean };
-type RecentlyAdded = SeriesCard & { coverSeriesKey: string | null; addedAt: string };
+type RecentlyAdded = SeriesCard & { coverSeriesKey: string | null; coverRevision: string | null; addedAt: string };
 
 const collapsedCount = 4;
 
@@ -95,7 +95,7 @@ export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSigne
       </OverviewShelf>}
       {recentlyAdded.length > 0 && <OverviewShelf title="Recently added">
         {recentlyAdded.map(series => <OverviewCard key={`${series.rootId}/${series.seriesKey}`} series={series}
-          coverKey={series.coverSeriesKey} revision={coverRevisions.get(series.rootId) ?? ''}>
+          coverKey={series.coverSeriesKey} revision={series.coverRevision ?? coverRevisions.get(series.rootId) ?? ''}>
           <time className="text-sm text-muted" dateTime={series.addedAt}>{new Date(series.addedAt).toLocaleDateString()}</time>
           <ActionLink size="compact" className="justify-self-start" variant="secondary"
             href={seriesHref(series.rootId, series.seriesKey)}>Open series</ActionLink>

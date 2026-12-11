@@ -32,6 +32,8 @@ Scanning saves the automatic cover for each Import group in the catalog. Publish
 
 Cover responses reuse an ETag calculated from the encoded bytes when the image is saved. Local artwork and explicit cover preferences persist the tag alongside the encoded image. The in-memory provider cache retains the tag with the encoded rendition. Existing saved images receive the same ETags during upgrade, so browser revalidation continues to work.
 
+Published Library cards use each cover's revision in its URL. Unchanged artwork retains its URL across scans, and a matching conditional request can return the saved ETag without loading the encoded image. The Library uses one filtered series result for the total and current page. Within a scan, loose-image folders reuse page digests during verification when the filesystem can prove the page has stayed unchanged.
+
 ## Provider source organization
 
 Provider modules and shared service clients live at the root of `src/MangaOrganizer.Server/Providers/`, while capability-specific adapters live under the corresponding capability directory. `ProviderModules` registers each service once, the registry reports its implemented typed contracts, and endpoints are grouped under `/api/providers/{capability}`. Library-owned metadata workflows and persistence are grouped under `Library/Metadata/`, and shared embedded XML parsing under `Media/Formats/ComicInfo/`. Generic metadata workflows use the registered capabilities; the authenticated WebUI receives module-owned presentation rather than duplicating provider lists. Future capabilities require their own approved implementation. See [Provider source organization](METADATA-PROVIDERS.md).
