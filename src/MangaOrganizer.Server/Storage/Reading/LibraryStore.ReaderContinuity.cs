@@ -129,16 +129,6 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
-    public bool HasYomiChapterSlices(Guid root, string contentId)
-    {
-        using var database = OpenDatabase();
-        using var command = database.CreateCommand();
-        command.Parameters.AddWithValue("$root", root);
-        command.Parameters.AddWithValue("$content", contentId);
-        command.CommandText = "SELECT 1 FROM yomi_chapter_slice WHERE root_id = $root AND content_id = $content LIMIT 1;";
-        return command.ExecuteScalar() is not null;
-    }
-
     public YomiChapterSlice? ReadYomiChapterSlice(Guid root, string id)
     {
         using var database = OpenDatabase();

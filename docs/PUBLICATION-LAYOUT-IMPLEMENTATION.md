@@ -21,7 +21,7 @@ The [December 11 specification](plans/plan-2026-12-11.md) preserves the historic
 
 ## Reader performance slice
 
-Migration `0095-reader-page-manifests` stores immutable physical page maps by content and reader page revision. Scans reuse the page order they already compute and publish it with the verified inventory. Older files without a valid map are indexed on first verified read. A catalog with existing Mihon virtual links can rebuild only their missing maps, preserving those chapter IDs through upgrade. New slices still require proved page ranges. Archive identity and published-root access are checked when opening or serving pages.
+Migration `0095-reader-page-manifests` stores immutable physical page maps by content and reader page revision. Scans reuse the page order they already compute and publish it with the verified inventory. Older files without a valid map are indexed on first verified read. The first Mihon catalog request can also build a missing map for a volume eligible for chapter slicing. The catalog uses the same verified chapter ranges and identifiers before and after upgrade. Archive identity and published-root access are checked when opening or serving pages.
 
 The Web reader starts at its verified chapter entry or saved position and defers optional cross-release alignment until the first visible images load. A deferred alignment updates chapter indicators without moving the reader. Explicit edition switches retain their verified position transfer. Browser and mobile readers retain their existing full-file fallback when legacy offsets are stale.
 
@@ -41,6 +41,7 @@ Local API smoke covers legacy catalog parity, cookie-versus-token scope, exact c
 
 ## Remaining gates
 
+- [ ] **PR #181 merge blocker** — An explicit chapter link can open the wrong page when its first cross-release alignment is deferred. Keep chapter selection on the initial request when alignment is needed and test the first open of a flat volume with standalone chapter copies.
 - [ ] T09: finish virtual-entry lifecycle and compatibility across all native readers. Legacy slices and Mihon layout entries already have separate resolution and regression coverage.
 - [ ] T16–T17: project existing verified associations into the editable Default, finish source metadata consolidation and canonical chapter-portion correspondence. The explicit layout and ordered page storage are in place.
 - [ ] T11, T18 and T22: full source trees, search and reciprocal locate, Auto-map conflict confirmation and scan/import integration, cross-release Move and correspondence review. The first editor handles manual assignments and explicit revision saves.

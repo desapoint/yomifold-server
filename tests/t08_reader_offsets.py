@@ -28,10 +28,12 @@ def verify_offsets(executable, fixture):
     second_path = primary / "Offset Story Ch.02.cbz"
     volume_path = primary / "Offset Story Vol.02.cbz"
     folder_path = primary / "Folder Book Vol.03.cbz"
+    unlisted_path = primary / "Unlisted Archive Vol.04.cbz"
     write_archive(first_path, [("01.png", 45), ("02.png", 46)])
     write_archive(second_path, [("01.png", 47), ("02.png", 48)])
     write_archive(volume_path, [("cover.png", 44), ("01.png", 45), ("02.png", 46), ("03.png", 47), ("04.png", 48)])
     write_archive(folder_path, [("Ch.01/01.png", 51), ("Ch.01/02.png", 52), ("Ch.02/01.png", 53), ("Ch.02/02.png", 54)])
+    write_archive(unlisted_path, [("Ch.03/01.png", 71), ("Ch.04/01.png", 72), ("Ch.04/02.png", 73)])
 
     def signed_in(url):
         wait_for_server(url)
@@ -62,7 +64,9 @@ def verify_offsets(executable, fixture):
         owner.scan(root)
         files = {file["relativePath"]: file for file in owner.files(root, "?view=all")["items"]}
         offset_series, folder_series = files[first_path.name]["seriesKey"], files[folder_path.name]["seriesKey"]
-        for key, title in ((offset_series, "Offset Story"), (folder_series, "Folder Book")):
+        unlisted = files[unlisted_path.name]
+        for key, title in ((offset_series, "Offset Story"), (folder_series, "Folder Book"),
+                           (unlisted["seriesKey"], "Unlisted Archive")):
             owner.request(f"{LIBRARY_ROOTS}/{root}/series/{key}/metadata", 200, method="PUT", token=owner.csrf(),
                           body={"title": title, "kind": "manga"})
         first, second, volume = (files[item.name]["contentId"] for item in (first_path, second_path, volume_path))
@@ -247,6 +251,25 @@ def verify_offsets(executable, fixture):
 
     with start_app(executable, data, primary.parent, password) as url:
         owner = signed_in(url)
+        # The first Mihon catalog request after upgrade must discover the same chapter
+        # ranges even when this volume was never opened and has no pre-upgrade links.
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT 1 FROM reader_page_manifest WHERE content_id = ?",
+                                    (unlisted["contentId"],)).fetchone() is None
+            assert database.execute("SELECT 1 FROM yomi_chapter_slice WHERE content_id = ?",
+                                    (unlisted["contentId"],)).fetchone() is None
+        mihon = Browser(url)
+        series_endpoint = f"/api/yomi/v1/series/{root}/{unlisted['seriesKey']}"
+        unlisted_chapters = json.loads(mihon.request(series_endpoint, 200, bearer=token))["chapters"]
+        assert [chapter["chapter"] for chapter in unlisted_chapters] == ["4", "3"], unlisted_chapters
+        chapter_path = f"/api/yomi/v1/chapters/{root}/{unlisted_chapters[0]['contentId']}"
+        assert json.loads(mihon.request(chapter_path, 200, bearer=token))["pageCount"] == 2
+        assert mihon.request(chapter_path + "/pages/0", 200, bearer=token) == synthetic_png(72, 30, 40)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT fingerprint FROM reader_page_manifest WHERE content_id = ?",
+                                    (unlisted["contentId"],)).fetchone()[0]
+        assert json.loads(mihon.request(series_endpoint, 200, bearer=token))["chapters"] == unlisted_chapters
+
         after = read(volume, chapter="1", volume="2")
         assert after["manifestFingerprint"] == baseline["manifestFingerprint"] and after["progress"] == saved
         with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
