@@ -162,7 +162,7 @@ internal sealed partial class LibraryStore
             SELECT DISTINCT work_key FROM chapter_location_work
             WHERE content_id IN (SELECT value FROM json_each($coverageContents))
             """);
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return true;
     }
 }

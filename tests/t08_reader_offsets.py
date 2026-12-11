@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 from zipfile import ZipFile
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, start_app, synthetic_png, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, drop_published_cover_schema, start_app, synthetic_png, wait_for_server
 from migrations_smoke import entries, run_migrations, verified_snapshot
 
 
@@ -113,6 +113,7 @@ def verify_offsets(executable, fixture):
             for column in columns:
                 database.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         database.execute("DROP TABLE IF EXISTS reader_chapter_starts")
+        drop_published_cover_schema(database)
         database.execute("DELETE FROM schema_migration WHERE version >= 91")
         database.commit()
     assert entries(data)[-1][0] == 90

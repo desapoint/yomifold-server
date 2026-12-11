@@ -34,7 +34,7 @@ internal sealed partial class LibraryStore
         var name = string.IsNullOrWhiteSpace(change.Name) ? null : change.Name.Trim();
         var path = LibraryScanner.NormalizeRoot(change.Path, dataDirectory, []);
         LibraryScanner.RequireRoot(path);
-        using var database = OpenDatabase();
+        using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
@@ -60,13 +60,13 @@ internal sealed partial class LibraryStore
         var folder = SaveFolder(command, id, path, name, change.Kind, change.Managed, change.AllowDeletion);
         if (id is { } previousId && previousId != folder.Id)
             DiscardScanPlan(command, previousId);
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return folder;
     }
 
     public bool RemoveFolder(Guid id)
     {
-        using var database = OpenDatabase();
+        using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
@@ -78,7 +78,7 @@ internal sealed partial class LibraryStore
         command.CommandText = "DELETE FROM library_folder WHERE root_id = $id;";
         command.ExecuteNonQuery();
         DiscardScanPlan(command, id);
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return true;
     }
 

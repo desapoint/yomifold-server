@@ -600,7 +600,7 @@ internal sealed partial class LibraryStore
         command.CommandText = "DELETE FROM library_scan_checkpoint WHERE root_id = $id;";
         command.ExecuteNonQuery();
         cancellationToken.ThrowIfCancellationRequested();
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return true;
     }
 

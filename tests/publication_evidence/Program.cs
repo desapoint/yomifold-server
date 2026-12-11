@@ -12,8 +12,18 @@ try
     DatabaseMigrations.Apply(directory.FullName);
     using var db = ServerStore.CreateConnection(directory.FullName);
     db.Open();
+    using (var drop = db.CreateCommand())
+    {
+        drop.CommandText = "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'published_cover_*';";
+        var triggers = new List<string>();
+        using (var rows = drop.ExecuteReader())
+            while (rows.Read()) triggers.Add(rows.GetString(0));
+        foreach (var trigger in triggers) Execute($"DROP TRIGGER {trigger};");
+    }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE published_cover_dirty;
+        DROP TABLE published_series_cover;
         ALTER TABLE reader_chapter_alignment DROP COLUMN chapter_manifest;
         ALTER TABLE reader_chapter_alignment DROP COLUMN release_manifest;
         ALTER TABLE yomi_chapter_slice DROP COLUMN manifest;

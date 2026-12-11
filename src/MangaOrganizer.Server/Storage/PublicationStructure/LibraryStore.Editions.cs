@@ -379,7 +379,7 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
         RecordChapterIdentities(database, command, GroupWorkKeys);
         if (fullVolume is not null) RefreshCoversForCoverage(database, transaction, [fullVolume]);
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return true;
     }
 }

@@ -104,6 +104,7 @@ internal static class DatabaseMigrations
         new("0090-canonical-chapter-titles"),
         new("0091-reader-offset-manifests"),
         new("0092-manual-chapter-starts"),
+        new("0093-published-series-covers", (database, command, _) => LibraryStore.BackfillPublishedCovers(database, command.Transaction!)),
     ];
 
     public static int Apply(string dataDirectory)

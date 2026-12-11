@@ -159,7 +159,7 @@ internal sealed partial class LibraryStore
         if (ValidateAttachmentFiles(command, metadataId, files) is { } error) return Reject(error);
         BindReviewedFiles(command, files);
         AttachExistingWork(command, root, metadataId, current is null, scoped: true, clearDraft: selectLibraryWork);
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return true;
     }
 

@@ -438,7 +438,7 @@ internal sealed partial class LibraryStore
             if (ValidateAttachmentFiles(command, existingWork, reviewFiles) is { } error) return Reject(error);
             AttachExistingWork(command, root, existingWork, currentWork is null, scoped: reviewFiles is not null, clearDraft: true);
             var attached = ReadMetadataById(command, "$id");
-            transaction.Commit();
+            CommitCoverChanges(transaction);
             return attached;
         }
 
@@ -461,7 +461,7 @@ internal sealed partial class LibraryStore
         }
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return saved;
     }
 
@@ -502,7 +502,7 @@ internal sealed partial class LibraryStore
             AddWorkKey(command, root);
             RecordChapterIdentities(database, command, GroupWorkKeys);
         }
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return linked;
     }
 
@@ -692,7 +692,7 @@ internal sealed partial class LibraryStore
         RefreshCoversForCoverage(database, transaction, [contentId]);
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return true;
     }
 

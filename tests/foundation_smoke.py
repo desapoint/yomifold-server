@@ -99,7 +99,16 @@ class Browser:
             time.sleep(0.25)
 
 
+def drop_published_cover_schema(database):
+    triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'published_cover_*'").fetchall()
+    for (trigger,) in triggers:
+        database.execute(f'DROP TRIGGER "{trigger}"')
+    database.execute("DROP TABLE IF EXISTS published_cover_dirty")
+    database.execute("DROP TABLE IF EXISTS published_series_cover")
+
+
 def drop_structure_source_schema(database):
+    drop_published_cover_schema(database)
     # Only for synthetic fixtures deliberately restoring an earlier schema.
     database.execute("DROP TABLE IF EXISTS reader_chapter_starts")
     for table, columns in (("reader_chapter_alignment", ("chapter_manifest", "release_manifest")),
@@ -1737,7 +1746,7 @@ def verify_external_metadata(executable, fixture):
                 assert item["chapter"] == "1" and item["contentId"] and item["readableFiles"] == 1
                 assert json.loads(browser.request(single + "/chapter-releases?chapter=1&published=true", 200))[0]["contentId"] == item["contentId"]
                 verify_same_provider_group(browser, root_id, media / "primary")
-                verify_linked_automatic_cover(browser, root_id, media / "primary")
+                verify_linked_automatic_cover(browser, root_id, media / "primary", fixture / "metadata-data")
                 root = next(root for root in browser.roots() if root["id"] == root_id)
                 browser.request(f"{LIBRARY_ROOTS}/{root_id}", 200, method="PUT", token=browser.csrf(),
                                 body={"path": root["path"], "kind": "both"})
@@ -2230,7 +2239,7 @@ def verify_same_provider_group(browser, root, path):
     assert browser.request(canonical + "/cover", 200) == browser.request(peer_url + "/cover", 200)
 
 
-def verify_linked_automatic_cover(browser, root, path):
+def verify_linked_automatic_cover(browser, root, path, appdata):
     chapter, volume = "Blue Box Ch.026.cbz", "Aoi Canon v01.cbz"
     for filename, width, height in ((chapter, 19, 23), (volume, 29, 37)):
         with ZipFile(path / filename, "w") as archive:
@@ -2243,13 +2252,24 @@ def verify_linked_automatic_cover(browser, root, path):
         assert row["relativePath"] == filename
         releases[filename] = row
         series = f"{LIBRARY_ROOTS}/{root}/series/{row['seriesKey']}"
+        image = browser.request(series + "/cover?localOnly=true", 200)
         browser.request(series + "/metadata", 200, method="PUT", token=browser.csrf(),
                         body=reviewed_provider_values(browser, series, "anilist", 790))
+        assert browser.request(series + "/cover?localOnly=true", 200) == image
 
     work, = browser.series(root, "?view=library&search=Linked+cover+fixture")["items"]
     assert work["fileCount"] == 2 and work["key"] == releases[chapter]["seriesKey"], work
     assert releases[chapter]["seriesKey"] != releases[volume]["seriesKey"]
     series = f"{LIBRARY_ROOTS}/{root}/series/{work['key']}"
+    cover_key = work["key"]
+    with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
+        saved = database.execute("""
+            SELECT member.series_key, chosen.relative_path FROM published_series_cover member JOIN published_series_cover chosen
+                ON chosen.root_id = member.root_id AND chosen.series_key = member.canonical_key
+            WHERE lower(chosen.root_id) = ? AND chosen.series_key = ?
+            """, (root.lower(), cover_key)).fetchall()
+        assert set(saved) == {(row["seriesKey"], volume) for row in releases.values()}, saved
+        assert database.execute("SELECT * FROM published_cover_dirty").fetchall() == []
     options = json.loads(browser.request(series + "/cover-options?published=true", 200))
     assert options["guessedCover"] == options["items"][0] and options["guessedCover"]["label"] == volume, options
     chapter_cover = next(candidate for candidate in options["items"] if candidate["label"] == chapter)

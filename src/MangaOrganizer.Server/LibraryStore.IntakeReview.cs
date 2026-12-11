@@ -94,7 +94,7 @@ internal sealed partial class LibraryStore
             return new(problem);
         if (!waiting)
         {
-            transaction.Commit();
+            CommitCoverChanges(transaction);
             return new();
         }
 
@@ -111,7 +111,7 @@ internal sealed partial class LibraryStore
             SELECT id FROM intake_review_queue WHERE root_id = $root AND state = 'queued' AND plan = $plan ORDER BY id LIMIT 1;
             """;
         var queuedId = (long)command.ExecuteScalar()!;
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return new(QueuedId: queuedId);
     }
 

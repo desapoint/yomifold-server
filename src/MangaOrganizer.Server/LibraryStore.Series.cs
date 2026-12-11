@@ -115,12 +115,19 @@ internal sealed partial class LibraryStore
               json_group_array(json_object('FileId', f.id, 'ContentId', f.content_id) ORDER BY f.id)
                   FILTER (WHERE f.content_id IS NOT NULL AND (cm.metadata_id IS NULL OR linked.id IS NOT NULL) AND NOT (
             """ + ConfirmedSeries + ")) AS pending_match_files" : "";
-        var groups = """
+        var localCoverId = published ? """
+            (SELECT lower(hex(winner.sha256)) FROM published_series_cover member JOIN published_series_cover winner
+                ON winner.root_id = member.root_id AND winner.series_key = member.canonical_key
+                WHERE member.root_id = f.root_id AND member.series_key = f.series_key)
+            """ : """
+            (SELECT lower(hex(cover.sha256)) FROM library_series_cover cover
+                WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key)
+            """;
+        var groups = $$"""
         WITH file_groups AS (
             SELECT f.root_id, f.series_key, MIN(COALESCE(f.series_title, f.relative_path)) AS path_title, COUNT(*) AS file_count,
                 MAX(f.series_title IS NOT NULL) AS suggested, MAX(f.modified_at) AS latest,
-                (SELECT lower(hex(cover.sha256)) FROM library_series_cover cover
-                    WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key) AS local_cover_id,
+                {{localCoverId}} AS local_cover_id,
         """ + " " + SharedSeriesId + " AS linked_metadata"
             + ", " + additionDate + " AS addition_date" + files + """
 
@@ -260,8 +267,8 @@ internal sealed partial class LibraryStore
         includeCoverRevision = includeCoverRevision && published;
         var coverRevision = includeCoverRevision ? """
             , COALESCE((SELECT revision FROM series_cover_preference WHERE series_id = candidate.work_key),
-                (SELECT lower(hex(sha256)) FROM library_series_cover
-                 WHERE root_id = candidate.root_id AND series_key = candidate.cover_key))
+                (SELECT lower(hex(sha256)) FROM published_series_cover
+                 WHERE root_id = candidate.root_id AND series_key = candidate.series_key))
             """ : "";
         command.CommandText = query + " SELECT candidate.root_id, candidate.series_key, title, file_count, suggested, has_cover, has_metadata"
             + ", cover_key" + (includeMatches ? matchFields : "") + readingFields + coverRevision + filter +

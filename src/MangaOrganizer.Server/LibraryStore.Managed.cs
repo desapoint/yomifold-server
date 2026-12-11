@@ -228,7 +228,7 @@ internal sealed partial class LibraryStore
     private static string RankedArchiveCoverQuery => $$"""
         SELECT f.relative_path, f.size, f.modified_at, f.series_title, a.entry, a.image_sha,
             f.volume_hint, f.chapter_hint, c.manual_volume, {{ArchiveCoverHints("c.id")}}
-        FROM library_file f JOIN library_content c ON c.id = f.content_id
+        FROM library_file f INDEXED BY library_file_series_lookup JOIN library_content c ON c.id = f.content_id
         JOIN artwork.archive_cover a ON a.archive_sha = c.sha256
         JOIN artwork.image i ON i.sha256 = a.image_sha
         """ + " ";
@@ -351,7 +351,7 @@ internal sealed partial class LibraryStore
             RefreshManagedArchiveCover(database, transaction, operation.TargetRoot, operation.SeriesKey);
         }
         if (publishToCatalog) RecordLibraryAdditions(command, "f.root_id = $root AND f.relative_path = $path AND f.content_id = $content");
-        transaction.Commit();
+        CommitCoverChanges(transaction);
     }
 
     private static FileOperation ReadOperation(SqliteDataReader rows) => new(rows.GetGuid(0), rows.GetString(1), rows.GetGuid(2),

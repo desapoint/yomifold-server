@@ -11,9 +11,9 @@ internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPictu
 
 internal sealed partial class LibraryStore
 {
-    private static SeriesCoverPicture? ReadPreferredCover(SqliteCommand command)
+    private static SeriesCoverPicture? ReadPreferredCover(SqliteCommand command, string? metadataId = null)
     {
-        command.CommandText = "SELECT data, provider_url, label FROM series_cover_preference WHERE series_id = " + MetadataIdForGroup;
+        command.CommandText = "SELECT data, provider_url, label FROM series_cover_preference WHERE series_id = " + (metadataId ?? MetadataIdForGroup);
         using var rows = command.ExecuteReader();
         if (!rows.Read()) return null;
 
@@ -63,7 +63,7 @@ internal sealed partial class LibraryStore
         var preferred = ReadPreferredCover(command);
         var metadata = ReadMetadata(command);
         var candidates = CoverCandidates(published);
-        var automatic = ReadAutomaticSeriesCover(command);
+        var automatic = ReadAutomaticSeriesCover(command, published);
         command.Parameters.AddWithValue("$automaticCover", (object?)automatic?.Sha256 ?? DBNull.Value);
         SeriesCoverCandidate? guessedCover = null;
         if (automatic is not null)
@@ -148,7 +148,7 @@ internal sealed partial class LibraryStore
 
         WriteCoverPreference(command, seriesId, picture);
         if (picture is null) RefreshAutomaticCovers(command, root);
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return true;
     }
 
@@ -172,7 +172,7 @@ internal sealed partial class LibraryStore
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
         if (!GroupExists(command, published)) return false;
         RefreshAutomaticCovers(command, root);
-        transaction.Commit();
+        CommitCoverChanges(transaction);
         return true;
     }
 
