@@ -53,6 +53,43 @@ internal sealed partial class LibraryStore
         return history;
     }
 
+    public IReadOnlyList<ReleaseSourceAssignment> ReadReleaseSourceAssignments(Guid root, string series, string content)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (ReleaseLayoutWork(command, root) is null) return [];
+        command.Parameters.AddWithValue("$content", content);
+        command.CommandText = """
+            SELECT release.id, json_extract(item.value, '$.Id'), json_extract(item.value, '$.ParentId'),
+                COALESCE(json_extract(item.value, '$.Extra'), 0), json_extract(item.value, '$.Page.Manifest'), json_extract(item.value, '$.Page.Index')
+            FROM publication_release release
+            JOIN publication_release_source source ON source.release_id = release.id AND source.content_id = $content
+            JOIN publication_release_revision revision ON revision.release_id = release.id AND revision.revision = release.revision
+            JOIN json_each(revision.layout, '$.Items') item
+            WHERE json_extract(item.value, '$.Page.ContentId') = $content AND
+            """ + " " + ReleaseLayoutScope + ";";
+        using var rows = command.ExecuteReader();
+        var result = new List<ReleaseSourceAssignment>();
+        while (rows.Read()) result.Add(new(rows.GetString(0), rows.GetString(1), ReadText(rows, 2), rows.GetBoolean(3), rows.GetString(4), rows.GetInt32(5)));
+        return result;
+    }
+
+    public Dictionary<string, string> ReadLayoutChapterTitles(IEnumerable<string> ids)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids.Distinct(StringComparer.Ordinal)));
+        command.CommandText = """
+            SELECT chapter_id, title FROM canonical_chapter_title
+            JOIN json_each($ids) requested ON requested.value = chapter_id WHERE title IS NOT NULL;
+            """;
+        var titles = new Dictionary<string, string>(StringComparer.Ordinal);
+        using var rows = command.ExecuteReader();
+        while (rows.Read()) titles.Add(rows.GetString(0), rows.GetString(1));
+        return titles;
+    }
+
     public IReadOnlyList<ReleaseLayoutEdition>? SaveReleaseLayouts(Guid root, string series, Guid owner,
         IReadOnlyList<ReleaseLayoutMutation> changes)
     {

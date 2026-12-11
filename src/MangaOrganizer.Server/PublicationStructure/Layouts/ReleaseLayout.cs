@@ -117,6 +117,7 @@ internal sealed record ReleaseLayoutEdition(string Id, long Revision, bool IsDef
     DefaultLayoutSources? DefaultSources = null);
 internal sealed record DefaultLayoutSources(int Mapped, int Alternatives, int Unavailable, int BeyondLayoutLimit);
 internal sealed record ReleaseLayoutRevision(long Revision, DateTimeOffset SavedAt);
+internal sealed record ReleaseSourceAssignment(string ReleaseId, string Id, string? ParentId, bool Extra, string Manifest, int Index);
 internal sealed record ReleaseLayoutSummary(string Id, long Revision, bool IsDefault, string Name, string? Language,
     int Chapters, int Pages);
 
