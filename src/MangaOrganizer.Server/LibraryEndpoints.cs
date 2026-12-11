@@ -26,6 +26,7 @@ internal static class LibraryEndpoints
         library.MapSeriesReaderProfiles();
         library.MapChapterEditions();
         library.MapChapterStarts();
+        library.MapReleaseLayouts();
         api.MapCollections();
         api.MapGet("/appearance", (LibraryStore store) => Results.Ok(store.ReadAppearance()));
         api.MapPut("/appearance", async (AppearanceChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>

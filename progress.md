@@ -4,7 +4,8 @@
 
 - Versioned the [expanded specification](docs/plans/plan-2026-12-11.md) on `codex/publication-layout-plan`, based on main `aefd9e5` (PR #180).
 - Reused the merged Phase 0 and T01–T08 slices. The [implementation tracker](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md) records their remaining expanded acceptance requirements and the schema/consumer audit.
-- Implemented persisted physical reader page maps and deferred optional Web reader alignment. Local Linux server build and packaged-app T05, T08 and chapter-entry smoke passed during development. The WebUI production build also passed. Expanded multi-asset release layout and device qualification remain open.
+- Implemented persisted physical reader page maps and deferred optional Web reader alignment. Local Linux server build and packaged-app T05, T08 and chapter-entry smoke passed during development. The WebUI production build also passed. The [first hosted CI run](https://github.com/desapoint/yomifold-server/actions/runs/48831988628) passed Linux, Windows, Docker and WebUI on the page-map slice.
+- Added independent saved layouts, revisioned multi-asset page sequences and Extras, and the first Library layout editor. Added source protection to managed deletion and kept legacy reader and Versions routes available. [Draft PR #181](https://github.com/desapoint/yomifold-server/pull/181). Device qualification and the remaining gates are tracked in the implementation document.
 
 ## T02 — fourth slice: edition context, revision evidence and season/episode aliases (qualification pending)
 

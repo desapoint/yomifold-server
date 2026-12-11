@@ -71,12 +71,14 @@ internal sealed partial class LibraryStore
             _ => "f.id IN (SELECT value FROM json_each($selected))"
         };
         command.CommandText = $$"""
-            SELECT f.id, f.content_id, f.relative_path, f.size, c.sha256, f.series_key, f.series_title, f.volume_hint, f.chapter_hint, f.extension
+            SELECT f.id, f.content_id, f.relative_path, f.size, c.sha256, f.series_key, f.series_title, f.volume_hint, f.chapter_hint, f.extension,
+                EXISTS(SELECT 1 FROM publication_release_source used WHERE used.content_id = f.content_id)
             FROM library_file f LEFT JOIN library_content c ON c.id = f.content_id
             WHERE f.root_id = $root AND {{filter}} ORDER BY f.relative_path;
             """;
         var files = new List<DeletionAsset>();
         var loose = new List<DeletionExclusion>();
+        var layoutSources = new HashSet<string>(StringComparer.Ordinal);
         using (var rows = command.ExecuteReader())
             while (rows.Read())
             {
@@ -85,6 +87,7 @@ internal sealed partial class LibraryStore
                 else
                     files.Add(new(rows.GetString(0), ReadText(rows, 1), rows.GetString(2), rows.GetInt64(3),
                         rows.IsDBNull(4) ? null : rows.GetFieldValue<byte[]>(4), rows.GetString(5), ReadText(rows, 6), ReadText(rows, 7), ReadText(rows, 8)));
+                if (rows.GetBoolean(10)) layoutSources.Add(rows.GetString(2));
             }
         if (loose.Count > 0 && !library)
             throw new FileOperationException("Loose image folders are read-only. Deselect them to review deletion.");
@@ -92,7 +95,9 @@ internal sealed partial class LibraryStore
         if (files.Count == 0 && loose.Count == 0 || !library && files.Any(file => file.ContentId is null || file.Hash is null) ||
             scope == "import-series" && !seriesKeys.SetEquals(ids) || scope == "import-files" && files.Count != ids.Length)
             throw new FileOperationException("The selection changed or contains unverified files. Refresh the inventory and try again.");
-        if (scope == "import-files") return new(path, files.ToArray(), []);
+        var protectedSources = layoutSources.Select(path => new DeletionExclusion(path, LayoutSourceDeletionReason)).ToArray();
+        files.RemoveAll(file => layoutSources.Contains(file.RelativePath));
+        if (scope == "import-files") return new(path, files.ToArray(), [], protectedSources.Length > 0 ? protectedSources : null);
 
         command.Parameters.AddWithValue("$groups", JsonSerializer.Serialize(seriesKeys));
         command.CommandText = """
@@ -108,10 +113,13 @@ internal sealed partial class LibraryStore
             while (rows.Read()) covers.Add(new(null, null, rows.GetString(0), 0, rows.GetFieldValue<byte[]>(2),
                 rows.GetString(1), null, null, null));
         var exclusions = files.Where(file => file.ContentId is null || file.Hash is null)
-            .Select(file => new DeletionExclusion(file.RelativePath, "The file has not been verified by a scan.")).Concat(loose).ToArray();
+            .Select(file => new DeletionExclusion(file.RelativePath, "The file has not been verified by a scan."))
+            .Concat(loose).Concat(protectedSources).ToArray();
         return new(path, files.Where(file => file.ContentId is not null && file.Hash is not null).ToArray(), covers.ToArray(),
             exclusions.Length == 0 ? null : exclusions, titles.Count == 0 ? null : titles.ToArray());
     }
+
+    private const string LayoutSourceDeletionReason = "Pages from this file are assigned in a saved release layout.";
 
     private static DeletionSelection ReadCoverageDeletion(SqliteCommand command, Guid root, string path, bool volumes, string[] ids)
     {
@@ -155,6 +163,8 @@ internal sealed partial class LibraryStore
         ), matched AS (
             SELECT f.*,
                 CASE
+                WHEN EXISTS(SELECT 1 FROM publication_release_source used WHERE used.content_id = f.content_id)
+                    THEN 'Pages from this file are assigned in a saved release layout.'
                 WHEN f.extension = 'images' THEN 'Loose image folders are read-only.'
                 WHEN $byVolume AND EXISTS(SELECT 1 FROM file_volumes v WHERE v.content_id = f.content_id
                     AND v.volume NOT IN (SELECT key FROM targets))

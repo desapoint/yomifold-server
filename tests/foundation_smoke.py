@@ -100,6 +100,8 @@ class Browser:
 
 
 def drop_published_cover_schema(database):
+    for table in ("publication_release_page", "publication_release_source", "publication_release_revision", "publication_release"):
+        database.execute(f"DROP TABLE IF EXISTS {table}")
     database.execute("DROP INDEX IF EXISTS yomi_chapter_slice_content")
     database.execute("DROP TABLE IF EXISTS reader_page_manifest")
     if any(column[1] == "etag" for column in database.execute("PRAGMA table_info(series_cover_preference)")):
@@ -5145,7 +5147,7 @@ def verify_web_paths(browser, html):
         f"{file_path}/intake/{series_key}?volume=1&doNotTrack=true",
         "/tools", "/tools/maintenance", "/tools/metadata", "/tools/organize",
         f"/tools/organize/{root}", f"/tools/organize/{series_key}", "/tools/versions",
-        f"/tools/versions/{series_key}", "/tools/duplicates", duplicate_path,
+        f"/tools/versions/{series_key}", "/tools/releases", f"/tools/releases/{series_key}", "/tools/duplicates", duplicate_path,
         f"{duplicate_path}/{uuid4().hex}", f"{duplicate_path}/folders", f"{duplicate_path}/overlaps",
     ):
         assert browser.request(path, 200).decode() == html, path

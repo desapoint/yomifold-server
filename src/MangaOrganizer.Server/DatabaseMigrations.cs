@@ -107,6 +107,7 @@ internal static class DatabaseMigrations
         new("0093-published-series-covers", (database, command, _) => LibraryStore.BackfillPublishedCovers(database, command.Transaction!)),
         new("0094-cover-etags", (database, command, _) => CoverCache.BackfillPreferredEntityTags(database, command)),
         new("0095-reader-page-manifests"),
+        new("0096-publication-release-layouts"),
     ];
 
     public static int Apply(string dataDirectory)

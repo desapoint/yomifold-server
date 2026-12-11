@@ -81,6 +81,67 @@ def verify_offsets(executable, fixture):
         assert [(span["firstPage"], span["lastPage"]) for span in get(defer)] == [(1, 2), (3, 4)]
         assert "discoveryPending" not in read(volume, deferDiscovery="true")["continuity"]
         source_manifest = read(first)["manifestFingerprint"]
+        chapter_two_manifest = read(second)["manifestFingerprint"]
+        releases_url = f"{LIBRARY_ROOTS}/{root}/series/{offset_series}/release-layouts"
+        default, = get(releases_url)
+        assert default["isDefault"] and default["revision"] == 0 and default["name"] == "Default"
+        default_url = releases_url + "/" + default["id"]
+        volume_node, chapter_node = uuid4().hex, uuid4().hex
+
+        def reference(content, manifest, index, parent=None, extra=False):
+            return {"id": uuid4().hex, "kind": "page", "parentId": parent, "extra": extra,
+                    "page": {"contentId": content, "manifest": manifest, "index": index}}
+
+        cover = reference(volume, baseline["manifestFingerprint"], 0)
+        chapter_pages = [reference(second, chapter_two_manifest, 1, chapter_node),
+                         reference(first, source_manifest, 0, chapter_node)]
+        extras = reference(second, chapter_two_manifest, 0, chapter_node, extra=True)
+        layout = {"name": "Default", "items": [cover, {"id": volume_node, "kind": "volume", "label": "2"},
+            {"id": chapter_node, "parentId": volume_node, "kind": "chapter", "label": "2"}, *chapter_pages, extras]}
+
+        def save_layout(url, label, revision, items=None, status=200):
+            response = owner.request(url, status, method="PUT", token=owner.csrf(),
+                body={"layout": {**layout, "name": label, "items": layout["items"] if items is None else items}, "revision": revision})
+            return json.loads(response) if response else None
+
+        assert save_layout(default_url, "Default", 0)["revision"] == 1
+        assert save_layout(default_url, "Default", 1)["revision"] == 1
+        sequence = default_url + "/sequence"
+        assert get(sequence + "?revision=1")["pageCount"] == 3
+        assert owner.request(sequence + "/0?revision=1", 200) == synthetic_png(44, 30, 40)
+        assert owner.request(sequence + f"/0?revision=1&node={chapter_node}", 200) == synthetic_png(48, 30, 40)
+        assert owner.request(sequence + f"/1?revision=1&node={chapter_node}", 200) == synthetic_png(45, 30, 40)
+        assert owner.request(sequence + f"/0?revision=1&node={chapter_node}&extras=true", 200) == synthetic_png(47, 30, 40)
+        owner.request(sequence + f"/2?revision=1&node={chapter_node}", 404)
+        Browser(url).request(sequence + "/0?revision=1", 401)
+        owner.request(sequence.replace(offset_series, folder_series) + "/0?revision=1", 404)
+        other_url = releases_url + "/" + uuid4().hex
+        assert save_layout(other_url, "Alternate", 0)["revision"] == 1
+        assert save_layout(other_url, "Alternate", 1, list(reversed(layout["items"])))["revision"] == 2
+        assert owner.request(sequence + f"/0?revision=1&node={chapter_node}", 200) == synthetic_png(48, 30, 40)
+        owner.request(other_url + "/sequence/0?revision=1", 404)
+        assert owner.request(other_url + f"/sequence/0?revision=2&node={chapter_node}", 200) == synthetic_png(45, 30, 40)
+        save_layout(other_url, "Stale write", 1, status=409)
+        other_items = get(other_url + "?revision=1")["layout"]["items"]
+        assert save_layout(other_url, "Alternate", 2, other_items)["revision"] == 3
+        assert [row["revision"] for row in get(other_url + "/history")] == [3, 2, 1]
+        save_layout(other_url, "Duplicated page", 3, [*layout["items"], {**cover, "id": uuid4().hex}], status=400)
+        save_layout(other_url, "Stale page", 3, [reference(first, "0" * 64, 0)], status=409)
+        assert get(other_url)["layout"]["name"] == "Alternate"
+        folder = next(item for item in owner.roots() if item["id"] == root)
+        owner.request(f"{LIBRARY_ROOTS}/{root}", 200, method="PUT", token=owner.csrf(),
+                      body={"path": folder["path"], "kind": "library", "allowDeletion": True})
+        blocked = json.loads(owner.request(f"/api/file-operations/deletion/{root}/preview", 200, method="POST", token=owner.csrf(),
+                          body={"scope": "library-series", "ids": [offset_series]}))
+        assert blocked["items"] == [] and len(blocked["exclusions"]) == 3, blocked
+        assert all("saved release layout" in item["reason"] for item in blocked["exclusions"])
+        owner.request(default_url + "?revision=1", 409, method="DELETE", token=owner.csrf())
+        owner.request(other_url + "?revision=1", 409, method="DELETE", token=owner.csrf())
+        owner.request(other_url + "?revision=3", 204, method="DELETE", token=owner.csrf())
+        owner.request(other_url + "/sequence/0?revision=3", 404)
+        assert get(releases_url)[0]["id"] == default["id"] and len(get(releases_url)) == 1
+        assert second_path.is_file()
+
         folder_manifest = read(folder_content)["manifestFingerprint"]
         assert read(volume, chapter="1", volume="2", fromContent=first, fromPage=1,
                     fromManifest=source_manifest)["continuity"]["resume"]["pageIndex"] == 2

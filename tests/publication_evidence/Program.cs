@@ -22,6 +22,10 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE publication_release_page;
+        DROP TABLE publication_release_source;
+        DROP TABLE publication_release_revision;
+        DROP TABLE publication_release;
         DROP INDEX yomi_chapter_slice_content;
         DROP TABLE reader_page_manifest;
         DROP TABLE published_cover_dirty;

@@ -25,11 +25,19 @@ Migration `0095-reader-page-manifests` stores immutable physical page maps by co
 
 The Web reader starts at its verified chapter entry or saved position and defers optional cross-release alignment until the first visible images load. A deferred alignment updates chapter indicators without moving the reader. Explicit edition switches retain their verified position transfer. Browser and mobile readers retain their existing full-file fallback when legacy offsets are stale.
 
+## Release layout slice
+
+Migration `0096-publication-release-layouts` ties a layout to the existing stable work ID. File release tags and canonical chapter associations remain in their existing stores. The work ID also identifies the implicit Default layout. Until an owner saves an explicit layout, existing catalog and reader projections remain available with their original IDs.
+
+An explicit save records an immutable snapshot and a revision, then updates the indexed sequence and active source references in the same SQLite transaction. Normal pages and Extras have independent sequences. A chapter may use noncontiguous pages from several published assets in the selected series. Each page remains bound to its own archive manifest. Sequence URLs require the active revision and current access to the source. Managed deletion excludes files used by saved layouts. A custom layout can be retired without touching its source files or earlier snapshots.
+
+The Library chapter and volume map exposes layout editing under **Editions → Manage release layouts**. It supports independent layout and structure copies, ordered page assignments, Extras, per-release drafts, explicit saves, session undo/redo and loading earlier revisions into a draft. File and edition coverage editors remain available. The visible Tools label and canonical URL use Releases, and legacy Versions URLs still resolve.
+
 ## Remaining gates
 
 - [ ] T09: persisted, revisioned reading entries from stable layouts and verified legacy slice compatibility.
-- [ ] T16–T17: compatibility consolidation, editable Default and independent layouts, stable logical page occurrences, Extras, correspondence and ordered multi-asset reading.
-- [ ] T11, T18 and T22: durable draft revisions, mapping editor, release management and correspondence review.
-- [ ] T19–T20: scoped import assignment and shared-page deletion protection.
+- [ ] T16–T17: project existing verified associations into the editable Default, finish source metadata consolidation and canonical chapter-portion correspondence. The explicit layout and ordered page storage are in place.
+- [ ] T11, T18 and T22: full source trees, search and reciprocal locate, shared Auto-map, atomic cross-release moves and correspondence review. The first editor handles manual assignments and explicit revision saves.
+- [ ] T19–T20: release-scoped Import and scan assignment, release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
 - [ ] T10 and T21: release-aware Web and Android reading, Mihon export and device qualification.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.
