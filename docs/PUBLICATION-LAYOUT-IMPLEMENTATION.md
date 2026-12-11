@@ -6,6 +6,7 @@ The [December 11 specification](plans/plan-2026-12-11.md) preserves the historic
 
 - Server `main` at `aefd9e5cfc457b27bd4f6c42cc1fb9c3b780cefe` includes PR #180 and migrations through `0094-cover-etags`. Its [server release run](https://github.com/desapoint/yomifold-server/actions/runs/48811269950) passed. The current branch builds on this code.
 - Phase 0 and T01–T08 landed in the series of PRs linked in the [roadmap](ROADMAP.md#publication-structure-refactor-separate-implementation-sequence). T08 covers existing file-bound offsets and progress. The expanded T08 gate also requires the ordered sequence resolver from T17. Web chapter entry and manually mapped chapter starting pages landed in PRs #175 and #178.
+- The T16 audit baseline is server `7120c2b42d4ff4a952f14203b70caf19d6ef2262` (PR #181) and Android `b41fe64bae63193454fe8a6fb7768863284b9f21`. The server baseline includes publication layout and Mihon export migrations `0096` and `0097`.
 
 ## Existing state to reuse
 
@@ -33,6 +34,18 @@ An explicit save records an immutable snapshot and a revision, then updates the 
 
 The Library chapter and volume map exposes layout editing under **Editions → Manage release layouts**. It supports independent layout and structure copies, ordered page assignments, Extras, per-release drafts, explicit saves, session undo/redo and loading earlier revisions into a draft. Auto-map previews already-proved chapter ranges from the same reader evidence and leaves unmatched pages in the source. It reports competing assignments and edits only the draft. File and edition coverage editors remain available. The visible Tools label and canonical URL use Releases, and legacy Versions URLs still resolve.
 
+## T16 release consolidation
+
+| Existing data and consumers | T16 compatibility and conversion |
+| --- | --- |
+| `release_tag` (`0017`, `0035`, `0043`, `0063`) holds per-content language, colour, censorship, edition, group, source type, evidence and edit revision. Import, Tools filters, the reader alternative menu and duplicate review use these properties. | Preserve the rows and their provenance. Project unanimous language, edition and group into the unsaved Default. Conflicting and source-specific values remain attached to their files. Active Web clients call `/api/releases`. The same handlers serve the earlier `/api/versions` routes for older clients. |
+| `import_release_draft` (`0069`) stages the same tags for a particular file and content ID. File confirmation promotes the chosen values into the published catalog. | Keep staging and promotion on the existing path. The Default uses published associations only. |
+| `catalog_work`, aliases and redirects (`0055`), `canonical_chapter` (`0036`), `edition_volume_manifest` and `edition_volume_release` (`0012`), and `chapter_volume_link` (`0045`) connect existing files and publication structure. | Keep the work ID as the stable Default ID. Use indexed page order and existing verified chapter spans, including complete manifest-bound manual starting pages. Keep pages outside verified spans in their existing archive order in the normal sequence. Competing sources remain available in the editor and file reader. |
+| `publication_release`, its revision snapshots, source associations and page sequences (`0096`) are already keyed by work and release. | Use the existing schema for an additive compatibility projection. Edition, group and cover are optional in the JSON snapshot, so older saved releases load without a rewrite. Name, publisher and description keep their existing fields. A release cover points to a manifest-bound source page and uses the same source validation and deletion protection as the reading sequence. |
+| `reading_progress`, `canonical_chapter_state`, file reader URLs, Yomi Android's `YomiServerConnection` and Mihon's extension use the existing file or opaque chapter IDs. `mihon_release_export` and `mihon_release_entry` (`0097`) already support opt-in export. | Keep existing IDs, progress, preferences and mobile endpoints. The editor starts with a reproducible revision-zero draft and stores its metadata and page order only on explicit Save. The active Default cannot be retired. Switching native readers to the shared release layout remains a later gate. |
+
+The initial projection prefers an available whole-volume or broader reviewed source for competing coverage. It leaves unavailable archives and sources beyond the existing 16,000-item editor limit in the source list. Old files without a persisted manifest use the existing verified indexing path on demand. There is no second data migration or startup re-index. RL01 exercises the upgrade, manifest-backed layout order, legacy route compatibility, source metadata and cover overrides in the existing T08 integration suite.
+
 ## Mihon export slice
 
 A series can opt into exporting one saved release layout to token-authenticated Mihon clients. Export order and numbering are separate from Web and Yomifold Android preferences. A chapter's opaque ID stays stable while its layout revision changes. Stale page URLs are rejected and the refreshed chapter manifest supplies the current revision. Normal pages outside chapters are available in a separate reading entry. The extension's existing wire format carries the sequence without an APK change.
@@ -42,7 +55,7 @@ Local API smoke covers legacy catalog parity, cookie-versus-token scope, exact c
 ## Remaining gates
 
 - [ ] T09: finish virtual-entry lifecycle and compatibility across all native readers. Legacy slices and Mihon layout entries already have separate resolution and regression coverage.
-- [ ] T16–T17: project existing verified associations into the editable Default, finish source metadata consolidation and canonical chapter-portion correspondence. The explicit layout and ordered page storage are in place.
+- [ ] T17: finish the shared ordered sequence resolver and canonical chapter-portion correspondence. T16 supplies the editable Default and consolidates release metadata on the existing layout model.
 - [ ] T11, T18 and T22: full source trees, search and reciprocal locate, Auto-map conflict confirmation and scan/import integration, cross-release Move and correspondence review. The first editor handles manual assignments and explicit revision saves.
 - [ ] T19–T20: release-scoped Import and scan assignment, release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
 - [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.

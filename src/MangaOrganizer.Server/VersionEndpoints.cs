@@ -18,9 +18,14 @@ internal static partial class VersionEndpoints
 {
     private const int MaxBatchFiles = 5000;
 
-    public static void MapVersions(this RouteGroupBuilder api)
+    public static void MapReleases(this RouteGroupBuilder api)
     {
-        var versions = api.MapGroup("/versions").RequireAuthorization();
+        MapReleaseTags(api.MapGroup("/releases").RequireAuthorization());
+        MapReleaseTags(api.MapGroup("/versions").RequireAuthorization());
+    }
+
+    private static void MapReleaseTags(RouteGroupBuilder versions)
+    {
         versions.MapGet("/series", ([AsParameters] VersionQuery query, LibraryStore store) =>
             Filters(query) is { } filters ? Results.Ok(store.ReadVersionSeries(query.Root, filters, query.Offset ?? 0, query.Limit ?? 50))
                 : Results.BadRequest());

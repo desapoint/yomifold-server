@@ -173,7 +173,7 @@ function UnassignedMarkers({ observations, disabled, onSelect, multiple = false 
 function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved }: {
   rootId: string; fileIds: string[]; onSignedOut: () => void; onClose: () => void; onSaved: () => void;
 }) {
-  const url = `/api/versions/${rootId}`;
+  const url = `/api/releases/${rootId}`;
   const selection = JSON.stringify({ fileIds });
   const bulkForm = useId();
   const [files, setFiles] = useState<SelectedRelease[] | null>(null);
@@ -353,7 +353,7 @@ export function ReleaseTagSummary({ tags }: { tags: ReleaseTags }) {
 }
 
 function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: EditorProps & { onClose: () => void }) {
-  const url = `/api/versions/${rootId}/files/${fileId}`;
+  const url = `/api/releases/${rootId}/files/${fileId}`;
   const releaseForm = useId();
   const [release, setRelease] = useState<Release | null>(null);
   const [evidence, setEvidence] = useState<Observation[] | null>(null);

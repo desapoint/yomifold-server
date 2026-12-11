@@ -45,9 +45,16 @@ internal static class ReleaseLayoutEndpoints
                 Spans = books.ReadLayoutSourceSpans(book, contentId, cancellationToken) });
         });
 
-        releases.MapGet("/{id}", (Guid root, string seriesKey, string id, long? revision, LibraryStore store) =>
-            Valid(seriesKey, id) && revision is null or >= 0 && store.ReadReleaseLayout(root, seriesKey.ToLowerInvariant(), id, revision) is { } layout
-                ? Results.Ok(layout) : Results.NotFound());
+        releases.MapGet("/{id}", (Guid root, string seriesKey, string id, long? revision, LibraryStore store, BookReader books,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Valid(seriesKey, id) || revision < 0) return Results.NotFound();
+            var series = seriesKey.ToLowerInvariant();
+            var layout = store.ReadReleaseLayout(root, series, id, revision);
+            if (layout is { IsDefault: true, Revision: 0 })
+                layout = books.PreviewDefaultRelease(root, series, layout, cancellationToken);
+            return layout is null ? Results.NotFound() : Results.Ok(layout);
+        });
 
         releases.MapGet("/{id}/history", (Guid root, string seriesKey, string id, LibraryStore store) =>
             Valid(seriesKey, id) && store.ReadReleaseLayoutHistory(root, seriesKey.ToLowerInvariant(), id) is { } history
@@ -104,11 +111,18 @@ internal static class ReleaseLayoutEndpoints
             return ReaderEndpoints.ReadPage(context, books, store, page.ContentId, page.Index, null, cancellationToken,
                 publishedRoot: query.Root, virtualManifest: page.Manifest);
         });
+
+        releases.MapGet("/{id}/cover", (Guid root, string seriesKey, string id, long revision, LibraryStore store,
+            BookReader books, HttpContext context, CancellationToken cancellationToken) =>
+            Valid(seriesKey, id) && revision > 0 &&
+            store.ReadReleasePage(root, seriesKey.ToLowerInvariant(), id, revision, ReleaseLayout.CoverPages, false, 0) is { } cover
+                ? ReaderEndpoints.ReadPage(context, books, store, cover.ContentId, cover.Index, null, cancellationToken,
+                    publishedRoot: root, virtualManifest: cover.Manifest)
+                : Results.NotFound());
     }
 
     private static bool VerifySources(Guid root, IReadOnlyList<ReleaseLayoutMutation> batch, BookReader books, CancellationToken cancellationToken) =>
-        batch.SelectMany(change => change.Layout!.Items).Where(item => item.Page is not null)
-            .Select(item => item.Page!.ContentId).Distinct(StringComparer.Ordinal)
+        batch.SelectMany(change => change.Layout!.ReferencedPages()).Select(page => page.ContentId).Distinct(StringComparer.Ordinal)
             .All(content => books.VerifyArchive(content, cancellationToken, root));
 
     private static IResult LayoutChanged() => Results.Conflict(new

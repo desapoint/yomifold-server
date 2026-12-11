@@ -76,8 +76,7 @@ internal sealed partial class LibraryStore
     {
         var existing = ReadReleaseLayout(command, work, id, null);
         if ((existing?.Revision ?? 0) != revision) return null;
-        var sources = layout.Items.Where(item => item.Page is not null)
-            .Select(item => item.Page!).GroupBy(page => page.ContentId, StringComparer.Ordinal).ToArray();
+        var sources = layout.ReferencedPages().GroupBy(page => page.ContentId, StringComparer.Ordinal).ToArray();
         if (!ValidateReleaseSources(command, sources)) return null;
 
         var payload = JsonSerializer.Serialize(layout);
