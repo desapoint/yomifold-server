@@ -44,23 +44,20 @@ internal sealed partial class LibraryStore
     private static MetadataCoverSnapshot ReadMetadataCover(SqliteCommand command)
     {
         command.CommandText = $$"""
-            SELECT preference.revision, preference.label, preference.provider_url, local.series_key, lower(hex(local.sha256)),
-                CASE WHEN preference.series_id IS NULL THEN image.data ELSE preference.data END,
+            SELECT preference.revision, preference.label, preference.provider_url, preference.data,
                 CASE WHEN preference.source_sha256 IS NOT NULL THEN lower(hex(preference.source_sha256)) END,
-                COALESCE(local.relative_path,
-                    CASE WHEN preference.label IS NOT NULL AND EXISTS (
-                        SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.relative_path = preference.label
-                    ) THEN preference.label END)
-            FROM (SELECT 1)
-            LEFT JOIN series_cover_preference preference ON preference.series_id = ({{MetadataIdForGroup}})
-            LEFT JOIN library_series_cover local ON preference.series_id IS NULL AND local.root_id = $root AND local.series_key = (
-                SELECT MIN(f.series_key) FROM library_series_cover f WHERE f.root_id = $root AND {{GroupSeriesKeys}})
-            LEFT JOIN artwork.image image ON image.sha256 = local.sha256;
+                CASE WHEN EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.relative_path = preference.label)
+                    THEN preference.label END
+            FROM series_cover_preference preference WHERE preference.series_id = ({{MetadataIdForGroup}});
             """;
-        using var rows = command.ExecuteReader();
-        rows.Read();
-        return new(ReadText(rows, 0), ReadText(rows, 1), ProviderArtworkUrls.Resolve(ReadText(rows, 2))?.Url, ReadText(rows, 3),
-            rows.IsDBNull(3) ? null : rows.GetString(4), CoverCache.Fingerprint(rows.IsDBNull(5) ? null : rows.GetFieldValue<byte[]>(5)), ReadText(rows, 6), ReadText(rows, 7));
+        using (var rows = command.ExecuteReader())
+            if (rows.Read()) return new(rows.GetString(0), rows.GetString(1), ProviderArtworkUrls.Resolve(ReadText(rows, 2))?.Url,
+                null, null, CoverCache.Fingerprint(rows.IsDBNull(3) ? null : rows.GetFieldValue<byte[]>(3)), ReadText(rows, 4), ReadText(rows, 5));
+
+        if (ReadAutomaticSeriesCover(command) is not { } local) return new(null, null, null, null, null, null, null);
+        var cache = new CoverCache(command.Connection!, command.Transaction);
+        return new(null, null, null, (string)command.Parameters["$series"].Value!, Convert.ToHexStringLower(local.Sha256),
+            CoverCache.Fingerprint(cache.Read(local.Sha256)), null, local.RelativePath);
     }
 
     internal ReaderDetectionSource[]? ReadProviderArchives(Guid root, string key, bool published, bool readArchives)

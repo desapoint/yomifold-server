@@ -169,7 +169,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     return () => request.abort();
   }, [canLoadRemote, onSignedOut, url, revision]);
 
-  const automaticCandidate = options?.guessedCover ?? (!options?.hasLocalCover ? options?.items[0] : undefined);
+  const automaticCandidate = options?.guessedCover;
   const previewAutomatic = selection?.kind === 'automatic' || !selection && draft?.kind === 'automatic';
   const localCandidate = previewAutomatic ? automaticCandidate : local ?? options?.releaseCover ?? (selected?.kind === 'local'
     ? { id: selected.candidateId, label: options?.items.find(item => item.id === selected.candidateId)?.label ?? 'Selected local cover' }

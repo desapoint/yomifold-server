@@ -63,19 +63,13 @@ internal sealed partial class LibraryStore
         var preferred = ReadPreferredCover(command);
         var metadata = ReadMetadata(command);
         var candidates = CoverCandidates(published);
-        command.CommandText = candidates + """
-             SELECT lower(hex(c.image_sha)), c.label, cover.sha256 IS NOT NULL
-             FROM (SELECT 1)
-             LEFT JOIN library_series_cover cover ON cover.root_id = $root AND cover.series_key = $series
-             LEFT JOIN candidates c ON c.image_sha = cover.sha256;
-            """;
-        bool hasLocalCover;
-        SeriesCoverCandidate? guessedCover;
-        using (var row = command.ExecuteReader())
+        var automatic = ReadAutomaticSeriesCover(command);
+        command.Parameters.AddWithValue("$automaticCover", (object?)automatic?.Sha256 ?? DBNull.Value);
+        SeriesCoverCandidate? guessedCover = null;
+        if (automatic is not null)
         {
-            row.Read();
-            hasLocalCover = row.GetBoolean(2);
-            guessedCover = !row.IsDBNull(1) ? new(row.GetString(0), row.GetString(1)) : null;
+            command.CommandText = candidates + " SELECT lower(hex(image_sha)) FROM candidates WHERE image_sha = $automaticCover;";
+            if (command.ExecuteScalar() is string id) guessedCover = new(id, automatic.RelativePath);
         }
 
         string? preferredCandidateId = null;
@@ -107,18 +101,18 @@ internal sealed partial class LibraryStore
         command.CommandText = candidates + " SELECT COUNT(*) FROM candidates;";
         var total = (long)command.ExecuteScalar()!;
         command.CommandText = candidates + """
-             SELECT lower(hex(image_sha)), label FROM candidates
+             SELECT lower(hex(image_sha)), CASE WHEN image_sha = $automaticCover THEN $automaticLabel ELSE label END FROM candidates
              ORDER BY image_sha = $automaticCover DESC, label COLLATE NOCASE, image_sha
              LIMIT $limit OFFSET $offset;
             """;
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
-        command.Parameters.AddWithValue("$automaticCover", guessedCover is null ? DBNull.Value : Convert.FromHexString(guessedCover.Id));
+        command.Parameters.AddWithValue("$automaticLabel", (object?)automatic?.RelativePath ?? DBNull.Value);
         var items = new List<SeriesCoverCandidate>(limit);
         using var rows = command.ExecuteReader();
         while (rows.Read()) items.Add(new(rows.GetString(0), rows.GetString(1)));
         return new(total, items, preferred?.Label, preferredCandidateId,
-            hasLocalCover, metadata is not null, guessedCover, releaseCover);
+            automatic is not null, metadata is not null, guessedCover, releaseCover);
     }
 
     private static SeriesCoverPicture? ReadCoverCandidate(SqliteCommand command, string id, bool published)

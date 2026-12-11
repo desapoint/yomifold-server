@@ -1463,6 +1463,7 @@ def verify_external_metadata(executable, fixture):
                 "coverImage": {"medium": "https://s4.anilist.co.invalid/file/anilistcdn/media/manga/cover/fake.jpg"}}
 
     shared_work = {"id": 789, "title": {"english": "Shared work fixture"}, "chapters": 4, "volumes": 2}
+    shared_cover_work = {"id": 790, "title": {"english": "Linked cover fixture"}, "chapters": 26, "volumes": 1}
     bulk_works = {identifier: {"id": identifier, "title": {"english": f"Batch refresh fixture {label}"},
                               "description": "Provider description" if identifier == 142 else None}
                   for identifier, label in ((142, "North"), (143, "South"), (144, "Matched Local"))}
@@ -1510,6 +1511,8 @@ def verify_external_metadata(executable, fixture):
                 response = {"data": {"Media": no_cover}}
             elif variables == {"id": 789}:
                 response = {"data": {"Media": shared_work}}
+            elif variables == {"id": 790}:
+                response = {"data": {"Media": shared_cover_work}}
             elif variables.get("id") in bulk_works:
                 bulk_reads.append(variables["id"])
                 response = {"data": {"Media": bulk_works[variables["id"]]}}
@@ -1728,6 +1731,7 @@ def verify_external_metadata(executable, fixture):
                 assert item["chapter"] == "1" and item["contentId"] and item["readableFiles"] == 1
                 assert json.loads(browser.request(single + "/chapter-releases?chapter=1&published=true", 200))[0]["contentId"] == item["contentId"]
                 verify_same_provider_group(browser, root_id, media / "primary")
+                verify_linked_automatic_cover(browser, root_id, media / "primary")
                 root = next(root for root in browser.roots() if root["id"] == root_id)
                 browser.request(f"{LIBRARY_ROOTS}/{root_id}", 200, method="PUT", token=browser.csrf(),
                                 body={"path": root["path"], "kind": "both"})
@@ -2216,6 +2220,41 @@ def verify_same_provider_group(browser, root, path):
     browser.request(canonical + "/cover-preference?published=true", 204, method="PUT", token=browser.csrf(),
                     body={"candidateId": remote_cover["id"]})
     assert browser.request(canonical + "/cover", 200) == browser.request(peer_url + "/cover", 200)
+
+
+def verify_linked_automatic_cover(browser, root, path):
+    chapter, volume = "Blue Box Ch.026.cbz", "Aoi Canon v01.cbz"
+    for filename, width, height in ((chapter, 19, 23), (volume, 29, 37)):
+        with ZipFile(path / filename, "w") as archive:
+            archive.writestr("001.png", synthetic_png(width, 90, 120, width=width, height=height))
+    browser.scan(root)
+    releases = {}
+    for filename in (chapter, volume):
+        result = browser.files(root, "?" + urlencode({"search": filename}))
+        row, = result["items"]
+        assert row["relativePath"] == filename
+        releases[filename] = row
+        series = f"{LIBRARY_ROOTS}/{root}/series/{row['seriesKey']}"
+        browser.request(series + "/metadata", 200, method="PUT", token=browser.csrf(),
+                        body=reviewed_provider_values(browser, series, "anilist", 790))
+
+    work, = browser.series(root, "?view=library&search=Linked+cover+fixture")["items"]
+    assert work["fileCount"] == 2 and work["key"] == releases[chapter]["seriesKey"], work
+    assert releases[chapter]["seriesKey"] != releases[volume]["seriesKey"]
+    series = f"{LIBRARY_ROOTS}/{root}/series/{work['key']}"
+    options = json.loads(browser.request(series + "/cover-options?published=true", 200))
+    assert options["guessedCover"] == options["items"][0] and options["guessedCover"]["label"] == volume, options
+    chapter_cover = next(candidate for candidate in options["items"] if candidate["label"] == chapter)
+    preference = series + "/cover-preference?published=true"
+    browser.request(preference, 204, method="PUT", token=browser.csrf(), body={"candidateId": chapter_cover["id"]})
+    assert webp_dimensions(browser.request(series + "/cover", 200)) == (19, 23)
+    assert webp_dimensions(browser.request(series + "/cover?localOnly=true", 200)) == (29, 37)
+    browser.request(preference, 204, method="DELETE", token=browser.csrf())
+    browser.scan(root)
+    for row in releases.values():
+        alias = f"{LIBRARY_ROOTS}/{root}/series/{row['seriesKey']}"
+        assert webp_dimensions(browser.request(alias + "/cover", 200)) == (29, 37)
+    assert webp_dimensions(browser.request(f"/api/yomi/v1/series/{root}/{work['key']}/cover", 200)) == (29, 37)
 
 
 def verify_yomi_reading(owner, root_id, path):

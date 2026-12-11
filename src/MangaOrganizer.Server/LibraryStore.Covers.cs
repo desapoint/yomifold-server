@@ -48,9 +48,8 @@ internal sealed partial class LibraryStore
     public SeriesCoverPicture? ReadCover(Guid rootId, string seriesKey, bool highResolution = false, bool localOnly = false)
     {
         using var database = OpenCoverDatabase();
-        using var command = database.CreateCommand();
-        command.Parameters.AddWithValue("$root", rootId);
-        command.Parameters.AddWithValue("$series", seriesKey);
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, rootId, seriesKey, published: true);
         if (!localOnly && GroupExists(command) && ReadPreferredCover(command) is { } preferred &&
             (preferred.Data is not null || preferred.Provider is { } provider && MetadataProviderSettings.AllowsAutomatic(this, provider)))
         {
@@ -60,24 +59,34 @@ internal sealed partial class LibraryStore
                 ? preferred with { ProviderUrl = larger } : preferred;
         }
 
-        command.CommandText = """
-            SELECT folder.path, cover.relative_path, cover.size, cover.modified_at, cover.archive_entry, cover.sha256, image.data
-            FROM library_series_cover cover JOIN library_folder folder ON folder.root_id = cover.root_id
-            LEFT JOIN artwork.image image ON image.sha256 = cover.sha256
-            WHERE cover.root_id = $root AND cover.series_key = $series;
-            """;
-        using var rows = command.ExecuteReader();
-        if (!rows.Read()) return null;
-        if (!rows.IsDBNull(6)) return new(rows.GetFieldValue<byte[]>(6), null);
+        if (ReadAutomaticSeriesCover(command) is not { } source) return null;
+        if (new CoverCache(database, transaction).Read(source.Sha256) is { } image) return new(image, null);
 
         // Populate older series cover records on their first request after an upgrade.
-        var path = rows.GetString(0);
-        var source = new CoverSource(rows.GetString(1), rows.GetInt64(2), rows.GetDateTimeOffset(3),
-            rows.IsDBNull(4) ? null : rows.GetString(4), rows.GetFieldValue<byte[]>(5));
-        rows.Close();
+        command.CommandText = "SELECT path FROM library_folder WHERE root_id = $root;";
+        var path = command.ExecuteScalar() as string;
+        transaction.Commit();
         var cache = new CoverCache(database);
-        return CoverArt.Read(path, source) is { } original && cache.Store(original) is { } digest
+        return path is not null && CoverArt.Read(path, source) is { } original && cache.Store(original) is { } digest
             && cache.Read(digest) is { } data ? new(data, null) : null;
+    }
+
+    private static CoverSource? ReadAutomaticSeriesCover(SqliteCommand command)
+    {
+        var linked = ReadSeriesGroup(command).Length > 1;
+        command.CommandText = """
+            SELECT f.relative_path, f.size, f.modified_at, f.archive_entry, f.sha256
+            FROM library_series_cover f WHERE f.root_id = $root AND
+            """ + " " + (linked ? GroupSeriesKeys + " AND f.archive_entry IS NULL" : "f.series_key = $series") +
+            " ORDER BY f.series_key LIMIT 1;";
+        using (var row = command.ExecuteReader())
+            if (row.Read()) return new(row.GetString(0), row.GetInt64(1), row.GetDateTimeOffset(2),
+                ReadText(row, 3), row.GetFieldValue<byte[]>(4));
+
+        if (!linked) return null;
+        // A linked Library card can contain releases from several scan groups. Rank the same published files as the card lists.
+        command.CommandText = RankedArchiveCoverQuery + "WHERE f.root_id = $root AND " + GroupSeriesKeys + SeriesVisibility(true);
+        return ReadRankedArchiveCover(command);
     }
 
     public byte[]? ReadFileCover(Guid rootId, string fileId)
