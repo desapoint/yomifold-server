@@ -73,6 +73,9 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$layout", payload);
         command.Parameters.AddWithValue("$sources", JsonSerializer.Serialize(sources.Select(source => source.Key)));
         command.Parameters.AddWithValue("$sequences", JsonSerializer.Serialize(layout.PageSequences()));
+        var entries = layout.Items.Where(item => item.Kind == "chapter").Select(item => item.Id).Append(ReleaseLayout.OtherPages)
+            .Select(node => new { Id = MihonLayoutId(id, node), Node = node });
+        command.Parameters.AddWithValue("$entries", JsonSerializer.Serialize(entries));
         command.CommandText = """
             INSERT INTO publication_release(id, work_id, revision)
             SELECT $release, $workId, $revision
@@ -92,6 +95,9 @@ internal sealed partial class LibraryStore
             SELECT $release, sequence.value ->> 'Node', sequence.value ->> 'Extra', page.key,
                 page.value ->> 'ContentId', page.value ->> 'Manifest', page.value ->> 'Index'
             FROM json_each($sequences) sequence JOIN json_each(sequence.value, '$.Pages') page;
+            DELETE FROM mihon_release_entry WHERE release_id = $release;
+            INSERT INTO mihon_release_entry(id, release_id, node)
+            SELECT value ->> 'Id', $release, value ->> 'Node' FROM json_each($entries);
             """;
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -108,7 +114,9 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$revision", revision);
         command.CommandText = """
             UPDATE publication_release AS release SET retired = 1
-            WHERE release.id = $release AND release.revision = $revision AND
+            WHERE release.id = $release AND release.revision = $revision
+                AND NOT EXISTS (SELECT 1 FROM mihon_release_export export WHERE export.release_id = release.id)
+                AND
             """ + " " + ReleaseLayoutScope + ";";
         if (command.ExecuteNonQuery() != 1) return false;
         command.CommandText = "DELETE FROM publication_release_source WHERE release_id = $release;";

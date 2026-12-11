@@ -108,6 +108,7 @@ internal static class DatabaseMigrations
         new("0094-cover-etags", (database, command, _) => CoverCache.BackfillPreferredEntityTags(database, command)),
         new("0095-reader-page-manifests"),
         new("0096-publication-release-layouts"),
+        new("0097-mihon-release-export"),
     ];
 
     public static int Apply(string dataDirectory)

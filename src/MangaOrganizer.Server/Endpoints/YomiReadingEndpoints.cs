@@ -7,6 +7,8 @@ namespace MangaOrganizer.Server;
 
 internal static class YomiReadingEndpoints
 {
+    private static readonly object MihonRequest = new();
+
     private sealed record ReadingItem(string ContentId, string Title, string? Volume, string? Chapter, string? FirstChapter);
 
     public static void MapYomiReading(this RouteGroupBuilder api, Guid serverId)
@@ -28,8 +30,11 @@ internal static class YomiReadingEndpoints
         var reading = api.MapGroup("/yomi/v1").AddEndpointFilter((invocation, next) =>
         {
             var context = invocation.HttpContext;
-            if (context.User.Identity?.IsAuthenticated != true && !IsReaderRequest(context))
-                return ValueTask.FromResult<object?>(Results.Unauthorized());
+            if (context.User.Identity?.IsAuthenticated != true)
+            {
+                if (!IsReaderRequest(context)) return ValueTask.FromResult<object?>(Results.Unauthorized());
+                context.Items[MihonRequest] = true;
+            }
             if (context.Request.Query.TryGetValue("server", out var expected) &&
                 (!Guid.TryParse(expected, out var requestedServer) || requestedServer != serverId))
                 return ValueTask.FromResult<object?>(Results.Conflict());
@@ -47,11 +52,13 @@ internal static class YomiReadingEndpoints
         reading.MapGet("/series/latest", (int? offset, int? limit, LibraryStore store) =>
             ReadSeries(store, offset, limit, SeriesFilters.Empty, sort: "added"));
 
-        reading.MapGet("/series/{root:guid}/{key}", (Guid root, string key, LibraryStore store, BookReader books, CancellationToken cancellation) =>
+        reading.MapGet("/series/{root:guid}/{key}", (Guid root, string key, LibraryStore store, BookReader books, HttpContext context,
+            CancellationToken cancellation) =>
         {
             if (ReadPublishedSeries(store, root, key, includeCoverRevision: true) is not { } series) return Results.NotFound();
-            var chapters = ReadItems(store, books, root, series.Key, cancellation)
-                .Select(item => new { item.ContentId, item.Title, item.Chapter });
+            var exported = context.Items.ContainsKey(MihonRequest) ? store.ReadMihonReleaseEntries(root, series.Key) : null;
+            var chapters = exported ?? ReadItems(store, books, root, series.Key, cancellation)
+                .Select(item => new MihonReleaseEntry(item.ContentId, item.Title, item.Chapter)).ToArray();
             var metadata = store.ReadPublishedMetadata(root, series.Key);
             return Results.Ok(new
             {
@@ -73,9 +80,15 @@ internal static class YomiReadingEndpoints
         });
 
         reading.MapGet("/chapters/{root:guid}/{contentId}", (Guid root, string contentId, BookReader books,
-            LibraryStore store, CancellationToken cancellation) =>
+            LibraryStore store, HttpContext context, CancellationToken cancellation) =>
         {
             if (!ReaderEndpoints.TryContentId(contentId, out var content)) return Results.NotFound();
+            if (context.Items.ContainsKey(MihonRequest) && store.ReadMihonLayoutIdentity(root, content) is { } layout)
+            {
+                var count = store.ReadReleasePageCount(root, layout.SeriesKey, layout.ReleaseId, layout.Revision, layout.Node, extras: false);
+                return count is > 0 && layout.PageRevision is { } revision
+                    ? Results.Ok(new { PageCount = count, PageRevision = revision }) : ReaderEndpoints.Unavailable();
+            }
             var slice = store.ReadYomiChapterSlice(root, content);
             var book = books.Open(slice?.ContentId ?? content, cancellation, publishedRoot: root);
             if (book is null) return ReaderEndpoints.Unavailable();
@@ -86,6 +99,14 @@ internal static class YomiReadingEndpoints
             string? revision, BookReader books, LibraryStore store, HttpContext context, CancellationToken cancellation) =>
         {
             if (!ReaderEndpoints.TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
+            if (context.Items.ContainsKey(MihonRequest) && store.ReadMihonLayoutIdentity(root, content) is { } layout)
+            {
+                if (layout.PageRevision is not { } active ||
+                    revision != active.ToString(System.Globalization.CultureInfo.InvariantCulture)) return Results.Conflict();
+                var page = store.ReadReleasePage(root, layout.SeriesKey, layout.ReleaseId, layout.Revision, layout.Node, extras: false, index);
+                return page is null ? Results.NotFound() : ReaderEndpoints.ReadPage(context, books, store, page.ContentId,
+                    page.Index, null, cancellation, publishedRoot: root, virtualManifest: page.Manifest);
+            }
             var slice = store.ReadYomiChapterSlice(root, content);
             if (slice is null) return ReaderEndpoints.ReadPage(context, books, store, content, index, revision, cancellation, publishedRoot: root);
             var manifest = books.CachedManifest(slice.ContentId) ?? books.Open(slice.ContentId, cancellation, publishedRoot: root)?.Manifest;

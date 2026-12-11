@@ -22,6 +22,8 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE mihon_release_entry;
+        DROP TABLE mihon_release_export;
         DROP TABLE publication_release_page;
         DROP TABLE publication_release_source;
         DROP TABLE publication_release_revision;

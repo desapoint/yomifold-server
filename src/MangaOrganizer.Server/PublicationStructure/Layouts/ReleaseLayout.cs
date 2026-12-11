@@ -8,6 +8,7 @@ internal sealed record ReleaseLayoutItem(string Id, string? ParentId, string Kin
 internal sealed record ReleaseLayout(string Name, string? Language, string? Publisher, string? Description, ReleaseLayoutItem[] Items)
 {
     public const int MaxItems = 16_000;
+    public const string OtherPages = "other-pages";
 
     public bool IsValid()
     {
@@ -51,25 +52,29 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
             pages.Add(page);
         }
 
-        void Visit(string node)
+        void Visit(string node, bool chapter)
         {
             foreach (var item in children[node.Length == 0 ? null : node])
             {
                 if (item.Page is { } page)
                 {
                     if (item.Extra) Append(node, true, page);
-                    else foreach (var ancestor in ancestors) Append(ancestor, false, page);
+                    else
+                    {
+                        foreach (var ancestor in ancestors) Append(ancestor, false, page);
+                        if (!chapter) Append(OtherPages, false, page);
+                    }
                 }
                 else
                 {
                     ancestors.Add(item.Id);
-                    Visit(item.Id);
+                    Visit(item.Id, item.Kind == "chapter");
                     ancestors.RemoveAt(ancestors.Count - 1);
                 }
             }
         }
 
-        Visit("");
+        Visit("", chapter: false);
         return sequences.Select(entry => new ReleasePageSequence(entry.Key.Node, entry.Key.Extra, entry.Value));
     }
 

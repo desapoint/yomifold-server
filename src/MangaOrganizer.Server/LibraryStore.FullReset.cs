@@ -47,6 +47,8 @@ internal sealed partial class LibraryStore
         ClearTable("chapter_automatic_mapping", "Automatic chapter mappings", "source_id"),
         ClearTable("canonical_chapter_mapping", "Reviewed chapter mappings", "source_id"),
         ClearTable("canonical_chapter", "Chapter identities", "id"),
+        ClearTable("mihon_release_entry", "Mihon layout entries", "id"),
+        ClearTable("mihon_release_export", "Mihon release selections", "root_id, work_id"),
         ClearTable("publication_release_page", "Publication layout page sequences", "release_id, node, extra, ordinal"),
         ClearTable("publication_release_source", "Publication layout sources", "release_id, content_id"),
         ClearTable("publication_release_revision", "Publication layout revisions", "release_id, revision"),

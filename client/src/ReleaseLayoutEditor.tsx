@@ -12,6 +12,7 @@ type Layout = { name: string; language?: string; publisher?: string; description
 type Edition = { id: string; revision: number; isDefault: boolean; layout: Layout };
 type Summary = { id: string; revision: number; name: string; isDefault?: boolean };
 type Revision = { revision: number; savedAt: string };
+type MihonExport = { releaseId: string; order: 'layout' | 'number'; numbering: 'release' | 'sequential' };
 type Draft = { baseline: Layout | null; revision: number; past: Layout[]; current: Layout; future: Layout[] };
 const visibleLimit = 80;
 const assignmentModes = [{ value: 'move', label: 'Move' }, { value: 'add', label: 'Add' }] as const;
@@ -54,6 +55,8 @@ export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const [mihon, setMihon] = useState<MihonExport | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const draft = drafts[selected];
   const summary = releases.find(item => item.id === selected);
@@ -255,6 +258,31 @@ export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }
     } catch (failure) { failed(failure); }
   }
 
+  async function openExport() {
+    try {
+      const { export: choice } = await request<{ export: MihonExport | null }>(url + '/mihon');
+      setMihon(choice ?? { releaseId: '', order: 'layout', numbering: 'sequential' });
+      setExportOpen(true);
+    } catch (failure) { failed(failure); }
+  }
+
+  async function saveExport() {
+    if (!mihon || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const response = await fetch(url + '/mihon', { method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        body: JSON.stringify({ export: mihon.releaseId ? mihon : null }) });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(failure?.message ?? 'Could not save Mihon export.');
+      }
+      setExportOpen(false);
+    } catch (failure) { failed(failure); } finally { setSaving(false); }
+  }
+
   function close() {
     if (saving) return;
     if (changed) setConfirmClose(true);
@@ -273,9 +301,26 @@ export function ReleaseLayoutEditor({ url, rootId, files, onClose, onSignedOut }
         <Button icon={Undo2} variant="ghost" disabled={!draft?.past.length} onClick={() => step(true)}>Undo</Button>
         <Button icon={Redo2} variant="ghost" disabled={!draft?.future.length} onClick={() => step(false)}>Redo</Button>
         <Button variant="ghost" disabled={!draft?.revision} onClick={() => void prior()}>History</Button>
+        <Button variant="ghost" onClick={() => void openExport()}>Mihon export</Button>
         {summary && !summary.isDefault && <Button icon={Trash2} variant="ghost" disabled={!draft?.revision || dirty(draft)}
           onClick={() => setConfirmRemoval(true)}>Remove release</Button>}
       </div>
+      {exportOpen && mihon && <section className="grid gap-2 rounded-lg border border-line p-3" aria-label="Mihon export">
+        <h3 className="m-0 text-sm">Mihon export</h3>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Select label="Export release" value={mihon.releaseId} onChange={releaseId => setMihon({ ...mihon, releaseId })}
+            options={[{ value: '', label: 'Existing library chapters' },
+              ...releases.filter(release => release.revision > 0).map(release => ({ value: release.id, label: release.name }))]} />
+          <Select label="Export order" value={mihon.order} onChange={order => setMihon({ ...mihon, order })}
+            options={[{ value: 'layout', label: 'Release order' }, { value: 'number', label: 'Volume and chapter number' }]} />
+          <Select label="Mihon chapter numbers" value={mihon.numbering} onChange={numbering => setMihon({ ...mihon, numbering })}
+            options={[{ value: 'sequential', label: 'Sequential numbers' }, { value: 'release', label: 'Release labels' }]} />
+        </div>
+        <div className="action-row">
+          <Button variant="secondary" onClick={() => setExportOpen(false)}>Cancel</Button>
+          <Button onClick={() => void saveExport()}>Save Mihon export</Button>
+        </div>
+      </section>}
       {confirmRemoval && <div className="action-row rounded-lg border border-line p-3">
         <span className="text-sm">Remove {layout?.name} and keep its source files?</span>
         <Button variant="secondary" onClick={() => setConfirmRemoval(false)}>Cancel</Button>

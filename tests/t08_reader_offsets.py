@@ -135,9 +135,43 @@ def verify_offsets(executable, fixture):
                           body={"scope": "library-series", "ids": [offset_series]}))
         assert blocked["items"] == [] and len(blocked["exclusions"]) == 3, blocked
         assert all("saved release layout" in item["reason"] for item in blocked["exclusions"])
+        token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        yomi = Browser(url)
+        mobile_series = f"/api/yomi/v1/series/{root}/{offset_series}"
+        legacy_mobile = get(mobile_series)["chapters"]
+        assert json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"] == legacy_mobile
+
+        export_url = releases_url + "/mihon"
+        export = {"releaseId": other_url.rsplit("/", 1)[-1], "order": "layout", "numbering": "sequential"}
+        owner.request(export_url, 204, method="PUT", token=owner.csrf(), body={"export": export})
+        assert get(export_url) == {"export": export}
+        assert get(mobile_series)["chapters"] == legacy_mobile
+        exported = json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"]
+        chapter_item, other_item = exported
+        assert chapter_item["chapter"] == "1" and other_item["title"] == "Other mapped pages"
+        mobile_chapter = f"/api/yomi/v1/chapters/{root}/{chapter_item['contentId']}"
+        metadata = json.loads(yomi.request(mobile_chapter, 200, bearer=token))
+        assert metadata["pageCount"] == 2
+        old_mobile_page = mobile_chapter + f"/pages/0?revision={metadata['pageRevision']}"
+        assert yomi.request(old_mobile_page, 200, bearer=token) == synthetic_png(48, 30, 40)
+        other_pages = f"/api/yomi/v1/chapters/{root}/{other_item['contentId']}"
+        other_metadata = json.loads(yomi.request(other_pages, 200, bearer=token))
+        assert other_metadata["pageCount"] == 1
+        assert yomi.request(other_pages + f"/pages/0?revision={other_metadata['pageRevision']}", 200, bearer=token) == synthetic_png(44, 30, 40)
+        owner.request(mobile_chapter, 422)
+        assert save_layout(other_url, "Alternate", 3, list(reversed(layout["items"])))["revision"] == 4
+        assert json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"] == exported
+        yomi.request(old_mobile_page, 409, bearer=token)
+        current_mobile = json.loads(yomi.request(mobile_chapter, 200, bearer=token))
+        assert yomi.request(mobile_chapter + f"/pages/0?revision={current_mobile['pageRevision']}", 200,
+                            bearer=token) == synthetic_png(45, 30, 40)
+
         owner.request(default_url + "?revision=1", 409, method="DELETE", token=owner.csrf())
         owner.request(other_url + "?revision=1", 409, method="DELETE", token=owner.csrf())
-        owner.request(other_url + "?revision=3", 204, method="DELETE", token=owner.csrf())
+        owner.request(other_url + "?revision=4", 409, method="DELETE", token=owner.csrf())
+        owner.request(export_url, 204, method="PUT", token=owner.csrf(), body={"export": None})
+        assert json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"] == legacy_mobile
+        owner.request(other_url + "?revision=4", 204, method="DELETE", token=owner.csrf())
         owner.request(other_url + "/sequence/0?revision=3", 404)
         assert get(releases_url)[0]["id"] == default["id"] and len(get(releases_url)) == 1
         assert second_path.is_file()
@@ -162,7 +196,6 @@ def verify_offsets(executable, fixture):
             hidden_folder.rename(folder_path)
         virtual_id = next(item["contentId"] for item in prior_slices if item["chapter"] == "2")
         virtual = f"/api/yomi/v1/chapters/{root}/{virtual_id}"
-        token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
         assert get(virtual, bearer=token)["pageCount"] == 2
         assert owner.request(virtual + "/pages/0", 200, bearer=token) == synthetic_png(53, 30, 40)
         old_etag = owner.headers["ETag"]

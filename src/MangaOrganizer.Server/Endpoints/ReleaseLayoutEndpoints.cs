@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace MangaOrganizer.Server;
 
 internal sealed record ReleaseLayoutSave(long Revision, ReleaseLayout? Layout);
+internal sealed record MihonExportChange(MihonReleaseExport? Export);
 
 internal static class ReleaseLayoutEndpoints
 {
@@ -13,6 +14,19 @@ internal static class ReleaseLayoutEndpoints
         releases.MapGet("", (Guid root, string seriesKey, LibraryStore store) =>
             LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadReleaseLayouts(root, seriesKey.ToLowerInvariant()) is { } layouts
                 ? Results.Ok(layouts) : Results.NotFound());
+
+        releases.MapGet("/mihon", (Guid root, string seriesKey, LibraryStore store) =>
+            LibraryEndpoints.IsSeriesKey(seriesKey)
+                ? Results.Ok(new { Export = store.ReadMihonReleaseExport(root, seriesKey.ToLowerInvariant()) }) : Results.NotFound());
+
+        releases.MapPut("/mihon", async (Guid root, string seriesKey, MihonExportChange change, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) || change.Export?.IsValid() == false)
+                return Results.BadRequest();
+            return store.SaveMihonReleaseExport(root, seriesKey.ToLowerInvariant(), change.Export)
+                ? Results.NoContent() : Results.Conflict(new { message = "Choose a saved release layout with mapped pages." });
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         releases.MapGet("/{id}", (Guid root, string seriesKey, string id, long? revision, LibraryStore store) =>
             Valid(seriesKey, id) && revision is null or >= 0 && store.ReadReleaseLayout(root, seriesKey.ToLowerInvariant(), id, revision) is { } layout
@@ -39,7 +53,7 @@ internal static class ReleaseLayoutEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || !Valid(seriesKey, id) || revision <= 0)
                 return Results.BadRequest();
             return store.RetireReleaseLayout(root, seriesKey.ToLowerInvariant(), id, revision)
-                ? Results.NoContent() : Results.Conflict(new { message = "This release changed or is the current Default release." });
+                ? Results.NoContent() : Results.Conflict(new { message = "This release changed, is the current Default, or is selected for Mihon export." });
         });
 
         releases.MapGet("/{id}/sequence", ([AsParameters] ReleaseSequenceRequest query, LibraryStore store) =>

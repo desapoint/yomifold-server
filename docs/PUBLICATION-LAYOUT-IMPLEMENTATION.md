@@ -33,11 +33,17 @@ An explicit save records an immutable snapshot and a revision, then updates the 
 
 The Library chapter and volume map exposes layout editing under **Editions → Manage release layouts**. It supports independent layout and structure copies, ordered page assignments, Extras, per-release drafts, explicit saves, session undo/redo and loading earlier revisions into a draft. File and edition coverage editors remain available. The visible Tools label and canonical URL use Releases, and legacy Versions URLs still resolve.
 
+## Mihon export slice
+
+A series can opt into exporting one saved release layout to token-authenticated Mihon clients. Export order and numbering are separate from Web and Yomifold Android preferences. A chapter's opaque ID stays stable while its layout revision changes. Stale page URLs are rejected and the refreshed chapter manifest supplies the current revision. Normal pages outside chapters are available in a separate reading entry. The extension's existing wire format carries the sequence without an APK change.
+
+Local API smoke covers legacy catalog parity, cookie-versus-token scope, exact cross-archive bytes, supplementary pages, stale revisions, stable IDs and switching back to the existing catalog. Stock Mihon sort behavior and actual device reading and downloads still need qualification.
+
 ## Remaining gates
 
-- [ ] T09: persisted, revisioned reading entries from stable layouts and verified legacy slice compatibility.
+- [ ] T09: finish virtual-entry lifecycle and compatibility across all native readers. Legacy slices and Mihon layout entries already have separate resolution and regression coverage.
 - [ ] T16–T17: project existing verified associations into the editable Default, finish source metadata consolidation and canonical chapter-portion correspondence. The explicit layout and ordered page storage are in place.
 - [ ] T11, T18 and T22: full source trees, search and reciprocal locate, shared Auto-map, atomic cross-release moves and correspondence review. The first editor handles manual assignments and explicit revision saves.
 - [ ] T19–T20: release-scoped Import and scan assignment, release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
-- [ ] T10 and T21: release-aware Web and Android reading, Mihon export and device qualification.
+- [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.
