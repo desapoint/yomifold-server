@@ -60,9 +60,30 @@ else
   fi
 fi
 
+native_targets='["win-x64","linux-x64","linux-arm64"]'
+docker_targets='["amd64","arm64"]'
+if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+  native_targets='["linux-x64","win-x64"]'
+  docker_targets='["amd64"]'
+  # Compare the tested merge ref with its base. Run Windows checks if the base is unavailable.
+  if [[ "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] &&
+    git diff --quiet --no-ext-diff "$PR_BASE_SHA" "$GITHUB_SHA" -- \
+      .github/workflows/release.yml packaging/windows/ packaging/release-plan.sh packaging/portable-manifest.py docs/INSTALL.md \
+      src/MangaOrganizer.Server/Scanning/ src/MangaOrganizer.Server/Storage/Scanning/ \
+      src/MangaOrganizer.Server/LibraryStore.cs src/MangaOrganizer.Server/LibraryStore.Settings.cs \
+      src/MangaOrganizer.Server/LibraryEndpoints.cs src/MangaOrganizer.Server/Program.cs \
+      src/MangaOrganizer.Server/MangaOrganizer.Server.csproj src/MangaOrganizer.Server/packages.lock.json \
+      ':(glob)src/MangaOrganizer.Server/Windows*' ':(glob)src/MangaOrganizer.Server/*Update*.cs' \
+      tests/windows_update_smoke.py tests/t05_scan_evidence.py; then
+    native_targets='["linux-x64"]'
+  fi
+fi
+
 {
   echo 'build=true'
   echo "publish=$publish"
+  echo "native_targets=$native_targets"
+  echo "docker_targets=$docker_targets"
   echo "prerelease=$prerelease"
   echo "tag=$tag"
   echo "pr=$number"

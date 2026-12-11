@@ -7989,8 +7989,18 @@ def verify_existing_intake_match(executable, fixture):
         assert owner.files(archive_root, "?view=library")["total"] == 4
 
 
+def verify_package_webui(browser):
+    html = browser.request("/", 200).decode()
+    assert "<title>Yomifold Server</title>" in html
+    (script,) = re.findall(r'<script[^>]+src="([^"]+)"', html)
+    assert browser.request(script, 200)
+    (stylesheet,) = re.findall(r'<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"', html)
+    assert browser.request(stylesheet, 200)
+    assert browser.headers.get_content_type() == "text/css"
+
+
 def verify_installed_app(executable, fixture):
-    """Check the installed payload without repeating the portable functional suite."""
+    """Check the packaged payload and database startup."""
     media = fixture / "installed-media"
     create_media_fixture(media)
     password = uuid4().hex
@@ -7998,13 +8008,7 @@ def verify_installed_app(executable, fixture):
     with start_app(executable, data, media, password) as url:
         wait_for_server(url)
         browser = Browser(url)
-        html = browser.request("/", 200).decode()
-        assert "<title>Yomifold Server</title>" in html
-        (script,) = re.findall(r'<script[^>]+src="([^"]+)"', html)
-        assert browser.request(script, 200)
-        (stylesheet,) = re.findall(r'<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"', html)
-        assert browser.request(stylesheet, 200)
-        assert browser.headers.get_content_type() == "text/css"
+        verify_package_webui(browser)
         browser.request("/api/server", 401)
         browser.sign_in(password)
         identity = browser.server_id()
@@ -8035,7 +8039,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--app", type=Path, help="published executable")
     mode.add_argument("--image", help="built Docker image")
-    mode.add_argument("--installed-app", type=Path, help="installed executable (targeted package smoke)")
+    mode.add_argument("--installed-app", type=Path, help="packaged executable (targeted package smoke)")
     target = parser.parse_args()
     with tempfile.TemporaryDirectory() as fixture:
         if target.installed_app:
