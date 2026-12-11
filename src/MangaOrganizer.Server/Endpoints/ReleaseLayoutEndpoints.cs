@@ -4,6 +4,10 @@ using Microsoft.AspNetCore.Mvc;
 namespace MangaOrganizer.Server;
 
 internal sealed record ReleaseLayoutSave(long Revision, ReleaseLayout? Layout);
+internal sealed record ReleaseLayoutMutation(string Id, long Revision, ReleaseLayout? Layout)
+{
+    public bool IsValid() => ReleaseLayout.IsId(Id, 32) && Revision is >= 0 and < long.MaxValue && Layout?.IsValid() == true;
+}
 internal sealed record MihonExportChange(MihonReleaseExport? Export);
 
 internal static class ReleaseLayoutEndpoints
@@ -49,15 +53,31 @@ internal static class ReleaseLayoutEndpoints
             Valid(seriesKey, id) && store.ReadReleaseLayoutHistory(root, seriesKey.ToLowerInvariant(), id) is { } history
                 ? Results.Ok(history) : Results.NotFound());
 
+        releases.MapPut("", async (Guid root, string seriesKey, ReleaseLayoutMutation?[] changes,
+            LibraryStore store, BookReader books, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
+                changes.Length is < 1 or > 50 || changes.Any(change => change?.IsValid() != true) ||
+                changes.Select(change => change!.Id).Distinct(StringComparer.Ordinal).Count() != changes.Length)
+                return Results.BadRequest();
+            var batch = changes.Select(change => change!).ToArray();
+            if (!VerifySources(root, batch, books, cancellationToken)) return LayoutChanged();
+            return store.SaveReleaseLayouts(root, seriesKey.ToLowerInvariant(), owner, batch) is { } saved
+                ? Results.Ok(saved) : LayoutChanged();
+        }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
+
         releases.MapPut("/{id}", async (Guid root, string seriesKey, string id, ReleaseLayoutSave change,
-            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+            LibraryStore store, BookReader books, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!await antiforgery.IsRequestValidAsync(context) || !Valid(seriesKey, id) ||
                 change.Revision < 0 || change.Revision == long.MaxValue || change.Layout?.IsValid() != true)
                 return Results.BadRequest();
-            return store.SaveReleaseLayout(root, seriesKey.ToLowerInvariant(), id, change.Revision, owner, change.Layout) is { } saved
-                ? Results.Ok(saved) : Results.Conflict(new { message = "The layout or one of its source files changed. Review the current layout and source pages before saving." });
+            ReleaseLayoutMutation[] batch = [new(id, change.Revision, change.Layout)];
+            if (!VerifySources(root, batch, books, cancellationToken)) return LayoutChanged();
+            return store.SaveReleaseLayouts(root, seriesKey.ToLowerInvariant(), owner, batch) is { } saved
+                ? Results.Ok(saved[0]) : LayoutChanged();
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
 
         releases.MapDelete("/{id}", async (Guid root, string seriesKey, string id, long revision,
@@ -85,6 +105,16 @@ internal static class ReleaseLayoutEndpoints
                 publishedRoot: query.Root, virtualManifest: page.Manifest);
         });
     }
+
+    private static bool VerifySources(Guid root, IReadOnlyList<ReleaseLayoutMutation> batch, BookReader books, CancellationToken cancellationToken) =>
+        batch.SelectMany(change => change.Layout!.Items).Where(item => item.Page is not null)
+            .Select(item => item.Page!.ContentId).Distinct(StringComparer.Ordinal)
+            .All(content => books.VerifyArchive(content, cancellationToken, root));
+
+    private static IResult LayoutChanged() => Results.Conflict(new
+    {
+        message = "A layout or one of its source files changed. Review the current layouts and source pages before saving.",
+    });
 
     private static bool Valid(string series, string id) =>
         LibraryEndpoints.IsSeriesKey(series) && ReleaseLayout.IsId(id, 32);

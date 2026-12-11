@@ -67,6 +67,8 @@ internal sealed partial class ManagedFileOperations
     {
         var root = request.RootId;
         var (source, keep) = QuarantineFiles(root, request.SourceFile!.ToLowerInvariant(), request.KeepRootId ?? root, request.KeepFile!.ToLowerInvariant());
+        if (store.HasLayoutSource(source.ContentId))
+            throw new FileOperationException("Pages from this file are assigned in a saved release layout.");
         VerifyExactCopy(source, keep);
         var id = Guid.NewGuid();
         var targetPath = QuarantineDirectory + "/" + id.ToString("N") + ".recovery";

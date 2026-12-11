@@ -157,6 +157,8 @@ internal sealed partial class LibraryStore
                 AND EXISTS (SELECT 1 FROM library_folder f WHERE f.root_id = op.target_root AND f.path = op.target_base
                     AND (f.managed = 1 OR ($restore = 1 AND op.deletion_kind IS NOT NULL AND f.allow_deletion = 1)))
                 AND NOT EXISTS (SELECT 1 FROM library_root r WHERE r.id IN (op.source_root, op.target_root) AND r.state IN ('queued', 'scanning'))
+                AND ($restore = 1 OR op.quarantine_keep_file IS NULL OR NOT EXISTS (
+                    SELECT 1 FROM publication_release_source used WHERE used.content_id = op.content_id))
                 AND ($restore = 1 OR op.quarantine_keep_root IS NULL OR EXISTS (
                     SELECT 1 FROM library_folder f JOIN library_root r ON r.id = f.root_id
                     WHERE f.root_id = op.quarantine_keep_root AND f.path = op.quarantine_keep_base AND r.state = 'complete'))

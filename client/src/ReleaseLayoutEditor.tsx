@@ -71,7 +71,8 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
   const parent = nodesById.has(destinationId) ? destinationId : null;
   const extras = destination.endsWith(':extra');
   const items = layout?.items.filter(item => item.parentId === parent && !!item.extra === extras) ?? [];
-  const changed = Object.values(drafts).some(dirty);
+  const changed = Object.entries(drafts).filter(([, value]) => dirty(value));
+  const canSave = changed.length > 0 && changed.length <= 50 && changed.every(([, value]) => !!value.current.name.trim());
   const pageOffset = Math.min(offset, Math.max(0, Math.ceil(items.length / visibleLimit) - 1) * visibleLimit);
   const parentsWithChildren = new Set(layout?.items.map(item => item.parentId) ?? []);
   const assigned = layout?.items.filter(item => item.page?.contentId === source?.contentId).length ?? 0;
@@ -276,19 +277,27 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
   }
 
   async function save(close = false) {
-    if (saving || !draft || !layout || !dirty(draft) || !layout.name.trim()) return;
+    if (saving || !canSave) return;
     setSaving(true);
     setError('');
     try {
-      const edition = await request<Edition>(`${url}/${selected}`, { method: 'PUT',
+      const editions = await request<Edition[]>(url, { method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ layout, revision: draft.revision }) });
-      setDrafts(current => ({ ...current, [selected]: { ...draft, revision: edition.revision,
-        current: edition.layout, baseline: edition.layout } }));
-      setReleases(current => current.map(item => item.id === selected ?
-        { id: selected, name: edition.layout.name, revision: edition.revision, isDefault: edition.isDefault } : item));
+        body: JSON.stringify(changed.map(([id, draft]) => ({ id, layout: draft.current, revision: draft.revision }))) });
+      setDrafts(current => {
+        const next = { ...current };
+        for (const edition of editions) {
+          const draft = next[edition.id];
+          if (draft) next[edition.id] = { ...draft, revision: edition.revision, current: edition.layout, baseline: edition.layout };
+        }
+        return next;
+      });
+      setReleases(current => current.map(item => {
+        const edition = editions.find(edition => edition.id === item.id);
+        return edition ? { id: item.id, name: edition.layout.name, revision: edition.revision, isDefault: edition.isDefault } : item;
+      }));
       setHistory(null);
-      if (close && !Object.entries(drafts).some(([id, value]) => id !== selected && dirty(value))) onClose();
+      if (close) onClose();
     } catch (failure) { failed(failure); } finally { setSaving(false); }
   }
 
@@ -345,7 +354,7 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
 
   function close() {
     if (saving) return;
-    if (changed) setConfirmClose(true);
+    if (changed.length > 0) setConfirmClose(true);
     else onClose();
   }
 
@@ -482,8 +491,8 @@ export function ReleaseLayoutEditor({ url, files, onClose, onSignedOut }: {
         <Button variant="secondary" onClick={() => setConfirmClose(false)}>Keep editing</Button>
         <Button variant="ghost" onClick={onClose}>Discard drafts</Button>
       </> : <Button variant="secondary" disabled={saving} onClick={close}>Close</Button>}
-      <Button disabled={saving || !draft || !dirty(draft) || !layout?.name.trim()} onClick={() => void save(confirmClose)}>
-        {saving ? 'Saving…' : confirmClose ? 'Save current release' : 'Save release layout'}</Button>
+      <Button disabled={saving || !canSave} onClick={() => void save(confirmClose)}>
+        {saving ? 'Saving…' : changed.length > 1 ? 'Save release layouts' : 'Save release layout'}</Button>
     </ModalFooter>
   </Modal>;
 }

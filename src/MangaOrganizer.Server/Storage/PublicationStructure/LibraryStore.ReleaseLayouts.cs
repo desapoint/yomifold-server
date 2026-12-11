@@ -53,12 +53,27 @@ internal sealed partial class LibraryStore
         return history;
     }
 
-    public ReleaseLayoutEdition? SaveReleaseLayout(Guid root, string series, string id, long revision, Guid owner, ReleaseLayout layout)
+    public IReadOnlyList<ReleaseLayoutEdition>? SaveReleaseLayouts(Guid root, string series, Guid owner,
+        IReadOnlyList<ReleaseLayoutMutation> changes)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction();
-        using var command = GroupCommand(database, transaction, root, series, published: true);
-        if (ReleaseLayoutWork(command, root) is not { } work) return null;
+        var saved = new List<ReleaseLayoutEdition>(changes.Count);
+        foreach (var change in changes)
+        {
+            using var command = GroupCommand(database, transaction, root, series, published: true);
+            if (ReleaseLayoutWork(command, root) is not { } work ||
+                SaveReleaseLayout(command, work, change.Id, change.Revision, owner, change.Layout!) is not { } edition)
+                return null;
+            saved.Add(edition);
+        }
+        transaction.Commit();
+        return saved;
+    }
+
+    private static ReleaseLayoutEdition? SaveReleaseLayout(SqliteCommand command, string work, string id,
+        long revision, Guid owner, ReleaseLayout layout)
+    {
         var existing = ReadReleaseLayout(command, work, id, null);
         if ((existing?.Revision ?? 0) != revision) return null;
         var sources = layout.Items.Where(item => item.Page is not null)
@@ -100,7 +115,6 @@ internal sealed partial class LibraryStore
             SELECT value ->> 'Id', $release, value ->> 'Node' FROM json_each($entries);
             """;
         command.ExecuteNonQuery();
-        transaction.Commit();
         return new(id, revision + 1, id == work, layout);
     }
 
@@ -171,6 +185,15 @@ internal sealed partial class LibraryStore
         return command.ExecuteScalar() is not null;
     }
 
+    public bool HasLayoutSource(string content)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$content", content);
+        command.CommandText = "SELECT 1 FROM publication_release_source WHERE content_id = $content LIMIT 1;";
+        return command.ExecuteScalar() is not null;
+    }
+
     public bool IsLayoutSource(Guid root, string series, string file, string content)
     {
         using var database = OpenDatabase();
@@ -194,7 +217,8 @@ internal sealed partial class LibraryStore
             FROM reader_page_manifest manifest
             WHERE manifest.content_id = $content AND manifest.page_revision = $pageRevision AND manifest.fingerprint IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM file_operation operation WHERE operation.content_id = manifest.content_id
-                    AND operation.deletion_kind IS NOT NULL AND operation.state IN ('applying', 'restoring'))
+                    AND (operation.deletion_kind IS NOT NULL OR operation.quarantine_keep_file IS NOT NULL)
+                    AND operation.state IN ('applying', 'restoring'))
                 AND EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.content_id = manifest.content_id AND
             """ + " " + GroupSeriesKeys + LibraryVisibility + ");";
         foreach (var source in sources)

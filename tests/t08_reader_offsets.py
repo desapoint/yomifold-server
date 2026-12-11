@@ -132,6 +132,19 @@ def verify_offsets(executable, fixture):
         save_layout(other_url, "Duplicated page", 3, [*layout["items"], {**cover, "id": uuid4().hex}], status=400)
         save_layout(other_url, "Stale page", 3, [reference(first, "0" * 64, 0)], status=409)
         assert get(other_url)["layout"]["name"] == "Alternate"
+        orphan_id = uuid4().hex
+        owner.request(releases_url, 409, method="PUT", token=owner.csrf(),
+                      body=[{"id": orphan_id, "revision": 0, "layout": {"name": "Must roll back", "items": []}},
+                            {"id": default["id"], "revision": 99, "layout": layout}])
+        owner.request(releases_url + "/" + orphan_id, 404)
+        assert get(default_url)["revision"] == 1
+        missing_source = second_path.with_suffix(".hidden")
+        second_path.rename(missing_source)
+        try:
+            save_layout(other_url, "Unavailable source", 3, status=409)
+        finally:
+            missing_source.rename(second_path)
+        assert get(other_url)["revision"] == 3
         folder = next(item for item in owner.roots() if item["id"] == root)
         owner.request(f"{LIBRARY_ROOTS}/{root}", 200, method="PUT", token=owner.csrf(),
                       body={"path": folder["path"], "kind": "library", "allowDeletion": True})
