@@ -1463,6 +1463,7 @@ def verify_external_metadata(executable, fixture):
                 "coverImage": {"medium": "https://s4.anilist.co.invalid/file/anilistcdn/media/manga/cover/fake.jpg"}}
 
     shared_work = {"id": 789, "title": {"english": "Shared work fixture"}, "chapters": 4, "volumes": 2}
+    shared_cover_work = {"id": 790, "title": {"english": "Linked cover fixture"}, "chapters": 26, "volumes": 1}
     bulk_works = {identifier: {"id": identifier, "title": {"english": f"Batch refresh fixture {label}"},
                               "description": "Provider description" if identifier == 142 else None}
                   for identifier, label in ((142, "North"), (143, "South"), (144, "Matched Local"))}
@@ -1510,6 +1511,8 @@ def verify_external_metadata(executable, fixture):
                 response = {"data": {"Media": no_cover}}
             elif variables == {"id": 789}:
                 response = {"data": {"Media": shared_work}}
+            elif variables == {"id": 790}:
+                response = {"data": {"Media": shared_cover_work}}
             elif variables.get("id") in bulk_works:
                 bulk_reads.append(variables["id"])
                 response = {"data": {"Media": bulk_works[variables["id"]]}}
@@ -1728,6 +1731,7 @@ def verify_external_metadata(executable, fixture):
                 assert item["chapter"] == "1" and item["contentId"] and item["readableFiles"] == 1
                 assert json.loads(browser.request(single + "/chapter-releases?chapter=1&published=true", 200))[0]["contentId"] == item["contentId"]
                 verify_same_provider_group(browser, root_id, media / "primary")
+                verify_linked_automatic_cover(browser, root_id, media / "primary")
                 root = next(root for root in browser.roots() if root["id"] == root_id)
                 browser.request(f"{LIBRARY_ROOTS}/{root_id}", 200, method="PUT", token=browser.csrf(),
                                 body={"path": root["path"], "kind": "both"})
@@ -2216,6 +2220,41 @@ def verify_same_provider_group(browser, root, path):
     browser.request(canonical + "/cover-preference?published=true", 204, method="PUT", token=browser.csrf(),
                     body={"candidateId": remote_cover["id"]})
     assert browser.request(canonical + "/cover", 200) == browser.request(peer_url + "/cover", 200)
+
+
+def verify_linked_automatic_cover(browser, root, path):
+    chapter, volume = "Blue Box Ch.026.cbz", "Aoi Canon v01.cbz"
+    for filename, width, height in ((chapter, 19, 23), (volume, 29, 37)):
+        with ZipFile(path / filename, "w") as archive:
+            archive.writestr("001.png", synthetic_png(width, 90, 120, width=width, height=height))
+    browser.scan(root)
+    releases = {}
+    for filename in (chapter, volume):
+        result = browser.files(root, "?" + urlencode({"search": filename}))
+        row, = result["items"]
+        assert row["relativePath"] == filename
+        releases[filename] = row
+        series = f"{LIBRARY_ROOTS}/{root}/series/{row['seriesKey']}"
+        browser.request(series + "/metadata", 200, method="PUT", token=browser.csrf(),
+                        body=reviewed_provider_values(browser, series, "anilist", 790))
+
+    work, = browser.series(root, "?view=library&search=Linked+cover+fixture")["items"]
+    assert work["fileCount"] == 2 and work["key"] == releases[chapter]["seriesKey"], work
+    assert releases[chapter]["seriesKey"] != releases[volume]["seriesKey"]
+    series = f"{LIBRARY_ROOTS}/{root}/series/{work['key']}"
+    options = json.loads(browser.request(series + "/cover-options?published=true", 200))
+    assert options["guessedCover"] == options["items"][0] and options["guessedCover"]["label"] == volume, options
+    chapter_cover = next(candidate for candidate in options["items"] if candidate["label"] == chapter)
+    preference = series + "/cover-preference?published=true"
+    browser.request(preference, 204, method="PUT", token=browser.csrf(), body={"candidateId": chapter_cover["id"]})
+    assert webp_dimensions(browser.request(series + "/cover", 200)) == (19, 23)
+    assert webp_dimensions(browser.request(series + "/cover?localOnly=true", 200)) == (29, 37)
+    browser.request(preference, 204, method="DELETE", token=browser.csrf())
+    browser.scan(root)
+    for row in releases.values():
+        alias = f"{LIBRARY_ROOTS}/{root}/series/{row['seriesKey']}"
+        assert webp_dimensions(browser.request(alias + "/cover", 200)) == (29, 37)
+    assert webp_dimensions(browser.request(f"/api/yomi/v1/series/{root}/{work['key']}/cover", 200)) == (29, 37)
 
 
 def verify_yomi_reading(owner, root_id, path):
@@ -3181,6 +3220,24 @@ def verify_volume_chapters(owner, root_id, path):
     (complete,) = json.loads(owner.request(f"{group_url}/edition-volumes", 200))
     assert complete["id"] == unknown["id"] and complete["state"] == "complete" and complete["available"] == ["21", "22"]
     owner.request(f"{group_url}/edition-volumes", 409, method="PUT", token=owner.csrf(), body=verified)
+    editions_url = f"{group_url}/edition-volumes"
+    owner.request(editions_url, 204, method="PUT", token=owner.csrf(),
+                  body={**manifest, "edition": "Second fixture edition"})
+    owner.request(editions_url, 204, method="PUT", token=owner.csrf(), body={**manifest, "chapters": ["21-23"]})
+    updated = next(item for item in json.loads(owner.request(editions_url, 200)) if item["id"] == complete["id"])
+    assert updated["revision"] != complete["revision"]
+    remove_url = f"{editions_url}/{updated['id']}?revision="
+    owner.request(remove_url + complete["revision"], 409, method="DELETE", token=owner.csrf())
+    owner.request(remove_url + updated["revision"], 400, method="DELETE")
+    outside_series = f"{LIBRARY_ROOTS}/{root_id}/series/{'0' * 64}/edition-volumes/{updated['id']}?revision="
+    owner.request(outside_series + updated["revision"], 409, method="DELETE", token=owner.csrf())
+    before_removal = coverage(unnamed_file)
+    reading_before_removal = json.loads(owner.request(f"{group_url}/details", 200))["volumeReading"]
+    owner.request(remove_url + updated["revision"], 204, method="DELETE", token=owner.csrf())
+    (remaining,) = json.loads(owner.request(editions_url, 200))
+    assert remaining["edition"] == "Second fixture edition"
+    assert coverage(unnamed_file) == before_removal and unnamed_file.is_file()
+    assert json.loads(owner.request(f"{group_url}/details", 200))["volumeReading"] == reading_before_removal
     manual = {"contentId": files[range_file.name]["contentId"], "volume": "2", "chapters": ["9"]}
     owner.request(f"{group_url}/coverage", 204, method="PUT", token=owner.csrf(), body=manual)
     assert coverage(range_file) == [{"volume": "2", "chapter": "9"}]
@@ -4678,7 +4735,10 @@ def verify_group_numbering_review(owner, root, path):
           "[Circle] Journal of the Bay 8 At the Harbor - Part Two (x3200).pdf": "8"}),
     ]
     route = f"{LIBRARY_ROOTS}/{root}/group-series"
-    files = [name for _, names, _ in cases for name in names]
+    range_file, bundle_file, volume_file, blank_file = (
+        f"Grouping Coverage Fixture {suffix}.pdf" for suffix in ("Range", "Bundle", "Complete", "Unassigned"))
+    coverage_files = [range_file, bundle_file, volume_file, blank_file]
+    files = [name for _, names, _ in cases for name in names] + coverage_files
     for name in files:
         (path / name).write_bytes(name.encode())
     owner.scan(root)
@@ -4730,7 +4790,32 @@ def verify_group_numbering_review(owner, root, path):
         else:
             owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": edits})
 
+    indexed = inventory("Grouping")
+    reviewed = [{"fileId": indexed[name]["id"], "contentId": indexed[name]["contentId"], "seriesKey": indexed[name]["seriesKey"]}
+                for name in coverage_files]
+    group = {"seriesKeys": [row["seriesKey"] for row in reviewed], "reviewFiles": reviewed, "title": "Grouping Coverage Fixture"}
+    preview = json.loads(owner.request(route, 200, method="POST", token=owner.csrf(), body={**group, "previewNumbering": True}))
+    proposed = {row["path"]: {"fileId": row["fileId"], "revision": row["revision"]} for row in preview}
+    numbering = [
+        {**proposed[range_file], "volume": "02", "chapters": ["4-6, 5.5"]},
+        {**proposed[bundle_file], "chapters": ["Vol.1 Ch.1-2 + Vol.2 Ch.3-4", "2:Extra: Afterword"]},
+        {**proposed[volume_file], "volume": "03", "chapters": []},
+        {**proposed[blank_file], "volume": "", "chapters": []},
+    ]
+    bad = [*numbering[:-1], {**numbering[-1], "chapters": ["bad range !!!"]}]
+    owner.request(route, 400, method="POST", token=owner.csrf(), body={**group, "numbering": bad})
+    assert {row["seriesKey"] for row in inventory("Grouping").values()} == set(group["seriesKeys"])
+    owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": numbering})
+
     owner.scan(root)
+    grouped = inventory("Grouping")
+    assert len({grouped[name]["seriesKey"] for name in coverage_files}) == 1
+    assert grouped[range_file]["coverage"]["volume"] == "2"
+    assert set(grouped[range_file]["coverage"]["chapters"]) == {"4", "5", "5.5", "6"}
+    bundle = grouped[bundle_file]["coverage"]
+    assert bundle["multipleVolumes"] and set(bundle["chapters"]) == {"1:1", "1:2", "2:3", "2:4", "2:Extra: Afterword"}, bundle
+    assert grouped[volume_file]["coverage"]["volume"] == "3" and grouped[volume_file]["coverage"]["chapters"] == []
+    assert grouped[blank_file]["coverage"]["volume"] is None and grouped[blank_file]["coverage"]["chapters"] == []
     for title, names, expected in cases:
         indexed = inventory(title)
         assert len({indexed[name]["seriesKey"] for name in names}) == 1

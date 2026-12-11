@@ -316,9 +316,9 @@ internal static class MetadataEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
     }
 
-    private const string InvalidCoverage = "Enter up to 500 chapter labels, such as 1-12, 5.5, Extra: Afterword or 2:7 for volume 2, chapter 7.";
+    internal const string InvalidCoverage = "Enter up to 500 chapter labels, such as 1-12, 5.5, Extra: Afterword or 2:7 for volume 2, chapter 7.";
 
-    private static (string Volume, SeriesChapter[] Chapters)? NormalizeCoverage(string? input, string[]? chapters)
+    internal static (string Volume, SeriesChapter[] Chapters)? NormalizeCoverage(string? input, string[]? chapters)
     {
         var volume = input?.Trim() ?? "";
         if (volume.Length > 0 && !BookNumbers.IsNumber(volume) || chapters is null || chapters.Length > 500) return null;

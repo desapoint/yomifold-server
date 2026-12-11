@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
@@ -6,7 +7,7 @@ namespace MangaOrganizer.Server;
 internal sealed record ChapterRelease(string ContentId, string RelativePath, string Format, int? PageIndex, int? PageCount,
     bool UnresolvedVolume = false, bool Preferred = false);
 internal sealed record EditionVolume(string Id, string Edition, string Volume, string[] Chapters, string[] ContentIds,
-    string[] Available, string State, bool AbsoluteNumbering);
+    string[] Available, string State, bool AbsoluteNumbering, string Revision);
 internal sealed record EditionVolumeChange(string? Edition, string? Volume, string[]? Chapters, string[]? ContentIds, string? FullVolumeContentId, bool? AbsoluteNumbering = null);
 
 internal sealed partial class LibraryStore
@@ -213,10 +214,10 @@ internal sealed partial class LibraryStore
         if (!GroupExists(command, published)) return null;
 
         AddWorkKey(command, root);
-        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + """
+        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + $"""
             )
             SELECT m.id, m.edition, m.volume, m.chapters,
-                (SELECT json_group_array(content_id) FROM edition_volume_release e WHERE e.manifest_id = m.id),
+                {EditionVolumeReleaseIds},
                 (SELECT json_group_array(chapter) FROM (
                     SELECT DISTINCT c.chapter FROM covered c
                     JOIN edition_volume_release e ON e.content_id = c.content_id AND e.manifest_id = m.id
@@ -235,15 +236,54 @@ internal sealed partial class LibraryStore
         var volumes = new List<EditionVolume>();
         while (rows.Read())
         {
-            var chapters = JsonSerializer.Deserialize<string[]>(rows.GetString(3))!;
-            var ids = JsonSerializer.Deserialize<string[]>(rows.GetString(4))!;
+            var manifest = rows.GetString(3);
+            var releases = rows.GetString(4);
+            var absolute = rows.GetBoolean(7);
+            var chapters = JsonSerializer.Deserialize<string[]>(manifest)!;
+            var ids = JsonSerializer.Deserialize<string[]>(releases)!;
             var available = JsonSerializer.Deserialize<string[]>(rows.GetString(5))!.Intersect(chapters, StringComparer.Ordinal)
                 .OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).ToArray();
             var state = available.Length == chapters.Length ? "complete"
                 : ids.Length == 0 || rows.GetBoolean(6) ? "unknown" : available.Length == 0 ? "missing" : "partial";
-            volumes.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), chapters, ids, available, state, rows.GetBoolean(7)));
+            volumes.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), chapters, ids, available, state, absolute,
+                EditionVolumeRevision(manifest, releases, absolute)));
         }
         return volumes;
+    }
+
+    private const string EditionVolumeReleaseIds = """
+        (SELECT json_group_array(e.content_id ORDER BY e.content_id) FROM edition_volume_release e WHERE e.manifest_id = m.id)
+        """;
+
+    private static string EditionVolumeRevision(string chapters, string releases, bool absolute) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { chapters, releases, absolute })));
+
+    public bool RemoveEditionManifest(Guid root, string series, string manifestId, string revision, bool published)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        using var command = GroupCommand(database, transaction, root, series, published);
+        if (!GroupExists(command, published) || GroupHasActiveDeletion(command)) return false;
+
+        AddWorkKey(command, root);
+        command.Parameters.AddWithValue("$manifest", manifestId);
+        command.CommandText = $"""
+            SELECT m.chapters, {EditionVolumeReleaseIds}, m.absolute_numbering
+            FROM edition_volume_manifest m WHERE m.id = $manifest AND m.work_key IN ({GroupWorkKeys});
+            """;
+        using (var row = command.ExecuteReader())
+            if (!row.Read() || revision != EditionVolumeRevision(row.GetString(0), row.GetString(1), row.GetBoolean(2)))
+                return false;
+
+        // Remove only edition membership. File coverage and chapter histories are independent records.
+        command.CommandText = """
+            DELETE FROM edition_volume_release WHERE manifest_id = $manifest;
+            DELETE FROM edition_volume_manifest WHERE id = $manifest;
+            """;
+        command.ExecuteNonQuery();
+        RecordChapterIdentities(database, command, GroupWorkKeys);
+        transaction.Commit();
+        return true;
     }
 
     public IReadOnlyList<ChapterRelease>? ReadEditionCandidates(Guid root, string series, string volume, bool published)

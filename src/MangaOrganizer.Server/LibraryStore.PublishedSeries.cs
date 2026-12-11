@@ -19,21 +19,26 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$series", seriesKey);
         if (published)
         {
-            command.CommandText = """
-                WITH groups AS (
-                    SELECT f.series_key,
-                """ + " " + SharedSeriesId + """
-                 AS metadata_id
-                    FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
+            var confirmedLinks = """
                     JOIN content_metadata cm ON cm.content_id = f.content_id
                     JOIN series_metadata linked ON linked.id = cm.metadata_id AND
-                """ + " " + LinkedSeriesScope("f", "linked") + " AND " + ReviewedLocation("f", "cm") + """
-
-                    WHERE f.root_id = $root AND folder.kind IN ('library', 'both')
-                    GROUP BY f.series_key
+                """ + " " + LinkedSeriesScope("f", "linked") + " AND " + ReviewedLocation("f", "cm");
+            command.CommandText = $$"""
+                WITH current_work AS (
+                    SELECT {{SharedSeriesId}} AS metadata_id
+                    FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
+                    {{confirmedLinks}}
+                    WHERE f.root_id = $root AND f.series_key = $series AND folder.kind IN ('library', 'both')
+                ), peers AS (
+                    SELECT DISTINCT f.series_key FROM current_work w
+                    JOIN content_metadata c ON c.metadata_id = w.metadata_id
+                    JOIN library_file f ON f.content_id = c.content_id AND f.root_id = $root
                 )
-                SELECT peer.series_key FROM groups current JOIN groups peer ON peer.metadata_id = current.metadata_id
-                WHERE current.series_key = $series ORDER BY peer.series_key;
+                SELECT f.series_key FROM peers p
+                JOIN library_file f ON f.root_id = $root AND f.series_key = p.series_key
+                {{confirmedLinks}}
+                GROUP BY f.series_key HAVING {{SharedSeriesId}} = (SELECT metadata_id FROM current_work)
+                ORDER BY f.series_key;
                 """;
             using var rows = command.ExecuteReader();
             while (rows.Read()) group.Add(rows.GetString(0));

@@ -118,9 +118,10 @@ export function ModalFooter({ children }: { children: ReactNode }) {
   return footer ? createPortal(children, footer) : null;
 }
 
-export function Modal({ title, onClose, children, className = '', headerClassName = '', bodyClassName = '', wide = false, dismissOnBackdrop = false }: {
+export function Modal({ title, onClose, children, className = '', headerClassName = '', bodyClassName = '', wide = false,
+  dismissOnBackdrop = false, scrollBody = true }: {
   title: string; onClose: () => void; children: ReactNode; className?: string; headerClassName?: string; bodyClassName?: string;
-  wide?: boolean; dismissOnBackdrop?: boolean;
+  wide?: boolean; dismissOnBackdrop?: boolean; scrollBody?: boolean;
 }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -164,7 +165,8 @@ export function Modal({ title, onClose, children, className = '', headerClassNam
         <Button variant="ghost" icon={X} className="shrink-0" aria-label="Close dialog" onClick={onClose} autoFocus />
       </div>
     </header>
-    <div className={`relative min-h-0 min-w-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-4 sm:px-5 sm:pb-5 ${bodyClassName}`}>
+    <div className={`relative min-h-0 min-w-0 overscroll-contain px-4 pt-2 pb-4 sm:px-5 sm:pb-5
+      ${scrollBody ? 'overflow-y-auto' : 'overflow-clip'} ${bodyClassName}`}>
       <ModalPortalContext.Provider value={portal}>
         <ModalFooterContext.Provider value={footer}>{children}</ModalFooterContext.Provider>
       </ModalPortalContext.Provider>
@@ -180,7 +182,7 @@ export function Modal({ title, onClose, children, className = '', headerClassNam
 export function SegmentedControl<Value extends string>({ label, value, options, onChange, compactOnNarrowScreens = false, disabled }: {
   label: string;
   value: Value;
-  options: readonly { value: Value; label: string }[];
+  options: readonly { value: Value; label: string; disabled?: boolean }[];
   onChange: (value: Value) => void;
   compactOnNarrowScreens?: boolean;
   disabled?: boolean;
@@ -189,7 +191,7 @@ export function SegmentedControl<Value extends string>({ label, value, options, 
   return (
     <div role="group" aria-label={label} className="inline-flex w-fit flex-wrap gap-1 rounded-xl border border-line bg-field p-1">
       {options.map(option => (
-        <button key={option.value} type="button" aria-pressed={value === option.value} disabled={disabled}
+        <button key={option.value} type="button" aria-pressed={value === option.value} disabled={disabled || option.disabled}
           className={`min-h-11 cursor-pointer rounded-lg border border-transparent bg-transparent
             text-sm font-semibold text-muted enabled:hover:bg-nav-hover disabled:cursor-default disabled:opacity-60
             aria-pressed:border-nav-line aria-pressed:bg-nav-active

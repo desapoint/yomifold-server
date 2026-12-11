@@ -263,6 +263,16 @@ internal static class ChapterEditionEndpoints
         series.MapGet("/edition-volumes", (Guid root, string seriesKey, bool? published, LibraryStore store) =>
             LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadEditionVolumes(root, seriesKey.ToLowerInvariant(), published == true) is { } list
                 ? Results.Ok(list) : Results.NotFound());
+        series.MapDelete("/edition-volumes/{manifestId}", async (Guid root, string seriesKey, string manifestId, string? revision,
+            bool? published, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) || !IsId(manifestId)
+                || revision is not { Length: 64 } || !revision.All(char.IsAsciiHexDigit)) return Results.BadRequest();
+
+            return store.RemoveEditionManifest(root, seriesKey.ToLowerInvariant(), manifestId.ToLowerInvariant(), revision.ToLowerInvariant(),
+                published == true) ? Results.NoContent() :
+                Results.Conflict(new { message = "The verified volume or series changed. Refresh the volume list and review it again." });
+        });
         series.MapGet("/edition-candidates", (Guid root, string seriesKey, string? volume, bool? published, LibraryStore store) =>
             LibraryEndpoints.IsSeriesKey(seriesKey) && volume is not null && BookNumbers.IsNumber(volume)
             && store.ReadEditionCandidates(root, seriesKey.ToLowerInvariant(), BookNumbers.Canonical(volume), published == true) is { } list

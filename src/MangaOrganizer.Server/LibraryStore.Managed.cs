@@ -216,27 +216,33 @@ internal sealed partial class LibraryStore
     {
         using var query = database.CreateCommand();
         query.Transaction = transaction;
-        query.CommandText = $$"""
-            SELECT f.relative_path, f.size, f.modified_at, f.series_title, a.entry, a.image_sha,
-                f.volume_hint, f.chapter_hint, c.manual_volume, {{ArchiveCoverHints("c.id")}}
-            FROM library_file f JOIN library_content c ON c.id = f.content_id
-            JOIN artwork.archive_cover a ON a.archive_sha = c.sha256
-            JOIN artwork.image i ON i.sha256 = a.image_sha
+        query.CommandText = RankedArchiveCoverQuery + """
             WHERE f.root_id = $root AND f.series_key = $series AND NOT EXISTS (
                 SELECT 1 FROM library_series_cover x WHERE x.root_id = $root AND x.series_key = $series AND x.archive_entry IS NULL)
-            ORDER BY f.relative_path;
             """;
         query.Parameters.AddWithValue("$root", root);
         query.Parameters.AddWithValue("$series", series);
+        return ReadRankedArchiveCover(query);
+    }
+
+    private static string RankedArchiveCoverQuery => $$"""
+        SELECT f.relative_path, f.size, f.modified_at, f.series_title, a.entry, a.image_sha,
+            f.volume_hint, f.chapter_hint, c.manual_volume, {{ArchiveCoverHints("c.id")}}
+        FROM library_file f JOIN library_content c ON c.id = f.content_id
+        JOIN artwork.archive_cover a ON a.archive_sha = c.sha256
+        JOIN artwork.image i ON i.sha256 = a.image_sha
+        """ + " ";
+
+    private static CoverSource? ReadRankedArchiveCover(SqliteCommand query)
+    {
+        query.CommandText += " ORDER BY f.relative_path;";
         var covers = new List<(CoverSource, ArchiveCoverOrder)>();
-        using (var rows = query.ExecuteReader())
+        using var rows = query.ExecuteReader();
+        while (rows.Read())
         {
-            while (rows.Read())
-            {
-                var path = rows.GetString(0);
-                covers.Add((new(path, rows.GetInt64(1), rows.GetDateTimeOffset(2), rows.GetString(4), rows.GetFieldValue<byte[]>(5)),
-                    ReadArchiveCoverOrder(rows, 6, path, ReadText(rows, 3))));
-            }
+            var path = rows.GetString(0);
+            covers.Add((new(path, rows.GetInt64(1), rows.GetDateTimeOffset(2), rows.GetString(4), rows.GetFieldValue<byte[]>(5)),
+                ReadArchiveCoverOrder(rows, 6, path, ReadText(rows, 3))));
         }
         return ArchiveCoverOrder.First(covers);
     }
