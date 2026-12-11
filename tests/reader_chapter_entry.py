@@ -22,6 +22,8 @@ def verify_chapter_entry(executable, fixture):
     ambiguous = "Ambiguous Entry Vol.03.cbz"
     wrong_volume = "Wrong Volume Entry Vol.03.cbz"
     manual = "Manual Entry.cbz"
+    unaligned = "First Alignment Vol.03.cbz"
+    standalone = "First Alignment Ch.02.cbz"
     write_archive(media / volume, [("cover.png", 10), ("00-preface.png", 11), ("Ch.1/01.png", 12),
         ("Ch.2/01.png", 13), ("Ch.2/02.png", 14), ("Ch.2/03.png", 15), ("ZZ-afterword.png", 16)])
     write_archive(media / flat, [("Ch.1 - Page 01.png", 31), ("Ch.1 - Page 02.png", 32),
@@ -31,6 +33,8 @@ def verify_chapter_entry(executable, fixture):
     write_archive(media / wrong_volume, [("Vol.2/Ch.2/01.png", 51), ("Vol.2/Ch.2/02.png", 52), ("cover.png", 53)])
     write_archive(media / manual, [("001.png", 61), ("002.png", 62), ("003.png", 63), ("004.png", 64),
         ("005.png", 65), ("006.png", 66), ("cover.png", 67)])
+    write_archive(media / unaligned, [("cover.png", 70), ("01.png", 71), ("02.png", 72), ("03.png", 73), ("04.png", 74)])
+    write_archive(media / standalone, [("01.png", 73), ("02.png", 74)])
 
     with start_app(executable, data, media.parent, password) as url:
         wait_for_server(url)
@@ -39,7 +43,7 @@ def verify_chapter_entry(executable, fixture):
         root = owner.roots()[0]["id"]
         owner.scan(root)
         files = {file["relativePath"]: file for file in owner.files(root, "?view=all")["items"]}
-        for filename in (volume, flat, ambiguous, wrong_volume, manual):
+        for filename in (volume, flat, ambiguous, wrong_volume, manual, unaligned):
             file = files[filename]
             series = f"{LIBRARY_ROOTS}/{root}/series/{file['seriesKey']}"
             owner.request(series + "/metadata", 200, method="PUT", token=owner.csrf(),
@@ -47,12 +51,19 @@ def verify_chapter_entry(executable, fixture):
             owner.request(series + "/coverage?published=true", 204, method="PUT", token=owner.csrf(),
                           body={"contentId": file["contentId"], "volume": None if filename == manual else "3", "chapters": ["1", "2"]})
 
+        unaligned_key = files[unaligned]["seriesKey"]
+        assert files[standalone]["seriesKey"] == unaligned_key
+        owner.request(f"{LIBRARY_ROOTS}/{root}/series/{unaligned_key}/coverage?published=true", 204,
+                      method="PUT", token=owner.csrf(),
+                      body={"contentId": files[standalone]["contentId"], "volume": "3", "chapters": ["2"]})
+
         def path(filename):
             return f"/api/reader/{files[filename]['contentId']}"
 
         def read(filename, chapter=None, **overrides):
             file = files[filename]
-            query = {"file": file["id"], "root": root, "series": file["seriesKey"], "continuity": "true", **overrides}
+            query = {"file": file["id"], "root": root, "series": file["seriesKey"], "continuity": "true",
+                     "deferDiscovery": "true", **overrides}
             if chapter is not None:
                 query["chapter"] = chapter
                 query.setdefault("volume", "3")
@@ -61,6 +72,15 @@ def verify_chapter_entry(executable, fixture):
         def save(page, revision, offset, filename=volume):
             return json.loads(owner.request(path(filename) + "/progress", 200, method="PUT", token=owner.csrf(),
                 body={"pageIndex": page, "baseRevision": revision, "updateId": str(uuid4()), "scrollOffset": offset}))
+
+        # Whole-volume opens may defer matching. A direct Chapter 2 link needs the
+        # newly verified start in its initial response, before any page is shown.
+        unaligned_book = read(unaligned)
+        assert unaligned_book["continuity"]["discoveryPending"] is True
+        assert unaligned_book["continuity"]["chapters"] == []
+        first_open = read(unaligned, "2")
+        assert first_open["continuity"]["resume"] == {"pageIndex": 3, "scrollOffset": None}, first_open["continuity"]
+        assert owner.request(path(unaligned) + "/pages/3", 200) == synthetic_png(73, 30, 40)
 
         full = read(volume)
         assert full["pageCount"] == 7 and "chapterEntryPage" not in full["continuity"]
@@ -155,4 +175,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory(prefix="yomifold-reader-chapter-entry-") as temporary:
         verify_chapter_entry(args.app.resolve(), Path(temporary))
-    print("Indexed and manual chapter entry, saved positions, and full-file fallback passed.")
+    print("Indexed, manual, and first-time aligned chapter entry, saved positions, and full-file fallback passed.")

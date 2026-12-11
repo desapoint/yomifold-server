@@ -53,8 +53,9 @@ internal static class WebUi
             "/library", "/intake", "/collections", "/settings", "/setup",
             $"/series/{root}/{series}", $"/series/{root}/{series}/linked", $"/intake/{root}/{series}",
             $"/read/{content}", $"/read/{content}/intake", $"/read/{content}/intake/{root}/{series}", $"/read/{content}/series/{root}/{series}",
-            "/tools", "/tools/metadata", "/tools/maintenance", "/tools/duplicates", "/tools/versions", "/tools/organize",
-            $"/tools/organize/{root}", $"/tools/organize/{root}/{series}", $"/tools/versions/{root}/{series}",
+            "/tools", "/tools/metadata", "/tools/maintenance", "/tools/duplicates", "/tools/releases", "/tools/versions", "/tools/organize",
+            $"/tools/organize/{root}", $"/tools/organize/{root}/{series}",
+            $"/tools/releases/{root}/{series}", $"/tools/versions/{root}/{series}",
             $"/tools/duplicates/{root}/{series}", $"/tools/duplicates/{root}/{series}/{file}",
             $"/tools/duplicates/{root}/{series}/folders", $"/tools/duplicates/{root}/{series}/overlaps",
         })

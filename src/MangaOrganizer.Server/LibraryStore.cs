@@ -411,7 +411,9 @@ internal sealed partial class LibraryStore
             );
             CREATE TEMP TABLE scan_archive_extraction (
                 sha256 BLOB PRIMARY KEY,
-                evidence TEXT NOT NULL
+                evidence TEXT,
+                manifest_fingerprint TEXT,
+                manifest_pages TEXT
             );
             CREATE TEMP TABLE scan_archive_pages (
                 archive_sha BLOB PRIMARY KEY,

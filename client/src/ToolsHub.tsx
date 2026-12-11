@@ -53,7 +53,7 @@ export function ToolsHub({ route, roots, version, onSignedOut, onChanged }: Inve
   return <section className="workspace-page" aria-labelledby="tools-heading">
     {route.module !== 'home' && <ActionLink variant="ghost" icon={ArrowLeft}
       href={series ? duplicateToolsHref() : versionSeries ? versionsToolsHref() : '/tools'} className="justify-self-start">
-      {series ? 'Back to duplicates' : versionSeries ? 'Back to versions' : 'Back to Tools'}</ActionLink>}
+      {series ? 'Back to duplicates' : versionSeries ? 'Back to releases' : 'Back to Tools'}</ActionLink>}
     <PageHeader id="tools-heading" section={route.module === 'home' ? 'Management' : 'Tools'}
       title={name} />
     {route.module === 'home' ? <div className="action-row">

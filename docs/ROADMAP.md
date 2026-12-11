@@ -71,6 +71,8 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 
 See [publication structure impact](PUBLICATION-STRUCTURE-IMPACT.md) and [progress](../progress.md) for the current scope and evidence.
 
+The [December 11 publication layout plan](plans/plan-2026-12-11.md) adds independent release layouts, multi-asset page mapping, and shared reader and export behavior. Use the [implementation tracker](PUBLICATION-LAYOUT-IMPLEMENTATION.md) to distinguish merged work from additional acceptance gates.
+
 ### Planned reader types
 
 - [x] Detect a series’ reader profile when it enters Library. Backfill existing Library series and check pending detection on reader open. Use **Default** when the metadata and page evidence are inconclusive. Manual series choices take precedence.

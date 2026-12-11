@@ -1,0 +1,262 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace MangaOrganizer.Server;
+
+internal sealed partial class LibraryStore
+{
+    public IReadOnlyList<ReleaseLayoutSummary>? ReadReleaseLayouts(Guid root, string series)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (ReleaseLayoutWork(command, root) is not { } work) return null;
+        command.CommandText = """
+            SELECT release.id, release.revision, revision.layout ->> 'Name', revision.layout ->> 'Language',
+                (SELECT count(*) FROM json_each(revision.layout, '$.Items') WHERE value ->> 'Kind' = 'chapter'),
+                (SELECT count(*) FROM json_each(revision.layout, '$.Items') WHERE value ->> 'Kind' = 'page')
+            FROM publication_release release JOIN publication_release_revision revision
+                ON revision.release_id = release.id AND revision.revision = release.revision
+            WHERE
+            """ + " " + ReleaseLayoutScope + " ORDER BY release.id = $workId DESC, revision.layout ->> 'Name', release.id;";
+        var releases = new List<ReleaseLayoutSummary>();
+        using (var rows = command.ExecuteReader())
+        {
+            while (rows.Read())
+            {
+                var id = rows.GetString(0);
+                releases.Add(new(id, rows.GetInt64(1), id == work, rows.GetString(2), ReadText(rows, 3), rows.GetInt32(4), rows.GetInt32(5)));
+            }
+        }
+        if (releases.Count == 0 || !releases[0].IsDefault) releases.Insert(0, new(work, 0, true, "Default", null, 0, 0));
+        return releases;
+    }
+
+    public ReleaseLayoutEdition? ReadReleaseLayout(Guid root, string series, string id, long? revision)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        return ReleaseLayoutWork(command, root) is { } work ? ReadReleaseLayout(command, work, id, revision) : null;
+    }
+
+    public IReadOnlyList<ReleaseLayoutRevision>? ReadReleaseLayoutHistory(Guid root, string series, string id)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (ReleaseLayoutWork(command, root) is not { } work || ReadReleaseLayout(command, work, id, null) is null) return null;
+        command.CommandText = "SELECT revision, saved_at FROM publication_release_revision WHERE release_id = $release ORDER BY revision DESC;";
+        using var rows = command.ExecuteReader();
+        var history = new List<ReleaseLayoutRevision>();
+        while (rows.Read()) history.Add(new(rows.GetInt64(0), rows.GetDateTimeOffset(1)));
+        return history;
+    }
+
+    public IReadOnlyList<ReleaseLayoutEdition>? SaveReleaseLayouts(Guid root, string series, Guid owner,
+        IReadOnlyList<ReleaseLayoutMutation> changes)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction();
+        var saved = new List<ReleaseLayoutEdition>(changes.Count);
+        foreach (var change in changes)
+        {
+            using var command = GroupCommand(database, transaction, root, series, published: true);
+            if (ReleaseLayoutWork(command, root) is not { } work ||
+                SaveReleaseLayout(command, work, change.Id, change.Revision, owner, change.Layout!) is not { } edition)
+                return null;
+            saved.Add(edition);
+        }
+        transaction.Commit();
+        return saved;
+    }
+
+    private static ReleaseLayoutEdition? SaveReleaseLayout(SqliteCommand command, string work, string id,
+        long revision, Guid owner, ReleaseLayout layout)
+    {
+        var existing = ReadReleaseLayout(command, work, id, null);
+        if ((existing?.Revision ?? 0) != revision) return null;
+        var sources = layout.Items.Where(item => item.Page is not null)
+            .Select(item => item.Page!).GroupBy(page => page.ContentId, StringComparer.Ordinal).ToArray();
+        if (!ValidateReleaseSources(command, sources)) return null;
+
+        var payload = JsonSerializer.Serialize(layout);
+        if (existing is { Revision: > 0 } && payload == JsonSerializer.Serialize(existing.Layout)) return existing;
+        command.Parameters["$revision"].Value = revision + 1;
+        command.Parameters.AddWithValue("$owner", owner);
+        command.Parameters.AddWithValue("$saved", DateTimeOffset.UtcNow);
+        command.Parameters.AddWithValue("$layout", payload);
+        command.Parameters.AddWithValue("$sources", JsonSerializer.Serialize(sources.Select(source => source.Key)));
+        command.Parameters.AddWithValue("$sequences", JsonSerializer.Serialize(layout.PageSequences()));
+        var entries = layout.Items.Where(item => item.Kind == "chapter").Select(item => item.Id).Append(ReleaseLayout.OtherPages)
+            .Select(node => new { Id = MihonLayoutId(id, node), Node = node });
+        command.Parameters.AddWithValue("$entries", JsonSerializer.Serialize(entries));
+        command.CommandText = """
+            INSERT INTO publication_release(id, work_id, revision)
+            SELECT $release, $workId, $revision
+            WHERE NOT EXISTS (SELECT 1 FROM catalog_work WHERE id = $release AND id <> $workId)
+            ON CONFLICT(id) DO UPDATE SET revision = excluded.revision
+            WHERE NOT publication_release.retired AND publication_release.revision = excluded.revision - 1 AND (publication_release.work_id = excluded.work_id OR EXISTS
+                (SELECT 1 FROM catalog_work_redirect WHERE previous_id = publication_release.work_id AND work_id = excluded.work_id));
+            """;
+        if (command.ExecuteNonQuery() != 1) return null;
+        command.CommandText = """
+            INSERT INTO publication_release_revision(release_id, revision, owner_id, saved_at, layout)
+            VALUES ($release, $revision, $owner, $saved, $layout);
+            DELETE FROM publication_release_source WHERE release_id = $release;
+            INSERT INTO publication_release_source(release_id, content_id)
+            SELECT $release, value FROM json_each($sources);
+            INSERT INTO publication_release_page(release_id, node, extra, ordinal, content_id, manifest, page_index)
+            SELECT $release, sequence.value ->> 'Node', sequence.value ->> 'Extra', page.key,
+                page.value ->> 'ContentId', page.value ->> 'Manifest', page.value ->> 'Index'
+            FROM json_each($sequences) sequence JOIN json_each(sequence.value, '$.Pages') page;
+            DELETE FROM mihon_release_entry WHERE release_id = $release;
+            INSERT INTO mihon_release_entry(id, release_id, node)
+            SELECT value ->> 'Id', $release, value ->> 'Node' FROM json_each($entries);
+            """;
+        command.ExecuteNonQuery();
+        return new(id, revision + 1, id == work, layout);
+    }
+
+    public bool RetireReleaseLayout(Guid root, string series, string id, long revision)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction();
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (ReleaseLayoutWork(command, root) is not { } work || work == id) return false;
+        command.Parameters.AddWithValue("$release", id);
+        command.Parameters.AddWithValue("$revision", revision);
+        command.CommandText = """
+            UPDATE publication_release AS release SET retired = 1
+            WHERE release.id = $release AND release.revision = $revision
+                AND NOT EXISTS (SELECT 1 FROM mihon_release_export export WHERE export.release_id = release.id)
+                AND
+            """ + " " + ReleaseLayoutScope + ";";
+        if (command.ExecuteNonQuery() != 1) return false;
+        command.CommandText = "DELETE FROM publication_release_source WHERE release_id = $release;";
+        command.ExecuteNonQuery();
+        transaction.Commit();
+        return true;
+    }
+
+    public int? ReadReleasePageCount(Guid root, string series, string id, long revision, string? node, bool extras)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (!BindReleaseSequence(command, root, id, revision, node, extras)) return null;
+        command.CommandText = """
+            SELECT COUNT(*) FROM publication_release_page
+            WHERE release_id = $release AND node = $node AND extra = $extra;
+            """;
+        return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public PhysicalReleasePage? ReadReleasePage(Guid root, string series, string id, long revision, string? node, bool extras, int index)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (!BindReleaseSequence(command, root, id, revision, node, extras)) return null;
+        command.Parameters.AddWithValue("$index", index);
+        command.Parameters.AddWithValue("$pageRevision", BookReader.PageRevision);
+        command.CommandText = """
+            SELECT page.content_id, page.manifest, page.page_index
+            FROM publication_release_page page JOIN reader_page_manifest manifest
+                ON manifest.content_id = page.content_id AND manifest.page_revision = $pageRevision AND manifest.fingerprint = page.manifest
+            WHERE page.release_id = $release AND page.node = $node AND page.extra = $extra AND page.ordinal = $index
+                AND EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.content_id = page.content_id AND
+            """ + " " + GroupSeriesKeys + LibraryVisibility + ");";
+        using var rows = command.ExecuteReader();
+        return rows.Read() ? new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2)) : null;
+    }
+
+    private static bool BindReleaseSequence(SqliteCommand command, Guid root, string id, long revision, string? node, bool extras)
+    {
+        if (ReleaseLayoutWork(command, root) is null) return false;
+        command.Parameters.AddWithValue("$release", id);
+        command.Parameters.AddWithValue("$revision", revision);
+        command.Parameters.AddWithValue("$node", node ?? "");
+        command.Parameters.AddWithValue("$extra", extras);
+        command.CommandText = """
+            SELECT 1 FROM publication_release release
+            WHERE release.id = $release AND release.revision = $revision AND
+            """ + " " + ReleaseLayoutScope + ";";
+        return command.ExecuteScalar() is not null;
+    }
+
+    public bool HasLayoutSource(string content)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$content", content);
+        command.CommandText = "SELECT 1 FROM publication_release_source WHERE content_id = $content LIMIT 1;";
+        return command.ExecuteScalar() is not null;
+    }
+
+    public bool IsLayoutSource(Guid root, string series, string file, string content)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        command.Parameters.AddWithValue("$file", file);
+        command.Parameters.AddWithValue("$content", content);
+        command.CommandText = """
+            SELECT 1 FROM library_file f
+            WHERE f.root_id = $root AND f.id = $file AND f.content_id = $content AND
+            """ + " " + GroupSeriesKeys + LibraryVisibility + ";";
+        return command.ExecuteScalar() is not null;
+    }
+
+    private static bool ValidateReleaseSources(SqliteCommand command, IEnumerable<IGrouping<string, PhysicalReleasePage>> sources)
+    {
+        command.Parameters.AddWithValue("$pageRevision", BookReader.PageRevision);
+        var content = command.Parameters.Add("$content", SqliteType.Text);
+        command.CommandText = """
+            SELECT manifest.fingerprint, json_array_length(manifest.pages)
+            FROM reader_page_manifest manifest
+            WHERE manifest.content_id = $content AND manifest.page_revision = $pageRevision AND manifest.fingerprint IS NOT NULL
+                AND NOT EXISTS(SELECT 1 FROM file_operation operation WHERE operation.content_id = manifest.content_id
+                    AND (operation.deletion_kind IS NOT NULL OR operation.quarantine_keep_file IS NOT NULL)
+                    AND operation.state IN ('applying', 'restoring'))
+                AND EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.content_id = manifest.content_id AND
+            """ + " " + GroupSeriesKeys + LibraryVisibility + ");";
+        foreach (var source in sources)
+        {
+            content.Value = source.Key;
+            using var rows = command.ExecuteReader();
+            if (!rows.Read()) return false;
+            var fingerprint = rows.GetString(0);
+            var count = rows.GetInt32(1);
+            if (source.Any(page => page.Manifest != fingerprint || page.Index >= count)) return false;
+        }
+        return true;
+    }
+
+    private const string ReleaseLayoutScope = """
+        (NOT release.retired AND (release.work_id = $workId OR EXISTS
+            (SELECT 1 FROM catalog_work_redirect WHERE previous_id = release.work_id AND work_id = $workId)))
+        """;
+
+    private static string? ReleaseLayoutWork(SqliteCommand command, Guid root)
+    {
+        if (!GroupExists(command, published: true)) return null;
+        AddWorkKey(command, root);
+        return command.Parameters["$workId"].Value as string;
+    }
+
+    private static ReleaseLayoutEdition? ReadReleaseLayout(SqliteCommand command, string work, string id, long? revision)
+    {
+        command.Parameters.AddWithValue("$release", id);
+        command.Parameters.AddWithValue("$revision", (object?)revision ?? DBNull.Value);
+        command.CommandText = """
+            SELECT revision.revision, revision.layout
+            FROM publication_release release JOIN publication_release_revision revision ON revision.release_id = release.id
+                AND revision.revision = COALESCE($revision, release.revision)
+            WHERE release.id = $release AND
+            """ + " " + ReleaseLayoutScope + ";";
+        using var rows = command.ExecuteReader();
+        if (rows.Read()) return new(id, rows.GetInt64(0), id == work, JsonSerializer.Deserialize<ReleaseLayout>(rows.GetString(1))!);
+        return id == work && revision is null or 0 ? new(id, 0, true, new("Default", null, null, null, [])) : null;
+    }
+}

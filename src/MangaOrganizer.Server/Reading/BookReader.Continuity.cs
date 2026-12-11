@@ -16,15 +16,15 @@ internal sealed partial class BookReader
 
     public ReaderContinuity ReadContinuity(ReaderBook book, string contentId, Guid owner, string? requestedChapter,
         string? requestedVolume, string? fromContent, int? fromPage, CancellationToken cancellationToken, bool discover = true,
-        string? fromManifest = null)
+        string? fromManifest = null, bool resolvePosition = true)
     {
         var existing = store.ReadChapterAlignments(contentId);
-        if (!discover && existing.Count == 0 && !HasManifestChapterFolders(contentId)) return new(null, []);
+        if (!discover && !resolvePosition && existing.Count == 0 && !HasManifestChapterFolders(contentId)) return new(null, []);
         var assets = store.ReadContinuityAssets(book.Source, owner);
         var target = assets.Where(asset => asset.ContentId == contentId).ToArray();
         if (target.Length == 0) return new(null, []);
 
-        var manualEntry = discover && fromContent is null && requestedChapter is not null
+        var manualEntry = resolvePosition && fromContent is null && requestedChapter is not null
             ? ManualChapterEntry(book, contentId, target, requestedChapter, requestedVolume) : null;
         var targetIds = target.Select(asset => asset.ChapterId).ToHashSet(StringComparer.Ordinal);
         var otherAssets = assets.Where(asset => asset.ContentId != contentId && targetIds.Contains(asset.ChapterId)).ToArray();
@@ -92,7 +92,11 @@ internal sealed partial class BookReader
         var verifiedSpans = spans.Where(span => !spans.Any(other => other != span &&
             (other.ChapterId == span.ChapterId || other.FirstPage <= span.LastPage && other.LastPage >= span.FirstPage)))
             .OrderBy(span => span.FirstPage).ToArray();
-        if (!discover) return new(null, verifiedSpans);
+        if (!resolvePosition) return new(null, verifiedSpans);
+        var discoveryPending = !discover && manualEntry is null && otherAssets.Any(other =>
+            (other.WholeChapter || targetsByChapter[other.ChapterId].WholeChapter) && !scoped.Any(alignment =>
+                alignment.ChapterId == other.ChapterId && (alignment.ChapterContentId == other.ContentId ||
+                    alignment.ReleaseContentId == other.ContentId)));
 
         var targetSaved = target[0];
         if (manualEntry is { } manual)
@@ -111,7 +115,7 @@ internal sealed partial class BookReader
         {
             var savedAtEntry = targetSaved.SavedAt is not null && targetSaved.SavedPage >= entry.FirstPage &&
                 targetSaved.SavedPage <= entry.LastPage;
-            return new(null, verifiedSpans, savedAtEntry ? null : entry.FirstPage);
+            return new(null, verifiedSpans, savedAtEntry ? null : entry.FirstPage, discoveryPending);
         }
 
         var matched = new List<(ReaderResumePosition Position, ContinuityAsset Source, ChapterAlignment Alignment, bool Explicit)>();
@@ -141,7 +145,29 @@ internal sealed partial class BookReader
                 (item.Explicit ? fromManifest : item.Source.SavedManifest) == item.Alignment.ManifestFor(item.Source.ContentId))
             .OrderByDescending(item => item.Explicit).ThenByDescending(item => item.Source.SavedAt).Take(MaxComparisons)
             .FirstOrDefault(item => OpenSibling(item.Source) is { } opened && item.Alignment.Matches(item.Source.ContentId, opened.Manifest)).Position;
-        return new(projected ?? (requested is not null && !savedInChapter ? new(requested.FirstPage) : null), verifiedSpans);
+        return new(projected ?? (requested is not null && !savedInChapter ? new(requested.FirstPage) : null), verifiedSpans,
+            DiscoveryPending: discoveryPending);
+    }
+
+    internal ChapterSpan[] ReadLayoutSourceSpans(ReaderBook book, string content, CancellationToken cancellationToken)
+    {
+        var expected = store.ReadContinuityAssets(book.Source, Guid.Empty)
+            .Where(asset => asset.ContentId == content && asset.FileId == book.Source.FileId).ToArray();
+        if (expected is [var chapter] && chapter.WholeChapter)
+            return [new(chapter.ChapterId, chapter.Chapter, chapter.Volume, 0, book.Pages.Count - 1)];
+
+        var spans = ReadContinuity(book, content, Guid.Empty, null, null, null, null, cancellationToken,
+            discover: false, resolvePosition: false).Chapters.ToList();
+        if (spans.Count == expected.Length || store.ReadReaderArchiveExtraction(book.Source, content) is not { } extraction)
+            return [.. spans];
+        foreach (var asset in expected)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (spans.Any(span => span.ChapterId == asset.ChapterId)) continue;
+            if (IndexedChapterEntry(book, content, expected, asset.Chapter, asset.Volume, [.. spans], extraction) is { } range)
+                spans.Add(new(asset.ChapterId, asset.Chapter, asset.Volume, range.FirstPage, range.LastPage));
+        }
+        return spans.OrderBy(span => span.FirstPage).ToArray();
     }
 
     private ArchivePageSpan? ManualChapterEntry(ReaderBook book, string contentId, ContinuityAsset[] expected,
@@ -162,12 +188,12 @@ internal sealed partial class BookReader
     }
 
     private ArchivePageSpan? IndexedChapterEntry(ReaderBook book, string contentId, ContinuityAsset[] expected,
-        string chapter, string? requestedVolume, ChapterSpan[] verified)
+        string chapter, string? requestedVolume, ChapterSpan[] verified, ArchiveExtractionEvidence? indexed = null)
     {
         var matches = expected.Where(asset => asset.Chapter == chapter && !asset.WholeChapter && asset.Volume.Length > 0 &&
             (requestedVolume is null || asset.Volume == requestedVolume)).ToArray();
         if (matches is not [var selected] || expected.Any(asset => asset.Volume != selected.Volume) ||
-            store.ReadReaderArchiveExtraction(book.Source, contentId) is not
+            (indexed ?? store.ReadReaderArchiveExtraction(book.Source, contentId)) is not
                 { State: ArchiveExtractionState.Complete, Structure: { } structure } extraction ||
             extraction.PageCount != book.Pages.Count) return null;
 

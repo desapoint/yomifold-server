@@ -58,7 +58,7 @@ export function VersionsTool({ roots, series, version, onSignedOut, onChanged }:
       </div>
     </div>}
     <form onSubmit={applyFilters} className="surface grid grid-cols-1 items-end gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
-      <SearchField name="search" aria-label="Search release versions" placeholder="Series or file name" maxLength={160} />
+      <SearchField name="search" aria-label="Search releases" placeholder="Series or file name" maxLength={160} />
       <label className="grid gap-1">Language code<input name="language" maxLength={35} pattern="[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*" placeholder="en" /></label>
       <Select label="Color" value={color} onChange={setColor} options={colors} />
       <Select label="Censorship" value={censored} onChange={setCensored} options={censorship} />

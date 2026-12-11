@@ -28,10 +28,12 @@ def verify_offsets(executable, fixture):
     second_path = primary / "Offset Story Ch.02.cbz"
     volume_path = primary / "Offset Story Vol.02.cbz"
     folder_path = primary / "Folder Book Vol.03.cbz"
+    unlisted_path = primary / "Unlisted Archive Vol.04.cbz"
     write_archive(first_path, [("01.png", 45), ("02.png", 46)])
     write_archive(second_path, [("01.png", 47), ("02.png", 48)])
     write_archive(volume_path, [("cover.png", 44), ("01.png", 45), ("02.png", 46), ("03.png", 47), ("04.png", 48)])
     write_archive(folder_path, [("Ch.01/01.png", 51), ("Ch.01/02.png", 52), ("Ch.02/01.png", 53), ("Ch.02/02.png", 54)])
+    write_archive(unlisted_path, [("Ch.03/01.png", 71), ("Ch.04/01.png", 72), ("Ch.04/02.png", 73)])
 
     def signed_in(url):
         wait_for_server(url)
@@ -62,7 +64,9 @@ def verify_offsets(executable, fixture):
         owner.scan(root)
         files = {file["relativePath"]: file for file in owner.files(root, "?view=all")["items"]}
         offset_series, folder_series = files[first_path.name]["seriesKey"], files[folder_path.name]["seriesKey"]
-        for key, title in ((offset_series, "Offset Story"), (folder_series, "Folder Book")):
+        unlisted = files[unlisted_path.name]
+        for key, title in ((offset_series, "Offset Story"), (folder_series, "Folder Book"),
+                           (unlisted["seriesKey"], "Unlisted Archive")):
             owner.request(f"{LIBRARY_ROOTS}/{root}/series/{key}/metadata", 200, method="PUT", token=owner.csrf(),
                           body={"title": title, "kind": "manga"})
         first, second, volume = (files[item.name]["contentId"] for item in (first_path, second_path, volume_path))
@@ -71,9 +75,128 @@ def verify_offsets(executable, fixture):
         for content, chapters in ((first, ["1"]), (second, ["2"]), (volume, ["1", "2"])):
             update(coverage, {"contentId": content, "volume": "2", "chapters": chapters})
 
-        baseline = read(volume)
-        assert [(span["firstPage"], span["lastPage"]) for span in baseline["continuity"]["chapters"]] == [(1, 2), (3, 4)]
+        baseline = read(volume, deferDiscovery="true")
+        assert baseline["continuity"]["chapters"] == [] and baseline["continuity"]["discoveryPending"] is True
+        assert owner.request(f"/api/reader/{volume}/pages/0", 200) == synthetic_png(44, 30, 40)
+        query = urlencode({"file": files[volume_path.name]["id"], "root": root, "series": offset_series,
+                           "manifest": baseline["manifestFingerprint"]})
+        defer = f"/api/reader/{volume}/continuity?{query}"
+        owner.request(defer.replace(baseline["manifestFingerprint"], "f" * 64), 409)
+        assert [(span["firstPage"], span["lastPage"]) for span in get(defer)] == [(1, 2), (3, 4)]
+        assert "discoveryPending" not in read(volume, deferDiscovery="true")["continuity"]
         source_manifest = read(first)["manifestFingerprint"]
+        chapter_two_manifest = read(second)["manifestFingerprint"]
+        releases_url = f"{LIBRARY_ROOTS}/{root}/series/{offset_series}/release-layouts"
+        source_map = get(f"{releases_url}/source/{volume}?file={files[volume_path.name]['id']}")
+        assert source_map["manifestFingerprint"] == baseline["manifestFingerprint"]
+        assert [(row["chapter"], row["firstPage"], row["lastPage"]) for row in source_map["spans"]] == [("1", 1, 2), ("2", 3, 4)]
+        owner.request(f"{releases_url}/source/{folder_content}?file={files[folder_path.name]['id']}", 404)
+        default, = get(releases_url)
+        assert default["isDefault"] and default["revision"] == 0 and default["name"] == "Default"
+        default_url = releases_url + "/" + default["id"]
+        volume_node, chapter_node = uuid4().hex, uuid4().hex
+
+        def reference(content, manifest, index, parent=None, extra=False):
+            return {"id": uuid4().hex, "kind": "page", "parentId": parent, "extra": extra,
+                    "page": {"contentId": content, "manifest": manifest, "index": index}}
+
+        cover = reference(volume, baseline["manifestFingerprint"], 0)
+        chapter_pages = [reference(second, chapter_two_manifest, 1, chapter_node),
+                         reference(first, source_manifest, 0, chapter_node)]
+        extras = reference(second, chapter_two_manifest, 0, chapter_node, extra=True)
+        layout = {"name": "Default", "items": [cover, {"id": volume_node, "kind": "volume", "label": "2"},
+            {"id": chapter_node, "parentId": volume_node, "kind": "chapter", "label": "2"}, *chapter_pages, extras]}
+
+        def save_layout(url, label, revision, items=None, status=200):
+            response = owner.request(url, status, method="PUT", token=owner.csrf(),
+                body={"layout": {**layout, "name": label, "items": layout["items"] if items is None else items}, "revision": revision})
+            return json.loads(response) if response else None
+
+        assert save_layout(default_url, "Default", 0)["revision"] == 1
+        assert save_layout(default_url, "Default", 1)["revision"] == 1
+        sequence = default_url + "/sequence"
+        assert get(sequence + "?revision=1")["pageCount"] == 3
+        assert owner.request(sequence + "/0?revision=1", 200) == synthetic_png(44, 30, 40)
+        assert owner.request(sequence + f"/0?revision=1&node={chapter_node}", 200) == synthetic_png(48, 30, 40)
+        assert owner.request(sequence + f"/1?revision=1&node={chapter_node}", 200) == synthetic_png(45, 30, 40)
+        assert owner.request(sequence + f"/0?revision=1&node={chapter_node}&extras=true", 200) == synthetic_png(47, 30, 40)
+        owner.request(sequence + f"/2?revision=1&node={chapter_node}", 404)
+        Browser(url).request(sequence + "/0?revision=1", 401)
+        owner.request(sequence.replace(offset_series, folder_series) + "/0?revision=1", 404)
+        other_url = releases_url + "/" + uuid4().hex
+        assert save_layout(other_url, "Alternate", 0)["revision"] == 1
+        assert save_layout(other_url, "Alternate", 1, list(reversed(layout["items"])))["revision"] == 2
+        assert owner.request(sequence + f"/0?revision=1&node={chapter_node}", 200) == synthetic_png(48, 30, 40)
+        owner.request(other_url + "/sequence/0?revision=1", 404)
+        assert owner.request(other_url + f"/sequence/0?revision=2&node={chapter_node}", 200) == synthetic_png(45, 30, 40)
+        save_layout(other_url, "Stale write", 1, status=409)
+        other_items = get(other_url + "?revision=1")["layout"]["items"]
+        assert save_layout(other_url, "Alternate", 2, other_items)["revision"] == 3
+        assert [row["revision"] for row in get(other_url + "/history")] == [3, 2, 1]
+        save_layout(other_url, "Duplicated page", 3, [*layout["items"], {**cover, "id": uuid4().hex}], status=400)
+        save_layout(other_url, "Stale page", 3, [reference(first, "0" * 64, 0)], status=409)
+        assert get(other_url)["layout"]["name"] == "Alternate"
+        orphan_id = uuid4().hex
+        owner.request(releases_url, 409, method="PUT", token=owner.csrf(),
+                      body=[{"id": orphan_id, "revision": 0, "layout": {"name": "Must roll back", "items": []}},
+                            {"id": default["id"], "revision": 99, "layout": layout}])
+        owner.request(releases_url + "/" + orphan_id, 404)
+        assert get(default_url)["revision"] == 1
+        missing_source = second_path.with_suffix(".hidden")
+        second_path.rename(missing_source)
+        try:
+            save_layout(other_url, "Unavailable source", 3, status=409)
+        finally:
+            missing_source.rename(second_path)
+        assert get(other_url)["revision"] == 3
+        folder = next(item for item in owner.roots() if item["id"] == root)
+        owner.request(f"{LIBRARY_ROOTS}/{root}", 200, method="PUT", token=owner.csrf(),
+                      body={"path": folder["path"], "kind": "library", "allowDeletion": True})
+        blocked = json.loads(owner.request(f"/api/file-operations/deletion/{root}/preview", 200, method="POST", token=owner.csrf(),
+                          body={"scope": "library-series", "ids": [offset_series]}))
+        assert blocked["items"] == [] and len(blocked["exclusions"]) == 3, blocked
+        assert all("saved release layout" in item["reason"] for item in blocked["exclusions"])
+        token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        yomi = Browser(url)
+        mobile_series = f"/api/yomi/v1/series/{root}/{offset_series}"
+        legacy_mobile = get(mobile_series)["chapters"]
+        assert json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"] == legacy_mobile
+
+        export_url = releases_url + "/mihon"
+        export = {"releaseId": other_url.rsplit("/", 1)[-1], "order": "layout", "numbering": "sequential"}
+        owner.request(export_url, 204, method="PUT", token=owner.csrf(), body={"export": export})
+        assert get(export_url) == {"export": export}
+        assert get(mobile_series)["chapters"] == legacy_mobile
+        exported = json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"]
+        chapter_item, other_item = exported
+        assert chapter_item["chapter"] == "1" and other_item["title"] == "Other mapped pages"
+        mobile_chapter = f"/api/yomi/v1/chapters/{root}/{chapter_item['contentId']}"
+        metadata = json.loads(yomi.request(mobile_chapter, 200, bearer=token))
+        assert metadata["pageCount"] == 2
+        old_mobile_page = mobile_chapter + f"/pages/0?revision={metadata['pageRevision']}"
+        assert yomi.request(old_mobile_page, 200, bearer=token) == synthetic_png(48, 30, 40)
+        other_pages = f"/api/yomi/v1/chapters/{root}/{other_item['contentId']}"
+        other_metadata = json.loads(yomi.request(other_pages, 200, bearer=token))
+        assert other_metadata["pageCount"] == 1
+        assert yomi.request(other_pages + f"/pages/0?revision={other_metadata['pageRevision']}", 200, bearer=token) == synthetic_png(44, 30, 40)
+        owner.request(mobile_chapter, 422)
+        assert save_layout(other_url, "Alternate", 3, list(reversed(layout["items"])))["revision"] == 4
+        assert json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"] == exported
+        yomi.request(old_mobile_page, 409, bearer=token)
+        current_mobile = json.loads(yomi.request(mobile_chapter, 200, bearer=token))
+        assert yomi.request(mobile_chapter + f"/pages/0?revision={current_mobile['pageRevision']}", 200,
+                            bearer=token) == synthetic_png(45, 30, 40)
+
+        owner.request(default_url + "?revision=1", 409, method="DELETE", token=owner.csrf())
+        owner.request(other_url + "?revision=1", 409, method="DELETE", token=owner.csrf())
+        owner.request(other_url + "?revision=4", 409, method="DELETE", token=owner.csrf())
+        owner.request(export_url, 204, method="PUT", token=owner.csrf(), body={"export": None})
+        assert json.loads(yomi.request(mobile_series, 200, bearer=token))["chapters"] == legacy_mobile
+        owner.request(other_url + "?revision=4", 204, method="DELETE", token=owner.csrf())
+        owner.request(other_url + "/sequence/0?revision=3", 404)
+        assert get(releases_url)[0]["id"] == default["id"] and len(get(releases_url)) == 1
+        assert second_path.is_file()
+
         folder_manifest = read(folder_content)["manifestFingerprint"]
         assert read(volume, chapter="1", volume="2", fromContent=first, fromPage=1,
                     fromManifest=source_manifest)["continuity"]["resume"]["pageIndex"] == 2
@@ -85,9 +208,15 @@ def verify_offsets(executable, fixture):
         assert read(volume, chapter="1", volume="2")["continuity"]["resume"] == {"pageIndex": 2, "scrollOffset": 120}
 
         prior_slices = catalog(folder_series)
+        hidden_folder = folder_path.with_suffix(".hidden")
+        folder_path.rename(hidden_folder)
+        try:
+            # Listing an indexed slice uses its persisted page map independently of media I/O.
+            assert catalog(folder_series) == prior_slices
+        finally:
+            hidden_folder.rename(folder_path)
         virtual_id = next(item["contentId"] for item in prior_slices if item["chapter"] == "2")
         virtual = f"/api/yomi/v1/chapters/{root}/{virtual_id}"
-        token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
         assert get(virtual, bearer=token)["pageCount"] == 2
         assert owner.request(virtual + "/pages/0", 200, bearer=token) == synthetic_png(53, 30, 40)
         old_etag = owner.headers["ETag"]
@@ -122,8 +251,31 @@ def verify_offsets(executable, fixture):
 
     with start_app(executable, data, primary.parent, password) as url:
         owner = signed_in(url)
+        # The first Mihon catalog request after upgrade must discover the same chapter
+        # ranges even when this volume was never opened and has no pre-upgrade links.
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT 1 FROM reader_page_manifest WHERE content_id = ?",
+                                    (unlisted["contentId"],)).fetchone() is None
+            assert database.execute("SELECT 1 FROM yomi_chapter_slice WHERE content_id = ?",
+                                    (unlisted["contentId"],)).fetchone() is None
+        mihon = Browser(url)
+        series_endpoint = f"/api/yomi/v1/series/{root}/{unlisted['seriesKey']}"
+        unlisted_chapters = json.loads(mihon.request(series_endpoint, 200, bearer=token))["chapters"]
+        assert [chapter["chapter"] for chapter in unlisted_chapters] == ["4", "3"], unlisted_chapters
+        chapter_path = f"/api/yomi/v1/chapters/{root}/{unlisted_chapters[0]['contentId']}"
+        assert json.loads(mihon.request(chapter_path, 200, bearer=token))["pageCount"] == 2
+        assert mihon.request(chapter_path + "/pages/0", 200, bearer=token) == synthetic_png(72, 30, 40)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT fingerprint FROM reader_page_manifest WHERE content_id = ?",
+                                    (unlisted["contentId"],)).fetchone()[0]
+        assert json.loads(mihon.request(series_endpoint, 200, bearer=token))["chapters"] == unlisted_chapters
+
         after = read(volume, chapter="1", volume="2")
         assert after["manifestFingerprint"] == baseline["manifestFingerprint"] and after["progress"] == saved
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT fingerprint FROM reader_page_manifest WHERE content_id = ?", (volume,)).fetchall() == [
+                (baseline["manifestFingerprint"],)
+            ]
         # Reverification can find the chapter start, while a legacy resume without a manifest stays with its own file.
         resume = after["continuity"]["resume"]
         assert resume["pageIndex"] == 1 and resume.get("scrollOffset") is None, after["continuity"]

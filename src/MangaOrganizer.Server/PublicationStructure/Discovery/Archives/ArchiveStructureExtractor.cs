@@ -70,6 +70,7 @@ internal static class ArchiveStructureExtractor
         return new(state, pages.Count == 0 ? null : pages.Count, observations)
         {
             Structure = new(issues, UnassignedSpans(assigned), labels, metadata),
+            PageManifest = pages.Count == 0 ? null : ReaderManifest.Create(pages),
         };
     }
 

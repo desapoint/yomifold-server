@@ -52,9 +52,17 @@ internal sealed partial class LibraryStore
             INSERT INTO structure_archive_extraction (content_id, extractor_revision, page_revision, observed_at, evidence)
             SELECT content.id, $extractor, $page, $now, staged.evidence
             FROM scan_archive_extraction staged JOIN library_content content ON content.sha256 = staged.sha256
-            WHERE EXISTS(SELECT 1 FROM structure_current_path_snapshot current
+            WHERE staged.evidence IS NOT NULL AND EXISTS(SELECT 1 FROM structure_current_path_snapshot current
                 WHERE current.root_id = $id AND current.observed_content_id = content.id AND current.path_state = 'indexed')
             ON CONFLICT(content_id, extractor_revision, page_revision) DO NOTHING;
+
+            INSERT INTO reader_page_manifest(content_id, page_revision, fingerprint, pages)
+            SELECT content.id, $page, staged.manifest_fingerprint, staged.manifest_pages
+            FROM scan_archive_extraction staged JOIN library_content content ON content.sha256 = staged.sha256
+            WHERE EXISTS(SELECT 1 FROM library_file file
+                WHERE file.root_id = $id AND file.content_id = content.id)
+            ON CONFLICT(content_id, page_revision) DO UPDATE SET fingerprint = excluded.fingerprint, pages = excluded.pages
+            WHERE reader_page_manifest.fingerprint IS NULL AND excluded.fingerprint IS NOT NULL;
             """;
         command.ExecuteNonQuery();
     }

@@ -27,7 +27,7 @@ type Progress = ReadingPosition & { revision: number; completed: boolean };
 type Book = { title: string; pageCount: number; pageRevision: number; progress: Progress;
   manifestFingerprint?: string;
   pageSizes: ReaderPageSize[];
-  continuity?: { resume: ReadingPosition | null; chapterEntryPage?: number;
+  continuity?: { resume: ReadingPosition | null; chapterEntryPage?: number; discoveryPending?: boolean;
     chapters: { chapter: string; volume: string; firstPage: number; lastPage: number }[] } | null;
   canSaveProfile: boolean;
   preferences: ReaderPreferences;
@@ -100,6 +100,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   if (intake) source.set('preview', 'true');
   if (!doNotTrack && !intake) {
     source.set('continuity', 'true');
+    source.set('deferDiscovery', 'true');
     if (releaseContext.chapter) source.set('chapter', releaseContext.chapter);
     if (releaseContext.volume) source.set('volume', releaseContext.volume);
     if (switchFrom && /^[a-f0-9]{32}$/i.test(switchFrom) && switchPage && /^\d{1,4}$/.test(switchPage)) {
@@ -253,6 +254,31 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       pending.clear();
     };
   }, [bookUrl, contentId, onSignedOut, doNotTrack, resumeEnding]); // The route mount owns the initial release context.
+
+  async function discoverContinuity(current: ReaderRelease) {
+    const { book } = current;
+    const key = `continuity:${current.id}`;
+    if (!book.continuity?.discoveryPending || !book.manifestFingerprint || requests.current.has(key)) return;
+    const request = new AbortController();
+    requests.current.set(key, request);
+    book.continuity.discoveryPending = false;
+    const query = new URLSearchParams({ file: book.file.id, root: book.file.rootId,
+      series: book.file.seriesKey, manifest: book.manifestFingerprint });
+    try {
+      const response = await fetch(`/api/reader/${current.id}/continuity?${query}`, { signal: request.signal });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) return;
+      const chapters = await response.json() as NonNullable<Book['continuity']>['chapters'];
+      if (!request.signal.aborted) {
+        book.continuity.chapters = chapters;
+        redraw();
+      }
+    } catch {
+      // Optional chapter matching leaves the displayed book and its saved position usable.
+    } finally {
+      if (requests.current.get(key) === request) requests.current.delete(key);
+    }
+  }
 
   async function loadFollowing(current: ReaderRelease, next: Continuation) {
     const key = `following:${current.id}`;
@@ -561,6 +587,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     }
     setAtEnding(boundary);
     if (!boundary) setAutoContinue(false);
+    if (!boundary && status === 'ready') void discoverContinuity(current);
     setNavigation(previous => previous.page === position.page ? previous : { page: position.page, forward: false });
     if (status === 'loading') setSettled(null);
     else setSettled(previous => previous?.view === view && previous.readable === (status === 'ready')
@@ -656,7 +683,10 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             <ReaderCanvas viewport={viewport} canvas={canvas} pageUrl={pageUrl} first={first} last={last} pageSizes={book.pageSizes} direction={direction}
             fit={fit} zoom={zoom} onSettled={readable => {
               setSettled({ view, readable });
-              if (readable && forward && release) recordRead(release, first, { pageIndex: last });
+              if (readable && release) {
+                void discoverContinuity(release);
+                if (forward) recordRead(release, first, { pageIndex: last });
+              }
             }} /> : <ReaderScroll canvas={canvas} releases={scrollReleases} settings={readerSettings} zoom={zoom}
             target={scrollTarget} onPosition={(id, position, status, boundary) => {
               const current = releases.find(item => item.id === id);

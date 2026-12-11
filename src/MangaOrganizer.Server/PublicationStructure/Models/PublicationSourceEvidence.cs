@@ -23,6 +23,9 @@ internal sealed record ArchiveExtractionEvidence(ArchiveExtractionState State, i
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ArchiveStructureDetails? Structure { get; init; }
+
+    [JsonIgnore]
+    public ReaderManifest? PageManifest { get; init; }
 }
 
 [Flags]
