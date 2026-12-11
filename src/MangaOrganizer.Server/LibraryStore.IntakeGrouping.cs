@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
-    private static string? ApplyIntakeGroup(SqliteConnection database, SqliteTransaction transaction, Guid root,
+    private string? ApplyIntakeGroup(SqliteConnection database, SqliteTransaction transaction, Guid root,
         IntakeGroupPlan group, IntakeFileSnapshot[] files, string? targetMetadata, bool apply, out IntakeNumberingRow[] numbering,
         bool previewNumbering = false)
     {
@@ -61,13 +61,16 @@ internal sealed partial class LibraryStore
                 edits.Select(edit => byFile[edit.FileId].ContentId).Distinct(StringComparer.Ordinal).Count() != edits.Length)
                 return "The files or their numbering changed. Review the chapter and volume assignments again.";
         }
+        command.Parameters.AddWithValue("$sources", JsonSerializer.Serialize(files.Select(file => file.SeriesKey).Distinct()));
+        string? draft = null;
+        if (!group.Confirm && PlanGroupedDraft(command, root, groupKey, group.DraftSource, files, out draft) is { } draftProblem)
+            return draftProblem;
         if (!apply) return null;
 
         if (group.Numbering is null)
             database.CreateFunction<string, string, string?>("selected_title_chapter", SeriesSuggestions.ChapterForSelectedTitle, isDeterministic: true);
         command.Parameters.AddWithValue("$groupTitle", groupTitle);
         command.Parameters.AddWithValue("$files", JsonSerializer.Serialize(files.Select(file => file.FileId)));
-        command.Parameters.AddWithValue("$sources", JsonSerializer.Serialize(files.Select(file => file.SeriesKey).Distinct()));
         var chapterHint = group.Numbering is null
             ? ", chapter_hint = COALESCE(chapter_hint, CASE WHEN volume_hint IS NULL THEN selected_title_chapter(relative_path, $groupTitle) END)"
             : "";
@@ -117,20 +120,9 @@ internal sealed partial class LibraryStore
             PublishImportDecisions(command);
             ClearImportDraft(command);
         }
-        else
+        else if (draft is not null)
         {
-            // An explicit target keeps its existing draft. Carry a unique source draft into a newly named group.
-            command.CommandText = """
-                UPDATE import_series_draft SET series_key = $series, revision = lower(hex(randomblob(16)))
-                WHERE root_id = $root AND series_key IN (SELECT value FROM json_each($sources))
-                    AND NOT EXISTS (SELECT 1 FROM import_series_draft destination
-                        WHERE destination.root_id = $root AND destination.series_key = $series)
-                    AND 1 = (SELECT COUNT(*) FROM import_series_draft source WHERE source.root_id = $root
-                        AND source.series_key IN (SELECT value FROM json_each($sources)))
-                    AND NOT EXISTS (SELECT 1 FROM library_file remaining WHERE remaining.root_id = $root
-                        AND remaining.series_key = import_series_draft.series_key);
-                """;
-            command.ExecuteNonQuery();
+            WriteGroupedDraft(command, draft);
         }
         if (existing is not null) RecordGroupAdditions(command);
         AddWorkKey(command, root);

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
@@ -26,10 +27,12 @@ internal sealed record CatalogPage<T>(long Total, IReadOnlyList<T> Items,
 internal sealed partial class LibraryStore
 {
     private readonly string dataDirectory;
+    private readonly IDataProtector? importReviewProtector;
 
-    public LibraryStore(string dataDirectory, Func<IReadOnlyList<string>> initialPaths)
+    public LibraryStore(string dataDirectory, Func<IReadOnlyList<string>> initialPaths, IDataProtector? importReviewProtector = null)
     {
         this.dataDirectory = dataDirectory;
+        this.importReviewProtector = importReviewProtector;
         using var database = OpenCoverDatabase();
         CoverCache.Initialize(database);
         using var transaction = database.BeginTransaction();
@@ -463,7 +466,7 @@ internal sealed partial class LibraryStore
         }
     }
 
-    private static bool PublishScan(SqliteConnection database, Guid rootId, long count, long skippedLinks, ScanProgress scan,
+    private bool PublishScan(SqliteConnection database, Guid rootId, long count, long skippedLinks, ScanProgress scan,
         CancellationToken cancellationToken)
     {
         using var transaction = database.BeginTransaction();

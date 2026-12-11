@@ -38,15 +38,25 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Parameters.AddWithValue("$root", root);
         command.CommandText = """
-            SELECT draft.series_key, draft.revision, draft.draft FROM import_series_draft draft
+            SELECT draft.series_key, draft.revision, draft.draft, EXISTS (
+                SELECT 1 FROM library_file f JOIN import_file_split split ON split.file_id = f.id AND split.content_id = f.content_id
+                WHERE f.root_id = draft.root_id AND f.series_key = draft.series_key)
+            FROM import_series_draft draft
             JOIN library_folder folder ON folder.root_id = draft.root_id
             WHERE draft.root_id = $root AND folder.kind IN ('import', 'both')
                 AND EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = draft.root_id AND f.series_key = draft.series_key);
             """;
         var drafts = new Dictionary<string, ImportSeriesDraft>();
-        using var rows = command.ExecuteReader();
-        while (rows.Read())
-            drafts.Add(rows.GetString(0), new(rows.GetString(1), JsonSerializer.Deserialize<JsonElement>(rows.GetString(2))));
+        var moved = new List<string>();
+        using (var rows = command.ExecuteReader())
+            while (rows.Read())
+            {
+                var series = rows.GetString(0);
+                drafts.Add(series, new(rows.GetString(1), JsonSerializer.Deserialize<JsonElement>(rows.GetString(2))));
+                if (rows.GetBoolean(3)) moved.Add(series);
+            }
+        foreach (var series in moved)
+            if (RepairMovedImportDraft(database, root, series, drafts[series]) is { } repaired) drafts[series] = repaired;
         return drafts;
     }
 
