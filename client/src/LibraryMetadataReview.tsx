@@ -174,7 +174,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     </Button>)}
     {open && <Modal title={complete ? 'Metadata update results' : 'Update series metadata'} wide
       className={reviewing ? 'w-[min(76rem,calc(100%-2rem))]' : undefined}
-      bodyClassName={reviewing ? 'overflow-x-hidden' : undefined} onClose={close}>
+      bodyClassName={reviewing ? 'flex flex-col' : undefined} scrollBody={!reviewing} onClose={close}>
       {(error || review?.error) && <p role="alert" className="my-1 shrink-0 text-sm text-danger">{error || review?.error}</p>}
       {!review ? <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
         <legend className="mb-2 font-semibold">Metadata sources <span className="ms-2 text-sm font-normal text-muted">{keys.length} selected series</span></legend>
@@ -318,10 +318,11 @@ function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSi
       <Button size="compact" variant="secondary" disabled={pageNumber === 0} onClick={() => setPage(pageNumber - 1)}>Previous</Button>
       <Button size="compact" variant="secondary" disabled={pageNumber === lastPage} onClick={() => setPage(pageNumber + 1)}>Next</Button>
     </nav>}
-    <div className="max-w-full contain-paint overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-lg border border-line" tabIndex={0} aria-label="Metadata comparison table">
+    <div className="metadata-comparison-scrollbar min-h-0 max-w-full flex-auto contain-paint overflow-scroll overscroll-contain rounded-lg border border-line"
+      tabIndex={0} role="region" aria-label="Metadata comparison table">
       <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{minWidth: `${9 + columns.length * 14}rem`}}>
         <colgroup><col className="w-36" />{columns.map(column => <col key={column.id} className="w-56" />)}</colgroup>
-        <thead className="bg-elevated text-start">
+        <thead className="sticky top-0 z-3 bg-elevated text-start">
           <tr>
             <th scope="col" className="sticky start-0 z-2 w-36 border-e border-b border-line bg-elevated px-3 py-2 text-start">Field</th>
             {columns.map(column => {

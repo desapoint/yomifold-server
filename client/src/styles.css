@@ -93,6 +93,22 @@
 .select-viewport::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--palette-control); }
 .select-viewport::-webkit-scrollbar-track { background: var(--palette-elevated); }
 
+.metadata-comparison-scrollbar {
+  scrollbar-color: var(--palette-control) var(--palette-elevated);
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .metadata-comparison-scrollbar { scrollbar-color: auto; }
+  .metadata-comparison-scrollbar::-webkit-scrollbar { width: .75rem; height: .75rem; }
+  .metadata-comparison-scrollbar::-webkit-scrollbar-track,
+  .metadata-comparison-scrollbar::-webkit-scrollbar-corner { background: var(--palette-elevated); }
+  .metadata-comparison-scrollbar::-webkit-scrollbar-thumb {
+    border: 2px solid var(--palette-elevated);
+    border-radius: 999px;
+    background: var(--palette-control);
+  }
+}
+
 @layer components {
   .coverage-mark {
     --coverage-fill: var(--coverage-color);
