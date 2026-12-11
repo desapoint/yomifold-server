@@ -1,5 +1,10 @@
 # Publication structure implementation progress
 
+## December 11 plan — release layouts and ordered reading
+
+- Versioned the [expanded specification](docs/plans/plan-2026-12-11.md) on `codex/publication-layout-plan`, based on main `aefd9e5` (PR #180).
+- Reused the merged Phase 0 and T01–T08 slices. The [implementation tracker](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md) records their remaining expanded acceptance requirements and the schema/consumer audit.
+
 ## T02 — fourth slice: edition context, revision evidence and season/episode aliases (qualification pending)
 
 - Base main `5cfd4cdf90d49a63cac39de59ad4d2644b1f350a` includes both ordered, qualified merges #158 and #159 plus the preserved progress-history commit. Verified prior combined main `702e024437683eebe48a402163f4139723013b3e`: foundation, SQLite migrations and development release all passed; no open PR at slice start. Branch `feat/t02-edition-revision-season-aliases`; draft [PR #160](https://github.com/desapoint/yomifold-server/pull/160).
