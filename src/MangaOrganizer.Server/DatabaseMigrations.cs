@@ -113,6 +113,7 @@ internal static class DatabaseMigrations
         new("0099-reader-mapped-progress"),
         new("0100-yomi-virtual-chapter-registry", (_, command, _) => LibraryStore.CreateYomiCatalogTriggers(command)),
         new("0101-intake-release-assignments"),
+        new("0102-reader-release-policy"),
     ];
 
     public static int Apply(string dataDirectory)

@@ -6,7 +6,7 @@ import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
 type Source = { path: string; size: number; protection: string | null; unassigned: boolean };
 type Preview = { token: string; name: string; revision: number; mihonExport: boolean; revisions: number;
-  virtualEntries: number; readingPositions: number; unavailable: number; files: Source[] };
+  virtualEntries: number; readingPositions: number; preferences: number; unavailable: number; files: Source[] };
 type Result = { files: { path: string; removed: boolean; error: string | null; operationId: string }[];
   skipped: Source[]; unavailable: number };
 
@@ -88,7 +88,8 @@ export function ReleaseDeletionDialog({ endpoint, revision, onClose, onSignedOut
         <p className="m-0 text-muted">{mode === 'release' ? 'Keep all source files in the library.' :
           'Only eligible files move to recoverable trash. Shared and protected files stay in place.'}</p>
         <p className="m-0 text-muted">{preview.revisions} saved revision records and {preview.readingPositions} reading positions are retained.
-          {preview.virtualEntries > 0 && ` ${preview.virtualEntries} generated Mihon entries will be retired.`}</p>
+          {preview.virtualEntries > 0 && ` ${preview.virtualEntries} generated Mihon entries will be retired.`}
+          {preview.preferences > 0 && ` ${preview.preferences} series release preferences will be cleared.`}</p>
         <p className="m-0 font-semibold">{preview.files.length} associated files · {eligible} eligible for trash
           {preview.unavailable > 0 && ` · ${preview.unavailable} unavailable in this folder`}</p>
         <ul className="m-0 grid list-none gap-2 p-0" aria-label="Associated files">

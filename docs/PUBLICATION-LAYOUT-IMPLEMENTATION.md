@@ -116,7 +116,13 @@ Management separates release counts, work-wide canonical counts and the reported
 
 The reader and Import regressions check verified comparison evidence, split and combined links, exclusive and missing nodes, draft previews without writes, and counts for assigned sources without mappings. Chromium exercised the Library entry points, duplicate independence, link review and mapping handoff at desktop and mobile widths.
 
+## T21 Release-aware reading
+
+The server slice adds an owner-scoped reading preference for saved layouts, reader switching through verified page anchors, and explicit start/resume choices when no exact position is available. A chapter-only switch between saved layouts uses their verified correspondence to resume the previous layout at the boundary. A fallback opened from a Library chapter requires a complete verified counterpart and follows the configured priority when set. Reading positions stay scoped to their layouts, and starting over displays page one without clearing saved positions.
+
+The opt-in native reading API exposes saved layouts in their reading order under owner authentication. Each chapter or direct reading run has its own stable route and a revisioned page manifest. Mihon tokens continue to use the independent export. Yomifold Android still uses its existing feed because its ordinary refresh deletes missing chapter rows and can copy completion across equal chapter numbers. Native integration needs a release-aware session path that preserves those rows, followed by an app build and device qualification.
+
 ## Remaining gates
 
-- [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.
+- [ ] T10 and T21: Android release switching and preference integration with preservation of existing local progress and downloads, continuation qualification, and native/stock Mihon device checks.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.

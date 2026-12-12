@@ -92,6 +92,10 @@ The server validates the account, content version and physical page on progress 
 
 Import opens the reader with progress tracking disabled. Other reader links can pass `doNotTrack=true` in the route query to use the same behavior. Switching releases keeps the setting for the session.
 
+In the Web reader, **Switch release** checks the current page against a saved release. Continue at a verified position, open the saved target position, or start the target chapter or release. Set a saved layout as the series preference or switch for the current session. A chapter-only switch between saved layouts returns to the previous layout when the boundary can be verified. **Chapter fallback** can keep the requested file, use a complete verified counterpart when you open a chapter, or search a preferred list of releases in order. The reader identifies the alternate when it substitutes a verified chapter.
+
+The authenticated native API can opt in to saved release layouts with `nativeLayouts=true` on the series endpoint. Native layout entries use owner-only `layouts` routes. The existing Android feed stays in place while release switching is qualified with local chapter and download storage. Mihon continues to follow its separate export settings.
+
 Use server-issued revisions and idempotent update IDs as the initial synchronization design. A retry records an event once, and a stale update after reconnect cannot silently replace a newer accepted position. A deliberate backward move on the current revision remains valid. Keep resume position and completion as separate state. The exact conflict UI, download-for-offline support and progress from device-only content before it is linked to a server edition remain separate design choices. [Reader data contracts](source-audit/READER-DATA-CONTRACTS.md)
 
 ## Optional upload from a device

@@ -52,19 +52,47 @@ internal static class YomiReadingEndpoints
         reading.MapGet("/series/latest", (int? offset, int? limit, LibraryStore store) =>
             ReadSeries(store, offset, limit, SeriesFilters.Empty, sort: "added"));
 
-        reading.MapGet("/series/{root:guid}/{key}", (Guid root, string key, LibraryStore store, BookReader books, HttpContext context,
+        reading.MapGet("/series/{root:guid}/{key}", (Guid root, string key, bool? nativeLayouts, LibraryStore store, BookReader books, HttpContext context,
             CancellationToken cancellation) =>
         {
             if (ReadPublishedSeries(store, root, key, includeCoverRevision: true) is not { } series) return Results.NotFound();
+            var preferred = nativeLayouts == true && ReaderEndpoints.TryOwner(context, out var owner)
+                ? store.ReadReleasePolicy(owner, root, series.Key)?.ReleaseId : null;
+            var metadata = store.ReadPublishedMetadata(root, series.Key);
+            if (preferred is not null)
+                return Results.Ok(new
+                {
+                    series.Title, series.HasCover, series.CoverRevision,
+                    Chapters = Array.Empty<MihonReleaseEntry>(),
+                    NativeChapters = books.ReadNativeReleaseCatalog(root, series.Key, preferred, cancellation),
+                    Author = metadata?.Author, Artist = metadata?.Artist, Description = metadata?.Summary,
+                });
             var exported = context.Items.ContainsKey(MihonRequest) ? store.ReadMihonReleaseEntries(root, series.Key) : null;
             var chapters = exported ?? books.ReadYomiCatalog(root, series.Key, cancellation);
             if (chapters is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-            var metadata = store.ReadPublishedMetadata(root, series.Key);
             return Results.Ok(new
             {
                 series.Title, series.HasCover, series.CoverRevision, Chapters = chapters,
                 Author = metadata?.Author, Artist = metadata?.Artist, Description = metadata?.Summary,
             });
+        });
+
+        var native = reading.MapGroup("/layouts/{root:guid}/{series}/{release}/{node}");
+        native.MapGet("", (Guid root, string series, string release, string node, BookReader books, HttpContext context) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            return ValidLayout(series, release, node) && books.ReadNativeReleaseSegment(root, series, release, node) is { } segment
+                ? Results.Ok(new { PageCount = segment.Count, segment.PageRevision }) : ReaderEndpoints.Unavailable();
+        });
+        native.MapGet("/pages/{index:int}", (Guid root, string series, string release, string node, int index, long revision,
+            BookReader books, LibraryStore store, HttpContext context, CancellationToken cancellation) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!ValidLayout(series, release, node) || books.ReadNativeReleaseSegment(root, series, release, node) is not { } segment)
+                return ReaderEndpoints.Unavailable();
+            if (revision != segment.PageRevision) return Results.Conflict();
+            return index >= 0 && index < segment.Count ? ReaderEndpoints.ReadReleasePage(context, books, store,
+                segment.Key, segment.First + index, cancellation) : Results.NotFound();
         });
 
         reading.MapGet("/series/{root:guid}/{key}/cover", async (Guid root, string key, LibraryStore store, ProviderArtworkService agent,
@@ -126,6 +154,9 @@ internal static class YomiReadingEndpoints
                 publishedRoot: root, virtualManifest: chapter.Span.Manifest);
         });
     }
+
+    private static bool ValidLayout(string series, string release, string node) =>
+        LibraryEndpoints.IsSeriesKey(series) && ReleaseLayout.IsId(release, 32) && ReleaseLayout.IsId(node, 32);
 
     private static bool IsReaderRequest(HttpContext context) => HttpMethods.IsGet(context.Request.Method) &&
         AuthenticationHeaderValue.TryParse(context.Request.Headers.Authorization, out var header) &&

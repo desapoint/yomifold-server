@@ -25,6 +25,7 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE reader_release_policy;
         DROP TABLE publication_release_assignment;
         DROP TABLE import_publication_release_draft;
         DROP TABLE yomi_catalog_projection;

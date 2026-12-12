@@ -19,6 +19,7 @@
 - T19 stages per-file release choices in Import and commits them with confirmation. Migration 0101 records assignments against exact file identities and bytes. Verified scan renames and managed transfers preserve assignments and reviewed layouts. [Implementation and qualification](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md#t19-release-assignments-in-import-and-scans)
 - T20 previews release deletion, defaults to keeping media, and moves eligible files through managed trash after revalidating shared references. [Implementation and qualification](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md#t20-release-deletion)
 - T22 separates correspondence and management from page mapping, adds a chapter comparison based on verified evidence, and reports saved or draft coverage for assigned sources. [Implementation and qualification](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md#t22-release-correspondence-and-management)
+- T21 adds the owner-scoped release policy, Web reader switching and an opt-in authenticated native layout API. The Android feed retains its existing chapter identities pending app integration and device qualification. [Implementation and qualification](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md#t21-release-aware-reading)
 
 ## T02 — fourth slice: edition context, revision evidence and season/episode aliases (qualification pending)
 

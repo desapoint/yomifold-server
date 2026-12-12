@@ -205,7 +205,9 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
       fileId={file && /^[a-f0-9]{32}$/i.test(file) ? file : undefined}
       intake={intake} doNotTrack={doNotTrack} resumeEnding={!doNotTrack && query.get('atEnding') === 'true'}
       releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume'), release: query.get('release'),
-        node: query.get('node'), whole: query.get('whole') === 'true', fallbackWindow: query.get('fallbackWindow') ?? undefined }}
+        node: query.get('node'), whole: query.get('whole') === 'true', fallbackWindow: query.get('fallbackWindow') ?? undefined,
+        returnRelease: query.get('returnRelease') ?? undefined, ignoreReleasePolicy: query.get('unmanagedOrder') === 'true',
+        startRelease: query.get('startRelease') === 'true' }}
       switchFrom={query.get('fromContent') ?? undefined} switchPage={query.get('fromPage') ?? undefined}
       switchManifest={query.get('fromManifest') ?? undefined}
       back={back} backLabel={intake ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} />;
