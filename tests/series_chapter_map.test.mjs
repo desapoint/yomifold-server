@@ -3,6 +3,7 @@ import test from 'node:test';
 import { chapterCoverage, volumeCoverage } from '../client/src/duplicateCoverage.ts';
 import { comparePublicationLabels } from '../client/src/publicationLabelOrder.ts';
 import { buildSeriesStructure } from '../client/src/seriesStructure.ts';
+import { canPreviewChapters, provisionalChapterPage } from '../client/src/provisionalChapters.ts';
 
 const structure = (options = {}) => buildSeriesStructure({ reviewed: [], editions: [], files: [], indexedVolumes: [], totalVolumes: null, ...options });
 const file = (id, chapters, volume = null, multipleVolumes = false) => ({
@@ -15,6 +16,34 @@ test('reported volumes appear even without files, without inventing chapter labe
   assert.equal(result.knownChapterLabels, 0);
   assert.deepEqual([...result.volumes[3].sources], ['Reported volume total']);
   assert.equal(result.volumes[3].files.size, 0);
+});
+
+test('72 reported chapters with 13 volume-only files produce a separate two-page preview', () => {
+  const files = Array.from({ length: 13 }, (_, index) => file(`volume-${index + 1}`, [], String(index + 1)));
+  const result = structure({ files });
+  assert.deepEqual(provisionalChapterPage(72, 0), { page: 0, pageCount: 2, first: 1, last: 48 });
+  assert.deepEqual(provisionalChapterPage(72, 1), { page: 1, pageCount: 2, first: 49, last: 72 });
+  assert.equal(result.volumes.length, 13);
+  assert.equal(result.knownChapterLabels, 0);
+  assert.ok(result.volumes.every(volume => volume.chapters.length === 0));
+});
+
+test('a numbering preview leaves zero, decimal and named chapter identities intact', () => {
+  const files = [file('mapped', ['0', '6', '6.5', 'Extra: Afterword'], '1')];
+  assert.equal(provisionalChapterPage(8, 0).last, 8);
+  assert.deepEqual(structure({ files }).volumes[0].chapters.map(row => row.label), ['0', '6', '6.5', 'Extra: Afterword']);
+});
+
+test('changing the reported total clamps the preview and large totals stay bounded', () => {
+  assert.deepEqual(provisionalChapterPage(10, 9), { page: 0, pageCount: 1, first: 1, last: 10 });
+  for (const total of [null, 0, -1, 2.5, NaN, Infinity]) {
+    assert.equal(canPreviewChapters(total), false);
+    assert.equal(provisionalChapterPage(total, 0), null);
+  }
+  const last = provisionalChapterPage(2_147_483_647, Number.MAX_SAFE_INTEGER);
+  assert.equal(last.page, last.pageCount - 1);
+  assert.equal(last.last, 2_147_483_647);
+  assert.ok(last.last - last.first + 1 <= 48);
 });
 
 test('explicit chapter label count preserves zero, decimals and extras', () => {

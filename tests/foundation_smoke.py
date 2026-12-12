@@ -1707,7 +1707,9 @@ def verify_external_metadata(executable, fixture):
                 for key in ("status", "chapters", "volumes"):
                     assert fields[key]["current"]["origin"]["source"] == "manual"
                     assert fields[key]["needsReview"] and fields[key]["recommended"] == "current"
-                assert json.loads(browser.request(url + "/details?published=true", 200))["metadata"] == refreshed
+                manual_details = json.loads(browser.request(url + "/details?published=true", 200))
+                assert manual_details["metadata"] == refreshed
+                assert manual_details["chapterSummary"]["reportedChapterSource"] == "manual"
                 selection = {"seriesKey": series["key"], "fields": dict.fromkeys(fields, "anilist")}
                 browser.request(f"{published_review}/{review_id}/apply", 202, method="POST", token=browser.csrf(),
                                 body={"selections": [selection]})
@@ -1718,7 +1720,9 @@ def verify_external_metadata(executable, fixture):
                     time.sleep(0.05)
                 assert review["state"] == "complete", review
                 expected = {**refreshed, "status": "FINISHED", "totalChapters": 15, "totalVolumes": 4}
-                assert json.loads(browser.request(url + "/details?published=true", 200))["metadata"] == expected
+                provider_details = json.loads(browser.request(url + "/details?published=true", 200))
+                assert provider_details["metadata"] == expected
+                assert provider_details["chapterSummary"]["reportedChapterSource"] == "anilist"
                 release_progress.update(chapters=None, volumes=None)
                 browser.request(sync, 204, method="POST", token=browser.csrf())
                 assert json.loads(browser.request(url + "/details?published=true", 200))["metadata"] == expected
@@ -7411,8 +7415,11 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(f"{refresh}/{batch['id']}/apply", 202, method="POST", token=owner.csrf(),
                               body={"selections": [selection]})
                 wait_for_provider_batch("complete")
-                after_progress = json.loads(owner.request(series_url + "/details?published=true", 200))["metadata"]
+                after_details = json.loads(owner.request(series_url + "/details?published=true", 200))
+                after_progress = after_details["metadata"]
                 assert after_progress["totalChapters"] == 12
+                assert after_details["chapterSummary"]["reportedChapterCount"] == 12
+                assert after_details["chapterSummary"]["reportedChapterSource"] == "mangabaka"
                 assert after_progress["totalVolumes"] == before_progress["metadata"]["totalVolumes"]
                 assert after_progress["status"] == "FINISHED"
                 assert all(after_progress[key] == value for key, value in before_progress["metadata"].items()

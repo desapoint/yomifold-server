@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, BookOpen, Copy, Focus, ListChecks, Maximize2, Minimize2, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Copy, Focus, Image, ListChecks, Maximize2, Minimize2, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { SelectionCheckbox } from './InventorySelection';
@@ -36,6 +36,8 @@ type MappingResult = { layout: Layout; assigned: number; unresolved: number;
 const structureViews = [{ value: 'mapping', label: 'Publication mapping' },
   { value: 'correspondence', label: 'Release correspondence' }, { value: 'management', label: 'Release management' }] as const;
 const filters = [{ value: 'unassigned', label: 'Unassigned' }, { value: 'assigned', label: 'Assigned' }, { value: 'all', label: 'All' }] as const;
+const sourceScopes = [{ value: 'series', label: 'Entire series' }, { value: 'file', label: 'Current file' },
+  { value: 'selected', label: 'Selected files' }, { value: 'volume', label: 'Volume' }] as const;
 type RangeSelection = { start: string; end: string };
 
 function releaseId() {
@@ -50,8 +52,9 @@ function dirty(draft: Draft) {
   return JSON.stringify(draft.current) !== JSON.stringify(draft.baseline);
 }
 
-export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile, onClose, onSignedOut }: {
-  url: string; rootId: string; seriesKey: string; files: MapFile[]; initialFile?: string; onClose: () => void; onSignedOut: () => void;
+export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile, initialVolume, onClose, onSignedOut }: {
+  url: string; rootId: string; seriesKey: string; files: MapFile[]; initialFile?: string; initialVolume?: string;
+  onClose: () => void; onSignedOut: () => void;
 }) {
   const [releases, setReleases] = useState<Summary[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -74,6 +77,10 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
   const [filter, setFilter] = useState<typeof filters[number]['value']>('unassigned');
   const [includeOther, setIncludeOther] = useState(false);
   const [sourceSearch, setSourceSearch] = useState('');
+  const [sourceScope, setSourceScope] = useState<typeof sourceScopes[number]['value']>(initialFile ? 'file' : initialVolume ? 'volume' : 'series');
+  const [scopeVolume, setScopeVolume] = useState(initialVolume ?? '');
+  const [linkedDestinations, setLinkedDestinations] = useState(!!initialFile || !!initialVolume);
+  const [sourcePreview, setSourcePreview] = useState<{ contentId: string; index: number; path: string } | null>(null);
   const [structureSearch, setStructureSearch] = useState('');
   const [checkedFiles, setCheckedFiles] = useState<ReadonlySet<string>>(new Set());
   const [expandedVolumes, setExpandedVolumes] = useState<ReadonlySet<string>>(new Set());
@@ -96,7 +103,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [mihon, setMihon] = useState<MihonExport | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
-  const remainingFileContext = useRef(initialFile);
+  const initialScope = useRef({ file: initialFile, volume: initialVolume });
   const destinationByRelease = useRef<Record<string, { destination: string; offset: number; range: RangeSelection | null }>>({});
 
   const draft = drafts[selected];
@@ -110,8 +117,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
     cover.manifest === savedCover.manifest && cover.index === savedCover.index
     ? `${url}/${selected}/cover?revision=${revision}`
     : `/api/reader/${cover.contentId}/pages/${cover.index}`);
-  const nodes = layout?.items.filter(item => item.kind !== 'page') ?? [];
-  const nodesById = new Map(nodes.map(item => [item.id, item]));
+  const nodes = useMemo(() => layout?.items.filter(item => item.kind !== 'page') ?? [], [layout]);
+  const nodesById = useMemo(() => new Map(nodes.map(item => [item.id, item])), [nodes]);
   const filesByContent = new Map(files.map(file => [file.contentId, file.relativePath]));
   const source = files.find(file => file.id === selectedFile);
   const book = books[selectedFile] ?? null;
@@ -158,10 +165,50 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
     return result;
   }, [locations]);
   const assigned = new Set(locations.filter(item => item.releaseId === selected).map(item => item.index)).size;
-  const sourceEntries = useMemo(() => files.filter(file => file.contentId &&
-    (file.id === selectedFile || file.relativePath.toLowerCase().includes(sourceSearch.toLowerCase())))
-    .map(file => ({ value: file.id, path: file.relativePath,
-      detail: file.pageCount == null ? undefined : `${file.pageCount} pages` })), [files, selectedFile, sourceSearch]);
+  const volumeOptions = useMemo(() => [...new Set([
+    ...files.flatMap(file => file.coverage?.volume ? [file.coverage.volume] : []),
+    ...nodes.flatMap(node => node.kind === 'volume' && node.label ? [node.label] : []),
+    ...(initialVolume ? [initialVolume] : []),
+  ])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [files, initialVolume, nodes]);
+  const effectiveVolume = volumeOptions.includes(scopeVolume) ? scopeVolume : volumeOptions[0];
+  const mappedVolumeContents = useMemo(() => {
+    const volumes = new Set(nodes.filter(item => item.kind === 'volume' && item.label === effectiveVolume).map(item => item.id));
+    const parents = new Set([...volumes, ...nodes.flatMap(item => item.parentId && volumes.has(item.parentId) ? [item.id] : [])]);
+    return new Set(layout?.items.flatMap(item => item.page && item.parentId && parents.has(item.parentId) ? [item.page.contentId] : []));
+  }, [effectiveVolume, layout, nodes]);
+  const scopedFiles = useMemo(() => files.filter(file => file.contentId && (
+    sourceScope === 'series' || sourceScope === 'file' && file.id === selectedFile ||
+    sourceScope === 'selected' && checkedFiles.has(file.id) || sourceScope === 'volume' &&
+      (file.coverage?.volume === effectiveVolume || mappedVolumeContents.has(file.contentId)))),
+    [checkedFiles, effectiveVolume, files, mappedVolumeContents, selectedFile, sourceScope]);
+  const sourceEntries = useMemo(() => {
+    const inScope = new Set(scopedFiles.map(file => file.id));
+    return files.filter(file => file.contentId && (file.id === revealFile || inScope.has(file.id) &&
+      (file.id === selectedFile || file.relativePath.toLowerCase().includes(sourceSearch.trim().toLowerCase()))))
+      .map(file => ({ value: file.id, path: file.relativePath,
+        detail: file.pageCount == null ? undefined : `${file.pageCount} ${file.pageCount === 1 ? 'page' : 'pages'}` }));
+  }, [files, revealFile, scopedFiles, selectedFile, sourceSearch]);
+  const showSourceDetails = sourceEntries.some(entry => entry.value === selectedFile);
+  const structureNodes = useMemo(() => {
+    if (!linkedDestinations || structureSearch.trim()) return nodes;
+    const scopedContent = new Set(scopedFiles.map(file => file.contentId));
+    const previewNodes = new Set([parent]);
+    const populated = new Set<string>();
+    for (const item of layout?.items ?? []) {
+      if (!item.page || !item.parentId) continue;
+      const volume = nodesById.get(item.parentId)?.parentId;
+      populated.add(item.parentId);
+      if (volume) populated.add(volume);
+      if (scopedContent.has(item.page.contentId)) previewNodes.add(item.parentId);
+    }
+    for (const node of nodes) {
+      if (!populated.has(node.id) || (sourceScope === 'volume' && node.kind === 'volume' && node.label === effectiveVolume))
+        previewNodes.add(node.id);
+    }
+    for (const id of [...previewNodes]) if (id) previewNodes.add(nodesById.get(id)?.parentId ?? null);
+    return nodes.filter(item => previewNodes.has(item.id) || (sourceScope === 'volume' && previewNodes.has(item.parentId) &&
+      item.parentId && nodesById.get(item.parentId)?.label === effectiveVolume));
+  }, [effectiveVolume, layout, linkedDestinations, nodes, nodesById, parent, scopedFiles, sourceScope, structureSearch]);
   const sourcePages = useMemo(() => book?.paths.flatMap((path, index) => {
     const targets = locationsByIndex.get(index) ?? [];
     const here = targets.some(target => target.releaseId === selected);
@@ -238,12 +285,15 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
 
   const contentId = source?.contentId;
   useEffect(() => {
-    if (!layout || !remainingFileContext.current) return;
-    const file = files.find(item => item.id === remainingFileContext.current);
-    remainingFileContext.current = undefined;
-    if (!file?.contentId) return;
-    const mapped = layout.items.find(item => item.page?.contentId === file.contentId && !item.extra);
-    if (mapped?.parentId) setDestination(mapped.parentId);
+    if (!layout) return;
+    const { file: fileId, volume } = initialScope.current;
+    if (!fileId && !volume) return;
+    initialScope.current = { file: undefined, volume: undefined };
+    const file = files.find(item => item.id === fileId);
+    const mapped = file?.contentId && layout.items.find(item => item.page?.contentId === file.contentId && !item.extra);
+    const volumeNode = volume && layout.items.find(item => item.kind === 'volume' && item.label === volume);
+    if (mapped && mapped.parentId) setDestination(mapped.parentId);
+    else if (volumeNode) setDestination(volumeNode.id);
   }, [files, layout]);
 
   useEffect(() => {
@@ -688,6 +738,14 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
         {view !== 'management' && <section aria-label="Source files"
           className="grid min-w-0 content-start gap-3 overflow-auto rounded-lg border border-line p-3 md:max-h-[58dvh]">
           <h3 className="m-0 text-sm">Source files</h3>
+          <div className="action-row">
+            <Select label="Source scope" value={sourceScope} options={sourceScopes.filter(({ value }) =>
+              value === sourceScope || value === 'series' || value === 'file' && !!source || value === 'selected' && !!checkedFiles.size ||
+              value === 'volume' && !!volumeOptions.length)} onChange={value => { setSourceScope(value); setRevealFile(undefined); }} />
+            {sourceScope === 'volume' && volumeOptions.length > 0 && <Select label="Source volume" value={effectiveVolume ?? ''}
+              onChange={value => { setScopeVolume(value); setRevealFile(undefined); }}
+              options={volumeOptions.map(value => ({ value, label: `Volume ${value}` }))} />}
+          </div>
           {draft?.defaultSources && <p className="m-0 text-sm text-muted">
             {draft.defaultSources.mapped} sources mapped from this folder.
             {draft.defaultSources.alternatives > 0 && ` ${draft.defaultSources.alternatives} alternatives are available below.`}
@@ -702,8 +760,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
             onSelect={entry => chooseFile(entry.value)}
             onFolderSelect={entries => setCheckedFiles(current => new Set([...current, ...entries.map(entry => entry.value)]))}
             onDrag={entry => setSourceDrag({ auto: true, ranges: (checkedFiles.has(entry.value) ? [...checkedFiles] : [entry.value]).map(fileId => ({ fileId })) })}
-            onFolderDrag={(_, directory) => setSourceDrag({ auto: true, ranges: files.filter(file => file.contentId &&
-              file.relativePath.startsWith(directory + '/')).map(file => ({ fileId: file.id })) })} />
+            onFolderDrag={entries => setSourceDrag({ auto: true, ranges: entries.map(entry => ({ fileId: entry.value })) })} />
           {checkedFiles.size > 0 && <div className="action-row">
             <Button variant="secondary" onClick={() => placePages(parent, extras, [...checkedFiles].map(fileId => ({ fileId })))}>
               {assignmentMode === 'add' ? 'Add' : 'Move'} selected files</Button>
@@ -711,8 +768,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
               sources: [...checkedFiles].map(fileId => ({ fileId })), destination: parent })}>Auto-map {checkedFiles.size} selected files</Button>
             <Button variant="ghost" size="compact" onClick={() => setCheckedFiles(new Set())}>Clear selection</Button>
           </div>}
-          {source && !book && <p role="status" className="m-0 text-sm text-muted">Checking source pages…</p>}
-          {book && <><p className="m-0 text-sm text-muted">{assigned} of {book.pageCount} pages assigned in this release</p>
+          {showSourceDetails && !book && <p role="status" className="m-0 text-sm text-muted">Checking source pages…</p>}
+          {showSourceDetails && book && <><p className="m-0 text-sm text-muted">{assigned} of {book.pageCount} pages assigned in this release</p>
             <SegmentedControl label="Source assignment filter" value={filter} options={filters}
               onChange={value => { setFilter(value); setRevealSource(null); }} />
             <SelectionCheckbox label="Show other releases’ assigned files" showLabel checked={includeOther} onChange={() => setIncludeOther(value => !value)} />
@@ -727,8 +784,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
               }}
               onLocate={entry => showLocations([entry.index!])}
               onFolderLocate={entries => showLocations(entries.map(entry => entry.index!))}
-              onFolderDrag={(_, directory) => {
-                const indices = book.paths.flatMap((path, index) => path.startsWith(directory + '/') ? [index] : []);
+              onFolderDrag={entries => {
+                const indices = entries.flatMap(entry => entry.index === undefined ? [] : [entry.index]).sort((a, b) => a - b);
                 setSourceDrag({ auto: true, ranges: sourceRanges(selectedFile, indices) });
               }}
               onDrag={entry => setSourceDrag({ auto: false, ranges: [validRange && entry.index! >= sourceRange.first && entry.index! <= sourceRange.last
@@ -736,6 +793,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
               preview={entry => contentId ? `/api/reader/${contentId}/pages/${entry.index}` : undefined} />
             <div className="action-row">
               <Button variant="ghost" icon={Focus} onClick={() => showLocations()}>Locate this file in mapping</Button>
+              {contentId && validRange && <Button variant="ghost" icon={Image} onClick={() => setSourcePreview({
+                contentId, index: sourceRange.first, path: book.paths[sourceRange.first] ?? source?.relativePath ?? '',
+              })}>Preview source page {sourceRange.first + 1}</Button>}
             </div>
             {locationsToShow && <section aria-label="Mapped destinations" className="grid gap-2 rounded-md border border-line p-2">
               {locationsToShow.length === 0 && <p className="m-0 text-sm text-muted">No mapped destinations for these pages.</p>}
@@ -824,7 +884,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
             <label className="grid gap-1 text-sm">Find volumes and chapters
               <input type="search" value={structureSearch} onChange={event => setStructureSearch(event.target.value)} />
             </label>
-            <StructureTree nodes={nodes} selected={parent} expanded={expandedVolumes} search={structureSearch}
+            <SelectionCheckbox label="Show linked destinations only" showLabel checked={linkedDestinations}
+              onChange={() => setLinkedDestinations(value => !value)} />
+            <StructureTree nodes={structureNodes} selected={parent} expanded={expandedVolumes} search={structureSearch}
               onExpand={id => setExpandedVolumes(current => toggle(current, id))} onSelect={chooseDestination}
               dragging={!!sourceDrag || !!dragged} onDrop={(target, extra) => {
                 if (dragged) moveMapped(dragged, target, extra);
@@ -962,13 +1024,25 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
           <Button onClick={() => { setPlacement(null); void addPages(placement.parent, false, placement.sources); }}>Append</Button>
         </ModalFooter>
       </Modal>}
+      {sourcePreview && <Modal title={`Source page ${sourcePreview.index + 1}`} wide onClose={() => setSourcePreview(null)}>
+        <figure className="m-0 grid justify-items-center gap-2">
+          <img alt={`Source page ${sourcePreview.index + 1}`} className="max-h-[70dvh] max-w-full rounded-lg object-contain"
+            src={`/api/reader/${sourcePreview.contentId}/pages/${sourcePreview.index}`} />
+          <figcaption className="text-sm text-muted wrap-anywhere">{sourcePreview.path}</figcaption>
+        </figure>
+        <ModalFooter><Button variant="secondary" onClick={() => setSourcePreview(null)}>Close</Button></ModalFooter>
+      </Modal>}
     </fieldset>
     <ModalFooter>
       {confirmClose ? <>
         <span role="status" className="text-sm text-muted">Discard unsaved layout changes?</span>
         <Button variant="secondary" onClick={() => setConfirmClose(false)}>Keep editing</Button>
         <Button variant="ghost" onClick={onClose}>Discard drafts</Button>
-      </> : <Button variant="secondary" disabled={saving} onClick={close}>Close</Button>}
+      </> : <>
+        {changed.length > 0 && <span role="status" className="me-auto text-sm text-muted">
+          Unsaved changes · {changed.length} {changed.length === 1 ? 'release' : 'releases'}</span>}
+        <Button variant="secondary" disabled={saving} onClick={close}>Close</Button>
+      </>}
       <Button disabled={saving || mapping || !canSave} onClick={() => void save(confirmClose)}>
         {saving ? 'Saving…' : changed.length > 1 ? 'Save release layouts' : 'Save release layout'}</Button>
     </ModalFooter>

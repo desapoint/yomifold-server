@@ -254,7 +254,10 @@ internal sealed partial class LibraryStore
                     volumeCoverage.Add(volume, new(rows.GetInt32(3), rows.IsDBNull(4) ? null : rows.GetInt64(4), rows.GetBoolean(5), rows.GetBoolean(6)));
             }
         }
-        var chapterSummary = ReadChapterCountSummary(command, published, metadata?.TotalChapters);
+        var chapterSummary = ReadChapterCountSummary(command, published, metadata?.TotalChapters) with
+        {
+            ReportedChapterSource = metadata?.TotalChapters is not null ? metadata.FieldOrigins?.GetValueOrDefault("chapters")?.Source : null,
+        };
         var catalogRead = chapterSummary.ReadChapterCount;
         command.CommandText = "SELECT volume, title FROM series_release_metadata WHERE series_id = $work AND chapter = '' AND title IS NOT NULL;";
         var volumeTitles = new Dictionary<string, string>();

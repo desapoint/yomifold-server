@@ -28,6 +28,7 @@ import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame
 import type { CoverReading } from './LibraryCoverSettings';
 import { LibrarySeriesActions } from './LibrarySeriesActions';
 import { MetadataRefreshAction } from './LibraryMetadataReview';
+import { ChapterCountOverview } from './ProvisionalChapters';
 import type { IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
@@ -870,6 +871,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               ...(published && metadata ? [{ label: 'Provider links', icon: Link2, onSelect: () => setDialog('provider-links') }] : []),
               ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
               { label: 'Chapter and volume map', icon: ListTree, onSelect: () => openChapterMap() },
+              ...(published ? [{ label: 'Publication mapping', icon: ListOrdered,
+                onSelect: () => openChapterMap({ view: 'mapping', volume: volume ?? undefined }) }] : []),
               { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
               { label: 'Compare folders in Tools', icon: Folders, href: duplicateFoldersHref({ rootId, seriesKey }) },
               ...(allowDeletion ? [{ label: 'Delete series', icon: Trash2, onSelect: () => setDialog('delete') }] : []),
@@ -884,18 +887,24 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {page && !series && <div className="action-row"><p className="m-0">No confirmed files are published for this series in this folder.</p>
         <ActionLink variant="secondary" href={organizeToolsHref(rootId, seriesKey)}>Review files in Tools</ActionLink></div>}
       {series && detailsError && <p role="alert" className="m-0 text-danger">{detailsError}</p>}
-      {series && details && <section aria-label="Reading and collection progress" className="surface flex flex-wrap items-center justify-end gap-4 p-4">
-        <div className="grid min-w-0 flex-[1_1_29rem] gap-4 sm:grid-cols-3">
+      {series && details && <section aria-label="Reading and collection progress" className="surface grid min-w-0 gap-4 p-4">
+        {details.chapterSummary && <ChapterCountOverview key={rootId + ':' + seriesKey} summary={details.chapterSummary} allowPreview={published} />}
+        <div className="grid min-w-0 gap-4 sm:grid-cols-3">
           <CollectionTotal label="Read · identified chapters" value={details.readCatalogChapters}
             total={details.chapterSummary?.identifiedChapterCount ?? null} />
           <CollectionTotal label="Owned · identified chapters" value={details.availableChapters} total={details.chapterSummary?.identifiedChapterCount ?? null} />
           <CollectionTotal label="Indexed volumes · released" value={details.indexedVolumes} total={metadata?.totalVolumes ?? null} />
         </div>
-        {details.chapterSummary && <p className="m-0 w-full text-sm text-muted">Reported chapters: {metadata?.totalChapters ?? 'unknown'} (scope unknown). {details.chapterSummary.knownMissingChapterCount} known missing · {details.chapterSummary.unavailableChapterCount} unavailable · {details.chapterSummary.unresolvedChapterCount} unresolved. Publication completeness unknown.</p>}
-        {details.canRefreshPublicationProgress && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
-          className={`size-11 shrink-0 px-0 py-0 ${refreshingProgress ? '[&>svg]:motion-safe:animate-spin' : ''}`}
-          aria-label="Refresh release totals and status from linked providers" title="Refresh release totals and status from linked providers"
-          aria-busy={refreshingProgress} onClick={() => void refreshProgress()} />}
+        {(details.chapterSummary || details.canRefreshPublicationProgress) && <div className="action-row justify-between">
+          {details.chapterSummary && <p className="m-0 grow text-sm text-muted">
+            {details.chapterSummary.knownMissingChapterCount.toLocaleString()} known missing · {details.chapterSummary.unavailableChapterCount.toLocaleString()} unavailable · {details.chapterSummary.unresolvedChapterCount.toLocaleString()} unresolved
+            {details.chapterSummary.catalogCompleteness === 'unknown' && ' · Publication completeness unknown'}
+          </p>}
+          {details.canRefreshPublicationProgress && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
+            className={`ms-auto size-11 shrink-0 px-0 py-0 ${refreshingProgress ? '[&>svg]:motion-safe:animate-spin' : ''}`}
+            aria-label="Refresh release totals and status from linked providers" title="Refresh release totals and status from linked providers"
+            aria-busy={refreshingProgress} onClick={() => void refreshProgress()} />}
+        </div>}
       </section>}
       {series && <EditionCoverage {...seriesTools} editable={false}
         onBrowse={number => { setVolume(number); setView('chapters'); }} />}
