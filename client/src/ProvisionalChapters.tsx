@@ -46,7 +46,7 @@ export function ChapterCountOverview({ summary, allowPreview, onViewChapters }: 
     {canPreview && <Button variant="secondary" icon={ListOrdered} className="justify-self-start"
       aria-haspopup={onViewChapters ? undefined : 'dialog'} onClick={onViewChapters ?? (() => setOpen(true))}>
       {onViewChapters ? 'View chapters' : total === 1 ? 'Preview chapter 1' : `Preview chapters 1–${total.toLocaleString()}`}
-    </Button>
+    </Button>}
     {open && canPreview && <ProvisionalChapterDialog total={total} source={source} scope={scope} onClose={() => setOpen(false)} />}
   </div>;
 }
