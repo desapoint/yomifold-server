@@ -618,7 +618,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
             aria-label={chapter.volumeLinked ? `Change volume for chapter ${chapter.chapter}` : `Assign ${releaseLabel(chapter)} to a volume`}
             title={chapter.volumeLinked ? 'Change volume' : 'Assign to volume'}
             onClick={() => onAssignChapters({ chapters: [chapter], batch: false })} />}
-          {!managementOnly && canEditDetails && <Button variant="ghost" icon={Pencil} aria-label={`Edit ${releaseLabel(chapter)} details`} onClick={() => setEditing(chapter)} />}
+          {canEditDetails && <Button variant="ghost" icon={Pencil} aria-label={`Edit ${releaseLabel(chapter)} details`} onClick={() => setEditing(chapter)} />}
         </div>
       </li>)}
     </ul> : query.page && <p className="m-0 p-4 text-sm text-muted">{filter || volume || filters !== defaultCoverageFilters ? 'No matching chapters.' : 'No chapter numbers are known for this series.'}</p>}

@@ -84,10 +84,17 @@ The editor opens from Library series and individual file contexts. It offers sep
 
 The Linux T18 integration test exercises draft-only Auto-map, nested source paths, selective scope, conflicts and reviewed continuation, authorization and stale manifests, stable sorted chapter labels, and exact page bytes after Save. Chromium exercised the mapping views, drag/drop conflict handling, undo/redo, source filters and reciprocal locate on an actual running server. The full large-library workload and scan/import integration remain in T13 and T19.
 
+## T11 Library publication review
+
+The series summary presents the saved reported total and the identified catalog count together. The provisional preview is read-only and pages through the theoretical numbering independently of the actual catalog. Source labels come from the saved chapter-total field, including when it came from a different provider than the series title. The [two-panel layout reference](https://chatgpt.com/space/page_3ab87cf2eefc819198a7e21c6bbaca70) informs the publication mapping workspace reached from Library review.
+
+The Library opens publication mapping directly from a series or with a file or volume selected. The source panel offers entire-series, current-file, selected-files and volume scopes. The mapped panel can focus on linked destinations and its search still reaches the full release structure. Folder drags operate on the visible results. A single source page can be enlarged on demand. File association review adds search, coverage filters and bounded pages while retaining draft edits across those views. Chapter titles can be edited from the assignment view, alongside the existing identity, volume and page-boundary editors.
+
+The CP01–CP03 checks cover volume-only series, precise chapter labels, bounded preview pages and updates to the reported total. Metadata regressions check that the shown source follows the saved chapter-count field after both manual edits and provider review.
+
 ## Remaining gates
 
-- [ ] T11 and T22: finish the Library review workflows and release correspondence and management integration. T19 connects scanning and Import to release-scoped drafts.
-- [ ] T11: surface the reported chapter total in the series summary and offer a provisional numbering preview. [Plan and acceptance tests](plans/plan-2026-12-11.md#721-reported-chapter-total-and-provisional-numbering-preview-t11)
+- [ ] T22: finish release correspondence and management integration. T19 connects scanning and Import to release-scoped drafts.
 - [ ] T19–T20: release-scoped Import and scan assignment, release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
 - [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.

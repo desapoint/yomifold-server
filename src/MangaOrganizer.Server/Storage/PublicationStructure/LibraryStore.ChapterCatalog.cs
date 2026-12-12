@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
@@ -8,6 +9,8 @@ internal sealed record ChapterCountSummary(int IdentifiedChapterCount, int Owned
     int OwnedReadChapterCount, int HistoricalReadCount, int DeclaredChapterCount, int? ReportedChapterCount,
     string? HighestObservedChapterLabel)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReportedChapterSource { get; init; }
     public string CountScope => "identified-including-extras";
     public string ReportedCountScope => "unknown";
     public string CatalogCompleteness => "unknown";
