@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Mvc;
 using System.Net.Http.Headers;
 
 namespace MangaOrganizer.Server;
@@ -77,6 +78,30 @@ internal static class YomiReadingEndpoints
             });
         });
 
+        var layouts = reading.MapGroup("/series/{root:guid}/{series}/layout-reader");
+        layouts.MapGet("", (Guid root, string series, string? release, bool? chapters, LibraryStore store, BookReader books,
+            HttpContext context, CancellationToken cancellation) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!LibraryEndpoints.IsSeriesKey(series) || release is not null && !ReleaseLayout.IsId(release, 32)) return Results.BadRequest();
+            series = series.ToLowerInvariant();
+            if (store.ReadReleasePolicy(owner, root, series) is not { } policy) return Results.NotFound();
+            var choices = store.ReadReaderLayoutChoices(root, series);
+            if (release is not null && !choices.Any(choice => choice.Id == release)) return Results.NotFound();
+            var active = release ?? policy.ReleaseId;
+            return Results.Ok(new { Preferred = policy.ReleaseId, Releases = choices, Release = active,
+                Chapters = active is not null && chapters == true
+                    ? books.ReadNativeReleaseCatalog(root, series, active, cancellation).Reverse().ToArray() : [] });
+        });
+        layouts.MapPut("", async (Guid root, string series, ReaderReleasePolicy change, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(series) ||
+                !change.IsValid() || change.Fallback is not null || change.Priority is not null) return Results.BadRequest();
+            return store.SaveReleasePolicy(owner, root, series.ToLowerInvariant(), change) ? Results.NoContent() : Results.Conflict();
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
         var native = reading.MapGroup("/layouts/{root:guid}/{series}/{release}/{node}");
         native.MapGet("", (Guid root, string series, string release, string node, BookReader books, HttpContext context) =>
         {
@@ -93,6 +118,15 @@ internal static class YomiReadingEndpoints
             if (revision != segment.PageRevision) return Results.Conflict();
             return index >= 0 && index < segment.Count ? ReaderEndpoints.ReadReleasePage(context, books, store,
                 segment.Key, segment.First + index, cancellation) : Results.NotFound();
+        });
+        native.MapGet("/switch", (Guid root, string series, string release, string node, string target, int page, long revision,
+            BookReader books, HttpContext context, CancellationToken cancellation) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!ValidLayout(series, release, node) || !ReleaseLayout.IsId(target, 32) || page < 0) return Results.BadRequest();
+            if (books.ReadNativeReleaseSegment(root, series, release, node) is not { } segment) return Results.NotFound();
+            if (segment.PageRevision != revision) return Results.Conflict();
+            return Results.Ok(new { Match = books.ReadNativeReleaseSwitch(segment, node, target, page, cancellation) });
         });
 
         reading.MapGet("/series/{root:guid}/{key}/cover", async (Guid root, string key, LibraryStore store, ProviderArtworkService agent,

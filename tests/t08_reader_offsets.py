@@ -526,6 +526,13 @@ def verify_ordered_releases(executable, fixture):
         assert owner.request(native_path + f"/pages/1?revision={native_manifest['pageRevision']}", 200) == synthetic_png(101, 30, 40)
         owner.request(native_path + "/pages/1?revision=0", 409)
         assert "nativeChapters" not in get(native_series)
+        layout_reader = native_series + "/layout-reader"
+        chooser = get(layout_reader + "?chapters=true")
+        assert chooser["preferred"] == saved["id"] and chooser["release"] == saved["id"]
+        assert chooser["chapters"] == list(reversed(native))
+        assert chooser["chapters"][0]["pageRevision"] == native_manifest["pageRevision"]
+        owner.request(layout_reader + "?release=" + uuid4().hex, 404)
+        owner.request(layout_reader, 400, method="PUT", body={"releaseId": saved["id"]})
 
         # A translated layout uses different physical pages but the same reviewed canonical source offsets.
         translation = layouts + "/" + uuid4().hex
@@ -540,6 +547,15 @@ def verify_ordered_releases(executable, fixture):
         match = get(switching)
         assert match["status"] == "exact" and match["node"] == translated["id"]
         assert match["position"]["contentId"] == second["contentId"] and match["position"]["index"] == 0
+        part_entry = next(entry for entry in native if entry["title"] == "Chapter 1")
+        native_switch = "/api/yomi/v1/" + part_entry["path"] + "/switch"
+        native_match_query = "?" + urlencode({"target": target, "page": 0, "revision": part_entry["pageRevision"]})
+        native_match = get(native_switch + native_match_query)["match"]
+        assert native_match["node"] == translated["id"] and native_match["pageIndex"] == 0
+        owner.request(native_switch + f"?target={target}&page=0&revision=0", 409)
+        owner.request(layout_reader, 204, method="PUT", token=owner.csrf(), body={"releaseId": target})
+        assert get(policy)["releaseId"] == target
+        owner.request(layout_reader, 204, method="PUT", token=owner.csrf(), body={"releaseId": saved["id"]})
         translated_reader = get(anchor + "?" + urlencode({"file": first["id"], "root": root, "series": series,
             "release": target, "node": translated["id"], "fromContent": match["position"]["contentId"],
             "fromManifest": match["position"]["manifest"], "fromPage": 0}))
@@ -640,6 +656,8 @@ def verify_ordered_releases(executable, fixture):
         yomi = Browser(url)
         assert "nativeChapters" not in json.loads(yomi.request(native_series + "?nativeLayouts=true", 200, bearer=token))
         yomi.request(native_path, 401, bearer=token)
+        yomi.request(layout_reader, 401, bearer=token)
+        yomi.request(native_switch + native_match_query, 401, bearer=token)
         catalog = json.loads(yomi.request(f"/api/yomi/v1/series/{root}/{series}", 200, bearer=token))["chapters"]
         target = next(chapter for chapter in catalog if chapter["chapter"] == "2")
         mobile = f"/api/yomi/v1/chapters/{root}/{target['contentId']}"

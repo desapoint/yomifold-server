@@ -120,9 +120,11 @@ The reader and Import regressions check verified comparison evidence, split and 
 
 The server slice adds an owner-scoped reading preference for saved layouts, reader switching through verified page anchors, and explicit start/resume choices when no exact position is available. A chapter-only switch between saved layouts uses their verified correspondence to resume the previous layout at the boundary. A fallback opened from a Library chapter requires a complete verified counterpart and follows the configured priority when set. Reading positions stay scoped to their layouts, and starting over displays page one without clearing saved positions.
 
-The opt-in native reading API exposes saved layouts in their reading order under owner authentication. Each chapter or direct reading run has its own stable route and a revisioned page manifest. Mihon tokens continue to use the independent export. Yomifold Android still uses its existing feed because its ordinary refresh deletes missing chapter rows and can copy completion across equal chapter numbers. Native integration needs a release-aware session path that preserves those rows, followed by an app build and device qualification.
+The opt-in native reading API exposes saved layouts in their reading order under owner authentication. Each chapter or direct reading run has its own stable route and a revisioned page manifest. The API shares the Web release preference and uses the same verified correspondence for exact page switches. Mihon tokens continue to use the independent export.
+
+The Android integration uses a separate reader session for saved layouts. It keeps release positions locally and leaves the existing chapter feed, chapter records and downloads intact. A switch without a verified page match requires the reader to confirm opening the target's saved position. The Android app build and device qualification are pending.
 
 ## Remaining gates
 
-- [ ] T10 and T21: Android release switching and preference integration with preservation of existing local progress and downloads, continuation qualification, and native/stock Mihon device checks.
+- [ ] T10 and T21: Build and qualify Android release switching, including existing local progress and downloads, chapter-only continuation and native/stock Mihon device checks.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.
