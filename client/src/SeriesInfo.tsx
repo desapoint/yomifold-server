@@ -2,6 +2,7 @@ import { Bookmark, Check, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
+import { IntakeReleaseButton } from './IntakeReleaseAssignments';
 import type { ComparisonFile } from './MetadataComparison';
 import { getCsrfToken, metadataProviderRoutes } from './api';
 import { attachExistingSeries, SavedSeriesRows, searchSavedSeries } from './LibraryAssociation';
@@ -1072,6 +1073,8 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
           <strong>Attach {props.reviewFiles?.length ?? 0} reviewed files to {libraryTarget.title}?</strong>
           <p className="m-0 text-sm text-muted">The destination work remains unchanged. Only the reviewed files and their import decisions are confirmed.</p>
           <div className="action-row">
+            {!!props.reviewFiles?.length && <IntakeReleaseButton rootId={props.rootId} seriesKey={props.seriesKey}
+              sources={props.reviewFiles} metadataId={libraryTarget.id} onSignedOut={props.onSignedOut} />}
             {props.onIntakeDraft && <Button variant="secondary" disabled={busy} onClick={() => void chooseLibrary(libraryTarget, true)}>Select for later</Button>}
             <Button disabled={busy} icon={Check} onClick={() => void chooseLibrary(libraryTarget)}>Confirm files and attach</Button>
           </div>
@@ -1111,10 +1114,13 @@ async function metadataResponse(response: Response, onSignedOut: () => void, fal
   return response.json();
 }
 
-export async function saveMetadata(props: Pick<EditorProps, 'rootId' | 'seriesKey' | 'onSignedOut' | 'published' | 'reviewFiles' | 'importRevision' | 'draftRevision'>, body: object) {
+export async function saveMetadata(props: Pick<EditorProps, 'rootId' | 'seriesKey' | 'onSignedOut' | 'published' | 'reviewFiles' | 'importRevision' | 'draftRevision'> & {
+  releaseBatch?: string;
+}, body: object) {
   const response = await fetch(metadataUrl(props) + '/metadata' + (props.published ? '?published=true' : ''), {
     method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-    body: JSON.stringify({ ...body, reviewFiles: props.reviewFiles, importRevision: props.importRevision, draftRevision: props.draftRevision }),
+    body: JSON.stringify({ ...body, reviewFiles: props.reviewFiles, importRevision: props.importRevision, draftRevision: props.draftRevision,
+      releaseBatch: props.releaseBatch }),
   });
   return metadataResponse(response, props.onSignedOut, 'Could not save series metadata.');
 }

@@ -100,9 +100,8 @@ internal sealed partial class LibraryStore
             else
             {
                 // Preserve the same file-only attachment contract as individual and bulk confirmation.
-                AttachExistingWork(command, root, targetMetadata!, bindGroup: group.LibraryWorkId is not null,
+                return AttachExistingWork(command, root, targetMetadata!, bindGroup: group.LibraryWorkId is not null,
                     scoped: true, clearDraft: false);
-                return null;
             }
         }
         else if (group.Target is null)
@@ -127,6 +126,6 @@ internal sealed partial class LibraryStore
         if (existing is not null) RecordGroupAdditions(command);
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
-        return null;
+        return group.Confirm ? PublishIntakeReleaseAssignments(command, root, reviewedOnly: true) : null;
     }
 }

@@ -79,12 +79,12 @@ function savedMatch(series: Series, review: IntakeDraftProps = {}) {
 }
 
 async function confirmMatch(series: Series, candidate: Metadata | undefined, onSignedOut: () => void,
-  reviewed?: IntakeMetadataDraft, cover?: CoverChoice, importRevision?: number, draftRevision?: string) {
+  reviewed?: IntakeMetadataDraft, cover?: CoverChoice, importRevision?: number, draftRevision?: string, releaseBatch?: string) {
   const reviewFiles = reviewed?.reviewFiles ?? series.reviewFiles;
   if (reviewed?.libraryMatch || candidate?.sourceKey?.startsWith('library/')) throw new Error('Review the files and confirm attachment to the existing Library work.');
   if (reviewed?.pendingProvider) throw new Error('Review the pending provider link before confirming.');
   const choice = coverForMetadata(cover ?? reviewed?.cover, candidate);
-  const context = { rootId: series.rootId, seriesKey: series.key, onSignedOut, reviewFiles, importRevision, draftRevision };
+  const context = { rootId: series.rootId, seriesKey: series.key, onSignedOut, reviewFiles, importRevision, draftRevision, releaseBatch };
   if (reviewed?.values) return saveMetadata(context, { ...reviewed.values, cover: choice });
 
   if (!candidate) throw new Error('Review the metadata before confirming.');
@@ -371,11 +371,13 @@ export function LinkIntakeMatches({
     onBusyChange(true);
     const errors: string[] = [];
     const saved: Series[] = [];
+    const releaseBatch = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     try {
       for (const { item, candidate, review, existing } of matches) {
         try {
-          const metadata = existing ? await attachExistingSeries({ rootId: item.rootId, seriesKey: item.key, onSignedOut }, existing) ? { title: candidate?.title ?? item.savedMetadata?.title ?? item.title } : null
-            : await confirmMatch(item, candidate, onSignedOut, review?.intakeDraft, review?.coverDraft, review?.importRevision, review?.draftRevision);
+          const metadata = existing ? await attachExistingSeries({ rootId: item.rootId, seriesKey: item.key, onSignedOut }, { ...existing, releaseBatch })
+            ? { title: candidate?.title ?? item.savedMetadata?.title ?? item.title } : null
+            : await confirmMatch(item, candidate, onSignedOut, review?.intakeDraft, review?.coverDraft, review?.importRevision, review?.draftRevision, releaseBatch);
           if (!metadata) break;
           saved.push({ ...item, title: metadata.title });
           onConfirmed(item.key);

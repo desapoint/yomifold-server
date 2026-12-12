@@ -12,7 +12,8 @@ internal sealed record MetadataChange(string? Title, string? Kind, string? Alter
     string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null,
     StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null, string? ProviderReview = null,
     bool ClearMetadata = false, ProviderLinkEdit?[]? ProviderLinks = null, Dictionary<string, string[]>? FieldReviews = null,
-    string?[]? Genres = null, EditablePublicationFacts? PublicationFacts = null, bool ConfirmSuggestion = false, MetadataTitleVariant?[]? TitleVariants = null);
+    string?[]? Genres = null, EditablePublicationFacts? PublicationFacts = null, bool ConfirmSuggestion = false, MetadataTitleVariant?[]? TitleVariants = null,
+    string? ReleaseBatch = null);
 internal sealed record EditablePublicationFacts(string? Format, string? Country, int? StartYear, int? EndYear)
 {
     internal bool IsValid => Format is not { Length: > 64 } && Country is not { Length: > 20 } &&
@@ -22,7 +23,8 @@ internal sealed record EditablePublicationFacts(string? Format, string? Country,
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
-internal sealed record ExistingMatchConfirmation(string? MetadataId, SeriesFileReview[]? ReviewFiles, long? ImportRevision, string? DraftRevision = null, bool SelectLibraryWork = false);
+internal sealed record ExistingMatchConfirmation(string? MetadataId, SeriesFileReview[]? ReviewFiles, long? ImportRevision, string? DraftRevision = null,
+    bool SelectLibraryWork = false, string? ReleaseBatch = null);
 internal sealed record AssociationConfirmation(string? FileId, string? ContentId);
 
 internal static class MetadataEndpoints
@@ -63,10 +65,10 @@ internal static class MetadataEndpoints
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
                 || !IsContentId(change.MetadataId) || change.ReviewFiles is not { Length: > 0 } files
-                || !SeriesFileReview.IsValid(files)) return Results.BadRequest();
+                || !SeriesFileReview.IsValid(files) || change.ReleaseBatch is not null && !ReleaseLayout.IsId(change.ReleaseBatch, 32)) return Results.BadRequest();
             string? failure = null;
             return store.ConfirmExistingMatch(root, seriesKey.ToLowerInvariant(), change.MetadataId!.ToLowerInvariant(), files, change.ImportRevision,
-                message => failure = message, change.DraftRevision, change.SelectLibraryWork)
+                message => failure = message, change.DraftRevision, change.SelectLibraryWork, change.ReleaseBatch)
                 ? Results.NoContent()
                 : Results.Conflict(new { message = failure ?? "The files or saved series changed. Refresh the inventory and review the match again." });
         }).WithMetadata(new RequestSizeLimitAttribute(1024 * 1024));
@@ -104,7 +106,8 @@ internal static class MetadataEndpoints
         series.MapPut("/metadata", async (Guid root, string seriesKey, bool? published, MetadataChange change, LibraryStore store,
             ProviderArtworkService agent, RankedMetadataCatalog catalog, IDataProtectionProvider protection, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context) || !SeriesFileReview.IsValid(change.ReviewFiles)) return Results.BadRequest();
+            if (!await antiforgery.IsRequestValidAsync(context) || !SeriesFileReview.IsValid(change.ReviewFiles) ||
+                change.ReleaseBatch is not null && !ReleaseLayout.IsId(change.ReleaseBatch, 32)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
             if (change.Kind is not (null or "manga" or "doujin") ||
                 change.Cover is { } invalidChoice && !invalidChoice.IsValid())
@@ -263,7 +266,8 @@ internal static class MetadataEndpoints
                 change.ReviewFiles, cover, change.ImportRevision, change.DraftRevision, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
                 linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts,
                 suggestionRevision: cachedReview?.SuggestionRevision, suggestionProviders: cachedReview?.SuggestionProviders,
-                attachExisting: change.ConfirmSuggestion || attachExisting, reportFailure: message => failure = message) is { } saved
+                attachExisting: change.ConfirmSuggestion || attachExisting, reportFailure: message => failure = message,
+                releaseBatch: change.ReleaseBatch) is { } saved
                 ? Results.Ok(saved)
                 : change.ProviderReview is not null || linkEdits is { Length: > 0 } || change.ImportRevision is not null ||
                     cover is not null || change.ReviewFiles is not null

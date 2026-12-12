@@ -37,7 +37,9 @@ const structureViews = [{ value: 'mapping', label: 'Publication mapping' },
   { value: 'correspondence', label: 'Release correspondence' }, { value: 'management', label: 'Release management' }] as const;
 const filters = [{ value: 'unassigned', label: 'Unassigned' }, { value: 'assigned', label: 'Assigned' }, { value: 'all', label: 'All' }] as const;
 const sourceScopes = [{ value: 'series', label: 'Entire series' }, { value: 'file', label: 'Current file' },
-  { value: 'selected', label: 'Selected files' }, { value: 'volume', label: 'Volume' }] as const;
+  { value: 'selected', label: 'Selected files' }, { value: 'volume', label: 'Volume' },
+  { value: 'release', label: 'Files assigned to this release' }] as const;
+type PublicationSource = { fileId: string; releaseId: string; mapped: boolean };
 type RangeSelection = { start: string; end: string };
 
 function releaseId() {
@@ -59,6 +61,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
   const [releases, setReleases] = useState<Summary[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [selected, setSelected] = useState('');
+  const [assignedSources, setAssignedSources] = useState<PublicationSource[]>([]);
   const [destination, setDestination] = useState('');
   const [assignmentMode, setAssignmentMode] = useState<'move' | 'add'>('add');
   const [dragged, setDragged] = useState<string | null>(null);
@@ -171,6 +174,10 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
     ...(initialVolume ? [initialVolume] : []),
   ])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [files, initialVolume, nodes]);
   const effectiveVolume = volumeOptions.includes(scopeVolume) ? scopeVolume : volumeOptions[0];
+  const assignedToRelease = useMemo(() => new Set(assignedSources.filter(source => source.releaseId === selected)
+    .map(source => source.fileId)), [assignedSources, selected]);
+  const mappedInDraft = useMemo(() => new Set(layout?.items.flatMap(item => item.page ? [item.page.contentId] : [])), [layout]);
+  const unmappedAssignedFiles = files.filter(file => assignedToRelease.has(file.id) && file.contentId && !mappedInDraft.has(file.contentId));
   const mappedVolumeContents = useMemo(() => {
     const volumes = new Set(nodes.filter(item => item.kind === 'volume' && item.label === effectiveVolume).map(item => item.id));
     const parents = new Set([...volumes, ...nodes.flatMap(item => item.parentId && volumes.has(item.parentId) ? [item.id] : [])]);
@@ -178,16 +185,19 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
   }, [effectiveVolume, layout, nodes]);
   const scopedFiles = useMemo(() => files.filter(file => file.contentId && (
     sourceScope === 'series' || sourceScope === 'file' && file.id === selectedFile ||
+    sourceScope === 'release' && assignedToRelease.has(file.id) ||
     sourceScope === 'selected' && checkedFiles.has(file.id) || sourceScope === 'volume' &&
       (file.coverage?.volume === effectiveVolume || mappedVolumeContents.has(file.contentId)))),
-    [checkedFiles, effectiveVolume, files, mappedVolumeContents, selectedFile, sourceScope]);
+    [assignedToRelease, checkedFiles, effectiveVolume, files, mappedVolumeContents, selectedFile, sourceScope]);
   const sourceEntries = useMemo(() => {
     const inScope = new Set(scopedFiles.map(file => file.id));
     return files.filter(file => file.contentId && (file.id === revealFile || inScope.has(file.id) &&
       (file.id === selectedFile || file.relativePath.toLowerCase().includes(sourceSearch.trim().toLowerCase()))))
       .map(file => ({ value: file.id, path: file.relativePath,
-        detail: file.pageCount == null ? undefined : `${file.pageCount} ${file.pageCount === 1 ? 'page' : 'pages'}` }));
-  }, [files, revealFile, scopedFiles, selectedFile, sourceSearch]);
+        detail: assignedToRelease.has(file.id) && !mappedInDraft.has(file.contentId!)
+          ? 'Assigned to this release · pages unmapped'
+          : file.pageCount == null ? undefined : `${file.pageCount} ${file.pageCount === 1 ? 'page' : 'pages'}` }));
+  }, [assignedToRelease, files, mappedInDraft, revealFile, scopedFiles, selectedFile, sourceSearch]);
   const showSourceDetails = sourceEntries.some(entry => entry.value === selectedFile);
   const structureNodes = useMemo(() => {
     if (!linkedDestinations || structureSearch.trim()) return nodes;
@@ -251,6 +261,17 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
       if (abort.signal.aborted) return;
       setReleases(available);
       setSelected(available[0]?.id ?? '');
+    }).catch(failure => { if (!abort.signal.aborted) failed(failure); });
+    return () => abort.abort();
+  }, [url, onSignedOut]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void fetch(url + '/assigned-sources?includeDefault=true', { signal: abort.signal }).then(async response => {
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error('Could not load the sources assigned during Import.');
+      const result = await response.json() as PublicationSource[];
+      if (!abort.signal.aborted) setAssignedSources(result);
     }).catch(failure => { if (!abort.signal.aborted) failed(failure); });
     return () => abort.abort();
   }, [url, onSignedOut]);
@@ -741,11 +762,18 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
           <div className="action-row">
             <Select label="Source scope" value={sourceScope} options={sourceScopes.filter(({ value }) =>
               value === sourceScope || value === 'series' || value === 'file' && !!source || value === 'selected' && !!checkedFiles.size ||
-              value === 'volume' && !!volumeOptions.length)} onChange={value => { setSourceScope(value); setRevealFile(undefined); }} />
+              value === 'volume' && !!volumeOptions.length || value === 'release' && !!assignedToRelease.size)}
+              onChange={value => { setSourceScope(value); setRevealFile(undefined); }} />
             {sourceScope === 'volume' && volumeOptions.length > 0 && <Select label="Source volume" value={effectiveVolume ?? ''}
               onChange={value => { setScopeVolume(value); setRevealFile(undefined); }}
               options={volumeOptions.map(value => ({ value, label: `Volume ${value}` }))} />}
           </div>
+          {view === 'mapping' && assignedToRelease.size > 0 && <div className="action-row">
+            <Button variant="secondary" onClick={() => { setSourceScope('release'); setRevealFile(undefined); }}>Show assigned files</Button>
+            <Button variant="ghost" disabled={extras || !unmappedAssignedFiles.length} onClick={() => void autoMap({
+              sources: unmappedAssignedFiles.map(file => ({ fileId: file.id })), destination: parent,
+            })}>Auto-map assigned files</Button>
+          </div>}
           {draft?.defaultSources && <p className="m-0 text-sm text-muted">
             {draft.defaultSources.mapped} sources mapped from this folder.
             {draft.defaultSources.alternatives > 0 && ` ${draft.defaultSources.alternatives} alternatives are available below.`}

@@ -398,7 +398,8 @@ internal sealed partial class LibraryStore
         SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover, long? importRevision = null, string? draftRevision = null,
         bool composedReview = false, bool clearMetadata = false, ProviderLinkEdit[]? linkEdits = null,
         IReadOnlyDictionary<string, SeriesMetadata[]>? fieldReviews = null, string[]? genres = null, EditablePublicationFacts? publicationFacts = null,
-        string? suggestionRevision = null, string[]? suggestionProviders = null, bool attachExisting = false, Action<string>? reportFailure = null)
+        string? suggestionRevision = null, string[]? suggestionProviders = null, bool attachExisting = false,
+        Action<string>? reportFailure = null, string? releaseBatch = null)
     {
         using var database = OpenCoverDatabase();
         if (suggestionRevision is not null) database.DefaultTimeout = 2;
@@ -439,7 +440,9 @@ internal sealed partial class LibraryStore
             if (reviewFiles is { Length: 0 })
                 return Reject("NO_REVIEWED_FILES: Select files to review before confirming the existing work.");
             if (ValidateAttachmentFiles(command, existingWork, reviewFiles) is { } error) return Reject(error);
-            AttachExistingWork(command, root, existingWork, currentWork is null, scoped: reviewFiles is not null, clearDraft: true);
+            if (AttachExistingWork(command, root, existingWork, currentWork is null, scoped: reviewFiles is not null,
+                clearDraft: true, releaseBatch) is { } problem)
+                return Reject(problem);
             var attached = ReadMetadataById(command, "$id");
             CommitCoverChanges(transaction);
             return attached;
@@ -464,6 +467,8 @@ internal sealed partial class LibraryStore
         }
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
+        if (!published && PublishIntakeReleaseAssignments(command, root, reviewedOnly: reviewFiles is not null, releaseBatch: releaseBatch) is { } releaseProblem)
+            return Reject(releaseProblem);
         CommitCoverChanges(transaction);
         return saved;
     }
@@ -504,6 +509,7 @@ internal sealed partial class LibraryStore
             PublishImportDecisions(command, fileId);
             AddWorkKey(command, root);
             RecordChapterIdentities(database, command, GroupWorkKeys);
+            if (PublishIntakeReleaseAssignments(command, root, onlyFile: fileId) is not null) return false;
         }
         CommitCoverChanges(transaction);
         return linked;

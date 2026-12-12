@@ -8,7 +8,7 @@ internal sealed partial class BookReader
 {
     public ReleaseLayoutEdition PreviewDefaultRelease(Guid root, string series, ReleaseLayoutEdition edition, CancellationToken cancellationToken)
     {
-        var files = DefaultReleaseFiles(root, series, cancellationToken);
+        var files = DefaultReleaseFiles(root, series, edition.Id, cancellationToken);
         var items = new List<ReleaseLayoutItem>();
         var portions = new List<ReleaseChapterPortion>();
         var volumeNodes = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -118,15 +118,17 @@ internal sealed partial class BookReader
         };
     }
 
-    private CatalogEntry[] DefaultReleaseFiles(Guid root, string series, CancellationToken cancellationToken)
+    private CatalogEntry[] DefaultReleaseFiles(Guid root, string series, string defaultRelease, CancellationToken cancellationToken)
     {
         const int pageSize = 250;
         var files = new List<CatalogEntry>();
+        var assignedElsewhere = store.ReadPublicationSourceAssignments(root, series).Where(item => item.ReleaseId != defaultRelease)
+            .Select(item => item.FileId).ToHashSet(StringComparer.Ordinal);
         for (var offset = 0; ; offset += pageSize)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var page = store.ReadFiles(root, offset, pageSize, series, "", null, "library", includeCoverage: true, sort: "path");
-            files.AddRange(page.Items.Where(file => file.ContentId is not null && ArchivePages.Supports(file.Extension)));
+            files.AddRange(page.Items.Where(file => file.ContentId is not null && ArchivePages.Supports(file.Extension) && !assignedElsewhere.Contains(file.Id)));
             if (page.Items.Count < pageSize || offset + page.Items.Count >= page.Total) break;
         }
         return files.OrderBy(file => DefaultVolume(file) is { } volume ? BookNumbers.SortKey(volume) : "~", StringComparer.Ordinal)

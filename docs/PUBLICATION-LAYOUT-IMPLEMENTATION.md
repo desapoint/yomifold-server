@@ -82,7 +82,7 @@ The publication mapping workspace uses the saved release layout and the existing
 
 The editor opens from Library series and individual file contexts. It offers separate mapping, correspondence and management views, adjustable source and destination panels, paged trees, lazy thumbnails, assignment filters for the inspected source, and reciprocal locate. Positional and Extras actions share the manual placement path. A cross-release Move identifies one source release explicitly and updates both drafts in a single undoable action. Saved revision restore loads a draft for review before a new Save.
 
-The Linux T18 integration test exercises draft-only Auto-map, nested source paths, selective scope, conflicts and reviewed continuation, authorization and stale manifests, stable sorted chapter labels, and exact page bytes after Save. Chromium exercised the mapping views, drag/drop conflict handling, undo/redo, source filters and reciprocal locate on an actual running server. The full large-library workload and scan/import integration remain in T13 and T19.
+The Linux T18 integration test exercises draft-only Auto-map, nested source paths, selective scope, conflicts and reviewed continuation, authorization and stale manifests, stable sorted chapter labels, and exact page bytes after Save. Chromium exercised the mapping views, drag/drop conflict handling, undo/redo, source filters and reciprocal locate on an actual running server. The full large-library workload remains in T13.
 
 ## T11 Library publication review
 
@@ -92,9 +92,17 @@ The Library opens publication mapping directly from a series or with a file or v
 
 The CP01–CP03 checks cover volume-only series, precise chapter labels, bounded preview pages and updates to the reported total. Metadata regressions check that the shown source follows the saved chapter-count field after both manual edits and provider review.
 
+## T19 Release assignments in Import and scans
+
+Import stages release choices against reviewed file identities. A successful series confirmation consumes those choices in the same database transaction as the file associations. New releases are grouped by the target work and carry a stable draft intent across retries and partial confirmations. Default remains implicit for unassigned files. Confirmed release assignments follow verified renames and managed transfers, and a replacement file never inherits the previous bytes' assignment.
+
+Existing release layouts retain their saved order and page references. Files assigned to an alternate release are excluded from the generated Default. Assignment and page mapping are independent, so a file can be accepted with unknown chapter or volume data and remain available in the full-file reader. The mapping editor can use the same verified Auto-map service to review the newly assigned sources.
+
+The T19 integration fixture exercises partial and bulk confirmation, retries, managed transfer, quick and full scans, and rejection of stale release choices. It verifies that the reviewed layout and its exact page bytes survive these operations. Chromium exercised the per-file and bulk controls, reloading saved drafts, and previewing Auto-map from the assigned-file scope.
+
 ## Remaining gates
 
-- [ ] T22: finish release correspondence and management integration. T19 connects scanning and Import to release-scoped drafts.
-- [ ] T19–T20: release-scoped Import and scan assignment, release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
+- [ ] T22: finish release correspondence and management integration.
+- [ ] T20: release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
 - [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.
