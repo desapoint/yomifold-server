@@ -100,7 +100,8 @@ class Browser:
 
 
 def drop_yomi_registry_schema(database):
-    # Synthetic downgrades through version 99 also remove the later Import release tables.
+    # Synthetic downgrades through version 99 also remove the later release tables.
+    database.execute("DROP TABLE IF EXISTS reader_release_policy")
     database.execute("DROP TABLE IF EXISTS publication_release_assignment")
     database.execute("DROP TABLE IF EXISTS import_publication_release_draft")
     triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'yomi_catalog_epoch_*'").fetchall()

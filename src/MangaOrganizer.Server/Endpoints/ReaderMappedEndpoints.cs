@@ -38,12 +38,17 @@ internal static class ReaderMappedEndpoints
                 ? Results.NotFound() : Results.Ok(current.Window.Pages[index].Physical);
         });
 
-        mapped.MapGet("/ending", ([AsParameters] ReaderMappedQuery query, HttpContext context, LibraryStore store,
+        mapped.MapGet("/ending", ([AsParameters] ReaderMappedQuery query, string? returnRelease, HttpContext context, LibraryStore store,
             BookReader books, CancellationToken cancellation) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (Resolve(query, books, cancellation) is not { } current) return Changed();
             var (window, book) = current;
+            if (returnRelease is not null && window.Sequence is not null)
+            {
+                if (!ReleaseLayout.IsId(returnRelease, 32)) return Results.BadRequest();
+                return Results.Ok(books.ReturnToLayout(book, window, returnRelease, cancellation) ?? new ReaderEnding(null, true, [], [], true));
+            }
             if (window.Sequence is not null)
                 return Results.Ok(new ReaderEnding(books.NextLayoutWindow(window), false, [], [], false));
             var next = books.ReadLayoutSourceSpans(book, query.ContentId, cancellation)

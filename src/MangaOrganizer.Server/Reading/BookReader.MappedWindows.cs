@@ -116,12 +116,15 @@ internal sealed partial class BookReader
             key.Release, next.Id, next.Label);
     }
 
-    private ReaderLayoutPlan? ReadReaderLayoutPlan(ReaderSource source, string release)
+    private ReaderLayoutPlan? ReadReaderLayoutPlan(ReaderSource source, string release) =>
+        ReadReaderLayoutPlan(source.RootId, source.SeriesKey, release);
+
+    private ReaderLayoutPlan? ReadReaderLayoutPlan(Guid root, string series, string release)
     {
-        if (store.ReadActiveReaderLayoutRevision(source.RootId, source.SeriesKey, release) is not { } revision) return null;
-        var cacheKey = (source.RootId, source.SeriesKey, release, revision);
+        if (store.ReadActiveReaderLayoutRevision(root, series, release) is not { } revision) return null;
+        var cacheKey = (root, series, release, revision);
         if (readerLayouts.TryGetValue<ReaderLayoutPlan>(cacheKey, out var cached)) return cached;
-        if (store.ReadReleaseLayout(source.RootId, source.SeriesKey, release, revision) is not { } edition) return null;
+        if (store.ReadReleaseLayout(root, series, release, revision) is not { } edition) return null;
         var flat = edition.Layout.PageSequences().FirstOrDefault(sequence => sequence.Node == "" && !sequence.Extra)?.Pages;
         if (flat is not { Count: > 0 }) return null;
         var items = edition.Layout.Items.ToDictionary(item => item.Id, StringComparer.Ordinal);

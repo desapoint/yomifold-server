@@ -117,7 +117,8 @@ export function linkedSeriesAction(rootId: string, seriesKey: string, label = 'O
 }
 
 export type ReaderReleaseContext = { chapter?: string; volume?: string | null; fileId?: string;
-  release?: string | null; node?: string | null; whole?: boolean; fallbackWindow?: string };
+  release?: string | null; node?: string | null; whole?: boolean; fallbackWindow?: string; returnRelease?: string;
+  ignoreReleasePolicy?: boolean; startRelease?: boolean };
 
 export function seriesReaderHref(contentId: string, rootId: string, seriesKey: string, preview = false,
   context?: ReaderReleaseContext & { doNotTrack?: boolean; atEnding?: boolean; switchFrom?: string; switchPage?: number; switchManifest?: string }) {
@@ -127,6 +128,9 @@ export function seriesReaderHref(contentId: string, rootId: string, seriesKey: s
   if (context?.fileId) query.set('file', context.fileId);
   if (context?.release) query.set('release', context.release);
   if (context?.node) query.set('node', context.node);
+  if (context?.returnRelease) query.set('returnRelease', context.returnRelease);
+  if (context?.ignoreReleasePolicy) query.set('unmanagedOrder', 'true');
+  if (context?.startRelease) query.set('startRelease', 'true');
   if (context?.whole) query.set('whole', 'true');
   if (context?.fallbackWindow) query.set('fallbackWindow', context.fallbackWindow);
   if (context?.doNotTrack) query.set('doNotTrack', 'true');

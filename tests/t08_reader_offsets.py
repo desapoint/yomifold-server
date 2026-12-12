@@ -502,6 +502,85 @@ def verify_ordered_releases(executable, fixture):
         assert saved["revision"] == 1 and all(portion["binding"] for portion in saved["layout"]["correspondence"])
         anchor = f"/api/reader/{first['contentId']}"
         anchor_query = urlencode({"file": first["id"], "root": root, "series": series, "release": saved["id"]})
+        policy = series_url + "/release-policy"
+        assert get(policy) == {"releaseId": None, "fallback": "strict", "priority": []}
+        Browser(url).request(policy, 401)
+        owner.request(policy, 400, method="PUT", body={"releaseId": saved["id"]})
+        owner.request(policy, 409, method="PUT", token=owner.csrf(), body={"releaseId": uuid4().hex})
+        owner.request(policy, 204, method="PUT", token=owner.csrf(), body={"releaseId": saved["id"]})
+        assert get(policy)["releaseId"] == saved["id"]
+        preferred_query = urlencode({"file": first["id"], "root": root, "series": series, "useReleasePreference": "true"})
+        preferred_start = get(anchor + "?" + preferred_query)
+        assert preferred_start["mapping"]["release"] == saved["id"]
+        owner.request(window_path(preferred_start, "progress"), 200, method="PUT", token=owner.csrf(),
+                      body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0, "completed": True, "finishBoundary": True})
+        assert get(anchor + "?" + preferred_query)["mapping"]["node"] == part["id"]
+        assert get(anchor)["mapping"] is None  # Existing physical links remain explicit unless the client enables preferences.
+
+        native_series = f"/api/yomi/v1/series/{root}/{series}"
+        native = get(native_series + "?nativeLayouts=true")["nativeChapters"]
+        assert [entry["title"] for entry in reversed(native)] == ["Additional pages", "Chapter 1", "Chapter 2", "Chapter 99"]
+        native_path = "/api/yomi/v1/" + next(entry["path"] for entry in native if entry["title"] == "Chapter 2")
+        native_manifest = get(native_path)
+        assert native_manifest["pageCount"] == 3
+        assert owner.request(native_path + f"/pages/1?revision={native_manifest['pageRevision']}", 200) == synthetic_png(101, 30, 40)
+        owner.request(native_path + "/pages/1?revision=0", 409)
+        assert "nativeChapters" not in get(native_series)
+        layout_reader = native_series + "/layout-reader"
+        chooser = get(layout_reader + "?chapters=true")
+        assert chooser["preferred"] == saved["id"] and chooser["release"] == saved["id"]
+        assert chooser["chapters"] == list(reversed(native))
+        assert chooser["chapters"][0]["pageRevision"] == native_manifest["pageRevision"]
+        owner.request(layout_reader + "?release=" + uuid4().hex, 404)
+        owner.request(layout_reader, 400, method="PUT", body={"releaseId": saved["id"]})
+
+        # A translated layout uses different physical pages but the same reviewed canonical source offsets.
+        translation = layouts + "/" + uuid4().hex
+        translated = node("chapter", "11")
+        translated_page = page(second, second_source, 0, translated["id"])
+        translated_portion = link(translated["id"], first, first_source, 0, 0, [translated_page])
+        target = save(translation, 0, {"name": "Translation", "items": [translated, translated_page],
+            "correspondence": [translated_portion]})["id"]
+        switching = f"{anchor}/release-switch?" + urlencode({"file": first["id"], "root": root, "series": series,
+            "release": saved["id"], "node": part["id"], "target": target, "fromContent": first["contentId"],
+            "fromManifest": first_source["manifestFingerprint"], "fromPage": 0})
+        match = get(switching)
+        assert match["status"] == "exact" and match["node"] == translated["id"]
+        assert match["position"]["contentId"] == second["contentId"] and match["position"]["index"] == 0
+        part_entry = next(entry for entry in native if entry["title"] == "Chapter 1")
+        native_switch = "/api/yomi/v1/" + part_entry["path"] + "/switch"
+        native_match_query = "?" + urlencode({"target": target, "page": 0, "revision": part_entry["pageRevision"]})
+        native_match = get(native_switch + native_match_query)["match"]
+        assert native_match["node"] == translated["id"] and native_match["pageIndex"] == 0
+        owner.request(native_switch + f"?target={target}&page=0&revision=0", 409)
+        owner.request(layout_reader, 204, method="PUT", token=owner.csrf(), body={"releaseId": target})
+        assert get(policy)["releaseId"] == target
+        owner.request(layout_reader, 204, method="PUT", token=owner.csrf(), body={"releaseId": saved["id"]})
+        translated_reader = get(anchor + "?" + urlencode({"file": first["id"], "root": root, "series": series,
+            "release": target, "node": translated["id"], "fromContent": match["position"]["contentId"],
+            "fromManifest": match["position"]["manifest"], "fromPage": 0}))
+        boundary = get(window_path(translated_reader, "ending") + "&returnRelease=" + saved["id"])
+        assert boundary["next"]["node"] == part["id"] and boundary["next"]["position"]["index"] == 2
+        assert get(policy)["releaseId"] == saved["id"]
+
+        replacement_url = layouts + "/" + uuid4().hex
+        replacement = node("chapter", "20")
+        replacement_pages = [page(second, second_source, index, replacement["id"]) for index in (0, 1)]
+        replacement_id = save(replacement_url, 0, {"name": "Complete fallback", "items": [replacement, *replacement_pages],
+            "correspondence": [link(replacement["id"], second, second_source, 0, 1, replacement_pages)]})["id"]
+        fallback_query = urlencode({"file": second["id"], "root": root, "series": series, "chapter": second_source["spans"][0]["chapter"],
+            "bounded": "true", "useReleasePreference": "true"})
+        fallback_reader = f"/api/reader/{second['contentId']}?{fallback_query}"
+        owner.request(policy, 204, method="PUT", token=owner.csrf(), body={"releaseId": target})
+        strict = get(fallback_reader)
+        assert strict["preferredReleaseUnavailable"] and strict["mapping"]["release"] is None
+        owner.request(policy, 204, method="PUT", token=owner.csrf(),
+                      body={"releaseId": target, "fallback": "priority", "priority": [saved["id"], replacement_id]})
+        alternate_read = get(fallback_reader)
+        assert alternate_read["fallbackRelease"] == "Complete fallback" and alternate_read["mapping"]["release"] == replacement_id
+        assert alternate_read["fallbackReturnRelease"] == target
+        owner.request(policy, 204, method="PUT", token=owner.csrf(), body={"releaseId": saved["id"], "fallback": "strict", "priority": []})
+
         web_chapter = anchor + "?" + anchor_query + "&node=" + combined["id"]
         physical_saved = json.loads(owner.request(anchor + "/progress", 200, method="PUT", token=owner.csrf(),
             body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1}))
@@ -575,6 +654,10 @@ def verify_ordered_releases(executable, fixture):
         owner.request(layouts + "/mihon", 204, method="PUT", token=owner.csrf(), body={"export": export})
         token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
         yomi = Browser(url)
+        assert "nativeChapters" not in json.loads(yomi.request(native_series + "?nativeLayouts=true", 200, bearer=token))
+        yomi.request(native_path, 401, bearer=token)
+        yomi.request(layout_reader, 401, bearer=token)
+        yomi.request(native_switch + native_match_query, 401, bearer=token)
         catalog = json.loads(yomi.request(f"/api/yomi/v1/series/{root}/{series}", 200, bearer=token))["chapters"]
         target = next(chapter for chapter in catalog if chapter["chapter"] == "2")
         mobile = f"/api/yomi/v1/chapters/{root}/{target['contentId']}"

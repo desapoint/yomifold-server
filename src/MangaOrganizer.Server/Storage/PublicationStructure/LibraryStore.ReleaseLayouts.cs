@@ -179,6 +179,7 @@ internal sealed partial class LibraryStore
         command.CommandText = """
             DELETE FROM publication_release_source WHERE release_id = $release;
             DELETE FROM publication_release_assignment WHERE release_id = $release;
+            UPDATE reader_release_policy SET release_id = NULL WHERE release_id = $release;
             """;
         command.ExecuteNonQuery();
         return true;

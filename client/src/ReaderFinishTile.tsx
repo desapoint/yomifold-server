@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 import { Button } from './ui';
 
 export type Continuation = { contentId: string; fileId: string; rootId: string; seriesKey: string;
-  volume: string | null; chapter: string | null; volumeArchive: boolean; release?: string | null; node?: string | null; label?: string | null };
+  volume: string | null; chapter: string | null; volumeArchive: boolean; release?: string | null; node?: string | null; label?: string | null;
+  position?: { contentId: string; manifest: string; index: number } };
 type Range = { first: number; last: number };
 type ChapterLabel = { volume: string | null; chapter: string; chapterId: string };
 export type ReaderEnding = { next: Continuation | null; gap: boolean;

@@ -12,6 +12,8 @@ internal sealed record ReaderReleaseChoice(string ContentId, string FileId, stri
 internal sealed record ReaderReleases(Guid RootId, string SeriesKey, string? Volume, string? Chapter, IReadOnlyList<ReaderReleaseChoice> Items)
 {
     public ReaderLayoutChoice[] Layouts { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReaderReleasePolicy? Policy { get; init; }
 }
 internal sealed record ReaderLayoutChoice(string Id, string Name, int Pages);
 internal sealed record ReadingProgress(int PageIndex, int Revision, bool Completed,

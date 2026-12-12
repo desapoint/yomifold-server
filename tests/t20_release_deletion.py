@@ -146,9 +146,13 @@ def verify(app, workspace):
         only_id = uuid4().hex
         save(only_id, "Keep files", [page(1)])
         only = layouts + "/" + only_id + "/deletion"
+        request(scope + "/release-policy", "PUT", {"releaseId": only_id}, 204)
         permission(False)
-        kept = request(only, "POST", {"token": request(only)["token"]})
+        preview = request(only)
+        assert preview["preferences"] == 1
+        kept = request(only, "POST", {"token": preview["token"]})
         assert kept["files"] == [] and all(file.exists() for file in volumes)
+        assert request(scope + "/release-policy")["releaseId"] is None
         request(layouts + "/" + only_id, status=404)
 
     print("T20 passed release-only deletion, shared Extras and assignment protection, stale preview, permissions, trash, and restore.")

@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ReleaseDeletionItem(string Path, long Size, string? Protection, bool Unassigned);
 internal sealed record ReleaseDeletionPreview(string Token, string Name, long Revision, bool MihonExport, int Revisions,
-    int VirtualEntries, int ReadingPositions, int Unavailable, ReleaseDeletionItem[] Files);
+    int VirtualEntries, int ReadingPositions, int Preferences, int Unavailable, ReleaseDeletionItem[] Files);
 internal sealed record ReleaseDeletionResult(IReadOnlyList<DeletionResult> Files, ReleaseDeletionItem[] Skipped, int Unavailable);
 
 internal sealed partial class ManagedFileOperations
@@ -72,6 +72,6 @@ internal sealed partial class ManagedFileOperations
         var snapshot = new { root, series, id, selection, files, identities };
         var token = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(snapshot)));
         return new(token, selection.Name, selection.Revision, selection.MihonExport, selection.Revisions, selection.VirtualEntries,
-            selection.ReadingPositions, selection.Unavailable, [.. files]);
+            selection.ReadingPositions, selection.Preferences, selection.Unavailable, [.. files]);
     }
 }

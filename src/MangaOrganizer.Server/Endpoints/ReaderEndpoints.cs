@@ -51,7 +51,7 @@ internal static class ReaderEndpoints
 
         reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, bool? preview, bool? continuity,
             string? chapter, string? volume, string? fromContent, int? fromPage, string? fromManifest, bool? deferDiscovery,
-            bool? bounded, string? release, string? node, string? fallbackWindow, HttpContext context,
+            bool? bounded, string? release, string? node, string? fallbackWindow, bool? useReleasePreference, bool? startRelease, HttpContext context,
             LibraryStore store, BookReader books, ReaderProfileDetector detector, CancellationToken cancellationToken) =>
         {
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
@@ -80,8 +80,50 @@ internal static class ReaderEndpoints
             var switchPosition = fromContent is not null && fromPage is >= 0 && fromManifest is not null &&
                 TryContentId(fromContent, out var origin) && fromManifest.Length == 64 && fromManifest.All(char.IsAsciiHexDigit)
                 ? new PhysicalReleasePage(origin, fromManifest.ToLowerInvariant(), fromPage.Value) : null;
-            var opening = ReaderMappedEndpoints.Open(books, store, book, content, owner, request,
+            var policy = useReleasePreference == true && preview != true && release is null && fallbackWindow is null
+                ? store.ReadReleasePolicy(owner, book.Source.RootId, book.Source.SeriesKey) : null;
+            var preference = policy?.ReleaseId;
+            var readingRequest = request;
+            ReaderWindow? originalChapter = null;
+            if (preference is not null)
+            {
+                if (request is null)
+                {
+                    var last = store.ReadReleaseResume(owner, book.Source.RootId, book.Source.SeriesKey, preference);
+                    readingRequest = new(null, null, preference, last?.Node);
+                    if (last?.Completed == true && books.ResolveReaderWindow(book, content, readingRequest, cancellationToken) is { } completed &&
+                        completed.Revision == last.MappingRevision && books.NextLayoutWindow(completed)?.Node is { } next)
+                        readingRequest = readingRequest with { Node = next };
+                }
+                else if ((originalChapter = books.ResolveReaderWindow(book, content, request, cancellationToken)) is { } original &&
+                    books.FindReleaseMatch(book, content, request, original.Pages[0].Physical, preference, cancellationToken) is { } preferred)
+                {
+                    readingRequest = preferred.Window.Route;
+                    if (preferred.ExactIndex is { } index && (store.ReadMappedReading(owner, preferred.Window.Id) is not { } resumed ||
+                        Array.FindIndex(preferred.Window.Pages, page => page.Physical == resumed.Page.Physical) < index))
+                        switchPosition = preferred.Window.Pages[index].Physical;
+                }
+            }
+            var opening = ReaderMappedEndpoints.Open(books, store, book, content, owner, readingRequest,
                 preview == true ? null : fallbackWindow, readingContinuity, switchPosition, cancellationToken);
+            string? fallbackRelease = null;
+            if (preference is not null && opening.Window?.Route.Release != preference)
+            {
+                if (originalChapter is not null && books.FindCompleteReleaseFallback(book, content, originalChapter, policy!, cancellationToken) is { } substitute)
+                {
+                    var fallback = ReaderMappedEndpoints.Open(books, store, book, content, owner, substitute.Route,
+                        null, null, null, cancellationToken);
+                    if (fallback.Window is not null)
+                    {
+                        opening = fallback;
+                        fallbackRelease = store.ReadReleaseLayout(book.Source.RootId, book.Source.SeriesKey, substitute.Route.Release!, null)?.Layout.Name;
+                    }
+                }
+                if (fallbackRelease is null && readingRequest != request && opening.Window is null)
+                    opening = ReaderMappedEndpoints.Open(books, store, book, content, owner, request, null, readingContinuity, null, cancellationToken);
+            }
+            if (startRelease == true && opening.Window?.Route.Release is not null)
+                opening = opening with { Progress = opening.Progress with { PageIndex = 0, Completed = false, ScrollOffset = null }, CanFinishFromResume = false };
             var window = opening.Window;
             var physicalPages = opening.Pages ?? book.Pages;
             var mapping = window is null ? null : new
@@ -109,6 +151,9 @@ internal static class ReaderEndpoints
                 Continuity = window is null && !opening.Fallback ? readingContinuity : null,
                 Mapping = mapping,
                 MappingFallback = opening.Fallback,
+                PreferredReleaseUnavailable = preference is not null && window?.Route.Release != preference && fallbackRelease is null,
+                FallbackRelease = fallbackRelease,
+                FallbackReturnRelease = fallbackRelease is not null ? preference : null,
                 Series = store.ReadReaderSeries(book.Source, content, owner),
                 Preferences = store.ReadReaderPreferences(owner, book.Source),
                 CanSaveProfile = workKey is not null,
@@ -165,7 +210,32 @@ internal static class ReaderEndpoints
             var options = store.ReadReaderReleases(book.Source, content, owner,
                 volume is null ? null : BookNumbers.Canonical(volume), chapter is null ? null : BookNumbers.ChapterLabel(chapter), preview != true);
             var layouts = preview == true ? [] : store.ReadReaderLayoutChoices(book.Source.RootId, book.Source.SeriesKey);
-            return Results.Ok(options with { Layouts = layouts });
+            return Results.Ok(options with { Layouts = layouts, Policy = preview == true ? null :
+                store.ReadReleasePolicy(owner, book.Source.RootId, book.Source.SeriesKey) });
+        });
+
+        reader.MapGet("/{contentId}/release-switch", (string contentId, string file, Guid root, string series, string target,
+            string? release, string? node, string? chapter, string? volume, string fromContent, string fromManifest, int fromPage,
+            HttpContext context, LibraryStore store, BookReader books, CancellationToken cancellation) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!TryContentId(contentId, out var content) || !ReleaseLayout.IsId(file, 32) || !LibraryEndpoints.IsSeriesKey(series) ||
+                !ReleaseLayout.IsId(target, 32) || !ReleaseLayout.IsId(fromContent, 32) || !ReleaseLayout.IsId(fromManifest, 64) || fromPage < 0)
+                return Results.BadRequest();
+            var origin = release is null && chapter is null ? null : new ReaderWindowRequest(chapter, volume, release, node);
+            if (origin?.IsValid() == false || !store.IsLayoutSource(root, series.ToLowerInvariant(), file, content) ||
+                books.Open(content, cancellation, file, root, series, root) is not { } book || book.Source.FileId != file)
+                return Results.NotFound();
+            var exact = books.FindReleaseMatch(book, content, origin, new(fromContent, fromManifest, fromPage), target, cancellation);
+            if (exact is not null)
+                return Results.Ok(new { Status = exact.ExactIndex.HasValue ? "exact" : "equivalent", exact.Window.Label,
+                    exact.Window.Route.Node, CanResume = store.ReadMappedReading(owner, exact.Window.Id) is { } saved &&
+                        exact.Window.Pages.Any(page => page.Physical == saved.Page.Physical),
+                    Position = exact.ExactIndex is { } index ? exact.Window.Pages[index].Physical : null });
+            return books.ResolveReaderWindow(book, content, new(null, null, target, null), cancellation) is { } start &&
+                books.ReadWindowPages(start, cancellation) is not null
+                ? Results.Ok(new { Status = "unmatched", start.Label, start.Route.Node, CanResume = false, Position = (PhysicalReleasePage?)null })
+                : Results.Conflict(new { message = "The selected release is unavailable." });
         });
 
         reader.MapGet("/{contentId}/next", (string contentId, string? file, Guid? root, string? series, bool? preview,
@@ -232,6 +302,23 @@ internal static class ReaderEndpoints
 
     public static void MapSeriesReaderProfiles(this RouteGroupBuilder library)
     {
+        var policy = library.MapGroup("/{root:guid}/series/{seriesKey}/release-policy");
+        policy.MapGet("", (Guid root, string seriesKey, LibraryStore store, HttpContext context) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            return LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadReleasePolicy(owner, root, seriesKey.ToLowerInvariant()) is { } saved
+                ? Results.Ok(saved) : Results.NotFound();
+        });
+        policy.MapPut("", async (Guid root, string seriesKey, ReaderReleasePolicy change, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) || !change.IsValid())
+                return Results.BadRequest();
+            return store.SaveReleasePolicy(owner, root, seriesKey.ToLowerInvariant(), change)
+                ? Results.NoContent() : Results.Conflict(new { message = "Select a saved release with reading pages." });
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}/reader-profile");
         series.MapGet("", (Guid root, string seriesKey, LibraryStore store, HttpContext context) =>
         {

@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ReleaseDeletionSource(DeletionAsset Asset, DateTime ModifiedAt, string? Protection, bool Unassigned);
 internal sealed record ReleaseDeletionSelection(string Name, long Revision, string? RootPath, bool MihonExport,
-    int Revisions, int VirtualEntries, int ReadingPositions, int Unavailable, ReleaseDeletionSource[] Sources);
+    int Revisions, int VirtualEntries, int ReadingPositions, int Preferences, int Unavailable, ReleaseDeletionSource[] Sources);
 
 internal sealed partial class LibraryStore
 {
@@ -26,7 +26,8 @@ internal sealed partial class LibraryStore
                 EXISTS(SELECT 1 FROM mihon_release_export WHERE release_id = $release),
                 (SELECT COUNT(*) FROM publication_release_revision WHERE release_id = $release),
                 (SELECT COUNT(*) FROM mihon_release_entry WHERE release_id = $release),
-                (SELECT COUNT(*) FROM reader_mapped_progress WHERE release_id = $release)
+                (SELECT COUNT(*) FROM reader_mapped_progress WHERE release_id = $release),
+                (SELECT COUNT(*) FROM reader_release_policy WHERE release_id = $release)
             FROM publication_release release JOIN publication_release_revision revision
                 ON revision.release_id = release.id AND revision.revision = release.revision
             WHERE release.id = $release AND
@@ -34,12 +35,12 @@ internal sealed partial class LibraryStore
         string name;
         long revision;
         bool mihonExport;
-        int revisions, entries, positions;
+        int revisions, entries, positions, preferences;
         using (var row = command.ExecuteReader())
         {
             if (!row.Read()) return null;
-            (name, revision, mihonExport, revisions, entries, positions) =
-                (row.GetString(0), row.GetInt64(1), row.GetBoolean(2), row.GetInt32(3), row.GetInt32(4), row.GetInt32(5));
+            (name, revision, mihonExport, revisions, entries, positions, preferences) =
+                (row.GetString(0), row.GetInt64(1), row.GetBoolean(2), row.GetInt32(3), row.GetInt32(4), row.GetInt32(5), row.GetInt32(6));
         }
 
         var rootPath = ReadDeletionRoot(command, "library-release");
@@ -95,7 +96,7 @@ internal sealed partial class LibraryStore
                     rows.GetFieldValue<byte[]>(4), rows.GetString(5), ReadText(rows, 6), ReadText(rows, 7), ReadText(rows, 8)),
                     rows.GetDateTimeOffset(9).UtcDateTime, reason, !shared && !defaultSource));
             }
-        return new(name, revision, rootPath, mihonExport, revisions, entries, positions, unavailable, [.. sources]);
+        return new(name, revision, rootPath, mihonExport, revisions, entries, positions, preferences, unavailable, [.. sources]);
     }
 
     public void BeginReleaseDeletion(Guid root, string series, string id, ReleaseDeletionSelection expected, FileOperation[] operations)

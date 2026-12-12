@@ -27,7 +27,8 @@ type Progress = ReadingPosition & { revision: number; completed: boolean };
 type Mapping = { id: string; revision: string; label: string; endpoint: string; query: string; chapter?: string | null;
   volume?: string | null; release?: string | null; node?: string | null; canFinishFromResume?: boolean };
 type Book = { title: string; pageCount: number; pageRevision: number; progress: Progress;
-  mapping?: Mapping | null; mappingFallback?: boolean;
+  mapping?: Mapping | null; mappingFallback?: boolean; preferredReleaseUnavailable?: boolean;
+  fallbackRelease?: string | null; fallbackReturnRelease?: string | null;
   manifestFingerprint?: string;
   pageSizes: ReaderPageSize[];
   continuity?: { resume: ReadingPosition | null; chapterEntryPage?: number; discoveryPending?: boolean;
@@ -50,7 +51,8 @@ function readerRelease(contentId: string, book: Book, query: URLSearchParams, co
   const mapping = book.mapping;
   return {
     id: mapping?.id ?? contentId, contentId, book, query: query.toString(), href,
-    context: mapping ? { chapter: mapping.chapter ?? undefined, volume: mapping.volume, release: mapping.release, node: mapping.node }
+    context: mapping ? { chapter: mapping.chapter ?? undefined, volume: mapping.volume, release: mapping.release, node: mapping.node,
+      returnRelease: context.returnRelease ?? book.fallbackReturnRelease ?? undefined, ignoreReleasePolicy: context.ignoreReleasePolicy }
       : book.mappingFallback ? { whole: true } : context,
     ending: null, endingFailed: false, followingFailed: false,
     progress: book.progress, qualified: null, conflict: null, retry: null,
@@ -78,11 +80,13 @@ function applyMappingQuery(query: URLSearchParams, context: ReaderReleaseContext
   if (context.volume) query.set('volume', context.volume);
   if (context.release) query.set('release', context.release);
   if (context.node) query.set('node', context.node);
+  if (context.startRelease) query.set('startRelease', 'true');
 }
 
-function continuationContext(next: Continuation, doNotTrack: boolean) {
+function continuationContext(next: Continuation, doNotTrack: boolean, ignoreReleasePolicy?: boolean) {
   return { fileId: next.fileId || undefined, volume: next.volume, chapter: next.chapter ?? undefined,
-    release: next.release, node: next.node, doNotTrack };
+    release: next.release, node: next.node, doNotTrack, ignoreReleasePolicy,
+    switchFrom: next.position?.contentId, switchManifest: next.position?.manifest, switchPage: next.position?.index };
 }
 
 function sameContinuation(current: ReaderRelease, next: Continuation) {
@@ -93,7 +97,8 @@ function sameContinuation(current: ReaderRelease, next: Continuation) {
 function readerEndpoint(current: ReaderRelease, path: string) {
   const mapping = current.book.mapping;
   const query = mapping?.query ?? (current.query ? '?' + current.query : '');
-  return (mapping?.endpoint ?? '/api/reader/' + current.contentId) + '/' + path + query;
+  return (mapping?.endpoint ?? '/api/reader/' + current.contentId) + '/' + path + query +
+    (mapping && path === 'ending' && current.context.returnRelease ? '&returnRelease=' + encodeURIComponent(current.context.returnRelease) : '');
 }
 
 function readerPageUrl(current: ReaderRelease, page: number) {
@@ -141,6 +146,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   if (seriesKey) source.set('series', seriesKey);
   if (intake) source.set('preview', 'true');
   else applyMappingQuery(source, releaseContext);
+  if (rootId && seriesKey && !intake && !doNotTrack && !releaseContext.whole && !releaseContext.ignoreReleasePolicy)
+    source.set('useReleasePreference', 'true');
   if (!doNotTrack && !intake && !releaseContext.whole) {
     source.set('continuity', 'true');
     source.set('deferDiscovery', 'true');
@@ -208,7 +215,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       : continuation.release && !continuation.chapter ? 'Next section' : 'Next chapter'
     : atEnd ? 'Finish release' : 'Next page';
   const nextHref = continuation && seriesReaderHref(continuation.contentId, continuation.rootId, continuation.seriesKey, intake,
-    continuationContext(continuation, doNotTrack));
+    continuationContext(continuation, doNotTrack, release?.context.ignoreReleasePolicy));
   const nextBlocked = !!release?.finishing || saving && atEnding || !!conflict || failed;
   const skipTile = !continuous && atEnding && readerSettings.hideFinishTile && autoContinue && nextHref && !ending?.gap && !failed && !conflict;
 
@@ -332,8 +339,12 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     requests.current.set(key, request);
     const query = new URLSearchParams({ file: next.fileId, root: next.rootId, series: next.seriesKey });
     if (intake) query.set('preview', 'true');
-    const context = continuationContext(next, doNotTrack);
-    if (!intake) applyMappingQuery(query, context);
+    const context = continuationContext(next, doNotTrack, current.context.ignoreReleasePolicy);
+    if (!intake) {
+      applyMappingQuery(query, context);
+      if (next.position) { query.set('fromContent', next.position.contentId); query.set('fromManifest', next.position.manifest);
+        query.set('fromPage', String(next.position.index)); }
+    }
     const href = seriesReaderHref(next.contentId, next.rootId, next.seriesKey, intake, context);
     try {
       const response = await fetch(`/api/reader/${next.contentId}?${query}`, { signal: request.signal });
@@ -681,7 +692,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       tracked={!doNotTrack} completed={current.progress.completed}
       blocked={current.finishing || current.saving || !!current.conflict || !!current.retry} rtl={forwardOnLeft}
       continuous={!!following} onNext={() => {
-        if (next) navigate(seriesReaderHref(next.contentId, next.rootId, next.seriesKey, intake, continuationContext(next, doNotTrack)));
+        if (next) navigate(seriesReaderHref(next.contentId, next.rootId, next.seriesKey, intake,
+          continuationContext(next, doNotTrack, release?.context.ignoreReleasePolicy)));
       }} onMark={() => markFinished(current)} onRetry={() => retryEnding(current)} />;
   }
 
@@ -718,7 +730,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
           <Button className={headerButton} variant="ghost" icon={Settings2} aria-label="Reader settings" title="Reader settings" onClick={() => setDialog('settings')} />
           <Button className={headerButton} ref={visibilityButton} variant="ghost" icon={EyeOff} aria-label="Hide controls" title="Hide controls" onClick={toggleControls} />
           <Button className={headerButton} variant="ghost" icon={BookOpen} aria-label="Series metadata" title="Series metadata" onClick={() => setDialog('series')} />
-          <ReaderReleaseMenu url={url + '/releases'} source={release?.query ?? ''} contentId={release?.contentId ?? contentId}
+          <ReaderReleaseMenu url={url + '/releases'} source={release?.query ?? ''} contentId={release?.contentId ?? contentId} fileId={book.file.id}
             manifest={book.manifestFingerprint}
             positionUrl={book.mapping && release ? readerEndpoint(release, 'position/' + page) : undefined}
             preview={intake} doNotTrack={doNotTrack} context={activeReleaseContext} page={page} revision={releaseRevision} className={headerButton} onSignedOut={onSignedOut} />
@@ -731,6 +743,12 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         <ReaderLoadingCard>Checking archive pages…</ReaderLoadingCard>
       </div>}
       {bookError && <p role="alert" className="px-4 text-danger">{bookError}</p>}
+      {book?.preferredReleaseUnavailable && <p role="status" className="m-0 bg-sidebar px-4 py-1 text-center text-sm text-muted">
+        Your preferred release is unavailable at this position. The requested file is open.
+      </p>}
+      {book?.fallbackRelease && <p role="status" className="m-0 bg-sidebar px-4 py-1 text-center text-sm text-muted">
+        Reading a verified equivalent from {book.fallbackRelease}.
+      </p>}
       {book?.mappingFallback && <p role="status" className="m-0 bg-sidebar px-4 py-1 text-center text-sm text-muted">
         The mapped pages changed or are unavailable. Showing the full file.
       </p>}
