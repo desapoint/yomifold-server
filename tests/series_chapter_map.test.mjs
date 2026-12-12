@@ -3,7 +3,7 @@ import test from 'node:test';
 import { chapterCoverage, volumeCoverage } from '../client/src/duplicateCoverage.ts';
 import { comparePublicationLabels } from '../client/src/publicationLabelOrder.ts';
 import { buildSeriesStructure } from '../client/src/seriesStructure.ts';
-import { canPreviewChapters, provisionalChapterPage } from '../client/src/provisionalChapters.ts';
+import { canPreviewChapters, chapterRange, provisionalChapterPage } from '../client/src/provisionalChapters.ts';
 
 const structure = (options = {}) => buildSeriesStructure({ reviewed: [], editions: [], files: [], indexedVolumes: [], totalVolumes: null, ...options });
 const file = (id, chapters, volume = null, multipleVolumes = false) => ({
@@ -44,6 +44,14 @@ test('changing the reported total clamps the preview and large totals stay bound
   assert.equal(last.page, last.pageCount - 1);
   assert.equal(last.last, 2_147_483_647);
   assert.ok(last.last - last.first + 1 <= 48);
+});
+
+test('reviewers can enter a complete or partial numbered range in one edit', () => {
+  assert.deepEqual(chapterRange('1', '125', 125, 500), { first: 1, last: 125, length: 125 });
+  assert.deepEqual(chapterRange('008', '13', 125, 500), { first: 8, last: 13, length: 6 });
+  for (const [first, last] of [['0', '10'], ['10', '9'], ['1', '126'], ['1', ''], ['1.5', '7'], ['1e0', '7']])
+    assert.equal(chapterRange(first, last, 125, 500), null);
+  assert.equal(chapterRange('1', '501', 1_000, 500), null);
 });
 
 test('explicit chapter label count preserves zero, decimals and extras', () => {

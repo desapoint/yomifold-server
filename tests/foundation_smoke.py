@@ -4493,6 +4493,84 @@ def verify_library_releases(owner, root, path, *, filesystem_mutations=True):
     owner.scan(root)
 
 
+def verify_provisional_chapter_mapping(owner, root, path):
+    title = "Provisional Numbering Fixture"
+    directory = path / title
+    directory.mkdir()
+    paths = []
+    for volume in range(1, 14):
+        file = directory / f"{title} Vol.{volume:02}.cbz"
+        paths.append(file)
+        with ZipFile(file, "w") as archive:
+            archive.writestr("01.png", synthetic_png(134, 55, volume))
+    owner.scan(root)
+    files = owner.files(root, "?" + urlencode({"view": "all", "search": title}))["items"]
+    keys = {file["seriesKey"] for file in files}
+    assert len(files) == 13 and len(keys) == 1, files
+    url = f"{LIBRARY_ROOTS}/{root}/series/{keys.pop()}"
+    chapters = url + "/chapters?published=true"
+    batch = url + "/chapter-volume/batch"
+
+    def get(address):
+        return json.loads(owner.request(address, 200))
+
+    def save(endpoint, status, body):
+        return owner.request(endpoint, status, method="PUT", token=owner.csrf(), body=body)
+
+    def report(total):
+        save(url + "/metadata", 200, {"title": title, "kind": "manga", "totalChapters": total, "totalVolumes": 13})
+
+    def assign(labels, volume, status, provisional=True):
+        save(batch, status, {"volume": volume, "includeProvisional": provisional,
+                             "chapters": [{"chapter": str(label), "expectedVolume": None} for label in labels]})
+
+    report(125)
+    listing = chapters + "&includeProvisional=true"
+    details = get(url + "/details?published=true")
+    summary = details["chapterSummary"]
+    assert details["indexedVolumes"] == 13 and summary["identifiedChapterCount"] == summary["knownMissingChapterCount"] == 0
+    assert get(chapters)["total"] == 0
+    for offset, first, last in [(0, 1, 48), (48, 49, 96), (96, 97, 125)]:
+        page = get(listing + f"&offset={offset}&limit=48")
+        assert page["total"] == 125 and [row["chapter"] for row in page["items"]] == [str(i) for i in range(first, last + 1)]
+        assert all(row.get("provisional") and not row.get("missing") and not row.get("chapterId") and
+                   not row["readableFiles"] and not row["completed"] for row in page["items"])
+    assert get(listing + "&search=125")["items"][0]["chapter"] == "125"
+    assert get(listing + "&volume=1")["total"] == get(listing + "&availability=missing")["total"] == 0
+    assert get(listing + "&reading=unread")["total"] == 0
+    assert get(url + "/details?published=true")["chapterSummary"] == summary
+    save(url + "/chapter-progress?published=true", 404, {"chapter": "12", "completed": True})
+
+    assign(range(1, 7), "1", 409, provisional=False)
+    assign([1, 126], "1", 409)
+    assert get(chapters)["total"] == 0
+    assign(range(1, 7), "1", 204)
+    assign([6, 7], "2", 409)
+    assert get(chapters + "&volume=2")["total"] == 0
+    declare_chapter(owner, url, "0")
+    declare_chapter(owner, url, "6.5")
+    declare_chapter(owner, url, "Extra: Afterword")
+    declare_chapter(owner, url, "9", volume="3")
+    assign([8, 9], "2", 409)
+    assert get(chapters + "&volume=2")["total"] == 0
+    all_expected = ["0", *(str(i) for i in range(1, 7)), "6.5", *(str(i) for i in range(7, 126)), "Extra: Afterword"]
+    for offset in (0, 6, 7, 47, 99, 126, 128):
+        page = get(listing + f"&offset={offset}&limit=3")
+        assert page["total"] == 128 and [row["chapter"] for row in page["items"]] == all_expected[offset:offset + 3], page
+    assert all(row["volumeLinked"] and not row.get("provisional") for row in get(chapters + "&volume=1")["items"])
+    report(100_000)
+    assert [row["chapter"] for row in get(listing + "&offset=99998&limit=5")["items"]] == [
+        "99997", "99998", "99999", "100000", "Extra: Afterword"]
+    report(None)
+    assert get(listing)["total"] == 10
+
+    for file in paths:
+        file.unlink()
+    directory.rmdir()
+    if any(path.iterdir()):
+        owner.scan(root)
+
+
 def verify_catalog_visibility(owner, root, path):
     def comic(name, color):
         with ZipFile(path / name, "w") as archive:
@@ -5325,6 +5403,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         verify_chapter_work_rename(first, roots[-1]["id"], media / "intake")
         verify_library_releases(first, roots[-1]["id"], media / "intake", filesystem_mutations=not readonly)
         verify_series_inventory_defaults(first, roots[-1]["id"], media / "intake")
+        verify_provisional_chapter_mapping(first, roots[-1]["id"], media / "intake")
         verify_intake_file_split(first, roots[-1]["id"], media / "intake")
         verify_numbered_and_manual_intake_groups(first, roots[-1]["id"], media / "intake")
         verify_group_numbering_review(first, roots[-1]["id"], media / "intake")

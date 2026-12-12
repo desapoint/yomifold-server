@@ -204,6 +204,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
               {!published && <p className="m-0 text-sm text-muted">Series chapter assignments are available after publication. Review Import coverage under File associations.</p>}
               <SeriesChapterList rootId={rootId} seriesKey={seriesKey} url={seriesUrl} version={currentVersion}
                 onSignedOut={onSignedOut} onChange={changed} published={published} volume={null} canEditDetails={published && !!details?.metadata}
+                reportedTotal={details?.chapterSummary?.reportedChapterCount ?? details?.metadata?.totalChapters}
                 managementOnly onAssignChapters={setAssignment} />
             </>}
         </>}

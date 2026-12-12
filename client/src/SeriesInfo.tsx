@@ -89,7 +89,7 @@ export type Details = {
   volumeCoverage: Record<string, { chapterCount: number; pageCount?: number; owned: boolean; completed: boolean }>;
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
     preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; pagesRead?: number;
-    fromVolumeArchive?: boolean; volumeLinked?: boolean; chapterId?: string }[];
+    fromVolumeArchive?: boolean; volumeLinked?: boolean; chapterId?: string; provisional?: boolean }[];
   reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean;
     fileId?: string; seriesKey?: string; atEnding?: boolean } | null;
 };

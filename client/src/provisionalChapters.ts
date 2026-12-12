@@ -5,6 +5,15 @@ export function canPreviewChapters(total: number | null | undefined): total is n
 
 const chaptersPerPage = 48;
 
+export function chapterRange(first: string, last: string, maximum: number, limit: number) {
+  if (!/^\d+$/.test(first) || !/^\d+$/.test(last)) return null;
+  const start = Number(first);
+  const end = Number(last);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start || end > maximum ||
+    end - start + 1 > limit) return null;
+  return { first: start, last: end, length: end - start + 1 };
+}
+
 export function provisionalChapterPage(total: number | null | undefined, requestedPage: number) {
   if (!canPreviewChapters(total)) return null;
   const pageCount = Math.ceil(total / chaptersPerPage);

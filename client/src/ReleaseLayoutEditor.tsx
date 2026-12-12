@@ -4,6 +4,8 @@ import { getCsrfToken } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { itemLabel, SourceTree, StructureTree } from './ReleaseMappingTrees';
 import { seriesReaderHref } from './library';
+import { canonicalNumericLabel, comparePublicationLabels } from './publicationLabelOrder';
+import { chapterRange } from './provisionalChapters';
 import { Select } from './Select';
 import { pageRoles } from './ReleaseCorrespondenceEditor';
 import type { ReleaseOverview, ReleasePortion, SourceSpan } from './ReleaseCorrespondenceEditor';
@@ -106,6 +108,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [placement, setPlacement] = useState<{ parent: string; sources: SourceRange[] } | null>(null);
   const [first, setFirst] = useState('1');
   const [last, setLast] = useState('1');
+  const [chapterNumbers, setChapterNumbers] = useState<{ first: string; last: string }>();
   const [history, setHistory] = useState<Revision[] | null>(null);
   const [error, setError] = useState('');
   const [mappingResults, setMappingResults] = useState<Record<string, MappingResult | null>>({});
@@ -505,6 +508,31 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     while (labels.has(String(candidate))) candidate++;
     const item: LayoutItem = { id: releaseId(), parentId: parent, kind, label: String(candidate) };
     update({ ...layout, items: [...layout.items, item] });
+  }
+
+  const canAddChapters = !extras && (!parent || nodesById.get(parent)?.kind === 'volume');
+  const newChapterRange = chapterNumbers && chapterRange(chapterNumbers.first, chapterNumbers.last, 999_999, 16_000);
+  const layoutItems = layout?.items ?? [];
+  const releaseLabels = chapterNumbers ? new Set(layoutItems.filter(item => item.kind === 'chapter')
+    .map(item => canonicalNumericLabel(item.label ?? null))) : null;
+  const newChapterLabels = newChapterRange && releaseLabels ? Array.from({ length: newChapterRange.length },
+    (_, index) => String(newChapterRange.first + index)).filter(label => !releaseLabels.has(label)) : [];
+  const canAddChapterRange = newChapterLabels.length > 0 && layoutItems.length + newChapterLabels.length <= 16_000;
+
+  function addChapterRange() {
+    if (!layout || !canAddChapters || !canAddChapterRange) return;
+    const additions: LayoutItem[] = newChapterLabels.map(label => ({ id: releaseId(), kind: 'chapter', parentId: parent, label }));
+    const next: LayoutItem[] = [];
+    let index = 0;
+    for (const item of layout.items) {
+      if (item.kind === 'chapter' && item.parentId === parent && item.label) {
+        while (index < additions.length && comparePublicationLabels(newChapterLabels[index]!, item.label) < 0)
+          next.push(additions[index++]!);
+      }
+      next.push(item);
+    }
+    update({ ...layout, items: [...next, ...additions.slice(index)] });
+    setChapterNumbers(undefined);
   }
 
   async function addPages(target: string | null, extra: boolean, sources: SourceRange[],
@@ -963,8 +991,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
           </p>}
           <div className="action-row">
             <Button variant="secondary" disabled={!!parent || extras} onClick={() => addNode('volume')}>Add volume</Button>
-            <Button variant="secondary" disabled={extras || !!parent && nodesById.get(parent)?.kind !== 'volume'}
-              onClick={() => addNode('chapter')}>Add chapter</Button>
+            <Button variant="secondary" disabled={!canAddChapters} onClick={() => addNode('chapter')}>Add chapter</Button>
+            <Button variant="secondary" disabled={!canAddChapters} onClick={() => setChapterNumbers({ first: '1',
+              last: reportedTotal?.toString() ?? '' })}>Add chapter range</Button>
             <Button variant="ghost" disabled={!revision} aria-expanded={sequenceOpen}
               onClick={() => setSequenceOpen(open => !open)}>Preview saved order</Button>
             {activeChapter && <Button variant="ghost" onClick={() => setView('correspondence')}>Review chapter correspondence</Button>}
@@ -1084,6 +1113,23 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
         <ModalFooter><Button variant="secondary" onClick={() => setSourcePreview(null)}>Close</Button></ModalFooter>
       </Modal>}
     </fieldset>
+    {chapterNumbers && <Modal title="Add chapter range" onClose={() => setChapterNumbers(undefined)}>
+      <div className="grid gap-3">
+        <p className="m-0 text-sm text-muted">{reportedTotal ? 'Starts with the reported numbering. ' : ''}
+          Edit the range to add empty chapters to this layout draft. Existing chapters keep their pages and order.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="grid gap-1">First chapter <input type="number" min={1} value={chapterNumbers.first}
+            onChange={event => setChapterNumbers({ ...chapterNumbers, first: event.target.value })} /></label>
+          <label className="grid gap-1">Last chapter <input type="number" min={1} value={chapterNumbers.last}
+            onChange={event => setChapterNumbers({ ...chapterNumbers, last: event.target.value })} /></label>
+        </div>
+        <p role="status" className="m-0 text-sm text-muted">{!newChapterRange || layoutItems.length + newChapterLabels.length > 16_000
+          ? 'Enter a range that fits within the 16,000 items allowed per release.'
+          : `${newChapterLabels.length.toLocaleString()} new chapters · ${(newChapterRange.length - newChapterLabels.length).toLocaleString()} already in this release`}</p>
+      </div>
+      <ModalFooter><Button variant="secondary" onClick={() => setChapterNumbers(undefined)}>Cancel</Button>
+        <Button disabled={!canAddChapterRange} onClick={addChapterRange}>Add to draft</Button></ModalFooter>
+    </Modal>}
     {copyChapters && layout && <CopyReleaseChaptersDialog layout={layout} onClose={() => setCopyChapters(false)}
       onCopy={selected => { setCopyChapters(false); create(layout, true, undefined, selected); }} />}
     {removal && <ReleaseDeletionDialog endpoint={`${url}/${removal.id}/deletion`} revision={removal.revision}
