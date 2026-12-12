@@ -9,6 +9,8 @@ internal sealed partial class LibraryStore
         ClearTable("import_file_coverage", "Import file chapter and volume drafts", "file_id, content_id"),
         ClearTable("import_file_split", "Import grouping decisions", "file_id"),
         ClearTable("import_release_draft", "Import release drafts", "file_id, content_id"),
+        ClearTable("import_publication_release_draft", "Import publication release drafts", "file_id, content_id"),
+        ClearTable("publication_release_assignment", "Confirmed publication release assignments", "file_id, content_id"),
         ClearTable("import_series_draft", "Import series drafts", "root_id, series_key"),
         ClearTable("intake_review_queue", "Queued Import changes and results", "id"),
         ClearTable("metadata_suggestion", "Metadata suggestions", "series_key"),

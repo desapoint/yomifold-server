@@ -49,6 +49,9 @@ internal sealed partial class LibraryStore
             DELETE FROM import_file_coverage WHERE file_id IN (
                 SELECT f.id FROM library_file f WHERE lower(f.root_id) IN (SELECT value FROM json_each($roots))
             );
+            DELETE FROM import_publication_release_draft WHERE file_id IN (
+                SELECT f.id FROM library_file f WHERE lower(f.root_id) IN (SELECT value FROM json_each($roots))
+            );
             UPDATE library_folder SET import_revision = import_revision + 1
             WHERE lower(root_id) IN (SELECT value FROM json_each($roots));
             UPDATE library_file SET refresh_import_evidence = 1

@@ -21,6 +21,7 @@ import { FileAssociationEditor } from './FileAssociationEditor';
 import { librarySourceKey, type SavedSeriesMatch } from './LibraryAssociation';
 import { FileMove } from './FileOperations';
 import { IntakeChanges, IntakeGroupingDialog } from './IntakeGrouping';
+import { IntakeReleaseButton } from './IntakeReleaseAssignments';
 import { hasIntakeSuggestion, resolveIntakeMatch, selectedLibraryMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
@@ -70,6 +71,7 @@ type CatalogEntry = {
   hasSeriesSuggestion: boolean;
   filenameEvidence?: { title: string; alternateTitle: string | null; event: string | null; creator: string | null; notes: string[] } | null;
   intakePath?: string | null;
+  intakeRelease?: string;
   intakeDestinationId?: string;
   lookupTitle?: string;
   coverage?: FileCoverageState;
@@ -424,8 +426,14 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
           <span className="@min-[44rem]/numbered-files:hidden">{pageCountLabel(file.pageCount)}</span>
         </>}
       </span>}
-      {showNumbering && <span className="file-numbering min-w-0 wrap-anywhere tabular-nums"
-        title={file.coverage?.chapters.join(', ') || undefined}>{compactCoverage}</span>}
+      {showNumbering && <span className="file-numbering grid min-w-0 justify-items-start gap-0.5 wrap-anywhere tabular-nums"
+        title={file.coverage?.chapters.join(', ') || undefined}>
+        {compactCoverage && <span>{compactCoverage}</span>}
+        {intake && file.contentId && (file.associationConfirmed
+          ? file.intakeRelease && <small>{file.intakeRelease}</small>
+          : <IntakeReleaseButton rootId={rootId} seriesKey={file.seriesKey} sources={[{ fileId: file.id, contentId: file.contentId }]}
+            onSignedOut={onSignedOut} onSaved={saveCoverage} label={file.intakeRelease ?? 'Release · Default'} compact />)}
+      </span>}
       <span className="file-format">{file.extension.toUpperCase()}</span>
       <span className="file-size">{formatSize(file.size)}</span>
       <time dateTime={file.modifiedAt}>{new Date(file.modifiedAt).toLocaleDateString()}</time>
@@ -533,6 +541,11 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
     pageIds={pageIds} rootId={rootId} onSignedOut={onSignedOut} onSaved={onReleaseTagsChanged} persistent={persistent || !!foldersUrl}
     showSelectionControls={!stickyFileActions} /> : null;
   const editedStatus = <span role="status" className="text-sm text-muted">{bulkCoverage.drafts?.size ?? 0} edited</span>;
+  const selectedReleaseSources = seriesKey && onInspect && selection.selected.size > 0
+    ? [...selection.selected].flatMap(fileId => {
+      const file = page?.items.find(item => item.id === fileId);
+      return file?.associationConfirmed ? [] : [{ fileId, contentId: file?.contentId ?? undefined }];
+    }) : [];
   const actions = editingCoverage ? <>
     <Button disabled={bulkCoverage.busy || bulkCoverage.suggesting || !bulkCoverage.drafts?.size} onClick={() => void bulkCoverage.apply()}>
       {bulkCoverage.busy ? 'Applying…' : 'Apply changes'}
@@ -553,6 +566,9 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
       onChanged={() => { selection.stop(); management.onDataChanged(); }} />}
     {canEditCoverage && <Button variant="secondary" icon={ListOrdered}
       disabled={pageIds.length === 0} onClick={bulkCoverage.start}>Edit volumes and chapters</Button>}
+    {!!selectedReleaseSources.length && seriesKey && <IntakeReleaseButton rootId={rootId} seriesKey={seriesKey}
+      sources={selectedReleaseSources} onSignedOut={onSignedOut} onSaved={onCoverageChanged ?? management?.onDataChanged}
+      label="Assign releases to selected files" />}
   </>;
   const visibleFolders = new Map<string, CatalogEntry[]>();
   for (const file of page?.items ?? []) {

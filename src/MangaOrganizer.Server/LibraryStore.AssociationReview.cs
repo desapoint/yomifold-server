@@ -114,8 +114,8 @@ internal sealed partial class LibraryStore
 
     // Both a selected Library candidate and a compatible provider confirmation
     // use this path. No series metadata, provider links or cover preference is written.
-    private static void AttachExistingWork(SqliteCommand command, Guid root, string metadataId, bool bindGroup,
-        bool scoped, bool clearDraft)
+    private static string? AttachExistingWork(SqliteCommand command, Guid root, string metadataId, bool bindGroup,
+        bool scoped, bool clearDraft, string? releaseBatch = null)
     {
         command.Parameters.AddWithValue("$id", metadataId);
         if (bindGroup)
@@ -129,10 +129,11 @@ internal sealed partial class LibraryStore
         RecordGroupAdditions(command);
         AddWorkKey(command, root);
         RecordChapterIdentities(command.Connection!, command, GroupWorkKeys);
+        return PublishIntakeReleaseAssignments(command, root, reviewedOnly: scoped, releaseBatch: releaseBatch);
     }
 
     public bool ConfirmExistingMatch(Guid root, string seriesKey, string metadataId, SeriesFileReview[] files, long? importRevision,
-        Action<string>? reportFailure = null, string? draftRevision = null, bool selectLibraryWork = false)
+        Action<string>? reportFailure = null, string? draftRevision = null, bool selectLibraryWork = false, string? releaseBatch = null)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -158,7 +159,8 @@ internal sealed partial class LibraryStore
             return Reject("NO_REVIEWED_FILES: Select files to review before confirming.");
         if (ValidateAttachmentFiles(command, metadataId, files) is { } error) return Reject(error);
         BindReviewedFiles(command, files);
-        AttachExistingWork(command, root, metadataId, current is null, scoped: true, clearDraft: selectLibraryWork);
+        if (AttachExistingWork(command, root, metadataId, current is null, scoped: true, clearDraft: selectLibraryWork, releaseBatch) is { } problem)
+            return Reject(problem);
         CommitCoverChanges(transaction);
         return true;
     }
@@ -179,6 +181,12 @@ internal sealed partial class LibraryStore
                 UNION ALL
                 SELECT missing.content_id, 0, added.added_at FROM missing
                 JOIN library_addition added ON added.file_id = missing.id AND added.content_id = missing.content_id
+                UNION ALL
+                SELECT missing.content_id, 2, NULL FROM missing
+                JOIN publication_release_assignment assignment ON assignment.file_id = missing.id AND assignment.content_id = missing.content_id
+                UNION ALL
+                SELECT missing.content_id, 3, NULL FROM missing
+                JOIN import_publication_release_draft draft ON draft.file_id = missing.id AND draft.content_id = missing.content_id
             ), vanished AS (
                 SELECT content_id, reviewed, MIN(added_at) AS added_at FROM tracked
                 GROUP BY content_id, reviewed HAVING COUNT(*) = 1

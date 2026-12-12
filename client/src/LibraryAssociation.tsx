@@ -12,6 +12,7 @@ export type SavedSeriesMatch = {
 export type SavedSeriesPage = { total: number; items: SavedSeriesMatch[] };
 export type ExistingSeriesConfirmation = {
   metadataId: string; reviewFiles: ReviewedFile[]; importRevision?: number; draftRevision?: string | null; selectLibraryWork: boolean;
+  releaseBatch?: string;
 };
 export function librarySourceKey(match: SavedSeriesMatch) { return 'library/' + match.id; }
 export function libraryMetadata(match: SavedSeriesMatch, saved?: Metadata): Metadata {

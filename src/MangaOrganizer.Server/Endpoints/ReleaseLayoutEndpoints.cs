@@ -9,12 +9,37 @@ internal sealed record ReleaseLayoutMutation(string Id, long Revision, ReleaseLa
     public bool IsValid() => ReleaseLayout.IsId(Id, 32) && Revision is >= 0 and < long.MaxValue && Layout?.IsValid() == true;
 }
 internal sealed record MihonExportChange(MihonReleaseExport? Export);
+internal sealed record IntakeReleaseChange(string? MetadataId, IntakeReleaseChoice[]? Choices);
 
 internal static class ReleaseLayoutEndpoints
 {
     public static void MapReleaseLayouts(this RouteGroupBuilder library)
     {
+        var intake = library.MapGroup("/{root:guid}/series/{seriesKey}/intake-releases");
+        intake.MapGet("", (Guid root, string seriesKey, string? metadataId, string? files, LibraryStore store) =>
+        {
+            var ids = files?.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || metadataId is not null && !ReleaseLayout.IsId(metadataId, 32) ||
+                ids is { Length: > 250 } || ids?.Any(id => !ReleaseLayout.IsId(id, 32)) == true) return Results.BadRequest();
+            return store.ReadIntakeReleaseChoices(root, seriesKey.ToLowerInvariant(), metadataId, ids) is { } view
+                ? Results.Ok(view) : Results.NotFound();
+        });
+        intake.MapPut("", async (Guid root, string seriesKey, IntakeReleaseChange change, LibraryStore store, HttpContext context,
+            IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
+                change.MetadataId is not null && !ReleaseLayout.IsId(change.MetadataId, 32) || change.Choices is not { Length: > 0 and <= 10_000 } choices ||
+                choices.Any(choice => choice?.IsValid() != true) || choices.Select(choice => choice.FileId).Distinct().Count() != choices.Length)
+                return Results.BadRequest();
+            return store.SaveIntakeReleaseChoices(root, seriesKey.ToLowerInvariant(), change.MetadataId, owner, choices)
+                ? Results.NoContent() : Results.Conflict(new { message = "The files or destination changed. Review the current release options." });
+        }).WithMetadata(new RequestSizeLimitAttribute(4 * 1024 * 1024));
+
         var releases = library.MapGroup("/{root:guid}/series/{seriesKey}/release-layouts");
+        releases.MapGet("/assigned-sources", (Guid root, string seriesKey, bool? includeDefault, LibraryStore store) =>
+            LibraryEndpoints.IsSeriesKey(seriesKey)
+                ? Results.Ok(store.ReadPublicationSourceAssignments(root, seriesKey.ToLowerInvariant(), includeDefault == true)) : Results.NotFound());
         releases.MapGet("", (Guid root, string seriesKey, LibraryStore store) =>
             LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadReleaseLayouts(root, seriesKey.ToLowerInvariant()) is { } layouts
                 ? Results.Ok(layouts) : Results.NotFound());

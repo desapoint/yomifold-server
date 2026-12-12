@@ -202,7 +202,13 @@ internal sealed partial class LibraryStore
             if (acceptsIntake)
             {
                 problem = ResolveIntakeReview(database, transaction, root, plan, out var files);
-                if (problem is null) problem = ApplyIntakeReview(database, transaction, root, plan, files, apply: true);
+                if (problem is null)
+                {
+                    transaction.Save("apply_intake_review");
+                    problem = ApplyIntakeReview(database, transaction, root, plan, files, apply: true);
+                    if (problem is not null) transaction.Rollback("apply_intake_review");
+                    transaction.Release("apply_intake_review");
+                }
             }
             command.Parameters["$action"].Value = id;
             command.Parameters["$problem"].Value = (object?)problem ?? DBNull.Value;

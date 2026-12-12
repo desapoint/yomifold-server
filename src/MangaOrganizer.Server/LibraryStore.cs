@@ -21,7 +21,8 @@ internal sealed record CatalogEntry(string Id, string RelativePath, string Exten
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LookupTitle = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileCoverageState? Coverage = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? IntakeDestinationId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IntakeRelease = null);
 internal sealed record CatalogPage<T>(long Total, IReadOnlyList<T> Items,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LookupQueued = false);
 
@@ -226,7 +227,8 @@ internal sealed partial class LibraryStore
                 EXISTS(SELECT 1 FROM artwork.archive_cover cover WHERE cover.archive_sha = c.sha256),
                 (SELECT cover.series_key FROM library_series_cover cover WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key),
                 COALESCE(m.title, f.series_title), NOT (
-            """ + " " + MissingMetadata + "), f.series_key, " + ConfirmedSeries + ", f.series_title IS NOT NULL, " + IntakeNumbered
+            """ + " " + MissingMetadata + "), f.series_key, " + ConfirmedSeries + ", f.series_title IS NOT NULL, "
+            + (namingBlocks is null ? IntakeNumbered : IntakeTransferCoverage)
             + ", " + FinishedOneShot + ", json_extract(m.provider_details, '$.StartYear'), " + InferredFileVolume + ", " + AssignedFileChapters
             + (includeCoverage ? ", c.manual_volume, " + InferredFileChapters : "")
             + (suggestCoverage ? ", m.title, m.alternate_titles, f.series_title" : "")
@@ -238,6 +240,7 @@ internal sealed partial class LibraryStore
                 InferredFileChapters + " AS naming_inferred_chapters")
             + ", c.archive_page_count AS archive_page_count, draft.volume AS draft_volume, draft.chapters, draft.whole_volume "
             + (suggestCoverage ? ", scan_evidence.volume_hint AS local_scan_volume, scan_evidence.chapter_hint AS local_scan_chapter, scan_evidence.scan_chapters AS local_scan_chapters " : "")
+            + (namingBlocks is null ? "" : ", " + IntakeReleaseLabel + " AS intake_publication_release ")
             + sources + " " + DraftCoverageJoin + scope + " ORDER BY " + ordering + ", f.id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
@@ -249,6 +252,7 @@ internal sealed partial class LibraryStore
         var destinationColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_destination");
         var namingManualColumn = namingBlocks is null ? -1 : rows.GetOrdinal("naming_manual_volume");
         var namingInferredColumn = namingBlocks is null ? -1 : rows.GetOrdinal("naming_inferred_chapters");
+        var intakePublicationReleaseColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_publication_release");
         var draftColumn = rows.GetOrdinal("draft_volume");
         var pageCountColumn = rows.GetOrdinal("archive_page_count");
         var scanVolumeColumn = suggestCoverage ? rows.GetOrdinal("local_scan_volume") : -1;
@@ -332,7 +336,8 @@ internal sealed partial class LibraryStore
                 volumeHint, chapterHint, rows.GetBoolean(10), ReadText(rows, 11), title,
                 hasMetadata, rows.GetString(14), confirmed, rows.GetBoolean(16),
                 view == "library" ? null : DoujinFilename.Parse(Path.GetFileNameWithoutExtension(path)), intakePath, lookupTitle, coverage,
-                destinationColumn < 0 || rows.IsDBNull(destinationColumn) ? null : rows.GetGuid(destinationColumn), ReadInt(rows, pageCountColumn)));
+                destinationColumn < 0 || rows.IsDBNull(destinationColumn) ? null : rows.GetGuid(destinationColumn), ReadInt(rows, pageCountColumn),
+                intakePublicationReleaseColumn < 0 ? null : ReadText(rows, intakePublicationReleaseColumn)));
         }
         rows.Close();
         SaveListingCaches(transaction, readingCache, availabilityCache);
@@ -537,10 +542,22 @@ internal sealed partial class LibraryStore
                                 excluded.scan_chapters, excluded.scan_chapter_source);
                 INSERT OR IGNORE INTO file_association_review(file_id, content_id)
                 SELECT f.id, f.content_id FROM scan_renamed_file moved JOIN library_file f ON f.root_id = $id
-                    AND f.relative_path = moved.relative_path AND f.content_id = moved.content_id WHERE moved.reviewed;
+                    AND f.relative_path = moved.relative_path AND f.content_id = moved.content_id WHERE moved.reviewed = 1;
                 INSERT OR IGNORE INTO library_addition(file_id, content_id, added_at)
                 SELECT f.id, f.content_id, moved.added_at FROM scan_renamed_file moved JOIN library_file f ON f.root_id = $id
-                    AND f.relative_path = moved.relative_path AND f.content_id = moved.content_id WHERE NOT moved.reviewed;
+                    AND f.relative_path = moved.relative_path AND f.content_id = moved.content_id WHERE moved.reviewed = 0;
+                INSERT OR IGNORE INTO publication_release_assignment(file_id, content_id, work_id, release_id)
+                SELECT target.id, saved.content_id, saved.work_id, saved.release_id FROM scan_renamed_file moved
+                JOIN library_file target ON target.root_id = $id AND target.relative_path = moved.relative_path AND target.content_id = moved.content_id
+                JOIN library_file previous ON previous.root_id = $id AND previous.content_id = moved.content_id AND previous.id <> target.id
+                JOIN publication_release_assignment saved ON saved.file_id = previous.id AND saved.content_id = previous.content_id
+                WHERE moved.reviewed = 2 AND NOT EXISTS (SELECT 1 FROM scan_file retained WHERE retained.relative_path = previous.relative_path);
+                INSERT OR IGNORE INTO import_publication_release_draft(file_id, content_id, choice, release_id, new_name, intent, owner_id)
+                SELECT target.id, saved.content_id, saved.choice, saved.release_id, saved.new_name, saved.intent, saved.owner_id FROM scan_renamed_file moved
+                JOIN library_file target ON target.root_id = $id AND target.relative_path = moved.relative_path AND target.content_id = moved.content_id
+                JOIN library_file previous ON previous.root_id = $id AND previous.content_id = moved.content_id AND previous.id <> target.id
+                JOIN import_publication_release_draft saved ON saved.file_id = previous.id AND saved.content_id = previous.content_id
+                WHERE moved.reviewed = 3 AND NOT EXISTS (SELECT 1 FROM scan_file retained WHERE retained.relative_path = previous.relative_path);
                 DELETE FROM import_file_split WHERE EXISTS (
                     SELECT 1 FROM library_file f WHERE f.id = import_file_split.file_id AND f.root_id = $id
                         AND f.content_id IS NOT import_file_split.content_id);
@@ -619,6 +636,7 @@ internal sealed partial class LibraryStore
             JOIN series_metadata metadata ON metadata.id = link.metadata_id
             WHERE f.root_id = $id AND folder.kind IN ('import', 'both')
                 AND NOT EXISTS (SELECT 1 FROM file_association_review proof WHERE proof.file_id = f.id AND proof.content_id = f.content_id)
+                AND NOT EXISTS (SELECT 1 FROM import_publication_release_draft draft WHERE draft.file_id = f.id AND draft.content_id = f.content_id)
                 AND
             """ + " " + LinkedSeriesScope("f", "metadata") + " AND " + HasPublishedExactCopy + """
             ;

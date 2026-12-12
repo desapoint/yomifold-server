@@ -29,10 +29,12 @@ internal sealed partial class LibraryStore
 
     private static string IntakeTransferCandidates => """
         SELECT 1 FROM library_file_numbered f,
-        """ + " " + IntakeRouteFolders + " WHERE source.root_id = f.root_id AND " + AvailableIntakeRoute + " AND " + ConfirmedSeries + " AND " + IntakeNumbered
+        """ + " " + IntakeRouteFolders + " WHERE source.root_id = f.root_id AND " + AvailableIntakeRoute + " AND " + ConfirmedSeries + " AND " + IntakeTransferCoverage
             + " AND NOT " + HasPublishedExactCopy;
 
-    private static string ReadyIntakeTransfer => "(" + ConfirmedSeries + " AND " + IntakeNumbered
+    private static string IntakeTransferCoverage => "(" + IntakeNumbered + " OR " + ConfirmedPublicationRelease + ")";
+
+    private static string ReadyIntakeTransfer => "(" + ConfirmedSeries + " AND " + IntakeTransferCoverage
         + " AND NOT " + HasPublishedExactCopy + """
 
         AND EXISTS (SELECT 1 FROM
