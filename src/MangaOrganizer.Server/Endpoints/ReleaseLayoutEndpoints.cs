@@ -10,6 +10,7 @@ internal sealed record ReleaseLayoutMutation(string Id, long Revision, ReleaseLa
 }
 internal sealed record MihonExportChange(MihonReleaseExport? Export);
 internal sealed record IntakeReleaseChange(string? MetadataId, IntakeReleaseChoice[]? Choices);
+internal sealed record ReleaseDeletionRequest(string? Token, bool RemoveFiles = false);
 
 internal static class ReleaseLayoutEndpoints
 {
@@ -153,9 +154,35 @@ internal static class ReleaseLayoutEndpoints
                 ? Results.Ok(saved[0]) : LayoutChanged();
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
 
+        releases.MapGet("/{id}/deletion", (Guid root, string seriesKey, string id, ManagedFileOperations operations, HttpContext context) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            return Valid(seriesKey, id) && operations.PreviewReleaseDeletion(root, seriesKey.ToLowerInvariant(), id) is { } preview
+                ? Results.Ok(preview) : Results.NotFound();
+        });
+
+        releases.MapPost("/{id}/deletion", async (Guid root, string seriesKey, string id, ReleaseDeletionRequest request,
+            ManagedFileOperations operations, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !Valid(seriesKey, id) || !ReleaseLayout.IsId(request.Token, 64))
+                return Results.BadRequest();
+            try
+            {
+                return Results.Ok(await operations.DeleteRelease(root, seriesKey.ToLowerInvariant(), id, request.Token!,
+                    request.RemoveFiles, context.RequestAborted));
+            }
+            catch (Exception error) when (error is FileOperationException or IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return Results.Conflict(new { message = error is FileOperationException operation ? operation.Message :
+                    "The selected folder or files could not be verified. Review a fresh deletion preview." });
+            }
+        });
+
         releases.MapDelete("/{id}", async (Guid root, string seriesKey, string id, long revision,
             LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
         {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
             if (!await antiforgery.IsRequestValidAsync(context) || !Valid(seriesKey, id) || revision <= 0)
                 return Results.BadRequest();
             return store.RetireReleaseLayout(root, seriesKey.ToLowerInvariant(), id, revision)

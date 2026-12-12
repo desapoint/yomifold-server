@@ -161,6 +161,13 @@ internal sealed partial class LibraryStore
         using var command = GroupCommand(database, transaction, root, series, published: true);
         if (ReleaseLayoutWork(command, root) is not { } work || work == id) return false;
         command.Parameters.AddWithValue("$release", id);
+        if (!RetireReleaseLayout(command, revision)) return false;
+        transaction.Commit();
+        return true;
+    }
+
+    private static bool RetireReleaseLayout(SqliteCommand command, long revision)
+    {
         command.Parameters.AddWithValue("$revision", revision);
         command.CommandText = """
             UPDATE publication_release AS release SET retired = 1
@@ -169,9 +176,11 @@ internal sealed partial class LibraryStore
                 AND
             """ + " " + ReleaseLayoutScope + ";";
         if (command.ExecuteNonQuery() != 1) return false;
-        command.CommandText = "DELETE FROM publication_release_source WHERE release_id = $release;";
+        command.CommandText = """
+            DELETE FROM publication_release_source WHERE release_id = $release;
+            DELETE FROM publication_release_assignment WHERE release_id = $release;
+            """;
         command.ExecuteNonQuery();
-        transaction.Commit();
         return true;
     }
 
@@ -280,14 +289,22 @@ internal sealed partial class LibraryStore
         return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    public bool HasLayoutSource(string content)
+    public bool HasPublicationReleaseReference(string content)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.Parameters.AddWithValue("$content", content);
-        command.CommandText = "SELECT 1 FROM publication_release_source WHERE content_id = $content LIMIT 1;";
-        return command.ExecuteScalar() is not null;
+        command.CommandText = "SELECT " + PublicationReleaseReference("$content") + ";";
+        return (long)command.ExecuteScalar()! != 0;
     }
+
+    private static string PublicationReleaseReference(string content) => $$"""
+        (EXISTS(SELECT 1 FROM publication_release_source used WHERE used.content_id = {{content}})
+            OR EXISTS(SELECT 1 FROM publication_release_assignment used
+                JOIN publication_release release ON release.id = used.release_id AND NOT release.retired
+                JOIN library_file live ON live.id = used.file_id AND live.content_id = used.content_id
+                WHERE used.content_id = {{content}}))
+        """;
 
     public bool IsLayoutSource(Guid root, string series, string file, string content)
     {

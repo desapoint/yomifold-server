@@ -8,7 +8,8 @@ internal sealed record DeletionItem(string Path, long Size, bool Cover);
 internal sealed record DeletionPreview(string Revision, string RootPath, DeletionItem[] Items,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeletionExclusion[]? Exclusions,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Series);
-internal sealed record DeletionResult(string Path, bool Removed, string? Error);
+internal sealed record DeletionResult(string Path, bool Removed, string? Error,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? OperationId = null);
 
 internal sealed partial class ManagedFileOperations
 {
@@ -42,29 +43,38 @@ internal sealed partial class ManagedFileOperations
             }
             var selectedPaths = selection.Media.Select(file => SourcePath(selection.RootPath, file.RelativePath))
                 .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-            var result = new List<DeletionResult>(operations.Length);
-            foreach (var item in store.BeginDeletion(root, scope, ids, selection, operations))
-            {
-                try
-                {
-                    ApplyDeletion(item, selectedPaths);
-                    result.Add(new(item.SourcePath, true, null));
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
-                    Microsoft.Data.Sqlite.SqliteException or FileOperationException)
-                {
-                    var message = error is FileOperationException operationError ? operationError.Message :
-                        "Could not finish the deletion. Check the file operation history for recovery.";
-                    store.ReviewFileOperation(item.Id, message);
-                    result.Add(new(item.SourcePath, false, message));
-                }
-            }
-            return result;
+            return ApplyDeletions(store.BeginDeletion(root, scope, ids, selection, operations), selectedPaths);
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    private IReadOnlyList<DeletionResult> ApplyDeletions(FileOperation[] operations, HashSet<string> selectedPaths,
+        IReadOnlyDictionary<string, (PhysicalFile Identity, DateTime ModifiedAt)>? verifiedFiles = null)
+    {
+        var result = new List<DeletionResult>(operations.Length);
+        foreach (var item in operations)
+        {
+            try
+            {
+                if (verifiedFiles is not null && (!verifiedFiles.TryGetValue(item.FileId, out var verified) ||
+                    RegularFile.Identity(Source(item), item.Size, verified.ModifiedAt) != verified.Identity))
+                    throw new FileOperationException("The file changed or acquired another hardlink. Check the operation history.");
+                ApplyDeletion(item, selectedPaths);
+                result.Add(new(item.SourcePath, true, null, verifiedFiles is null ? null : item.Id));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
+                Microsoft.Data.Sqlite.SqliteException or FileOperationException)
+            {
+                var message = error is FileOperationException operationError ? operationError.Message :
+                    "Could not finish the deletion. Check the file operation history for recovery.";
+                store.ReviewFileOperation(item.Id, message);
+                result.Add(new(item.SourcePath, false, message, verifiedFiles is null ? null : item.Id));
+            }
+        }
+        return result;
     }
 
     private DeletionSelection InspectDeletion(Guid root, string scope, string[] ids)

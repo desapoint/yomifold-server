@@ -206,7 +206,9 @@ internal sealed partial class LibraryStore
         command.CommandText = "WITH " + ChapterStateQueries + """
             INSERT INTO canonical_chapter_state(owner_id, chapter_id, preference_set, preferred_content_id, preference_members)
                 SELECT $owner, canonical_id, 1, $content, members FROM chapter_refs JOIN chapter_members USING(canonical_id)
-                WHERE id = $canonical
+                WHERE id = $canonical AND NOT EXISTS (SELECT 1 FROM file_operation operation
+                    WHERE operation.content_id = $content AND operation.deletion_kind IS NOT NULL
+                        AND operation.state IN ('applying', 'restoring'))
             ON CONFLICT(owner_id, chapter_id) DO UPDATE SET preference_set = 1,
                 preferred_content_id = excluded.preferred_content_id, preference_members = excluded.preference_members;
             """;

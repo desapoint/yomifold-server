@@ -72,7 +72,7 @@ internal sealed partial class LibraryStore
         };
         command.CommandText = $$"""
             SELECT f.id, f.content_id, f.relative_path, f.size, c.sha256, f.series_key, f.series_title, f.volume_hint, f.chapter_hint, f.extension,
-                EXISTS(SELECT 1 FROM publication_release_source used WHERE used.content_id = f.content_id)
+                {{PublicationReleaseReference("f.content_id")}}
             FROM library_file f LEFT JOIN library_content c ON c.id = f.content_id
             WHERE f.root_id = $root AND {{filter}} ORDER BY f.relative_path;
             """;
@@ -119,7 +119,7 @@ internal sealed partial class LibraryStore
             exclusions.Length == 0 ? null : exclusions, titles.Count == 0 ? null : titles.ToArray());
     }
 
-    private const string LayoutSourceDeletionReason = "Pages from this file are assigned in a saved release layout.";
+    private const string LayoutSourceDeletionReason = "This file is assigned to a saved release layout.";
 
     private static DeletionSelection ReadCoverageDeletion(SqliteCommand command, Guid root, string path, bool volumes, string[] ids)
     {
@@ -163,8 +163,8 @@ internal sealed partial class LibraryStore
         ), matched AS (
             SELECT f.*,
                 CASE
-                WHEN EXISTS(SELECT 1 FROM publication_release_source used WHERE used.content_id = f.content_id)
-                    THEN 'Pages from this file are assigned in a saved release layout.'
+                WHEN {{PublicationReleaseReference("f.content_id")}}
+                    THEN '{{LayoutSourceDeletionReason}}'
                 WHEN f.extension = 'images' THEN 'Loose image folders are read-only.'
                 WHEN $byVolume AND EXISTS(SELECT 1 FROM file_volumes v WHERE v.content_id = f.content_id
                     AND v.volume NOT IN (SELECT key FROM targets))
@@ -263,10 +263,13 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT EXISTS(SELECT 1 FROM library_file f WHERE root_id = $root AND id = $file AND
-                relative_path = $path AND series_key = $series AND content_id = $content);
-            """;
+            SELECT EXISTS(SELECT 1 FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
+                JOIN library_root r ON r.id = f.root_id WHERE f.root_id = $root AND f.id = $file
+                AND f.relative_path = $path AND f.series_key = $series AND f.content_id = $content
+                AND folder.path = $base AND folder.allow_deletion AND r.state NOT IN ('queued', 'scanning', 'unavailable')) AND NOT
+            """ + " " + PublicationReleaseReference("$content") + ";";
         command.Parameters.AddWithValue("$root", operation.SourceRoot);
+        command.Parameters.AddWithValue("$base", operation.SourceBase);
         command.Parameters.AddWithValue("$file", operation.FileId);
         command.Parameters.AddWithValue("$path", operation.SourcePath);
         command.Parameters.AddWithValue("$series", operation.SeriesKey);

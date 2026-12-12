@@ -288,7 +288,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   </Modal>}
     {releaseLayouts && files && <ReleaseLayoutEditor url={seriesUrl + '/release-layouts'} rootId={rootId} seriesKey={seriesKey} files={files}
       initialFile={releaseLayouts.file} initialVolume={releaseLayouts.volume}
-      onClose={() => { if (directMapping) onClose(); else setReleaseLayouts(null); }} onSignedOut={onSignedOut} />}
+      onClose={() => { if (directMapping) onClose(); else setReleaseLayouts(null); }} onInventoryChanged={changed} onSignedOut={onSignedOut} />}
     {numberingFile && <ChapterNumberingDialog endpoint={`${seriesUrl}/chapter-numbering/${encodeURIComponent(numberingFile)}?published=${published}`}
       onClose={() => setNumberingFile(null)} onSignedOut={onSignedOut} />}
     {chapterStartFile?.contentId && <ChapterStartDialog rootId={rootId} seriesKey={chapterStartFile.seriesKey}

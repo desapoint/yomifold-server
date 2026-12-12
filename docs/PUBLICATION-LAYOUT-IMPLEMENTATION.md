@@ -100,9 +100,14 @@ Existing release layouts retain their saved order and page references. Files ass
 
 The T19 integration fixture exercises partial and bulk confirmation, retries, managed transfer, quick and full scans, and rejection of stale release choices. It verifies that the reviewed layout and its exact page bytes survive these operations. Chromium exercised the per-file and bulk controls, reloading saved drafts, and previewing Auto-map from the assigned-file scope.
 
+## T20 Release deletion
+
+Release management previews the saved layout and associated source files before deletion. The default action retires the release and keeps all files. The separately selected trash action applies only to eligible sources in the current library folder. It rechecks release revision, cross-release references, exact indexed content and physical file identity before journaling recoverable moves. Saved revision history and reading progress are retained. A release selected for Mihon export must be switched out before it can be deleted.
+
+The T20 regression covers one-page Extras references, explicit assignments without mapped pages, generated Default sources, duplicate paths, external hardlinks, a new reference added after preview, folder permissions and trash restore. Chromium verified that the mobile-width dialog defaults to keeping files, Cancel changes nothing, and an explicit trash request reports the protected and moved archives.
+
 ## Remaining gates
 
 - [ ] T22: finish release correspondence and management integration.
-- [ ] T20: release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
 - [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.
