@@ -7,6 +7,7 @@ import { seriesReaderHref } from './library';
 import { Select } from './Select';
 import { pageRoles, ReleaseCorrespondenceEditor } from './ReleaseCorrespondenceEditor';
 import type { ReleaseOverview, ReleasePortion, SourceSpan } from './ReleaseCorrespondenceEditor';
+import { ReleaseDeletionDialog } from './ReleaseDeletionDialog';
 import { ReleaseSequencePreview } from './ReleaseSequencePreview';
 import type { MapFile } from './seriesStructure';
 import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
@@ -54,9 +55,10 @@ function dirty(draft: Draft) {
   return JSON.stringify(draft.current) !== JSON.stringify(draft.baseline);
 }
 
-export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile, initialVolume, onClose, onSignedOut }: {
+export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles, initialFile, initialVolume,
+  onClose: closeEditor, onInventoryChanged, onSignedOut }: {
   url: string; rootId: string; seriesKey: string; files: MapFile[]; initialFile?: string; initialVolume?: string;
-  onClose: () => void; onSignedOut: () => void;
+  onClose: () => void; onInventoryChanged: () => void; onSignedOut: () => void;
 }) {
   const [releases, setReleases] = useState<Summary[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -103,11 +105,14 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
   const [mappingResults, setMappingResults] = useState<Record<string, MappingResult | null>>({});
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
-  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const [removal, setRemoval] = useState<{ id: string; revision: number }>();
+  const [removedPaths, setRemovedPaths] = useState<ReadonlySet<string>>(new Set());
+  const [assignmentRevision, setAssignmentRevision] = useState(0);
   const [mihon, setMihon] = useState<MihonExport | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const initialScope = useRef({ file: initialFile, volume: initialVolume });
   const destinationByRelease = useRef<Record<string, { destination: string; offset: number; range: RangeSelection | null }>>({});
+  const files = useMemo(() => sourceFiles.filter(file => !removedPaths.has(file.relativePath)), [sourceFiles, removedPaths]);
 
   const draft = drafts[selected];
   const autoMapResult = mappingResults[selected];
@@ -274,7 +279,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
       if (!abort.signal.aborted) setAssignedSources(result);
     }).catch(failure => { if (!abort.signal.aborted) failed(failure); });
     return () => abort.abort();
-  }, [url, onSignedOut]);
+  }, [url, onSignedOut, assignmentRevision]);
 
   const hasDraft = !!draft;
   useEffect(() => {
@@ -415,7 +420,6 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
     const previous = destinationByRelease.current[id];
     setError('');
     setHistory(null);
-    setConfirmRemoval(false);
     chooseDestination(previous?.destination ?? '');
     setReview(null);
     setPlacement(null);
@@ -627,24 +631,21 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
     } catch (failure) { failed(failure); } finally { setSaving(false); }
   }
 
-  async function retire() {
-    if (!draft || !summary || summary.isDefault || !draft.revision || dirty(draft)) return;
-    setSaving(true);
-    setError('');
-    try {
-      const response = await fetch(`${url}/${selected}?revision=${draft.revision}`, { method: 'DELETE',
-        headers: { 'X-CSRF-Token': await getCsrfToken() } });
-      if (response.status === 401) return onSignedOut();
-      if (!response.ok) throw new Error('Could not remove this layout. It may have changed since you opened it.');
-      setReleases(current => current.filter(release => release.id !== selected));
-      setEdits({ past: [], future: [] });
-      setDrafts(current => {
-        const next = { ...current };
-        delete next[selected];
-        return next;
-      });
-      select(releases.find(release => release.isDefault)?.id ?? '');
-    } catch (failure) { failed(failure); } finally { setSaving(false); }
+  function releaseRemoved(id: string, paths: string[]) {
+    const defaultId = releases.find(release => release.isDefault)?.id ?? '';
+    setReleases(current => current.filter(release => release.id !== id));
+    setEdits({ past: [], future: [] });
+    setDrafts(current => {
+      const next = { ...current };
+      delete next[id];
+      const fallback = next[defaultId];
+      if (fallback && fallback.revision === 0 && !dirty(fallback)) delete next[defaultId];
+      return next;
+    });
+    setRemovedPaths(current => new Set([...current, ...paths]));
+    setBooks({});
+    setAssignmentRevision(current => current + 1);
+    select(defaultId);
   }
 
   async function prior(revision?: number) {
@@ -677,6 +678,11 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
       }
       setExportOpen(false);
     } catch (failure) { failed(failure); } finally { setSaving(false); }
+  }
+
+  function onClose() {
+    if (removedPaths.size > 0) onInventoryChanged();
+    closeEditor();
   }
 
   function close() {
@@ -712,7 +718,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
           onClick={() => setOverviewOpen(open => !open)}>Release overview</Button>
         {view === 'management' && <Button variant="ghost" onClick={() => void openExport()}>Mihon export</Button>}
         {view === 'management' && summary && !summary.isDefault && <Button icon={Trash2} variant="ghost" disabled={!draft?.revision || dirty(draft)}
-          onClick={() => setConfirmRemoval(true)}>Remove release</Button>}
+          onClick={() => setRemoval({ id: selected, revision })}>Delete release</Button>}
       </div>
       {exportOpen && mihon && <section className="grid gap-2 rounded-lg border border-line p-3" aria-label="Mihon export">
         <h3 className="m-0 text-sm">Mihon export</h3>
@@ -730,11 +736,6 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
           <Button onClick={() => void saveExport()}>Save Mihon export</Button>
         </div>
       </section>}
-      {confirmRemoval && <div className="action-row rounded-lg border border-line p-3">
-        <span className="text-sm">Remove {layout?.name} and keep its source files?</span>
-        <Button variant="secondary" onClick={() => setConfirmRemoval(false)}>Cancel</Button>
-        <Button variant="secondary" onClick={() => void retire()}>Remove layout only</Button>
-      </div>}
       {history && <section aria-label="Saved revisions" className="action-row">
         {history.map(revision => <Button key={revision.revision} variant="secondary" size="compact" onClick={() => void prior(revision.revision)}>
           Revision {revision.revision} · {new Date(revision.savedAt).toLocaleDateString()}</Button>)}
@@ -1061,6 +1062,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files, initialFile
         <ModalFooter><Button variant="secondary" onClick={() => setSourcePreview(null)}>Close</Button></ModalFooter>
       </Modal>}
     </fieldset>
+    {removal && <ReleaseDeletionDialog endpoint={`${url}/${removal.id}/deletion`} revision={removal.revision}
+      onSignedOut={onSignedOut} onClose={() => setRemoval(undefined)} onRemoved={paths => releaseRemoved(removal.id, paths)} />}
     <ModalFooter>
       {confirmClose ? <>
         <span role="status" className="text-sm text-muted">Discard unsaved layout changes?</span>
