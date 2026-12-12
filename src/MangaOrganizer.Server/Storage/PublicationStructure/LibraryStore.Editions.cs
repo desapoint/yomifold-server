@@ -195,7 +195,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published);
-        if (!GroupExists(command, published) || GroupHasActiveDeletion(command)) return false;
+        if (!GroupExists(command, published)) return false;
         AddWorkKey(command, root);
         command.Parameters.AddWithValue("$volume", volume);
         command.Parameters.AddWithValue("$chapter", chapter);
