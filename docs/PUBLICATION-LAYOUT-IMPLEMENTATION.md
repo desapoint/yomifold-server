@@ -112,7 +112,7 @@ The Library opens each release workspace directly. Publication mapping edits pag
 
 Correspondence searches and pages through actual release chapter nodes, identifies unmatched and exclusive chapters, and compares saved canonical evidence from another release. Verified portions can seed a whole-chapter or partial link. Split and combined chapters retain separate local nodes and canonical coverage. The comparison can open a specific chapter in its effective mapping release while keeping both drafts.
 
-Management separates release counts, work-wide canonical counts and the reported metadata total. The read-only draft preview uses the same availability and correspondence checks as saved coverage. Unmapped sources assigned through Import contribute indexed page totals, and unavailable sources and unknown totals are reported separately.
+Management separates release counts, work-wide canonical counts and the reported metadata total. A new release can start empty or copy a full layout, structure only or selected chapters and their assignments. The read-only draft preview uses the same availability and correspondence checks as saved coverage. Unmapped sources assigned through Import contribute indexed page totals, and unavailable sources and unknown totals are reported separately.
 
 The reader and Import regressions check verified comparison evidence, split and combined links, exclusive and missing nodes, draft previews without writes, and counts for assigned sources without mappings. Chromium exercised the Library entry points, duplicate independence, link review and mapping handoff at desktop and mobile widths.
 

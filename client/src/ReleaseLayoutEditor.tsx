@@ -9,7 +9,7 @@ import { pageRoles } from './ReleaseCorrespondenceEditor';
 import type { ReleaseOverview, ReleasePortion, SourceSpan } from './ReleaseCorrespondenceEditor';
 import { ReleaseCorrespondenceView } from './ReleaseCorrespondenceView';
 import { ReleaseDeletionDialog } from './ReleaseDeletionDialog';
-import { ReleaseCoverageSummary, ReleaseManagementView } from './ReleaseManagementView';
+import { CopyReleaseChaptersDialog, ReleaseCoverageSummary, ReleaseManagementView } from './ReleaseManagementView';
 import { ReleaseSequencePreview } from './ReleaseSequencePreview';
 import type { MapFile } from './seriesStructure';
 import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
@@ -112,6 +112,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [removal, setRemoval] = useState<{ id: string; revision: number }>();
+  const [copyChapters, setCopyChapters] = useState(false);
   const [removedPaths, setRemovedPaths] = useState<ReadonlySet<string>>(new Set());
   const [assignmentRevision, setAssignmentRevision] = useState(0);
   const [mihon, setMihon] = useState<MihonExport | null>(null);
@@ -460,16 +461,29 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     } catch (failure) { failed(failure); } finally { setCheckingDraft(false); }
   }
 
-  function create(copy?: Layout, includePages = true, target?: string) {
+  function create(copy?: Layout, includePages = true, target?: string, chapters?: ReadonlySet<string>) {
     const id = releaseId();
-    const source = copy?.items.filter(item => includePages || item.kind !== 'page') ?? [];
+    const volumes = new Set(chapters ? copy?.items.flatMap(item => chapters.has(item.id) && item.parentId ? [item.parentId] : []) : []);
+    const source = copy?.items.filter(item => (includePages || item.kind !== 'page') &&
+      (!chapters || chapters.has(item.id) || volumes.has(item.id) || item.kind === 'page' && !!item.parentId && chapters.has(item.parentId))) ?? [];
     const ids = new Map(source.map(item => [item.id, releaseId()]));
-    const next = { ...copy, cover: includePages ? copy?.cover : undefined,
+    const pagesByChapter = new Map<string, string[]>();
+    for (const item of source) {
+      if (!item.page || item.extra || !item.parentId) continue;
+      const pages = pagesByChapter.get(item.parentId) ?? [];
+      pages.push(item.id);
+      pagesByChapter.set(item.parentId, pages);
+    }
+    const cover = includePages ? copy?.cover : undefined;
+    const coverIncluded = !chapters || !!cover && source.some(item => item.page?.contentId === cover.contentId &&
+      item.page.manifest === cover.manifest && item.page.index === cover.index);
+    const next = { ...copy, cover: coverIncluded ? cover : undefined,
       name: copy ? `${copy.name.slice(0, 154)} copy` : 'New release',
       correspondence: includePages ? copy?.correspondence?.flatMap(portion => {
-        const chapter = source.filter(item => item.parentId === portion.node && item.page && !item.extra);
-        const start = chapter.findIndex(item => item.id === portion.occurrences[0]);
-        return start >= 0 && portion.occurrences.every((id, index) => chapter[start + index]?.id === id)
+        const chapter = pagesByChapter.get(portion.node) ?? [];
+        const first = portion.occurrences[0];
+        const start = first ? chapter.indexOf(first) : -1;
+        return start >= 0 && portion.occurrences.every((id, index) => chapter[start + index] === id)
           ? [{ ...portion, id: releaseId(), node: ids.get(portion.node)!,
             occurrences: portion.occurrences.map(id => ids.get(id)!), binding: undefined }] : [];
       }) : undefined,
@@ -740,6 +754,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
         {view === 'management' && <Button icon={Plus} variant="secondary" onClick={() => create()}>New release</Button>}
         {view === 'management' && <Button icon={Copy} variant="secondary" disabled={!layout} onClick={() => create(layout)}>Copy layout</Button>}
         {view === 'management' && <Button variant="ghost" disabled={!layout} onClick={() => create(layout, false)}>Copy structure</Button>}
+        {view === 'management' && <Button variant="ghost" disabled={!nodes.some(node => node.kind === 'chapter')}
+          onClick={() => setCopyChapters(true)}>Copy selected chapters</Button>}
         <Button icon={Undo2} variant="ghost" disabled={!edits.past.length} onClick={() => step(true)}>Undo</Button>
         <Button icon={Redo2} variant="ghost" disabled={!edits.future.length} onClick={() => step(false)}>Redo</Button>
         {view === 'management' && <Button variant="ghost" disabled={!draft?.revision} onClick={() => void prior()}>History</Button>}
@@ -1068,6 +1084,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
         <ModalFooter><Button variant="secondary" onClick={() => setSourcePreview(null)}>Close</Button></ModalFooter>
       </Modal>}
     </fieldset>
+    {copyChapters && layout && <CopyReleaseChaptersDialog layout={layout} onClose={() => setCopyChapters(false)}
+      onCopy={selected => { setCopyChapters(false); create(layout, true, undefined, selected); }} />}
     {removal && <ReleaseDeletionDialog endpoint={`${url}/${removal.id}/deletion`} revision={removal.revision}
       onSignedOut={onSignedOut} onClose={() => setRemoval(undefined)} onRemoved={paths => releaseRemoved(removal.id, paths)} />}
     <ModalFooter>

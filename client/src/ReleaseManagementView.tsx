@@ -1,7 +1,10 @@
 import { ArrowRight, Image } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { SelectionCheckbox } from './InventorySelection';
 import type { Layout } from './ReleaseLayoutEditor';
 import type { ReleaseOverview } from './ReleaseCorrespondenceEditor';
-import { Button } from './ui';
+import { itemLabel } from './ReleaseMappingTrees';
+import { Button, Modal, ModalFooter } from './ui';
 
 export function ReleaseCoverageSummary({ overview, reportedTotal }: { overview: ReleaseOverview; reportedTotal?: number | null }) {
   const statuses = { available: 0, partial: 0, missing: 0, unavailable: 0 };
@@ -77,4 +80,59 @@ export function ReleaseManagementView({ layout, coverUrl, overview, reportedTota
       </div>
     </div>
   </section>;
+}
+
+export function CopyReleaseChaptersDialog({ layout, onClose, onCopy }: {
+  layout: Layout; onClose: () => void; onCopy: (chapters: ReadonlySet<string>) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const chapters = useMemo(() => {
+    const volumes = new Map(layout.items.filter(item => item.kind === 'volume').map(item => [item.id, itemLabel(item)]));
+    return layout.items.filter(item => item.kind === 'chapter').map(item => ({ id: item.id,
+      label: `${item.parentId ? `${volumes.get(item.parentId)} · ` : ''}${itemLabel(item)}` }));
+  }, [layout.items]);
+  const filtered = chapters.filter(item => item.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const size = 24;
+  const visible = filtered.slice(page * size, (page + 1) * size);
+  const checked = visible.length > 0 && visible.every(item => selected.has(item.id));
+  const partial = !checked && visible.some(item => selected.has(item.id));
+
+  function toggle(ids: string[], remove: boolean) {
+    setSelected(current => {
+      const next = new Set(current);
+      for (const id of ids) {
+        if (remove) next.delete(id); else next.add(id);
+      }
+      return next;
+    });
+  }
+
+  return <Modal title="Copy selected chapters" onClose={onClose}>
+    <div className="grid gap-3 text-sm">
+      <p className="m-0 text-muted">The new draft includes each selected chapter’s reading pages, Extras and correspondence.</p>
+      <label className="grid gap-1">Find chapters to copy<input type="search" value={query}
+        onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
+      {visible.length > 0 ? <>
+        <SelectionCheckbox label="Select this page" showLabel checked={partial ? 'mixed' : checked}
+          onChange={() => toggle(visible.map(item => item.id), checked)} />
+        <ul className="m-0 grid list-none gap-1 p-0">
+          {visible.map(item => <li key={item.id} className="rounded-lg border border-line p-2">
+            <SelectionCheckbox label={item.label} showLabel checked={selected.has(item.id)}
+              onChange={() => toggle([item.id], selected.has(item.id))} />
+          </li>)}
+        </ul>
+      </> : <p className="m-0 text-muted">No matching chapters.</p>}
+      {filtered.length > size && <nav aria-label="Chapters to copy" className="action-row">
+        <Button size="compact" variant="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
+        <span className="text-muted">Page {page + 1} of {Math.ceil(filtered.length / size)}</span>
+        <Button size="compact" variant="secondary" disabled={(page + 1) * size >= filtered.length} onClick={() => setPage(page + 1)}>Next</Button>
+      </nav>}
+    </div>
+    <ModalFooter>
+      <Button variant="secondary" onClick={onClose}>Cancel</Button>
+      <Button disabled={!selected.size} onClick={() => onCopy(selected)}>Copy {selected.size} selected</Button>
+    </ModalFooter>
+  </Modal>;
 }
