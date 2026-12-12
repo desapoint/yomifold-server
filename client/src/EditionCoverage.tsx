@@ -53,10 +53,11 @@ function CoverageFilterControls({ filters, onChange }: { filters: CoverageFilter
 }
 
 function ReadingSelectionBar({ kind, selection, pageIds, rootId, seriesKey, onSignedOut, onChange, allowDeletion, busy, onMark, onAssign,
-  provisionalSelected = false }: {
+  provisionalSelected = false, mixedChapterSelection = false }: {
   kind: 'volumes' | 'chapters'; selection: ReturnType<typeof useInventorySelection>; pageIds: string[];
   rootId: string; seriesKey: string; onSignedOut: () => void; onChange: () => void; allowDeletion?: boolean;
   busy: boolean; onMark: (completed: boolean) => void; onAssign?: () => void; provisionalSelected?: boolean;
+  mixedChapterSelection?: boolean;
 }) {
   const ids = [...selection.selected];
   const disabled = busy || ids.length === 0;
@@ -66,8 +67,9 @@ function ReadingSelectionBar({ kind, selection, pageIds, rootId, seriesKey, onSi
   }
   return <StickyActionBar label={kind === 'volumes' ? 'Volume actions' : 'Chapter actions'}
     trailing={<InventorySelectionControls selection={selection} pageIds={pageIds} disabled={busy} />}>
-    <Button variant="secondary" icon={Check} disabled={disabled || provisionalSelected} onClick={() => onMark(true)}>Mark selected read</Button>
-    <Button variant="secondary" disabled={disabled || provisionalSelected} onClick={() => onMark(false)}>Mark selected unread</Button>
+    <Button variant="secondary" icon={Check} disabled={disabled || mixedChapterSelection} onClick={() => onMark(true)}>Mark selected read</Button>
+    <Button variant="secondary" disabled={disabled || mixedChapterSelection} onClick={() => onMark(false)}>Mark selected unread</Button>
+    {mixedChapterSelection && <span className="text-sm text-muted">Select provisional or confirmed chapters to mark progress.</span>}
     {onAssign && <Button variant="secondary" icon={Link2} disabled={disabled} onClick={onAssign}>Assign to volume</Button>}
     {allowDeletion && <DeleteSelectionAction rootId={rootId} title={`Delete selected ${kind}`} disabled={busy || provisionalSelected}
       selection={{ scope: kind === 'volumes' ? 'library-volumes' : 'library-chapters', seriesKey, ids }}
@@ -75,7 +77,8 @@ function ReadingSelectionBar({ kind, selection, pageIds, rootId, seriesKey, onSi
   </StickyActionBar>;
 }
 
-const chapterSelectionId = (chapter: Chapter) => `${chapter.volume ?? ''}:${chapter.chapter}`;
+const chapterSelectionId = (chapter: Chapter) => chapter.provisionalSlot == null
+  ? `${chapter.volume ?? ''}:${chapter.chapter}` : `provisional:${chapter.provisionalSlot}`;
 const canAssignChapterVolume = (chapter: Chapter) => !chapter.volume || chapter.volumeLinked;
 
 function pageProgressLabel(total: number, read?: number) {
@@ -536,6 +539,54 @@ function ChapterDeclarationEditor({ url, onSignedOut, onChange, onClose, initial
   </Modal>;
 }
 
+function ProvisionalNumberEditor({ chapter, url, onSignedOut, onChange, onClose }:
+  Pick<SeriesTools, 'url' | 'onSignedOut' | 'onChange'> & { chapter: Chapter; onClose: () => void }) {
+  const formId = useId();
+  const [label, setLabel] = useState(chapter.chapter);
+  const [mode, setMode] = useState<'single' | 'shift'>('single');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const valid = /^\d{1,6}(\.\d{1,6})?$/.test(label.trim()) && label.trim() !== chapter.chapter;
+
+  async function apply(event: FormEvent) {
+    event.preventDefault();
+    if (!valid || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await saveSeries(url + '/provisional-chapters/number', {
+        target: { slot: chapter.provisionalSlot, chapter: chapter.chapter }, label: label.trim(), shiftFollowing: mode === 'shift',
+      }, onSignedOut);
+      onChange();
+      onClose();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not change the chapter number.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Modal title={'Renumber chapter ' + chapter.chapter} onClose={() => { if (!busy) onClose(); }}>
+    <form id={formId} className="grid gap-3" onSubmit={apply}>
+      <label className="grid gap-1">Chapter number
+        <input value={label} inputMode="decimal" maxLength={13} required disabled={busy}
+          onChange={event => { setLabel(event.target.value); setError(''); }} />
+      </label>
+      <Select<'single' | 'shift'> label="Numbering" value={mode} disabled={busy}
+        options={[{ value: 'single', label: 'Rename this chapter only' }, { value: 'shift', label: 'Shift following provisional numbers' }]}
+        onChange={next => { setMode(next); setError(''); }} />
+      <p className="m-0 text-sm text-muted">{mode === 'shift'
+        ? 'Following provisional whole numbers continue from the new label. Saved progress follows each entry.'
+        : 'Other chapter numbers stay the same. Saved progress follows this entry.'}</p>
+      {error && <p role="alert" className="m-0 text-danger">{error}</p>}
+    </form>
+    <ModalFooter>
+      <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
+      <Button type="submit" form={formId} disabled={!valid || busy}>{busy ? 'Saving…' : 'Save number'}</Button>
+    </ModalFooter>
+  </Modal>;
+}
+
 export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onSignedOut, onChange, published, canEditDetails, allowDeletion,
   onAssignChapters, managementOnly = false, reportedTotal }: SeriesTools & {
   volume: string | null; rootId: string; seriesKey: string; canEditDetails: boolean;
@@ -544,6 +595,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
   const [chosen, setChosen] = useState<Chapter | null>(null);
   const [declaring, setDeclaring] = useState(false);
   const [editing, setEditing] = useState<ReleaseLabel | null>(null);
+  const [renaming, setRenaming] = useState<Chapter | null>(null);
   const [filter, setFilter] = useState('');
   const [filters, setFilters] = useState(defaultCoverageFilters);
   const [busy, setBusy] = useState(false);
@@ -560,6 +612,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
   const pageIds = pageItems.map(chapterSelectionId);
   const selection = useInventorySelection(`${seriesKey}:${params}:${query.offset}`, pageIds, !!published);
   const selectedChapters = pageItems.filter(chapter => selection.selected.has(chapterSelectionId(chapter)));
+  const provisionalSelected = selectedChapters.some(chapter => chapter.provisional);
 
   function assignSelected() {
     if (selectedChapters.some(chapter => !canAssignChapterVolume(chapter))) {
@@ -574,9 +627,15 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
     setBusy(true);
     setError('');
     try {
-      const targets = chapters.map(({ volume, chapter }) => ({ volume, chapter }));
-      await saveSeries(url + (batch ? '/chapter-progress/batch' : '/chapter-progress' + (published ? '?published=true' : '')),
-        batch ? { chapters: targets, completed } : { ...targets[0], completed }, onSignedOut);
+      if (chapters.every(chapter => chapter.provisional)) {
+        await saveSeries(url + '/provisional-chapters/progress', {
+          chapters: chapters.map(({ provisionalSlot: slot, chapter }) => ({ slot, chapter })), completed,
+        }, onSignedOut);
+      } else {
+        const targets = chapters.map(({ volume, chapter }) => ({ volume, chapter }));
+        await saveSeries(url + (batch ? '/chapter-progress/batch' : '/chapter-progress' + (published ? '?published=true' : '')),
+          batch ? { chapters: targets, completed } : { ...targets[0], completed }, onSignedOut);
+      }
       if (batch) selection.stop();
       onChange();
     } catch (reason) {
@@ -598,7 +657,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
       {published && <Button variant="secondary" icon={Plus} onClick={() => setDeclaring(true)}>Declare chapter</Button>}
     </div>
     {hasReportedNumbers && !volume && filters.availability === 'all' && filters.reading === 'all' && <p className="m-0 px-4 pb-3 text-sm text-muted">
-      Provisional chapters use the reported range 1–{reportedTotal.toLocaleString()} until their numbering is reviewed.
+      Provisional numbering starts with the reported total of {reportedTotal.toLocaleString()} chapters.
     </p>}
     {declaring && <ChapterDeclarationEditor url={url} initialVolume={volume} onSignedOut={onSignedOut}
       onChange={onChange} onClose={() => setDeclaring(false)} />}
@@ -608,7 +667,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
     </StickyActionBar>}
     {published && !managementOnly && pageIds.length > 0 && <ReadingSelectionBar kind="chapters" selection={selection} pageIds={pageIds}
       rootId={rootId} seriesKey={seriesKey} onChange={onChange} onSignedOut={onSignedOut}
-      allowDeletion={allowDeletion} busy={busy} provisionalSelected={selectedChapters.some(chapter => chapter.provisional)}
+      allowDeletion={allowDeletion} busy={busy} provisionalSelected={provisionalSelected}
+      mixedChapterSelection={provisionalSelected && selectedChapters.some(chapter => !chapter.provisional)}
       onMark={completed => void mark(selectedChapters, completed, true)} onAssign={assignSelected} />}
     {error && <p role="alert" className="px-4 text-danger">{error}</p>}
     {query.error && <div className="action-row px-4 pb-4"><p role="alert" className="m-0 text-danger">Could not load chapters.</p>
@@ -623,7 +683,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
             onChange={() => selection.toggle([chapterSelectionId(chapter)])} />}
           <div className="grid min-w-0"><strong>{/^\d/.test(chapter.chapter) ? `Chapter ${chapter.chapter}` : chapter.chapter}</strong>
             {chapter.title && <span className="wrap-anywhere">{chapter.title}</span>}
-            {chapter.provisional ? <span className="text-sm text-muted">Provisional · from reported total</span> : <span className="text-sm text-muted">
+            {chapter.provisional ? <span className="text-sm text-muted">Provisional · {chapter.completed ? 'Read' : 'Unread'}</span> : <span className="text-sm text-muted">
               {chapter.volume || chapter.fromVolumeArchive ? <>
                 {chapter.volume ? `Volume ${chapter.volume}` : 'Bundle'}
                 {chapter.fromVolumeArchive && chapter.pageCount != null && ` (${pageCountLabel(chapter.pageCount)})`}{' · '}
@@ -643,9 +703,11 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
           </Button> :
             chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey, published === false, chapter)}>
               {published === false ? 'Read file' : 'Read chapter'}</ActionLink>}
-          <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
-            onClick={() => void mark([chapter], !chapter.completed)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>
           </>}
+          {!managementOnly && <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
+            onClick={() => void mark([chapter], !chapter.completed)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>}
+          {chapter.provisional && <Button variant="ghost" icon={Pencil} disabled={busy}
+            aria-label={'Renumber ' + releaseLabel(chapter)} title="Renumber chapter" onClick={() => setRenaming(chapter)} />}
           {published && canAssignChapterVolume(chapter) && <Button variant="ghost" icon={Link2}
             aria-label={chapter.volumeLinked ? `Change volume for chapter ${chapter.chapter}` : `Assign ${releaseLabel(chapter)} to a volume`}
             title={chapter.volumeLinked ? 'Change volume' : 'Assign to volume'}
@@ -656,6 +718,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
     </ul> : query.page && <p className="m-0 p-4 text-sm text-muted">{filter || volume || filters !== defaultCoverageFilters ? 'No matching chapters.' : 'No chapter numbers are known for this series.'}</p>}
     {query.page && <div className="px-4"><PageControls label="Chapter pages" offset={query.offset}
       count={query.page.items.length} total={query.page.total} onChange={query.setOffset} /></div>}
+    {renaming && <ProvisionalNumberEditor chapter={renaming} url={url} onSignedOut={onSignedOut}
+      onChange={onChange} onClose={() => setRenaming(null)} />}
     {editing && <ReleaseMetadataDialog url={url} onSignedOut={onSignedOut} onChange={onChange} label={editing} onClose={() => setEditing(null)} />}
     {chosen && <ReleasePicker chapter={chosen} rootId={rootId} seriesKey={seriesKey} url={url} published={published}
       version={version} onSignedOut={onSignedOut} onChange={onChange} onClose={() => setChosen(null)} />}

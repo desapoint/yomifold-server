@@ -12,6 +12,8 @@ internal sealed record ChapterCountSummary(int IdentifiedChapterCount, int Owned
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ReportedChapterSource { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ApproximateReadChapterCount { get; init; }
     public string CountScope => "identified-including-extras";
     public string ReportedCountScope => "unknown";
     public string CatalogCompleteness => "unknown";
@@ -135,7 +137,10 @@ internal sealed partial class LibraryStore
     private static ChapterCountSummary ReadChapterCountSummary(SqliteCommand command, bool published, int? reported)
     {
         command.CommandText = ChapterCountSummarySql(published);
-        return ExecuteChapterCountSummary(command, reported);
+        var summary = ExecuteChapterCountSummary(command, reported);
+        return published && reported is > 0
+            ? summary with { ApproximateReadChapterCount = ReadEstimatedChapterProgress(command, reported.Value) }
+            : summary;
     }
 
     private static ChapterCountSummary ExecuteChapterCountSummary(SqliteCommand command, int? reported)
@@ -147,10 +152,12 @@ internal sealed partial class LibraryStore
             ReadText(rows, 10));
     }
 
-    private static string ListedChapterCatalog(bool published) => ChapterCatalog(published) + $$"""
+    private static string ListedChapterCatalog(bool published, bool includeEstimates = false) =>
+        ChapterCatalog(published, includeManualCompletion: includeEstimates) + (includeEstimates ? ProvisionalNumberingSql : "") + $"""
         , volume_links AS ({{VolumeLinks}}),
         ranked AS (
-            SELECT catalog.*, volume_links.chapter IS NOT NULL AS volume_linked, logical.completed AS logical_completed,
+            SELECT catalog.*, volume_links.chapter IS NOT NULL AS volume_linked,
+                {{(includeEstimates ? "logical.completed OR (catalog.manual_completed IS NULL AND EXISTS(SELECT 1 FROM estimated_read e WHERE e.chapter = catalog.chapter))" : "logical.completed")}} AS logical_completed,
                 ROW_NUMBER() OVER (
                     PARTITION BY COALESCE(catalog.canonical_id, json_array(catalog.volume, catalog.chapter))
                     ORDER BY catalog.chapter = anchor.label DESC, catalog.volume <> '' DESC,
@@ -197,14 +204,23 @@ internal sealed partial class LibraryStore
                     OR $availability = 'missing' AND missing AND canonical_id IS NOT NULL OR $availability = 'multiple' AND readable_count > 1)
                 AND ($reading IS NULL OR logical_completed = ($reading = 'read'))
             """;
-        var catalog = ListedChapterCatalog(published);
+        var reportedTotal = metadata?.TotalChapters ?? 0;
+        var estimates = published && includeProvisional && volume is null && availability is null && reportedTotal > 0;
+        var catalog = ListedChapterCatalog(published, estimates);
+        if (estimates) command.Parameters.AddWithValue("$provisionalTotal", reportedTotal);
         command.CommandText = catalog + " SELECT COUNT(*) FROM listed" + filter;
         var total = (long)command.ExecuteScalar()!;
-        if (published && includeProvisional && volume is null && availability is null && reading is null &&
-            ProvisionalRange(search, metadata?.TotalChapters ?? 0) is { } range)
-            total += SelectProvisionalChapterPage(command, catalog, range, total, offset, limit, pageOffset);
+        (long First, long Last)? range = null;
+        if (estimates)
+        {
+            if (search.Length == 0) range = (1, reportedTotal);
+            else if (ProvisionalSlot(ReadNumberingEdits(command), reportedTotal, search) is { } slot)
+                range = (slot, slot);
+        }
+        if (range is { } slots)
+            total += SelectProvisionalChapterPage(command, catalog, filter, slots, total, offset, limit, pageOffset, reading == "read");
         else
-            command.CommandText = catalog + " SELECT " + ChapterPageColumns + ", 0 FROM listed" + filter + ChapterPageOrder;
+            command.CommandText = catalog + " SELECT " + ChapterPageColumns + ", NULL FROM listed" + filter + ChapterPageOrder;
         var items = new List<LibraryChapter>(limit);
         using var rows = command.ExecuteReader();
         while (rows.Read())
@@ -218,57 +234,81 @@ internal sealed partial class LibraryStore
             var pagesRead = readableCount == 1 && !mapped && !fromVolumeArchive ? ReadPages(pageCount, ReadInt(rows, 11), completed) : null;
             items.Add(new(label.Length == 0 ? null : label, rows.GetString(1), readableCount == 1 && !rows.IsDBNull(3) ? rows.GetString(3) : null,
                 readableCount, completed, ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), mapped, pageCount, fromVolumeArchive,
-                pagesRead, rows.GetBoolean(12), ReadText(rows, 13), rows.GetBoolean(14)));
+                pagesRead, rows.GetBoolean(12), ReadText(rows, 13), !rows.IsDBNull(14), rows.IsDBNull(14) ? null : rows.GetInt64(14)));
         }
         return new(total, items);
     }
 
-    private static (long First, long Last)? ProvisionalRange(string search, int total)
+    private static long SelectProvisionalChapterPage(SqliteCommand command, string catalog, string filter,
+        (long First, long Last) range, long identified, int offset, int limit, SqliteParameter pageOffset, bool readOnly)
     {
-        if (total <= 0) return null;
-        if (search.Length == 0) return (1, total);
-        return int.TryParse(search, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0 && number <= total
-            ? (number, number) : null;
-    }
-
-    private static long SelectProvisionalChapterPage(SqliteCommand command, string catalog, (long First, long Last) range,
-        long identified, int offset, int limit, SqliteParameter pageOffset)
-    {
-        const string observed = """
-            , observed AS MATERIALIZED (
-                SELECT DISTINCT CAST(chapter AS INTEGER) AS number FROM labels
-                WHERE chapter = CAST(CAST(chapter AS INTEGER) AS TEXT)
-                  AND CAST(chapter AS INTEGER) BETWEEN $rangeFirst AND $rangeLast
+        var estimates = catalog + IdentifiedProvisionalSlotsSql + """
+            , special(slot, chapter, completed) AS MATERIALIZED (
+                SELECT mark.slot, mark.chapter, 1 FROM estimated_read mark
+                WHERE $reading = 'read'
+                    AND NOT EXISTS(SELECT 1 FROM identified_slots known WHERE known.slot = mark.slot)
+                UNION ALL
+                SELECT edit.slot, edit.label, mark.slot IS NOT NULL
+                FROM numbering_edits edit LEFT JOIN estimated_read mark USING(slot)
+                WHERE edit.label IS NOT NULL AND ($reading IS NULL OR $reading = 'unread' AND mark.slot IS NULL)
+                    AND NOT EXISTS(SELECT 1 FROM identified_slots known WHERE known.slot = edit.slot)
+            ), excluded(slot) AS MATERIALIZED (
+                SELECT slot FROM identified_slots
+                UNION SELECT slot FROM numbering_edits WHERE label IS NOT NULL
+                UNION SELECT slot FROM estimated_read WHERE $reading = 'unread'
             )
             """;
-        // Skip the prefix that cannot reach this page even if every identified row sorts before it.
-        var first = Math.Min(range.Last + 1, range.First + Math.Max(0, offset - identified));
         command.Parameters.AddWithValue("$rangeFirst", range.First);
         command.Parameters.AddWithValue("$rangeLast", range.Last);
-        command.Parameters.AddWithValue("$first", first);
-        command.CommandText = catalog + observed + " SELECT COUNT(*), COUNT(*) FILTER (WHERE number < $first) FROM observed;";
-        long skipped, matches;
-        using (var counts = command.ExecuteReader())
+        const string rangeCheck = " WHERE slot BETWEEN $rangeFirst AND $rangeLast";
+        command.CommandText = estimates + " SELECT COUNT(*) FROM special" + rangeCheck;
+        var specialCount = (long)command.ExecuteScalar()!;
+        var total = specialCount;
+        var automatic = "";
+        if (!readOnly)
         {
-            counts.Read();
-            matches = counts.GetInt64(0);
-            skipped = first - range.First - counts.GetInt64(1);
+            // Exact and edited rows can sort ahead of this window. Count all of them when skipping the leading slots.
+            var first = Math.Min(range.Last + 1, range.First + Math.Max(0, offset - identified - specialCount));
+            command.Parameters.AddWithValue("$first", first);
+            command.CommandText = estimates + " SELECT COUNT(*), COUNT(*) FILTER (WHERE slot < $first) FROM excluded" + rangeCheck;
+            long suppressed, skipped;
+            using (var counts = command.ExecuteReader())
+            {
+                counts.Read();
+                suppressed = counts.GetInt64(0);
+                skipped = first - range.First - counts.GetInt64(1);
+            }
+            command.Parameters.AddWithValue("$last", Math.Min(range.Last, range.First + offset + limit + suppressed - 1));
+            pageOffset.Value = offset - skipped;
+            total += range.Last - range.First + 1 - suppressed;
+            estimates += """
+                , numbers(slot) AS (
+                    SELECT $first WHERE $first <= $last
+                    UNION ALL SELECT slot + 1 FROM numbers WHERE slot < $last
+                )
+                """;
+            automatic = """
+                UNION ALL SELECT numbers.slot, CAST(numbers.slot + span.shift AS TEXT), mark.slot IS NOT NULL
+                FROM numbers JOIN number_spans span ON numbers.slot BETWEEN span.slot AND span.last_slot
+                LEFT JOIN estimated_read mark ON mark.slot = numbers.slot
+                LEFT JOIN excluded ON excluded.slot = numbers.slot
+                WHERE excluded.slot IS NULL
+                """;
         }
-        command.Parameters.AddWithValue("$last", Math.Min(range.Last, range.First + offset + limit + matches - 1));
-        pageOffset.Value = offset - skipped;
-        command.CommandText = catalog + observed + $$"""
-            , numbers(number) AS (
-                SELECT $first WHERE $first <= $last
-                UNION ALL SELECT number + 1 FROM numbers WHERE number < $last
+
+        command.CommandText = estimates + $$"""
+            , estimates(slot, chapter, completed) AS (
+                SELECT slot, chapter, completed FROM special {{rangeCheck}}
+                {{automatic}}
             ), displayed AS (
-                SELECT {{ChapterPageColumns}}, 0 AS provisional FROM listed
+                SELECT {{ChapterPageColumns}}, NULL AS estimate_slot FROM listed {{filter}}
                 UNION ALL
-                SELECT '', CAST(numbers.number AS TEXT), 0, NULL, 0, 0, NULL, NULL, 0, NULL, 0, NULL, 0, NULL, 1
-                FROM numbers LEFT JOIN observed USING(number) WHERE observed.number IS NULL
+                SELECT '', chapter, 0, NULL, 0, completed, NULL, NULL, 0, NULL, 0, NULL, 0, NULL, slot
+                FROM estimates
             )
-            SELECT {{ChapterPageColumns}}, provisional FROM displayed
+            SELECT {{ChapterPageColumns}}, estimate_slot FROM displayed
             """ + ChapterPageOrder;
-        return range.Last - range.First + 1 - matches;
+        return total;
     }
 
     public string? AssignChapterVolumes(Guid root, string series, IReadOnlyList<SeriesChapter> chapters, string volume, Guid owner,
@@ -285,10 +325,11 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
         command.Parameters.AddWithValue("$includeProvisional", includeProvisional);
+        command.Parameters.AddWithValue("$provisionalTotal", includeProvisional ? metadata?.TotalChapters ?? 0 : 0);
         command.Parameters.AddWithValue("$chapters", JsonSerializer.Serialize(chapters));
         command.Parameters.AddWithValue("$volume", volume);
         var indexed = IndexedChapterRows("library_file_numbered", "f.content_id", "f.root_id = $root AND " + GroupSeriesKeys + SeriesVisibility(true));
-        command.CommandText = ChapterCatalog(true) + $$"""
+        command.CommandText = ChapterCatalog(true) + ProvisionalNumberingSql + $"""
             , requested AS (
                 SELECT json_extract(value, '$.Chapter') AS chapter, json_extract(value, '$.Volume') AS expected
                 FROM json_each($chapters)
@@ -311,9 +352,12 @@ internal sealed partial class LibraryStore
                 CASE WHEN current_links.chapter IS NULL THEN
                     EXISTS(SELECT 1 FROM labels WHERE labels.volume = '' AND labels.chapter = requested.chapter)
                     OR ($includeProvisional AND requested.expected = ''
-                        AND requested.chapter = CAST(CAST(requested.chapter AS INTEGER) AS TEXT)
-                        AND CAST(requested.chapter AS INTEGER) BETWEEN 1 AND $released
-                        AND NOT EXISTS(SELECT 1 FROM labels WHERE labels.chapter = requested.chapter))
+                        AND NOT EXISTS(SELECT 1 FROM labels WHERE labels.chapter = requested.chapter)
+                        AND (EXISTS(SELECT 1 FROM numbering_edits WHERE label = requested.chapter)
+                            OR EXISTS(SELECT 1 FROM number_spans span
+                                WHERE requested.chapter = CAST(CAST(requested.chapter AS INTEGER) AS TEXT)
+                                AND CAST(requested.chapter AS INTEGER) BETWEEN
+                                    span.slot + (span.label IS NOT NULL) + span.shift AND span.last_slot + span.shift)))
                 ELSE 1 END,
                 EXISTS(SELECT 1 FROM labels WHERE labels.volume = $volume AND labels.chapter = requested.chapter),
                 EXISTS(SELECT 1 FROM fixed_labels WHERE fixed_labels.volume = current_links.volume AND fixed_labels.chapter = requested.chapter),

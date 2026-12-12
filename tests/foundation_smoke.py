@@ -4538,9 +4538,47 @@ def verify_provisional_chapter_mapping(owner, root, path):
                    not row["readableFiles"] and not row["completed"] for row in page["items"])
     assert get(listing + "&search=125")["items"][0]["chapter"] == "125"
     assert get(listing + "&volume=1")["total"] == get(listing + "&availability=missing")["total"] == 0
-    assert get(listing + "&reading=unread")["total"] == 0
+    assert get(listing + "&reading=unread")["total"] == 125
     assert get(url + "/details?published=true")["chapterSummary"] == summary
     save(url + "/chapter-progress?published=true", 404, {"chapter": "12", "completed": True})
+
+    def rename(slot, chapter, label, shift, status=204):
+        save(url + "/provisional-chapters/number", status, {
+            "target": {"slot": slot, "chapter": chapter}, "label": label, "shiftFollowing": shift,
+        })
+
+    def mark(entries, completed, status=204):
+        save(url + "/provisional-chapters/progress", status, {
+            "chapters": [{"slot": slot, "chapter": chapter} for slot, chapter in entries], "completed": completed,
+        })
+
+    marked = [(slot, str(slot)) for slot in [1, 2, 3, 4, 7]]
+    mark(marked, True)
+    state = get(url + "/details?published=true")
+    assert state["readCatalogChapters"] == state["chapterSummary"]["approximateReadChapterCount"] == 5
+    assert state["availableChapters"] == state["chapterSummary"]["identifiedChapterCount"] == 0
+    assert get(listing + "&reading=read")["total"] == 5
+    assert get(listing + "&reading=unread")["total"] == 120
+
+    def numbers(query):
+        return [(row["chapter"], row.get("provisionalSlot"), row["completed"]) for row in get(listing + query)["items"]]
+
+    rename(6, "6", "5.5", False)
+    assert numbers("&offset=5&limit=3") == [("5.5", 6, False), ("7", 7, True), ("8", 8, False)]
+    assert numbers("&search=5.5") == [("5.5", 6, False)]
+    assert not numbers("&search=6")
+    rename(6, "5.5", "6", False)
+    rename(6, "6", "5.5", True)
+    assert numbers("&offset=5&limit=4") == [("5.5", 6, False), ("6", 7, True), ("7", 8, False), ("8", 9, False)]
+    assert numbers("&offset=124&limit=1") == [("124", 125, False)]
+    assert numbers("&reading=read")[-1] == ("6", 7, True)
+    mark([(7, "7"), (1, "1")], False, status=409)
+    assert get(listing + "&reading=read")["total"] == 5
+    mark([(7, "6")], False)
+    assert get(url + "/details?published=true")["readCatalogChapters"] == 4
+    rename(6, "5.5", "6", True)
+    mark(marked, False)
+    assert get(url + "/details?published=true")["readCatalogChapters"] == 0
 
     assign(range(1, 7), "1", 409, provisional=False)
     assign([1, 126], "1", 409)
@@ -4552,6 +4590,8 @@ def verify_provisional_chapter_mapping(owner, root, path):
     declare_chapter(owner, url, "6.5")
     declare_chapter(owner, url, "Extra: Afterword")
     declare_chapter(owner, url, "9", volume="3")
+    rename(8, "8", "7.5", True, status=409)
+    rename(9, "9", "8.5", False, status=409)
     assign([8, 9], "2", 409)
     assert get(chapters + "&volume=2")["total"] == 0
     all_expected = ["0", *(str(i) for i in range(1, 7)), "6.5", *(str(i) for i in range(7, 126)), "Extra: Afterword"]

@@ -13,6 +13,8 @@ internal sealed record ChapterCompletionTarget(string? Volume, string? Chapter);
 internal sealed record ChapterCompletionBatch(ChapterCompletionTarget?[]? Chapters, bool Completed);
 
 internal sealed record ChapterCompletion(string? Volume, string? Chapter, bool Completed);
+internal sealed record ProvisionalChapterCompletion(ProvisionalChapterTarget?[]? Chapters, bool Completed);
+internal sealed record ProvisionalChapterRename(ProvisionalChapterTarget? Target, string? Label, bool ShiftFollowing);
 
 internal sealed record ChapterPreference(string? Volume, string? Chapter, string? ContentId);
 
@@ -249,6 +251,32 @@ internal static class ChapterEditionEndpoints
             return store.SaveChapterCompletions(root, seriesKey.ToLowerInvariant(), normalized, owner, change.Completed, published: true)
                 ? Results.NoContent() : Results.Conflict(new { message = "The chapter selection changed. Refresh the list and try again." });
         }).WithMetadata(new RequestSizeLimitAttribute(256 * 1024));
+
+        series.MapPut("/provisional-chapters/progress", async (Guid root, string seriesKey, ProvisionalChapterCompletion change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || change.Chapters is not { Length: >= 1 and <= 500 } targets
+                || targets.Any(target => target is null || target.Chapter is not { Length: > 0 and <= 32 }))
+                return Results.BadRequest();
+            return store.SaveProvisionalChapterProgress(root, seriesKey.ToLowerInvariant(), owner,
+                targets.Select(target => target!).ToArray(), change.Completed)
+                ? Results.NoContent() : Results.Conflict(new { message = "The selected chapters changed. Refresh the list and try again." });
+        }).WithMetadata(new RequestSizeLimitAttribute(64 * 1024));
+
+        series.MapPut("/provisional-chapters/number", async (Guid root, string seriesKey, ProvisionalChapterRename change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            var label = change.Label?.Trim();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || change.Target is not { Chapter.Length: > 0 and <= 32 } target || label is null || !BookNumbers.IsNumber(label))
+                return Results.BadRequest(new { message = "Enter a chapter number such as 6 or 5.5." });
+            var error = store.RenameProvisionalChapter(root, seriesKey.ToLowerInvariant(), owner, target,
+                BookNumbers.Canonical(label), change.ShiftFollowing);
+            return error is null ? Results.NoContent() : Results.Conflict(new { message = error });
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         series.MapPut("/chapter-preference", async (Guid root, string seriesKey, ChapterPreference preference, bool? published, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>

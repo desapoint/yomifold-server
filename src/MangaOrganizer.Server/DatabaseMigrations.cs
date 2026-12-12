@@ -114,6 +114,7 @@ internal static class DatabaseMigrations
         new("0100-yomi-virtual-chapter-registry", (_, command, _) => LibraryStore.CreateYomiCatalogTriggers(command)),
         new("0101-intake-release-assignments"),
         new("0102-reader-release-policy"),
+        new("0103-provisional-chapter-progress"),
     ];
 
     public static int Apply(string dataDirectory)
