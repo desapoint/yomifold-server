@@ -887,8 +887,11 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               ...(published && metadata ? [{ label: 'Provider links', icon: Link2, onSelect: () => setDialog('provider-links') }] : []),
               ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
               { label: 'Chapter and volume map', icon: ListTree, onSelect: () => openChapterMap() },
-              ...(published ? [{ label: 'Publication mapping', icon: ListOrdered,
-                onSelect: () => openChapterMap({ view: 'mapping', volume: volume ?? undefined }) }] : []),
+              ...(published ? [
+                { label: 'Publication mapping', icon: ListOrdered, onSelect: () => openChapterMap({ view: 'mapping', volume: volume ?? undefined }) },
+                { label: 'Release correspondence', icon: Link2, onSelect: () => openChapterMap({ view: 'correspondence' }) },
+                { label: 'Release management', icon: Settings2, onSelect: () => openChapterMap({ view: 'management' }) },
+              ] : []),
               { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
               { label: 'Compare folders in Tools', icon: Folders, href: duplicateFoldersHref({ rootId, seriesKey }) },
               ...(allowDeletion ? [{ label: 'Delete series', icon: Trash2, onSelect: () => setDialog('delete') }] : []),

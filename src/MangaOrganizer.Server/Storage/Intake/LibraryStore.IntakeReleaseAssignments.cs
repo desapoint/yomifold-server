@@ -224,13 +224,7 @@ internal sealed partial class LibraryStore
     private static string IntakeReleaseId(string work, string intent) => Convert.ToHexStringLower(
         SHA256.HashData(Encoding.UTF8.GetBytes($"intake-publication-release:{work}:{intent}")).AsSpan(0, 16));
 
-    public IReadOnlyList<PublicationSourceAssignment> ReadPublicationSourceAssignments(Guid root, string series, bool includeDefault = false)
-    {
-        using var database = OpenDatabase();
-        using var transaction = database.BeginTransaction(deferred: true);
-        using var command = GroupCommand(database, transaction, root, series, published: true);
-        if (ReleaseLayoutWork(command, root) is null) return [];
-        command.CommandText = """
+    private static string ScopedPublicationAssignments => """
             WITH same_bytes AS (
                 SELECT assignment.content_id, MIN(COALESCE(assignment.release_id, $workId)) AS release_id
                 FROM publication_release_assignment assignment JOIN library_file live
@@ -249,6 +243,16 @@ internal sealed partial class LibraryStore
             """ + " " + GroupSeriesKeys + LibraryVisibility + """
                     AND ($includeDefault OR assignment.file_id IS NOT NULL OR same_bytes.release_id <> $workId)
             )
+            """;
+
+    public IReadOnlyList<PublicationSourceAssignment> ReadPublicationSourceAssignments(Guid root, string series, bool includeDefault = false)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (ReleaseLayoutWork(command, root) is null) return [];
+        command.CommandText = ScopedPublicationAssignments + """
+
             SELECT scoped.id, scoped.release_id, EXISTS(
                 SELECT 1 FROM publication_release_page pages
                 JOIN reader_page_manifest manifest ON manifest.content_id = pages.content_id

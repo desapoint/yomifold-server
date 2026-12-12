@@ -106,8 +106,17 @@ Release management previews the saved layout and associated source files before 
 
 The T20 regression covers one-page Extras references, explicit assignments without mapped pages, generated Default sources, duplicate paths, external hardlinks, a new reference added after preview, folder permissions and trash restore. Chromium verified that the mobile-width dialog defaults to keeping files, Cancel changes nothing, and an explicit trash request reports the protected and moved archives.
 
+## T22 Release correspondence and management
+
+The Library opens each release workspace directly. Publication mapping edits page placement, correspondence reviews canonical chapter portions, and release management owns metadata, duplication, summary counts, revision history, Mihon export and the protected deletion preview. All three views share one draft and the same explicit Save.
+
+Correspondence searches and pages through actual release chapter nodes, identifies unmatched and exclusive chapters, and compares saved canonical evidence from another release. Verified portions can seed a whole-chapter or partial link. Split and combined chapters retain separate local nodes and canonical coverage. The comparison can open a specific chapter in its effective mapping release while keeping both drafts.
+
+Management separates release counts, work-wide canonical counts and the reported metadata total. A new release can start empty or copy a full layout, structure only or selected chapters and their assignments. The read-only draft preview uses the same availability and correspondence checks as saved coverage. Unmapped sources assigned through Import contribute indexed page totals, and unavailable sources and unknown totals are reported separately.
+
+The reader and Import regressions check verified comparison evidence, split and combined links, exclusive and missing nodes, draft previews without writes, and counts for assigned sources without mappings. Chromium exercised the Library entry points, duplicate independence, link review and mapping handoff at desktop and mobile widths.
+
 ## Remaining gates
 
-- [ ] T22: finish release correspondence and management integration.
 - [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.

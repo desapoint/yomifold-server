@@ -278,6 +278,26 @@ internal sealed partial class LibraryStore
         return assets.ToLookup(asset => asset.Content, asset => asset.Source, StringComparer.Ordinal);
     }
 
+    public Dictionary<string, int?> ReadReleaseAssignedPageCounts(Guid root, string series, string id)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (ReleaseLayoutWork(command, root) is null) return [];
+        command.Parameters.AddWithValue("$release", id);
+        command.Parameters.AddWithValue("$includeDefault", false);
+        command.CommandText = ScopedPublicationAssignments + """
+
+            SELECT DISTINCT content.id, content.archive_page_count
+            FROM scoped JOIN library_content content ON content.id = scoped.content_id
+            WHERE scoped.release_id = $release;
+            """;
+        var counts = new Dictionary<string, int?>(StringComparer.Ordinal);
+        using var rows = command.ExecuteReader();
+        while (rows.Read()) counts.Add(rows.GetString(0), ReadInt(rows, 1));
+        return counts;
+    }
+
     public int ReadReleaseCanonicalCount(Guid root, string series)
     {
         using var database = OpenDatabase();

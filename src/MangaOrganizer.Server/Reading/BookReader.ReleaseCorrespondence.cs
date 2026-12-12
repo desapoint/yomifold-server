@@ -26,13 +26,15 @@ internal sealed partial class BookReader
         return layout with { Correspondence = [.. reviews] };
     }
 
-    internal ReleaseOverview ReadReleaseOverview(Guid root, string series, ReleaseLayoutEdition edition, CancellationToken cancellationToken)
+    internal ReleaseOverview ReadReleaseOverview(Guid root, string series, ReleaseLayoutEdition edition, CancellationToken cancellationToken,
+        bool includeAssignedSources = false)
     {
         var layout = edition.Layout;
         var portions = layout.Correspondence ?? [];
         var pages = new ReleaseChapterPages(layout);
-        var assets = store.ReadReleaseAssets(root, series,
-            layout.ReferencedPages().Select(page => page.ContentId).Concat(portions.Select(portion => portion.ContentId)));
+        var assigned = includeAssignedSources ? store.ReadReleaseAssignedPageCounts(root, series, edition.Id) : [];
+        var sources = layout.ReferencedPages().Select(page => page.ContentId).Concat(assigned.Keys).ToHashSet(StringComparer.Ordinal);
+        var assets = store.ReadReleaseAssets(root, series, sources.Concat(portions.Select(portion => portion.ContentId)));
         var available = assets.Where(group => group.Any(source => SourcePresent(source, group.Key, cancellationToken)))
             .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
         var spans = ReadCorrespondenceSpans(portions, assets, verify: false, cancellationToken);
@@ -44,9 +46,11 @@ internal sealed partial class BookReader
 
         var availableOccurrences = layout.Items.Where(item => item.Page is { } page && PageAvailable(page))
             .Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
-        var unassigned = layout.Items.Where(item => availableOccurrences.Contains(item.Id))
-            .GroupBy(item => item.Page!.ContentId, StringComparer.Ordinal)
-            .Sum(group => manifests[group.Key]!.Pages.Count - group.Count());
+        var mappedByContent = layout.Items.Where(item => availableOccurrences.Contains(item.Id))
+            .ToLookup(item => item.Page!.ContentId, StringComparer.Ordinal);
+        var sourcePageCounts = sources.Where(available.Contains).ToDictionary(content => content,
+            content => manifests[content]?.Pages.Count ?? assigned.GetValueOrDefault(content), StringComparer.Ordinal);
+        var unassigned = sourcePageCounts.Sum(source => (source.Value ?? 0) - mappedByContent[source.Key].Count());
         var valid = new List<ReleaseChapterPortion>();
         var reviews = new List<ReleasePortionReview>(portions.Length);
         foreach (var portion in portions)
@@ -57,9 +61,12 @@ internal sealed partial class BookReader
                 : span is null ? "Canonical source or chapter span changed"
                 : !portion.Occurrences.All(id => availableOccurrences.Contains(id)) ? "Release pages unavailable" : null;
             if (reason is null) valid.Add(portion);
-            reviews.Add(new(portion.Id, reason is null, reason, span?.Chapter, span?.Volume));
+            reviews.Add(new(portion.Id, reason is null, reason, span?.Chapter, span?.Volume, portion.Node,
+                reason is null ? new(portion.ChapterId, portion.ContentId, portion.Manifest, portion.SpanFirst,
+                    portion.SpanLast, portion.First, portion.Last) : null));
         }
         var mapped = valid.SelectMany(portion => portion.Occurrences).ToHashSet(StringComparer.Ordinal);
+        var volumes = layout.Items.Where(item => item.Kind == "volume").ToDictionary(item => item.Id, item => item.Label, StringComparer.Ordinal);
         var chapters = layout.Items.Where(item => item.Kind == "chapter").Select(chapter =>
         {
             var chapterPages = pages.In(chapter.Id).ToArray();
@@ -67,7 +74,8 @@ internal sealed partial class BookReader
             var status = chapterPages.Length == 0 ? "missing" : readable == 0 ? "unavailable"
                 : readable < chapterPages.Length ? "partial" : "available";
             return new ReleaseChapterOverview(chapter.Id, status, chapterPages.Length,
-                chapter.Exclusive ? 0 : chapterPages.Count(page => !mapped.Contains(page.Id)), chapter.Exclusive);
+                chapter.Exclusive ? 0 : chapterPages.Count(page => !mapped.Contains(page.Id)), chapter.Exclusive,
+                chapter.Label!, chapter.Title, chapter.ParentId is { } parent ? volumes.GetValueOrDefault(parent) : null);
         }).ToArray();
 
         var canonical = valid.GroupBy(portion => portion.ChapterId, StringComparer.Ordinal).ToArray();
@@ -77,7 +85,8 @@ internal sealed partial class BookReader
         return new(edition.Revision, layout.Items.Count(item => item.Kind == "volume"), chapters.Length,
             layout.Items.Count(item => item.Page is not null && !item.Extra), layout.Items.Count(item => item.Extra),
             availableOccurrences.Count, unassigned, store.ReadReleaseCanonicalCount(root, series), covered, canonical.Length - covered,
-            chapters, [.. reviews]);
+            chapters, [.. reviews], sources.Count, sources.Count - sourcePageCounts.Count,
+            sourcePageCounts.Count(source => source.Value is null));
     }
 
     private Dictionary<(string Content, string Manifest), ChapterSpan[]> ReadCorrespondenceSpans(

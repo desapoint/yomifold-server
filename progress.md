@@ -18,6 +18,7 @@
 - T11 shows reported and identified chapter counts together, with the saved field source and an optional read-only numbering preview. The Library review adds search and coverage filters for file associations, title editing in chapter assignments, and source scopes in the two-panel mapping workspace. [Implementation and acceptance cases](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md#t11-library-publication-review)
 - T19 stages per-file release choices in Import and commits them with confirmation. Migration 0101 records assignments against exact file identities and bytes. Verified scan renames and managed transfers preserve assignments and reviewed layouts. [Implementation and qualification](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md#t19-release-assignments-in-import-and-scans)
 - T20 previews release deletion, defaults to keeping media, and moves eligible files through managed trash after revalidating shared references. [Implementation and qualification](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md#t20-release-deletion)
+- T22 separates correspondence and management from page mapping, adds a chapter comparison based on verified evidence, and reports saved or draft coverage for assigned sources. [Implementation and qualification](docs/PUBLICATION-LAYOUT-IMPLEMENTATION.md#t22-release-correspondence-and-management)
 
 ## T02 — fourth slice: edition context, revision evidence and season/episode aliases (qualification pending)
 

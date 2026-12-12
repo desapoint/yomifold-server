@@ -104,6 +104,8 @@ def verify(app, workspace):
         read = get(f"/api/reader/{unknown['contentId']}")
         assert read["pageCount"] == 2
         assert owner.request(f"/api/reader/{unknown['contentId']}/pages/1", 200) == synthetic_png(64, 30, 40)
+        coverage = get(release_url(first) + "/" + alternate["id"] + "/overview")
+        assert coverage["sources"] == 1 and coverage["unassignedPages"] == 2 and coverage["availablePages"] == 0
 
         # Remaining rows from the same intent and a retried acceptance reuse the release.
         for _ in range(2):
