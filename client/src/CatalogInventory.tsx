@@ -827,8 +827,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published, allowDeletion };
   const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged };
   const reportedChapters = details?.chapterSummary?.reportedChapterCount ?? metadata?.totalChapters;
-  const showProvisionalFirst = published && canPreviewChapters(reportedChapters) && details?.chapterSummary?.identifiedChapterCount === 0;
-  const view = selectedView ?? (showProvisionalFirst ? 'chapters' : details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files'));
+  const view = selectedView ?? details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files');
 
   async function refreshProgress() {
     setRefreshingProgress(true);

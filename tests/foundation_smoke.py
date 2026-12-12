@@ -4528,6 +4528,7 @@ def verify_provisional_chapter_mapping(owner, root, path):
     listing = chapters + "&includeProvisional=true"
     details = get(url + "/details?published=true")
     summary = details["chapterSummary"]
+    assert details["defaultInventoryView"] == "volumes"
     assert details["indexedVolumes"] == 13 and summary["identifiedChapterCount"] == summary["knownMissingChapterCount"] == 0
     assert get(chapters)["total"] == 0
     for offset, first, last in [(0, 1, 48), (48, 49, 96), (96, 97, 125)]:
