@@ -42,8 +42,13 @@ internal sealed class ReleaseChapterPages(ReleaseLayout layout)
     }
 }
 
-internal sealed record ReleasePortionReview(string Id, bool Verified, string? Reason, string? Chapter, string? Volume);
-internal sealed record ReleaseChapterOverview(string Id, string Availability, int Pages, int UnresolvedPages, bool Exclusive);
+internal sealed record ReleasePortionEvidence(string ChapterId, string ContentId, string Manifest,
+    int SpanFirst, int SpanLast, int First, int Last);
+internal sealed record ReleasePortionReview(string Id, bool Verified, string? Reason, string? Chapter, string? Volume,
+    string Node, ReleasePortionEvidence? Evidence);
+internal sealed record ReleaseChapterOverview(string Id, string Availability, int Pages, int UnresolvedPages, bool Exclusive,
+    string Label, string? Title, string? Volume);
 internal sealed record ReleaseOverview(long Revision, int Volumes, int Chapters, int NormalPages, int Extras, int AvailablePages, int UnassignedPages,
     int CanonicalChapters, int CoveredCanonicalChapters, int PartialCanonicalChapters,
-    ReleaseChapterOverview[] ChapterDetails, ReleasePortionReview[] Correspondence);
+    ReleaseChapterOverview[] ChapterDetails, ReleasePortionReview[] Correspondence,
+    int Sources, int UnavailableSources, int UnknownSourcePageCounts);

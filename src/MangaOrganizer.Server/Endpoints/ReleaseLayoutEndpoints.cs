@@ -115,15 +115,29 @@ internal static class ReleaseLayoutEndpoints
             Valid(seriesKey, id) && store.ReadReleaseLayoutHistory(root, seriesKey.ToLowerInvariant(), id) is { } history
                 ? Results.Ok(history) : Results.NotFound());
 
-        releases.MapGet("/{id}/overview", (Guid root, string seriesKey, string id, LibraryStore store, BookReader books,
+        releases.MapGet("/{id}/overview", (Guid root, string seriesKey, string id, bool? includeSources, LibraryStore store, BookReader books,
             CancellationToken cancellationToken) =>
         {
             if (!Valid(seriesKey, id)) return Results.NotFound();
             var series = seriesKey.ToLowerInvariant();
             if (store.ReadReleaseLayout(root, series, id, null) is not { } edition) return Results.NotFound();
             if (edition is { IsDefault: true, Revision: 0 }) edition = books.PreviewDefaultRelease(root, series, edition, cancellationToken);
-            return Results.Ok(books.ReadReleaseOverview(root, series, edition, cancellationToken));
+            return Results.Ok(books.ReadReleaseOverview(root, series, edition, cancellationToken, includeAssignedSources: includeSources != false));
         });
+
+        releases.MapPost("/{id}/overview", async (Guid root, string seriesKey, string id, ReleaseLayoutSave draft,
+            LibraryStore store, BookReader books, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !Valid(seriesKey, id) ||
+                draft.Revision < 0 || draft.Layout?.IsValid() != true) return Results.BadRequest();
+            var series = seriesKey.ToLowerInvariant();
+            if (store.ReadReleaseLayouts(root, series) is not { } releases) return Results.NotFound();
+            var saved = releases.FirstOrDefault(release => release.Id == id);
+            if ((saved?.Revision ?? 0) != draft.Revision) return LayoutChanged();
+            var edition = new ReleaseLayoutEdition(id, draft.Revision, saved?.IsDefault == true, draft.Layout);
+            return Results.Ok(books.ReadReleaseOverview(root, series, edition, cancellationToken, includeAssignedSources: true));
+        }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
 
         releases.MapPut("", async (Guid root, string seriesKey, ReleaseLayoutMutation?[] changes,
             LibraryStore store, BookReader books, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>

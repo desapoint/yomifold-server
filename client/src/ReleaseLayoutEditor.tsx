@@ -5,9 +5,11 @@ import { SelectionCheckbox } from './InventorySelection';
 import { itemLabel, SourceTree, StructureTree } from './ReleaseMappingTrees';
 import { seriesReaderHref } from './library';
 import { Select } from './Select';
-import { pageRoles, ReleaseCorrespondenceEditor } from './ReleaseCorrespondenceEditor';
+import { pageRoles } from './ReleaseCorrespondenceEditor';
 import type { ReleaseOverview, ReleasePortion, SourceSpan } from './ReleaseCorrespondenceEditor';
+import { ReleaseCorrespondenceView } from './ReleaseCorrespondenceView';
 import { ReleaseDeletionDialog } from './ReleaseDeletionDialog';
+import { ReleaseCoverageSummary, ReleaseManagementView } from './ReleaseManagementView';
 import { ReleaseSequencePreview } from './ReleaseSequencePreview';
 import type { MapFile } from './seriesStructure';
 import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
@@ -15,7 +17,7 @@ import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
 type PageReference = { contentId: string; manifest: string; index: number };
 export type LayoutItem = { id: string; parentId: string | null; kind: 'volume' | 'chapter' | 'page'; label?: string;
   title?: string; page?: PageReference; extra?: boolean; role?: string; exclusive?: boolean };
-type Layout = { name: string; language?: string; publisher?: string; description?: string; edition?: string;
+export type Layout = { name: string; language?: string; publisher?: string; description?: string; edition?: string;
   group?: string; cover?: PageReference; items: LayoutItem[]; correspondence?: ReleasePortion[] };
 type DefaultSources = { mapped: number; alternatives: number; unavailable: number; beyondLayoutLimit: number };
 type Edition = { id: string; revision: number; isDefault: boolean; layout: Layout; defaultSources?: DefaultSources };
@@ -36,6 +38,7 @@ type MappingResult = { layout: Layout; assigned: number; unresolved: number;
   issues: { fileId: string; page?: number; message: string; canReview: boolean }[] };
 const structureViews = [{ value: 'mapping', label: 'Publication mapping' },
   { value: 'correspondence', label: 'Release correspondence' }, { value: 'management', label: 'Release management' }] as const;
+export type ReleaseWorkspaceView = typeof structureViews[number]['value'];
 const filters = [{ value: 'unassigned', label: 'Unassigned' }, { value: 'assigned', label: 'Assigned' }, { value: 'all', label: 'All' }] as const;
 const sourceScopes = [{ value: 'series', label: 'Entire series' }, { value: 'file', label: 'Current file' },
   { value: 'selected', label: 'Selected files' }, { value: 'volume', label: 'Volume' },
@@ -55,9 +58,10 @@ function dirty(draft: Draft) {
   return JSON.stringify(draft.current) !== JSON.stringify(draft.baseline);
 }
 
-export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles, initialFile, initialVolume,
+export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles, initialFile, initialVolume, initialView = 'mapping', reportedTotal,
   onClose: closeEditor, onInventoryChanged, onSignedOut }: {
   url: string; rootId: string; seriesKey: string; files: MapFile[]; initialFile?: string; initialVolume?: string;
+  initialView?: ReleaseWorkspaceView; reportedTotal?: number | null;
   onClose: () => void; onInventoryChanged: () => void; onSignedOut: () => void;
 }) {
   const [releases, setReleases] = useState<Summary[]>([]);
@@ -71,6 +75,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [rolePage, setRolePage] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [overview, setOverview] = useState<ReleaseOverview | null>(null);
+  const [draftReport, setDraftReport] = useState<{ layout: Layout; overview: ReleaseOverview }>();
+  const [checkingDraft, setCheckingDraft] = useState(false);
   const [sequenceOpen, setSequenceOpen] = useState(false);
   const [offset, setOffset] = useState(0);
   const [selectedFile, setSelectedFile] = useState(initialFile ?? '');
@@ -78,7 +84,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [books, setBooks] = useState<Record<string, Book>>({});
   const [maximized, setMaximized] = useState(false);
   const [panelWidth, setPanelWidth] = useState(38);
-  const [view, setView] = useState<typeof structureViews[number]['value']>('mapping');
+  const [view, setView] = useState<ReleaseWorkspaceView>(initialView);
   const [filter, setFilter] = useState<typeof filters[number]['value']>('unassigned');
   const [includeOther, setIncludeOther] = useState(false);
   const [sourceSearch, setSourceSearch] = useState('');
@@ -118,6 +124,12 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const autoMapResult = mappingResults[selected];
   const summary = releases.find(item => item.id === selected);
   const layout = draft?.current;
+  const draftCoverage = draftReport?.layout === layout ? draftReport?.overview : undefined;
+  const savedCoverageApplies = !!draft?.baseline && layout?.items === draft.baseline.items &&
+    layout?.correspondence === draft.baseline.correspondence && layout?.cover === draft.baseline.cover;
+  const currentCoverage = draftCoverage ?? (savedCoverageApplies ? overview ?? undefined : undefined);
+  const showOverview = overviewOpen || view !== 'mapping';
+  const includeOverviewSources = view !== 'correspondence';
   const cover = layout?.cover;
   const savedCover = draft?.baseline?.cover;
   const revision = draft?.revision ?? 0;
@@ -142,7 +154,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const items = layout?.items.filter(item => item.parentId === parent && !!item.extra === extras) ?? [];
   const logicalPageNumbers = new Map(items.filter(item => item.page).map((item, index) => [item.id, index + 1]));
   const activeChapter = parent && nodesById.get(parent)?.kind === 'chapter' && !extras ? nodesById.get(parent) : undefined;
-  const chapterStatus = overview?.chapterDetails.find(chapter => chapter.id === activeChapter?.id);
+  const chapterStatus = currentCoverage?.chapterDetails.find(chapter => chapter.id === activeChapter?.id);
   const rangeA = range ? items.findIndex(item => item.id === range.start) : -1;
   const rangeB = range ? items.findIndex(item => item.id === range.end) : -1;
   const rangeItems = rangeA >= 0 && rangeB >= 0 ? items.slice(Math.min(rangeA, rangeB), Math.max(rangeA, rangeB) + 1) : [];
@@ -297,17 +309,17 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }, [url, selected, hasDraft, onSignedOut]);
 
   useEffect(() => {
-    if (!selected || !overviewOpen || summary?.revision === undefined || !draft || draft.baseline === null) return;
+    if (!selected || !showOverview || summary?.revision === undefined || !draft || draft.baseline === null) return;
     const abort = new AbortController();
     setOverview(null);
-    void fetch(`${url}/${selected}/overview`, { signal: abort.signal }).then(async response => {
+    void fetch(`${url}/${selected}/overview?includeSources=${includeOverviewSources}`, { signal: abort.signal }).then(async response => {
       if (response.status === 401) onSignedOut();
       if (!response.ok) throw new Error('Could not load release coverage.');
       const details = await response.json() as ReleaseOverview;
       if (!abort.signal.aborted) setOverview(details);
     }).catch(failure => { if (!abort.signal.aborted) failed(failure); });
     return () => abort.abort();
-  }, [url, selected, overviewOpen, summary?.revision, draft?.baseline, onSignedOut]);
+  }, [url, selected, showOverview, includeOverviewSources, summary?.revision, draft?.baseline, onSignedOut]);
 
   const contentId = source?.contentId;
   useEffect(() => {
@@ -428,6 +440,24 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     setOffset(previous?.offset ?? 0);
     if (previous?.range) setRange(previous.range);
     setSelected(id);
+  }
+
+  function openChapterMapping(release: string, chapter: string) {
+    if (release !== selected) select(release);
+    chooseDestination(chapter);
+    setView('mapping');
+  }
+
+  async function previewCoverage() {
+    if (!layout || !selected || checkingDraft) return;
+    setCheckingDraft(true);
+    setError('');
+    try {
+      const coverage = await request<ReleaseOverview>(`${url}/${selected}/overview`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        body: JSON.stringify({ revision, layout }) });
+      setDraftReport({ layout, overview: coverage });
+    } catch (failure) { failed(failure); } finally { setCheckingDraft(false); }
   }
 
   function create(copy?: Layout, includePages = true, target?: string) {
@@ -697,8 +727,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     <fieldset disabled={saving || mapping} className="grid min-w-0 gap-4 border-0 p-0"
       onDragEnd={() => { setSourceDrag(null); setDragged(null); }}>
       <div className="action-row">
-        <SegmentedControl label="Release workspace" value={view} options={structureViews}
-          onChange={value => { setView(value); if (value === 'correspondence') setOverviewOpen(true); }} />
+        <SegmentedControl label="Release workspace" value={view} options={structureViews} onChange={setView} />
         <Button icon={maximized ? Minimize2 : Maximize2} variant="ghost" aria-label={maximized ? 'Restore workspace size' : 'Maximize workspace'}
           onClick={() => setMaximized(value => !value)} />
         {view === 'mapping' && <label className="hidden items-center gap-2 text-sm md:flex">Source panel width
@@ -713,14 +742,16 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
         {view === 'management' && <Button variant="ghost" disabled={!layout} onClick={() => create(layout, false)}>Copy structure</Button>}
         <Button icon={Undo2} variant="ghost" disabled={!edits.past.length} onClick={() => step(true)}>Undo</Button>
         <Button icon={Redo2} variant="ghost" disabled={!edits.future.length} onClick={() => step(false)}>Redo</Button>
-        <Button variant="ghost" disabled={!draft?.revision} onClick={() => void prior()}>History</Button>
-        <Button variant="ghost" disabled={!draft || draft.baseline === null} aria-expanded={overviewOpen}
-          onClick={() => setOverviewOpen(open => !open)}>Release overview</Button>
+        {view === 'management' && <Button variant="ghost" disabled={!draft?.revision} onClick={() => void prior()}>History</Button>}
+        {view === 'mapping' && <Button variant="ghost" disabled={!draft || draft.baseline === null} aria-expanded={overviewOpen}
+          onClick={() => setOverviewOpen(open => !open)}>Release overview</Button>}
+        {view === 'correspondence' && layout && !savedCoverageApplies && !draftCoverage && <Button variant="secondary" disabled={checkingDraft || !layout.name.trim()}
+          onClick={() => void previewCoverage()}>Preview draft correspondence</Button>}
         {view === 'management' && <Button variant="ghost" onClick={() => void openExport()}>Mihon export</Button>}
         {view === 'management' && summary && !summary.isDefault && <Button icon={Trash2} variant="ghost" disabled={!draft?.revision || dirty(draft)}
           onClick={() => setRemoval({ id: selected, revision })}>Delete release</Button>}
       </div>
-      {exportOpen && mihon && <section className="grid gap-2 rounded-lg border border-line p-3" aria-label="Mihon export">
+      {view === 'management' && exportOpen && mihon && <section className="grid gap-2 rounded-lg border border-line p-3" aria-label="Mihon export">
         <h3 className="m-0 text-sm">Mihon export</h3>
         <div className="grid gap-2 sm:grid-cols-3">
           <Select label="Export release" value={mihon.releaseId} onChange={releaseId => setMihon({ ...mihon, releaseId })}
@@ -736,28 +767,39 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
           <Button onClick={() => void saveExport()}>Save Mihon export</Button>
         </div>
       </section>}
-      {history && <section aria-label="Saved revisions" className="action-row">
+      {view === 'management' && history && <section aria-label="Saved revisions" className="action-row">
         {history.map(revision => <Button key={revision.revision} variant="secondary" size="compact" onClick={() => void prior(revision.revision)}>
           Revision {revision.revision} · {new Date(revision.savedAt).toLocaleDateString()}</Button>)}
       </section>}
-      {overviewOpen && draft?.baseline && <section aria-label="Release overview" className="grid gap-1 rounded-lg border border-line p-3 text-sm">
+      {view === 'mapping' && overviewOpen && draft?.baseline && <section aria-label="Release overview" className="grid gap-2 rounded-lg border border-line p-3 text-sm">
         {overview ? <>
           <strong>{overview.volumes} volumes · {overview.chapters} chapters · {overview.normalPages} reading pages · {overview.extras} extras</strong>
-          <span>{overview.chapterDetails.filter(chapter => chapter.availability === 'available').length} available ·
-            {' '}{overview.chapterDetails.filter(chapter => chapter.availability === 'partial').length} partial ·
-            {' '}{overview.chapterDetails.filter(chapter => chapter.availability === 'missing').length} missing ·
-            {' '}{overview.chapterDetails.filter(chapter => chapter.availability === 'unavailable').length} unavailable</span>
-          <span className="text-muted">{overview.canonicalChapters} canonical chapters in the work ·
-            {' '}{overview.coveredCanonicalChapters} fully covered here · {overview.partialCanonicalChapters} partially covered</span>
-          {overview.unassignedPages > 0 && <span className="text-muted">
-            {overview.unassignedPages} unassigned pages in mapped sources
-          </span>}
-          {draft && dirty(draft) && <span className="text-muted">Save the draft to update these counts.</span>}
+          <ReleaseCoverageSummary overview={overview} reportedTotal={reportedTotal} />
+          {!savedCoverageApplies && <span className="text-muted">Counts reflect the saved revision.</span>}
         </> : <span role="status">Checking release coverage…</span>}
       </section>}
-      {layout && <div className="grid gap-4 md:grid-cols-[minmax(0,var(--mapping-sources))_minmax(0,1fr)]"
+      {view === 'management' && layout && <ReleaseManagementView layout={layout} coverUrl={coverUrl}
+        overview={draftCoverage ?? overview ?? undefined} reportedTotal={reportedTotal}
+        showSavedCoverage={!savedCoverageApplies && !draftCoverage}
+        checking={checkingDraft || !!draft?.baseline && !overview && !error}
+        onPreview={!savedCoverageApplies && !draftCoverage && !!layout.name.trim() ? () => void previewCoverage() : undefined}
+        onChange={changes => update({ ...layout, ...changes })} onMapping={() => setView('mapping')} onCorrespondence={() => setView('correspondence')} />}
+      {view === 'correspondence' && layout && <ReleaseCorrespondenceView url={url} release={selected} items={layout.items}
+        overview={currentCoverage} portions={layout.correspondence ?? []}
+        peerOptions={releases.filter(release => release.id !== selected && (release.revision > 0 || release.isDefault))
+          .map(release => ({ value: release.id, label: release.name, revision: release.revision }))}
+        fileOptions={files.filter(file => file.contentId).map(file => ({ value: file.id, label: file.relativePath }))}
+        selectedFile={selectedFile} chapter={activeChapter}
+        source={contentId && source && book ? { contentId, path: source.relativePath,
+          manifest: book.manifestFingerprint, spans: book.spans } : undefined}
+        onFile={id => { if (id) chooseFile(id); else setSelectedFile(''); }} onChapter={chooseDestination}
+        onMapping={openChapterMapping} onSignedOut={onSignedOut}
+        onAdd={portion => update({ ...layout, correspondence: [...(layout.correspondence ?? []), { ...portion, id: releaseId() }] })}
+        onRemove={id => update({ ...layout, correspondence: layout.correspondence?.filter(portion => portion.id !== id) })}
+        onExclusive={() => { if (activeChapter) editItem(activeChapter, { exclusive: !activeChapter.exclusive }); }} />}
+      {view === 'mapping' && layout && <div className="grid gap-4 md:grid-cols-[minmax(0,var(--mapping-sources))_minmax(0,1fr)]"
         style={{ '--mapping-sources': `${panelWidth}%` } as React.CSSProperties}>
-        {view !== 'management' && <section aria-label="Source files"
+        <section aria-label="Source files"
           className="grid min-w-0 content-start gap-3 overflow-auto rounded-lg border border-line p-3 md:max-h-[58dvh]">
           <h3 className="m-0 text-sm">Source files</h3>
           <div className="action-row">
@@ -769,7 +811,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
               onChange={value => { setScopeVolume(value); setRevealFile(undefined); }}
               options={volumeOptions.map(value => ({ value, label: `Volume ${value}` }))} />}
           </div>
-          {view === 'mapping' && assignedToRelease.size > 0 && <div className="action-row">
+          {assignedToRelease.size > 0 && <div className="action-row">
             <Button variant="secondary" onClick={() => { setSourceScope('release'); setRevealFile(undefined); }}>Show assigned files</Button>
             <Button variant="ghost" disabled={extras || !unmappedAssignedFiles.length} onClick={() => void autoMap({
               sources: unmappedAssignedFiles.map(file => ({ fileId: file.id })), destination: parent,
@@ -836,7 +878,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
               </Button>)}
               <Button variant="ghost" size="compact" onClick={() => setLocationsToShow(null)}>Close destinations</Button>
             </section>}
-            {view === 'mapping' && <><div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <label className="grid gap-1 text-sm">First page<input type="number" min="1" max={book.pageCount}
                 value={first} onChange={event => setFirst(event.target.value)} /></label>
               <label className="grid gap-1 text-sm">Last page<input type="number" min={first || '1'} max={book.pageCount}
@@ -852,7 +894,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
               onClick={() => void autoMap({ sources: [{ fileId: selectedFile }], destination: parent })}>Auto-map verified chapters</Button>
             <Button variant="ghost" disabled={!validRange} onClick={() => {
               if (contentId) update({ ...layout, cover: { contentId, manifest: book.manifestFingerprint, index: sourceRange.first } });
-            }}>Use first selected page as release cover</Button></>}
+            }}>Use first selected page as release cover</Button>
           </>}
           {coverUrl && <div className="grid justify-items-start gap-2">
             <img className="max-h-40 max-w-full rounded-md object-contain" alt="Release cover"
@@ -867,31 +909,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
               </li>)}
             </ul>}
           </details>}
-        </section>}
-        <section aria-label={view === 'management' ? 'Release management' : 'Mapped structure'}
-          className={`grid min-w-0 content-start gap-3 overflow-auto rounded-lg border border-line p-3 md:max-h-[58dvh] ${view === 'management' ? 'md:col-span-2' : ''}`}>
-          {view === 'management' ? <div className="grid gap-2 sm:grid-cols-2">
-            <label className="grid gap-1 text-sm">Release name<input value={layout.name} maxLength={160}
-              onChange={event => update({ ...layout, name: event.target.value })} /></label>
-            <label className="grid gap-1 text-sm">Language code<input value={layout.language ?? ''} maxLength={35}
-              onChange={event => update({ ...layout, language: event.target.value })} /></label>
-            <label className="grid gap-1 text-sm">Edition<input value={layout.edition ?? ''} maxLength={120}
-              onChange={event => update({ ...layout, edition: event.target.value })} /></label>
-            <label className="grid gap-1 text-sm">Release group<input value={layout.group ?? ''} maxLength={120}
-              onChange={event => update({ ...layout, group: event.target.value })} /></label>
-            <label className="grid gap-1 text-sm">Publisher<input value={layout.publisher ?? ''} maxLength={160}
-              onChange={event => update({ ...layout, publisher: event.target.value })} /></label>
-            <label className="grid gap-1 text-sm">Description<textarea value={layout.description ?? ''} maxLength={8000}
-              onChange={event => update({ ...layout, description: event.target.value })} /></label>
-          </div> : <>
-          {view === 'correspondence' && <Select label="Destination" value={(parent ?? '') + (extras ? ':extra' : '')} onChange={chooseDestination} options={[
-            { value: '', label: 'Series pages' }, { value: ':extra', label: 'Series Extras' },
-            ...nodes.flatMap(item => [
-              { value: item.id, label: itemLabel(item) },
-              { value: item.id + ':extra', label: itemLabel(item) + ' · Extras' },
-            ]),
-          ]} />}
-          {view === 'mapping' && <>
+        </section>
+        <section aria-label="Mapped structure"
+          className="grid min-w-0 content-start gap-3 overflow-auto rounded-lg border border-line p-3 md:max-h-[58dvh]">
             <div className="action-row">
               <SegmentedControl label="Page assignment mode" value={assignmentMode} options={assignmentModes} onChange={setAssignmentMode} />
               <Button variant="secondary" size="compact" aria-pressed={!parent && !extras} onClick={() => chooseDestination('')}
@@ -921,29 +941,17 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
                 if (dragged) moveMapped(dragged, target, extra);
                 else dropSource(target, extra);
               }} />
-          </>}
-          {view === 'correspondence' && !activeChapter && <p className="m-0 text-sm text-muted">Choose a chapter to review correspondence.</p>}
-          {view === 'correspondence' && activeChapter && <ReleaseCorrespondenceEditor key={activeChapter.id + ':' + (contentId ?? '')}
-            chapter={activeChapter}
-            source={contentId && source && book ? { contentId, path: source.relativePath,
-              manifest: book.manifestFingerprint, spans: book.spans } : undefined}
-            occurrences={items.filter(item => !!item.page).map(item => item.id)}
-            portions={(layout.correspondence ?? []).filter(portion => portion.node === activeChapter.id)}
-            reviews={overview?.correspondence ?? []}
-            onAdd={portion => update({ ...layout, correspondence: [...(layout.correspondence ?? []), { ...portion, id: releaseId() }] })}
-            onRemove={id => update({ ...layout, correspondence: layout.correspondence?.filter(portion => portion.id !== id) })}
-            onExclusive={() => editItem(activeChapter, { exclusive: !activeChapter.exclusive })} />}
           {chapterStatus && <p className="m-0 text-sm text-muted">
             {chapterStatus.pages} mapped pages · {chapterStatus.availability}
             {chapterStatus.exclusive ? ' · Release exclusive' : ` · ${chapterStatus.unresolvedPages} pages without verified correspondence`}
           </p>}
-          {view === 'mapping' && <>
           <div className="action-row">
             <Button variant="secondary" disabled={!!parent || extras} onClick={() => addNode('volume')}>Add volume</Button>
             <Button variant="secondary" disabled={extras || !!parent && nodesById.get(parent)?.kind !== 'volume'}
               onClick={() => addNode('chapter')}>Add chapter</Button>
             <Button variant="ghost" disabled={!revision} aria-expanded={sequenceOpen}
               onClick={() => setSequenceOpen(open => !open)}>Preview saved order</Button>
+            {activeChapter && <Button variant="ghost" onClick={() => setView('correspondence')}>Review chapter correspondence</Button>}
             {readFile?.contentId && <ActionLink icon={BookOpen} variant="secondary"
               href={seriesReaderHref(readFile.contentId, rootId, seriesKey, false,
                 { release: selected, node: chapterPage && savedChapter ? savedChapter.id : undefined, fileId: readFile.id })}>
@@ -1017,8 +1025,6 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             <Button variant="secondary" size="compact" disabled={pageOffset + visibleLimit >= items.length}
               onClick={() => setOffset(pageOffset + visibleLimit)}>Next entries</Button>
           </div>}
-          </>}
-          </>}
         </section>
       </div>}
       {review && <Modal title="Review Auto-map conflicts" onClose={() => { setReview(null); setAutoMapResult(null); }}>

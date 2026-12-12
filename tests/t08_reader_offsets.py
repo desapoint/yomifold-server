@@ -528,6 +528,23 @@ def verify_ordered_releases(executable, fixture):
         status = {chapter["id"]: chapter for chapter in overview["chapterDetails"]}
         assert status[bonus["id"]]["exclusive"] and status[empty["id"]]["availability"] == "missing"
         assert all(review["verified"] for review in overview["correspondence"])
+        assert status[combined["id"]]["label"] == "2" and status[combined["id"]]["volume"] == "1"
+        comparison = get(alternate + "/overview?includeSources=false")
+        evidence = {review["id"]: review for review in comparison["correspondence"]}
+        assert evidence[portions[0]["id"]]["evidence"]["chapterId"] == evidence[portions[1]["id"]]["evidence"]["chapterId"]
+        assert evidence[portions[0]["id"]]["node"] != evidence[portions[1]["id"]]["node"]
+        assert len({review["evidence"]["chapterId"] for review in evidence.values() if review["node"] == combined["id"]}) == 2
+        default_overview = get(default_url + "/overview")
+        assert default_overview["chapters"] == 2 and default_overview["canonicalChapters"] == comparison["canonicalChapters"]
+
+        # An unsaved layout can be inspected without creating a release or replacing its saved revision.
+        draft_layout = {**layout, "items": [item for item in layout["items"] if item["id"] != empty["id"]]}
+        draft_overview = json.loads(owner.request(alternate + "/overview", 200, method="POST", token=owner.csrf(),
+            body={"revision": 1, "layout": draft_layout}))
+        assert draft_overview["chapters"] == 3 and draft_overview["canonicalChapters"] == 2
+        assert get(alternate + "/overview")["chapters"] == 4
+        owner.request(alternate + "/overview", 409, method="POST", token=owner.csrf(), body={"revision": 0, "layout": draft_layout})
+        owner.request(alternate + "/overview", 400, method="POST", body={"revision": 1, "layout": draft_layout})
         sequence = alternate + "/sequence"
         query = f"?revision=1&node={combined['id']}"
         manifest = get(sequence + query)
@@ -601,6 +618,7 @@ def verify_ordered_releases(executable, fixture):
         overview = get(alternate + "/overview")
         assert overview["coveredCanonicalChapters"] == 1 and overview["partialCanonicalChapters"] == 1, overview
         assert next(review for review in overview["correspondence"] if review["id"] == portions[1]["id"])["reason"] == "Release pages changed"
+        assert next(review for review in overview["correspondence"] if review["id"] == portions[1]["id"])["evidence"] is None
         assert get(default_url)["layout"]["items"] == legacy["items"]
         first_default = next(item for item in legacy["items"] if item.get("page") and not item["extra"])
         default_position = default_url + "/sequence/positions/" + first_default["id"] + "?revision=1"

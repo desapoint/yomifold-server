@@ -9,6 +9,7 @@ import { ChapterIdentityReview } from './ChapterMappingEditor';
 import { ChapterNumberingDialog } from './ChapterNumberingDialog';
 import { ChapterStartDialog } from './ChapterStartDialog';
 import { ReleaseLayoutEditor } from './ReleaseLayoutEditor';
+import type { ReleaseWorkspaceView } from './ReleaseLayoutEditor';
 import { ROOTS_URL } from './library';
 import { providerNames } from './MetadataSearch';
 import { usePageSize } from './PageSize';
@@ -22,7 +23,7 @@ import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
 type ReviewView = 'files' | 'structure' | 'editions' | 'sources';
-export type ChapterMapContext = { view: ReviewView | 'mapping'; volume?: string; assignment?: ChapterVolumeSelection };
+export type ChapterMapContext = { view: ReviewView | ReleaseWorkspaceView; volume?: string; assignment?: ChapterVolumeSelection };
 type Props = {
   rootId: string; seriesKey: string; published?: boolean; version?: string;
   onSignedOut: () => void; onChange?: () => void; onClose: () => void;
@@ -63,14 +64,16 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   const fileReviewPageSize = usePageSize();
   const [saving, setSaving] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [view, setView] = useState<ReviewView>(initialContext?.view === 'mapping' ? 'structure' : initialContext?.view ?? 'structure');
+  const initialView = initialContext?.view ?? 'structure';
+  const releaseView = initialView === 'mapping' || initialView === 'correspondence' || initialView === 'management' ? initialView : undefined;
+  const [view, setView] = useState<ReviewView>(initialView === 'files' || initialView === 'editions' || initialView === 'sources' ? initialView : 'structure');
   const [structureView, setStructureView] = useState<'overview' | 'assignments' | 'identities'>(initialContext?.assignment ? 'assignments' : 'overview');
   const [assignment, setAssignment] = useState(initialContext?.assignment);
   const [editionVolume, setEditionVolume] = useState(initialContext?.volume);
   const [editingEdition, setEditingEdition] = useState(false);
-  const directMapping = published && initialContext?.view === 'mapping';
-  const [releaseLayouts, setReleaseLayouts] = useState<{ file?: string; volume?: string } | null>(
-    directMapping ? { volume: initialContext?.volume } : null);
+  const directMapping = published && !!releaseView;
+  const [releaseLayouts, setReleaseLayouts] = useState<{ file?: string; volume?: string; view?: ReleaseWorkspaceView } | null>(
+    directMapping ? { volume: initialContext?.volume, view: releaseView } : null);
   const [numberingFile, setNumberingFile] = useState<string | null>(null);
   const [chapterStartFile, setChapterStartFile] = useState<MapFile | null>(null);
   const notify = useToast();
@@ -173,7 +176,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
     } finally { setSaving(false); }
   }
 
-  return <>{directMapping && !files && <Modal title="Publication mapping" onClose={onClose}>
+  return <>{directMapping && !files && <Modal title="Release layouts" onClose={onClose}>
     {error ? <div className="action-row"><p role="alert" className="m-0 text-sm text-danger">{error}</p>
       <Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Reload</Button></div>
       : <p role="status" className="m-0 text-sm text-muted">Loading source files…</p>}
@@ -206,7 +209,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
         </>}
       </>}
       {view === 'editions' && <>
-        {published && files && <Button variant="secondary" className="justify-self-start" onClick={() => setReleaseLayouts({ volume: editionVolume })}>Manage release layouts</Button>}
+        {published && files && <Button variant="secondary" className="justify-self-start"
+          onClick={() => setReleaseLayouts({ volume: editionVolume, view: 'management' })}>Manage release layouts</Button>}
         <p className="m-0 text-sm text-muted">Define an edition's volume membership and link verified local releases. This does not set physical chapter page boundaries.</p>
         {editionVolume && <div className="action-row"><strong>Volume {editionVolume}</strong>
           <Button variant="ghost" disabled={editingEdition} onClick={() => setEditionVolume(undefined)}>Show all editions</Button></div>}
@@ -287,7 +291,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
     </ModalFooter> : <ModalFooter><Button variant="secondary" disabled={editing} onClick={onClose}>Close</Button></ModalFooter>}
   </Modal>}
     {releaseLayouts && files && <ReleaseLayoutEditor url={seriesUrl + '/release-layouts'} rootId={rootId} seriesKey={seriesKey} files={files}
-      initialFile={releaseLayouts.file} initialVolume={releaseLayouts.volume}
+      initialFile={releaseLayouts.file} initialVolume={releaseLayouts.volume} initialView={releaseLayouts.view}
+      reportedTotal={details?.metadata?.totalChapters}
       onClose={() => { if (directMapping) onClose(); else setReleaseLayouts(null); }} onInventoryChanged={changed} onSignedOut={onSignedOut} />}
     {numberingFile && <ChapterNumberingDialog endpoint={`${seriesUrl}/chapter-numbering/${encodeURIComponent(numberingFile)}?published=${published}`}
       onClose={() => setNumberingFile(null)} onSignedOut={onSignedOut} />}
