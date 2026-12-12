@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
@@ -166,8 +167,14 @@ internal sealed partial class LibraryStore
         )
         """;
 
+    private const string ChapterPageColumns = """
+        volume, chapter, readable_count, content_id, missing, logical_completed, preferred, title,
+        mapped, page_count, from_volume_archive, page_index, volume_linked, canonical_id
+        """;
+    private const string ChapterPageOrder = " ORDER BY chapter_sort(chapter), chapter_sort(volume), chapter, volume LIMIT $limit OFFSET $offset;";
+
     public CatalogPage<LibraryChapter>? ReadChapterCatalog(Guid root, string series, Guid owner, bool published, string? volume,
-        string search, int offset, int limit, string? availability = null, string? reading = null)
+        string search, int offset, int limit, string? availability = null, string? reading = null, bool includeProvisional = false)
     {
         using var database = OpenDatabase();
         RegisterTitleSearch(database);
@@ -183,7 +190,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$search", search);
         command.Parameters.AddWithValue("$availability", (object?)availability ?? DBNull.Value);
         command.Parameters.AddWithValue("$reading", (object?)reading ?? DBNull.Value);
-        command.Parameters.AddWithValue("$offset", offset);
+        var pageOffset = command.Parameters.AddWithValue("$offset", offset);
         command.Parameters.AddWithValue("$limit", limit);
         const string filter = """
              WHERE ($availability IS NULL OR $availability = 'owned' AND NOT missing
@@ -193,8 +200,11 @@ internal sealed partial class LibraryStore
         var catalog = ListedChapterCatalog(published);
         command.CommandText = catalog + " SELECT COUNT(*) FROM listed" + filter;
         var total = (long)command.ExecuteScalar()!;
-        command.CommandText = catalog + " SELECT volume, chapter, readable_count, content_id, missing, logical_completed, preferred, title, mapped, page_count, from_volume_archive, page_index, volume_linked, canonical_id FROM listed"
-            + filter + " ORDER BY chapter_sort(chapter), chapter_sort(volume), chapter, volume LIMIT $limit OFFSET $offset;";
+        if (published && includeProvisional && volume is null && availability is null && reading is null &&
+            ProvisionalRange(search, metadata?.TotalChapters ?? 0) is { } range)
+            total += SelectProvisionalChapterPage(command, catalog, range, total, offset, limit, pageOffset);
+        else
+            command.CommandText = catalog + " SELECT " + ChapterPageColumns + ", 0 FROM listed" + filter + ChapterPageOrder;
         var items = new List<LibraryChapter>(limit);
         using var rows = command.ExecuteReader();
         while (rows.Read())
@@ -207,12 +217,62 @@ internal sealed partial class LibraryStore
             var fromVolumeArchive = rows.GetBoolean(10);
             var pagesRead = readableCount == 1 && !mapped && !fromVolumeArchive ? ReadPages(pageCount, ReadInt(rows, 11), completed) : null;
             items.Add(new(label.Length == 0 ? null : label, rows.GetString(1), readableCount == 1 && !rows.IsDBNull(3) ? rows.GetString(3) : null,
-                readableCount, completed, ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), mapped, pageCount, fromVolumeArchive, pagesRead, rows.GetBoolean(12), ReadText(rows, 13)));
+                readableCount, completed, ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), mapped, pageCount, fromVolumeArchive,
+                pagesRead, rows.GetBoolean(12), ReadText(rows, 13), rows.GetBoolean(14)));
         }
         return new(total, items);
     }
 
-    public string? AssignChapterVolumes(Guid root, string series, IReadOnlyList<SeriesChapter> chapters, string volume, Guid owner)
+    private static (long First, long Last)? ProvisionalRange(string search, int total)
+    {
+        if (total <= 0) return null;
+        if (search.Length == 0) return (1, total);
+        return int.TryParse(search, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0 && number <= total
+            ? (number, number) : null;
+    }
+
+    private static long SelectProvisionalChapterPage(SqliteCommand command, string catalog, (long First, long Last) range,
+        long identified, int offset, int limit, SqliteParameter pageOffset)
+    {
+        const string observed = """
+            , observed AS MATERIALIZED (
+                SELECT DISTINCT CAST(chapter AS INTEGER) AS number FROM labels
+                WHERE chapter = CAST(CAST(chapter AS INTEGER) AS TEXT)
+                  AND CAST(chapter AS INTEGER) BETWEEN $rangeFirst AND $rangeLast
+            )
+            """;
+        // Skip the prefix that cannot reach this page even if every identified row sorts before it.
+        var first = Math.Min(range.Last + 1, range.First + Math.Max(0, offset - identified));
+        command.Parameters.AddWithValue("$rangeFirst", range.First);
+        command.Parameters.AddWithValue("$rangeLast", range.Last);
+        command.Parameters.AddWithValue("$first", first);
+        command.CommandText = catalog + observed + " SELECT COUNT(*), COUNT(*) FILTER (WHERE number < $first) FROM observed;";
+        long skipped, matches;
+        using (var counts = command.ExecuteReader())
+        {
+            counts.Read();
+            matches = counts.GetInt64(0);
+            skipped = first - range.First - counts.GetInt64(1);
+        }
+        command.Parameters.AddWithValue("$last", Math.Min(range.Last, range.First + offset + limit + matches - 1));
+        pageOffset.Value = offset - skipped;
+        command.CommandText = catalog + observed + $$"""
+            , numbers(number) AS (
+                SELECT $first WHERE $first <= $last
+                UNION ALL SELECT number + 1 FROM numbers WHERE number < $last
+            ), displayed AS (
+                SELECT {{ChapterPageColumns}}, 0 AS provisional FROM listed
+                UNION ALL
+                SELECT '', CAST(numbers.number AS TEXT), 0, NULL, 0, 0, NULL, NULL, 0, NULL, 0, NULL, 0, NULL, 1
+                FROM numbers LEFT JOIN observed USING(number) WHERE observed.number IS NULL
+            )
+            SELECT {{ChapterPageColumns}}, provisional FROM displayed
+            """ + ChapterPageOrder;
+        return range.Last - range.First + 1 - matches;
+    }
+
+    public string? AssignChapterVolumes(Guid root, string series, IReadOnlyList<SeriesChapter> chapters, string volume, Guid owner,
+        bool includeProvisional = false)
     {
         const string stale = "A selected chapter or volume link changed. Refresh the chapter list and try again.";
         using var database = OpenDatabase();
@@ -224,6 +284,7 @@ internal sealed partial class LibraryStore
         AddWorkKey(command, root);
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
+        command.Parameters.AddWithValue("$includeProvisional", includeProvisional);
         command.Parameters.AddWithValue("$chapters", JsonSerializer.Serialize(chapters));
         command.Parameters.AddWithValue("$volume", volume);
         var indexed = IndexedChapterRows("library_file_numbered", "f.content_id", "f.root_id = $root AND " + GroupSeriesKeys + SeriesVisibility(true));
@@ -249,6 +310,10 @@ internal sealed partial class LibraryStore
                 COALESCE(current_links.alternatives, 0),
                 CASE WHEN current_links.chapter IS NULL THEN
                     EXISTS(SELECT 1 FROM labels WHERE labels.volume = '' AND labels.chapter = requested.chapter)
+                    OR ($includeProvisional AND requested.expected = ''
+                        AND requested.chapter = CAST(CAST(requested.chapter AS INTEGER) AS TEXT)
+                        AND CAST(requested.chapter AS INTEGER) BETWEEN 1 AND $released
+                        AND NOT EXISTS(SELECT 1 FROM labels WHERE labels.chapter = requested.chapter))
                 ELSE 1 END,
                 EXISTS(SELECT 1 FROM labels WHERE labels.volume = $volume AND labels.chapter = requested.chapter),
                 EXISTS(SELECT 1 FROM fixed_labels WHERE fixed_labels.volume = current_links.volume AND fixed_labels.chapter = requested.chapter),

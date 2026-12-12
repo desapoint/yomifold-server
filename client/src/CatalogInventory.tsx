@@ -30,6 +30,7 @@ import type { CoverReading } from './LibraryCoverSettings';
 import { LibrarySeriesActions } from './LibrarySeriesActions';
 import { MetadataRefreshAction } from './LibraryMetadataReview';
 import { ChapterCountOverview } from './ProvisionalChapters';
+import { canPreviewChapters } from './provisionalChapters';
 import type { IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
@@ -825,6 +826,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const selectedVolumePages = details?.volumeReading.find(item => item.volume === volume)?.pageCount;
   const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published, allowDeletion };
   const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged };
+  const reportedChapters = details?.chapterSummary?.reportedChapterCount ?? metadata?.totalChapters;
   const view = selectedView ?? details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files');
 
   async function refreshProgress() {
@@ -940,10 +942,12 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
           {view === 'chapters' && <>
             {volume && <div className="action-row p-3"><span>Volume {volume}{selectedVolumePages != null && ` (${pageCountLabel(selectedVolumePages)})`}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all chapters</Button></div>}
             <SeriesChapterList key={volume ?? 'all-chapters'} {...seriesTools} rootId={rootId} seriesKey={seriesKey} volume={volume}
-              canEditDetails={!!details?.metadata}
-              onAssignChapters={assignment => openChapterMap({ view: 'structure', assignment })} />
+              canEditDetails={!!details?.metadata} reportedTotal={reportedChapters}
+              onAssignChapters={assignment => { setView('chapters'); openChapterMap({ view: 'structure', assignment }); }} />
           </>}
           {view === 'volumes' && details && <SeriesVolumeList {...seriesTools} details={details} rootId={rootId} seriesKey={seriesKey}
+            onAssignRange={published && canPreviewChapters(reportedChapters) ? volume => openChapterMap({ view: 'structure',
+              assignment: { chapters: [], batch: true, reportedTotal: reportedChapters, targetVolume: volume } }) : undefined}
             onManageVolume={volume => openChapterMap({ view: 'editions', volume })} onBrowse={(kind, number) => { setVolume(number); setView(kind); }} />}
         </div>
       </section>}

@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ChapterVolumeAssignment(string? Chapter, string? Volume, string? ExpectedVolume);
 internal sealed record ChapterVolumeTarget(string? Chapter, string? ExpectedVolume);
-internal sealed record ChapterVolumeBatch(string? Volume, ChapterVolumeTarget?[]? Chapters);
+internal sealed record ChapterVolumeBatch(string? Volume, ChapterVolumeTarget?[]? Chapters, bool IncludeProvisional = false);
 
 internal sealed record VolumeCompletion(string? Volume, bool Completed);
 internal sealed record VolumeCompletionBatch(string?[]? Volumes, bool Completed);
@@ -92,7 +92,7 @@ internal static class ChapterEditionEndpoints
             && store.ReadCanonicalChapterReleases(root, seriesKey.ToLowerInvariant(), chapterId.ToLowerInvariant(), owner, published == true) is { } list
                 ? Results.Ok(list) : Results.NotFound());
         series.MapGet("/chapters", (Guid root, string seriesKey, string? volume, string? search, int? offset, int? limit, bool? published,
-            string? availability, string? reading, LibraryStore store, HttpContext context) =>
+            string? availability, string? reading, bool? includeProvisional, LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || volume is not null && !BookNumbers.IsNumber(volume)
@@ -100,7 +100,8 @@ internal static class ChapterEditionEndpoints
                 || availability is not (null or "owned" or "missing" or "multiple")
                 || reading is not (null or "read" or "unread")) return Results.BadRequest();
             var catalog = store.ReadChapterCatalog(root, seriesKey.ToLowerInvariant(), owner, published == true,
-                volume is null ? null : BookNumbers.Canonical(volume), search?.Trim() ?? "", offset ?? 0, limit ?? 50, availability, reading);
+                volume is null ? null : BookNumbers.Canonical(volume), search?.Trim() ?? "", offset ?? 0, limit ?? 50,
+                availability, reading, includeProvisional == true);
             return catalog is not null ? Results.Ok(catalog) : Results.NotFound();
         });
         series.MapPost("/chapter-declaration/preview", async (Guid root, string seriesKey, ChapterDeclaration change,
@@ -150,7 +151,8 @@ internal static class ChapterEditionEndpoints
             var targets = chapters.Select(target => new SeriesChapter(NormalizeVolume(target!.ExpectedVolume),
                 NormalizeChapter(target.Chapter))).Distinct().ToArray();
             if (targets.DistinctBy(target => target.Chapter).Count() != targets.Length) return Results.BadRequest();
-            return store.AssignChapterVolumes(root, seriesKey.ToLowerInvariant(), targets, NormalizeVolume(change.Volume), owner) is { } message
+            return store.AssignChapterVolumes(root, seriesKey.ToLowerInvariant(), targets, NormalizeVolume(change.Volume), owner,
+                change.IncludeProvisional) is { } message
                 ? Results.Conflict(new { message }) : Results.NoContent();
         }).WithMetadata(new RequestSizeLimitAttribute(256 * 1024));
 
