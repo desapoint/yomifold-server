@@ -43,8 +43,36 @@ internal static class ReleaseLayoutEndpoints
             if (book?.Source.FileId != file) return Results.NotFound();
             return Results.Ok(new { ManifestFingerprint = book.Manifest.Fingerprint, PageCount = book.Pages.Count,
                 Spans = books.ReadLayoutSourceSpans(book, contentId, cancellationToken),
-                Roles = books.ReadLayoutSourceRoles(book, contentId) });
+                Roles = books.ReadLayoutSourceRoles(book, contentId),
+                Paths = book.Pages.Select(page => page.Name),
+                Assignments = store.ReadReleaseSourceAssignments(root, series, contentId) });
         });
+
+        releases.MapPost("/auto-map", async (Guid root, string seriesKey, ReleaseDraftRequest change,
+            LibraryStore store, BookReader books, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) || !change.IsValid())
+                return Results.BadRequest();
+            var series = seriesKey.ToLowerInvariant();
+            var mapping = new ReleaseDraftMapping(change);
+            var total = 0L;
+            foreach (var source in change.Sources)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!store.IsLayoutSource(root, series, source.FileId, source.ContentId)) return Results.NotFound();
+                var book = books.Open(source.ContentId, cancellationToken, source.FileId, root, series, root);
+                if (book?.Source.FileId != source.FileId || source.Manifest is not null && book.Manifest.Fingerprint != source.Manifest ||
+                    source.Last >= book.Pages.Count)
+                    return LayoutChanged();
+                total += (source.Last ?? book.Pages.Count - 1) - (source.First ?? 0) + 1;
+                if (total > ReleaseLayout.MaxItems) return Results.BadRequest(new { message = "Choose up to 16,000 source pages at a time." });
+                var spans = books.ReadLayoutSourceSpans(book, source.ContentId, cancellationToken);
+                mapping.Map(source, book, spans, books.ReadLayoutSourceRoles(book, source.ContentId),
+                    store.ReadLayoutChapterTitles(spans.Select(span => span.ChapterId)));
+            }
+            return Results.Ok(mapping.Result());
+        }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
 
         releases.MapGet("/{id}", (Guid root, string seriesKey, string id, long? revision, LibraryStore store, BookReader books,
             CancellationToken cancellationToken) =>

@@ -76,9 +76,17 @@ Legacy IDs are retained when the stored manifest proves the same range, or when 
 
 Migration `0100-yomi-virtual-chapter-registry` preserves existing aliases and backfills the catalog on demand. The server tests cover upgrade and restart, stable IDs across a rename and a boundary correction, exact page bytes, revalidation, ambiguous legacy IDs, removal, token revocation and catalog reuse without archive I/O. Explicit Mihon layout exports validate every published source before listing an entry. The Mihon and Android device gates remain in T10 and T21.
 
+## T18 Draft publication mapping
+
+The publication mapping workspace uses the saved release layout and the existing batch save as its persistence contract. Source panels use indexed manifests and exact page assignments. Auto-map accepts scoped source ranges and destination context and proposes changes from verified spans. Proposals and unsaved history stay in the editor until Save, which still validates file membership and manifest revisions.
+
+The editor opens from Library series and individual file contexts. It offers separate mapping, correspondence and management views, adjustable source and destination panels, paged trees, lazy thumbnails, assignment filters for the inspected source, and reciprocal locate. Positional and Extras actions share the manual placement path. A cross-release Move identifies one source release explicitly and updates both drafts in a single undoable action. Saved revision restore loads a draft for review before a new Save.
+
+The Linux T18 integration test exercises draft-only Auto-map, nested source paths, selective scope, conflicts and reviewed continuation, authorization and stale manifests, stable sorted chapter labels, and exact page bytes after Save. Chromium exercised the mapping views, drag/drop conflict handling, undo/redo, source filters and reciprocal locate on an actual running server. The full large-library workload and scan/import integration remain in T13 and T19.
+
 ## Remaining gates
 
-- [ ] T11, T18 and T22: full source trees, search and reciprocal locate, Auto-map conflict confirmation and scan/import integration, cross-release Move and correspondence review. The first editor handles manual assignments and explicit revision saves.
+- [ ] T11 and T22: finish the Library review workflows and release correspondence and management integration. T19 connects scanning and Import to release-scoped drafts.
 - [ ] T11: surface the reported chapter total in the series summary and offer a provisional numbering preview. [Plan and acceptance tests](plans/plan-2026-12-11.md#721-reported-chapter-total-and-provisional-numbering-preview-t11)
 - [ ] T19–T20: release-scoped Import and scan assignment, release-and-eligible-files deletion preview and integration. Existing managed deletion protects sources used by explicit layouts.
 - [ ] T10 and T21: native Web and Android release preferences, verified fallback and continuation, and Mihon/Android device qualification. Per-series Mihon export is available through the server API and layout editor.
