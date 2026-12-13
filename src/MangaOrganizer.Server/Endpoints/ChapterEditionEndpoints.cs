@@ -5,7 +5,9 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ChapterVolumeAssignment(string? Chapter, string? Volume, string? ExpectedVolume);
 internal sealed record ChapterVolumeTarget(string? Chapter, string? ExpectedVolume);
-internal sealed record ChapterVolumeBatch(string? Volume, ChapterVolumeTarget?[]? Chapters, bool IncludeProvisional = false);
+internal sealed record ProvisionalChapterPositions(int First, int Last);
+internal sealed record ChapterVolumeBatch(string? Volume, ChapterVolumeTarget?[]? Chapters, bool IncludeProvisional = false,
+    ProvisionalChapterPositions? Positions = null);
 
 internal sealed record VolumeCompletion(string? Volume, bool Completed);
 internal sealed record VolumeCompletionBatch(string?[]? Volumes, bool Completed);
@@ -146,15 +148,27 @@ internal static class ChapterEditionEndpoints
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
-                || change.Volume is null || !BookNumbers.IsNumber(change.Volume)
-                || change.Chapters is not { Length: >= 1 and <= 500 } chapters
-                || chapters.Any(target => target is null || !IsChapter(seriesKey, target.ExpectedVolume, target.Chapter)))
+                || change.Volume is null || !BookNumbers.IsNumber(change.Volume))
                 return Results.BadRequest();
-            var targets = chapters.Select(target => new SeriesChapter(NormalizeVolume(target!.ExpectedVolume),
-                NormalizeChapter(target.Chapter))).Distinct().ToArray();
-            if (targets.DistinctBy(target => target.Chapter).Count() != targets.Length) return Results.BadRequest();
+
+            SeriesChapter[] targets = [];
+            if (change.Positions is { } positions)
+            {
+                if (change.Chapters is { Length: > 0 } || positions.First < 1 || positions.Last < positions.First
+                    || positions.Last - positions.First >= 500) return Results.BadRequest();
+            }
+            else
+            {
+                if (change.Chapters is not { Length: >= 1 and <= 500 } chapters
+                    || chapters.Any(target => target is null || !IsChapter(seriesKey, target.ExpectedVolume, target.Chapter)))
+                    return Results.BadRequest();
+                targets = chapters.Select(target => new SeriesChapter(NormalizeVolume(target!.ExpectedVolume),
+                    NormalizeChapter(target.Chapter))).Distinct().ToArray();
+                if (targets.DistinctBy(target => target.Chapter).Count() != targets.Length) return Results.BadRequest();
+            }
+
             return store.AssignChapterVolumes(root, seriesKey.ToLowerInvariant(), targets, NormalizeVolume(change.Volume), owner,
-                change.IncludeProvisional) is { } message
+                change.IncludeProvisional || change.Positions is not null, change.Positions) is { } message
                 ? Results.Conflict(new { message }) : Results.NoContent();
         }).WithMetadata(new RequestSizeLimitAttribute(256 * 1024));
 

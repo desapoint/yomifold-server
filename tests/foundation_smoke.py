@@ -4611,6 +4611,13 @@ def verify_provisional_chapter_mapping(owner, root, path):
     report(None)
     assert get(listing)["total"] == 10
 
+    report(125)
+    rename(10, "10", "9.5", True)
+    save(batch, 409, {"volume": "4", "positions": {"first": 124, "last": 126}})
+    assert get(chapters + "&volume=4")["total"] == 0
+    save(batch, 204, {"volume": "4", "positions": {"first": 10, "last": 11}})
+    assert [row["chapter"] for row in get(chapters + "&volume=4")["items"]] == ["9.5", "10"]
+
     for file in paths:
         file.unlink()
     directory.rmdir()

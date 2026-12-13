@@ -430,10 +430,11 @@ export function AssignVolumeEditor({ chapters, batch, reportedTotal, targetVolum
     setBusy(true);
     setError('');
     try {
-      const targets = range ? Array.from({ length: range.length }, (_, index) => ({ chapter: String(range.first + index), expectedVolume: null }))
-        : chapters.map(({ chapter, volume }) => ({ chapter, expectedVolume: volume }));
-      await saveSeries(url + '/chapter-volume/batch', { volume: target, chapters: targets,
-        includeProvisional: !!range || chapters.some(chapter => chapter.provisional) }, onSignedOut);
+      const assignment = range ? { positions: { first: range.first, last: range.last } } : {
+        chapters: chapters.map(({ chapter, volume }) => ({ chapter, expectedVolume: volume })),
+        includeProvisional: chapters.some(chapter => chapter.provisional),
+      };
+      await saveSeries(url + '/chapter-volume/batch', { volume: target, ...assignment }, onSignedOut);
       onApplied?.();
       onChange();
       onClose();
@@ -452,11 +453,12 @@ export function AssignVolumeEditor({ chapters, batch, reportedTotal, targetVolum
     <form id={form} onSubmit={assign}>
       {reportedTotal && <div className="grid gap-2 pb-3">
         <div className="grid grid-cols-2 gap-2">
-          <label className="grid gap-1">First chapter <input type="number" min={1} max={reportedTotal} value={first}
+          <label className="grid gap-1">First chapter position <input type="number" min={1} max={reportedTotal} value={first}
             required disabled={busy} onChange={event => { setFirst(event.target.value); setError(''); }} /></label>
-          <label className="grid gap-1">Last chapter <input type="number" min={1} max={reportedTotal} value={last}
+          <label className="grid gap-1">Last chapter position <input type="number" min={1} max={reportedTotal} value={last}
             required disabled={busy} onChange={event => { setLast(event.target.value); setError(''); }} /></label>
         </div>
+        <p className="m-0 text-sm text-muted">Positions include any corrected chapter numbers.</p>
         <p className="m-0 text-sm text-muted">{range ? `${range.length.toLocaleString()} chapters selected.`
           : `Enter up to ${maxVolumeAssignments.toLocaleString()} consecutive chapters within 1–${reportedTotal.toLocaleString()}.`}</p>
       </div>}

@@ -312,7 +312,7 @@ internal sealed partial class LibraryStore
     }
 
     public string? AssignChapterVolumes(Guid root, string series, IReadOnlyList<SeriesChapter> chapters, string volume, Guid owner,
-        bool includeProvisional = false)
+        bool includeProvisional = false, ProvisionalChapterPositions? positions = null)
     {
         const string stale = "A selected chapter or volume link changed. Refresh the chapter list and try again.";
         using var database = OpenDatabase();
@@ -326,6 +326,13 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
         command.Parameters.AddWithValue("$includeProvisional", includeProvisional);
         command.Parameters.AddWithValue("$provisionalTotal", includeProvisional ? metadata?.TotalChapters ?? 0 : 0);
+        if (positions is { } range)
+        {
+            if (range.Last > (metadata?.TotalChapters ?? 0)) return stale;
+            var edits = ReadNumberingEdits(command);
+            chapters = Enumerable.Range(range.First, range.Last - range.First + 1)
+                .Select(slot => new SeriesChapter("", ProvisionalLabel(edits, slot))).ToArray();
+        }
         command.Parameters.AddWithValue("$chapters", JsonSerializer.Serialize(chapters));
         command.Parameters.AddWithValue("$volume", volume);
         var indexed = IndexedChapterRows("library_file_numbered", "f.content_id", "f.root_id = $root AND " + GroupSeriesKeys + SeriesVisibility(true));
