@@ -190,7 +190,7 @@ internal sealed partial class LibraryStore
                 WHEN NOT $byVolume AND (
                     EXISTS (SELECT 1 FROM whole_volumes whole WHERE whole.content_id = f.content_id)
                     OR (SELECT COUNT(*) FROM file_chapters c WHERE c.content_id = f.content_id) > 1
-                ) THEN 'These chapters share an archive. Select the whole file to review removal of all its pages.'
+                ) THEN 'These chapters share an archive. Use the volume or series removal preview to review the whole archive.'
                 END AS exclusion
             FROM scoped f WHERE EXISTS(SELECT 1 FROM selected_releases release WHERE release.content_id = f.content_id)
         )
