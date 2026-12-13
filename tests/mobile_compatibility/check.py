@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 from uuid import uuid4
 from xml.etree import ElementTree
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from PIL import Image
 
@@ -193,6 +193,10 @@ class Device:
         self.tap(TITLE)
         assert self.find(chapter) is not None, f"{chapter} missing from the series"
 
+    def refresh(self):
+        self.tap("More options")
+        self.tap("Refresh")
+
     def save_in_library(self):
         self.tap("Add to library", "Add to Library")
         if self.find("OK", timeout=4) is not None:
@@ -216,20 +220,26 @@ class Device:
                 if any(part.endswith("_tmp") for part in Path(file).parts):
                     continue
                 if file.endswith(".cbz"):
-                    with ZipFile(io.BytesIO(adb("exec-out", "cat", shell_quote(file)))) as archive:
-                        pages = [archive.read(name) for name in sorted(archive.namelist()) if name.endswith(".png")]
+                    try:
+                        with ZipFile(io.BytesIO(read_device_file(file))) as archive:
+                            pages = [archive.read(name) for name in sorted(archive.namelist()) if name.endswith(".png")]
+                    except BadZipFile:
+                        continue
                     if pages:
                         break
                 if file.endswith(".png"):
-                    pages.append(adb("exec-out", "cat", shell_quote(file)))
+                    pages.append(read_device_file(file))
             if len(pages) == len(SLICES) and set(pages) == set(SLICES):
                 return
             time.sleep(1)
         raise AssertionError(f"Chapter download did not contain all three expected images: {files}")
 
 
-def shell_quote(value):
-    return "'" + value.replace("'", "'\\''") + "'"
+def read_device_file(remote):
+    with TemporaryDirectory() as directory:
+        local = Path(directory) / "download"
+        adb("pull", remote, local)
+        return local.read_bytes()
 
 
 def install(directory, part, *, update=False):
@@ -284,7 +294,7 @@ def fixture(address, media):
     assert any(row["contentId"] == chapter["contentId"] for row in
                json.loads(reader.request(api, 200, bearer=token))["chapters"])
     print("Server fixture exposes a three-page bounded Chapter 2 with the expected bytes", flush=True)
-    return owner, scope, metadata, api, chapter, token
+    return owner, scope, metadata, api, chapter, token, volume
 
 
 @contextmanager
@@ -297,7 +307,7 @@ def offline(port):
 
 
 def verify_client(device, directory, package, address, state):
-    owner, scope, metadata, api, chapter, token = state
+    owner, scope, metadata, api, chapter, token, volume = state
     label = chapter["title"]
     install(directory, "mihon" if package == MIHON else "yomifold-before")
     folder = prepare_storage(package)
@@ -327,7 +337,7 @@ def verify_client(device, directory, package, address, state):
     device.launch(package)
     device.tap("Library")
     device.details(label)
-    device.swipe(0.5, 0.24, 0.5, 0.80)
+    device.refresh()
     assert device.find(summary) is not None, "The refreshed catalog summary did not appear"
     assert len([node for node in device.nodes() if node.get("text") == label]) == 1
     with offline(address.rsplit(":", 1)[-1]):
@@ -342,6 +352,45 @@ def verify_client(device, directory, package, address, state):
         device.expect_page(2)
         device.back()
     print(f"{package}: refresh kept one chapter, and offline reopening restored page 2 then displayed page 3", flush=True)
+    if package == MIHON:
+        verify_stock_export(device, owner, scope, api, token, volume, direction)
+
+
+def verify_stock_export(device, owner, scope, api, token, volume, direction):
+    layouts = scope + "/release-layouts"
+    content = volume["contentId"]
+    source = json.loads(owner.request(f"{layouts}/source/{content}?file={volume['id']}", 200))
+    spans = {span["chapter"]: span for span in source["spans"]}
+    first = spans["2"]["firstPage"]
+    last = spans["2"]["lastPage"]
+    items = []
+    for label, title, pages in (
+        ("2", "Exported opening", [last, first]),
+        ("1", "Exported ending", [spans["1"]["firstPage"]]),
+    ):
+        node = uuid4().hex
+        items.append({"id": node, "kind": "chapter", "label": label, "title": title})
+        for index in pages:
+            items.append({"id": uuid4().hex, "kind": "page", "parentId": node, "page": {
+                "contentId": content, "manifest": source["manifestFingerprint"], "index": index,
+            }})
+    release = uuid4().hex
+    owner.request(f"{layouts}/{release}", 200, method="PUT", token=owner.csrf(),
+                  body={"revision": 0, "layout": {"name": "Compatibility export", "items": items}})
+    owner.request(layouts + "/mihon", 204, method="PUT", token=owner.csrf(),
+                  body={"export": {"releaseId": release, "order": "layout", "numbering": "release"}})
+    labels = ["Chapter 1 · Exported ending", "Chapter 2 · Exported opening"]
+    exported = json.loads(Browser(owner.url).request(api, 200, bearer=token))["chapters"]
+    assert [chapter["title"] for chapter in exported] == labels
+    assert all(chapter["title"] not in labels for chapter in json.loads(owner.request(api, 200))["chapters"])
+    device.refresh()
+    assert device.find(labels[-1]) is not None, "The stock Mihon catalog did not refresh the custom export"
+    assert [node.get("text") for node in device.nodes() if node.get("text") in labels] == labels
+    device.tap(labels[-1])
+    device.expect_page(2)
+    device.swipe(*direction)
+    device.expect_page(0)
+    print("app.mihon: respected the custom source order and displayed the reordered physical pages", flush=True)
 
 
 def main(directory, client):
