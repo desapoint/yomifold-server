@@ -50,7 +50,7 @@ The initial projection prefers an available whole-volume or broader reviewed sou
 
 A series can opt into exporting one saved release layout to token-authenticated Mihon clients. Export order and numbering are separate from Web and Yomifold Android preferences. A chapter's opaque ID stays stable while its layout revision changes. Stale page URLs are rejected and the refreshed chapter manifest supplies the current revision. Normal pages outside chapters are available in a separate reading entry. The extension's existing wire format carries the sequence without an APK change.
 
-Local API smoke covers legacy catalog parity, cookie-versus-token scope, exact cross-archive bytes, supplementary pages, stale revisions, stable IDs and switching back to the existing catalog. Stock Mihon sort behavior and actual device reading and downloads still need qualification.
+Local API smoke covers legacy catalog parity, cookie-versus-token scope, exact cross-archive bytes, supplementary pages, stale revisions, stable IDs and switching back to the existing catalog. T10 also verified that stock Mihon's default source sorting keeps the server's custom chapter order and that the exported chapter shows its reordered physical pages.
 
 ## T17 ordered sequences and correspondence
 
@@ -74,7 +74,7 @@ The Yomi v1 catalog persists its projection from published work associations, ve
 
 Legacy IDs are retained when the stored manifest proves the same range, or when an older ID without a stored manifest can be reconstructed from an exact current span. Unverified aliases and retired entries remain identifiable and are listed in an owner-only audit. Old range revisions are rejected. An incomplete layout can list its full archive separately from any verified chapters.
 
-Migration `0100-yomi-virtual-chapter-registry` preserves existing aliases and backfills the catalog on demand. The server tests cover upgrade and restart, stable IDs across a rename and a boundary correction, exact page bytes, revalidation, ambiguous legacy IDs, removal, token revocation and catalog reuse without archive I/O. Explicit Mihon layout exports validate every published source before listing an entry. The Mihon and Android device gates remain in T10 and T21.
+Migration `0100-yomi-virtual-chapter-registry` preserves existing aliases and backfills the catalog on demand. The server tests cover upgrade and restart, stable IDs across a rename and a boundary correction, exact page bytes, revalidation, ambiguous legacy IDs, removal, token revocation and catalog reuse without archive I/O. Explicit Mihon layout exports validate every published source before listing an entry. The T10 emulator checks below exercise the published clients against this API.
 
 ## T18 Draft publication mapping
 
@@ -122,9 +122,16 @@ The server slice adds an owner-scoped reading preference for saved layouts, read
 
 The opt-in native reading API exposes saved layouts in their reading order under owner authentication. Each chapter or direct reading run has its own stable route and a revisioned page manifest. The API shares the Web release preference and uses the same verified correspondence for exact page switches. Mihon tokens continue to use the independent export.
 
-The Android integration uses a separate reader session for saved layouts. It keeps release positions locally and leaves the existing chapter feed, chapter records and downloads intact. A switch without a verified page match requires the reader to confirm opening the target's saved position. The Android app build and device qualification are pending.
+The Android integration uses a separate reader session for saved layouts. It keeps release positions locally and uses the existing chapter feed, chapter records and downloads. A switch without a verified page match requires the reader to confirm opening the target's saved position. The Android 15 [release-switch run](https://github.com/desapoint/yomifold-android/actions/runs/48945889661) passed the chapter-only return in the classic pager, webtoon reader and experimental pager.
+
+## T10 Mobile compatibility
+
+The [Android 15 emulator run](https://github.com/desapoint/yomifold-server/actions/runs/49061663591) passed R17 and R18 against the published Yomifold Server snapshot from PR #193. It used synthetic pages and isolated app storage with the published APKs.
+
+- Stock Mihon 0.21.3 with Yomi Server extension 1.6.3 browsed and refreshed the catalog, downloaded all three pages of a bounded chapter byte for byte, and reopened it offline at page 2 with the image cache cleared. The same emulator verified the independent export's chapter order and reordered physical pages.
+- Yomifold Android used its built-in source and passed the same reading, download, refresh and offline tests. The test installed beta `0.1.0-beta.2026121201` over `0.1.0-beta.2026120501` with the download and local position already saved. After the upgrade, one chapter entry remained and offline playback resumed at page 2.
 
 ## Remaining gates
 
-- [ ] T10 and T21: Build and qualify Android release switching, including existing local progress and downloads, chapter-only continuation and native/stock Mihon device checks.
+- [x] T10 and T21 emulator qualification for preserved local progress and downloads, chapter-only continuation and the stock Mihon export.
 - [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.
