@@ -199,11 +199,16 @@ class Device:
             self.tap("OK")
 
     def download(self, folder, chapter):
-        self.tap(chapter, hold=True)
-        self.tap("Download")
-        if self.find("Download", timeout=3) is not None:
-            self.tap("Download")
-        stop = time.monotonic() + 35
+        row = self.find(chapter)
+        assert row is not None, f"Chapter to download is missing: {chapter}"
+        download = None
+        while row is not None and download is None:
+            download = next((node for node in row.iter("node")
+                             if node.get("content-desc") == "Download" and node.get("enabled") == "true"), None)
+            row = self.parents.get(row)
+        assert download is not None, "The chapter's download control is missing"
+        self.tap_node(download)
+        stop = time.monotonic() + 50
         while time.monotonic() < stop:
             files = adb("shell", "find", folder, "-type", "f").decode().splitlines()
             pages = []
@@ -220,7 +225,7 @@ class Device:
             if len(pages) == len(SLICES) and set(pages) == set(SLICES):
                 return
             time.sleep(1)
-        raise AssertionError("Chapter download did not contain all three expected images")
+        raise AssertionError(f"Chapter download did not contain all three expected images: {files}")
 
 
 def shell_quote(value):
