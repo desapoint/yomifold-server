@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using static MangaOrganizer.Server.ReleaseTags;
 
 namespace MangaOrganizer.Server;
 
@@ -152,9 +153,6 @@ internal static partial class VersionEndpoints
                 Clean(query.Edition), Clean(query.Group), query.Reviewed, query.SourceType)
             : null;
 
-    private static bool ValidColor(string? value) => value is null or "unknown" or "black-and-white" or "full-color" or "partial";
-    private static bool ValidCensorship(string? value) => value is null or "unknown" or "uncensored" or "decensored" or "censored" or "mixed";
-    private static bool ValidSourceType(string? value) => value is null or "unknown" or "digital" or "scan";
     private static bool ValidText(string? value, int max) => value is null || value.Length <= max && !value.Any(char.IsControl);
     private static bool ValidLanguage(string? value) => Clean(value) is not { } language || language.Length <= 35 && LanguageCode().IsMatch(language);
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

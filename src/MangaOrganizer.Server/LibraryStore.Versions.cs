@@ -5,7 +5,12 @@ using System.Text.Json.Serialization;
 namespace MangaOrganizer.Server;
 
 internal sealed record ReleaseTags(string? Language, string Color, string Censorship, string? Edition, string? Group, int Revision,
-    string SourceType = "unknown");
+    string SourceType = "unknown")
+{
+    public static bool ValidColor(string? value) => value is null or "unknown" or "black-and-white" or "full-color" or "partial";
+    public static bool ValidCensorship(string? value) => value is null or "unknown" or "uncensored" or "decensored" or "censored" or "mixed";
+    public static bool ValidSourceType(string? value) => value is null or "unknown" or "digital" or "scan";
+}
 internal sealed record VersionFile(Guid RootId, string FileId, string ContentId, string RelativePath, string Reason, ReleaseTags Tags);
 internal sealed record VersionSeries(Guid RootId, string SeriesKey, string Title, long ReleaseCount);
 internal sealed record StoredRelease(string ContentId, string RelativePath, ReleaseTags Tags,

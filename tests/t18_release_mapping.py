@@ -105,15 +105,29 @@ def verify(executable, fixture):
 
         release = uuid4().hex
         named_release = endpoint + "/" + release
+        source_tags = f"/api/releases/{root}/files/{volume['id']}"
+        original_tags = get(source_tags)["tags"]
+        release_tags = {"censorship": "decensored", "color": "full-color", "sourceType": "digital"}
+        tagged_layout = {**projected, **release_tags}
+        for field in release_tags:
+            owner.request(named_release, 400, method="PUT", token=owner.csrf(),
+                          body={"layout": {**tagged_layout, field: "invalid"}, "revision": 0})
         edition = json.loads(owner.request(named_release, 200, method="PUT", token=owner.csrf(),
-                                           body={"layout": projected, "revision": 0}))
+                                           body={"layout": tagged_layout, "revision": 0}))
         assert edition["revision"] == 1
+        saved_layout = get(named_release)["layout"]
+        assert all(saved_layout[field] == value for field, value in release_tags.items())
+        assert get(source_tags)["tags"] == original_tags
         chapter_13_5 = next(item["id"] for item in edition["layout"]["items"] if item.get("label") == "13.5")
         assignments = read_source(volume)["assignments"]
         assert {item["index"] for item in assignments} == {1, 2, 3, 4}
         assert next(item for item in assignments if item["index"] == 1)["parentId"] == chapter_13_5
         assert owner.request(named_release + f"/sequence/0?revision=1&node={chapter_13_5}", 200) == synthetic_png(53, 30, 40)
         assert read_source(volume)["spans"] == volume_details["spans"]
+        owner.request(named_release, 200, method="PUT", token=owner.csrf(),
+                      body={"layout": {**edition["layout"], "censorship": "unknown"}, "revision": 1})
+        assert get(named_release)["layout"]["censorship"] == "unknown"
+        assert get(named_release + "?revision=1")["layout"]["censorship"] == "decensored"
 
         # The editor can place a whole archive directly in a volume without creating chapter nodes.
         direct_release = f"{endpoint}/{uuid4().hex}"
@@ -133,7 +147,7 @@ def verify(executable, fixture):
         assert get(volume_sequence + query)["pageCount"] == 5
         assert owner.request(volume_sequence + "/0" + query, 200) == synthetic_png(50, 30, 40)
         assert owner.request(volume_sequence + "/4" + query, 200) == synthetic_png(54, 30, 40)
-    print("T18 Auto-map, conflict review, draft isolation, and exact saved chapter and volume pages passed.")
+    print("T18 Auto-map, conflict review, release tag history, and exact saved chapter and volume pages passed.")
 
 
 if __name__ == "__main__":

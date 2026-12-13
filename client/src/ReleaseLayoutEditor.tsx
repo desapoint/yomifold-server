@@ -15,6 +15,7 @@ import { ReleaseDeletionDialog } from './ReleaseDeletionDialog';
 import { CopyReleaseChaptersDialog, ReleaseCoverageSummary, ReleaseManagementView } from './ReleaseManagementView';
 import { ReleaseSequencePreview } from './ReleaseSequencePreview';
 import { EditReleaseTags, EditSourceTags } from './ReleaseTagsEditor';
+import type { ReleaseTags } from './ReleaseTagsEditor';
 import type { MapFile } from './seriesStructure';
 import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
@@ -22,7 +23,8 @@ type PageReference = { contentId: string; manifest: string; index: number };
 export type LayoutItem = { id: string; parentId: string | null; kind: 'volume' | 'chapter' | 'page'; label?: string;
   title?: string; page?: PageReference; extra?: boolean; role?: string; exclusive?: boolean };
 export type Layout = { name: string; language?: string; publisher?: string; description?: string; edition?: string;
-  group?: string; cover?: PageReference; items: LayoutItem[]; correspondence?: ReleasePortion[] };
+  group?: string; cover?: PageReference; items: LayoutItem[]; correspondence?: ReleasePortion[];
+  color?: ReleaseTags['color'] | null; censorship?: ReleaseTags['censorship'] | null; sourceType?: ReleaseTags['sourceType'] | null };
 type DefaultSources = { mapped: number; alternatives: number; unavailable: number; beyondLayoutLimit: number };
 type Edition = { id: string; revision: number; isDefault: boolean; layout: Layout; defaultSources?: DefaultSources };
 type Summary = { id: string; revision: number; name: string; isDefault?: boolean };
