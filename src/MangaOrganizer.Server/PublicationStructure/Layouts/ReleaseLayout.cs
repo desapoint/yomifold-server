@@ -7,7 +7,7 @@ internal sealed record ReleaseLayoutItem(string Id, string? ParentId, string Kin
 
 internal sealed record ReleaseLayout(string Name, string? Language, string? Publisher, string? Description, ReleaseLayoutItem[] Items,
     string? Edition = null, string? Group = null, PhysicalReleasePage? Cover = null,
-    ReleaseChapterPortion[]? Correspondence = null)
+    ReleaseChapterPortion[]? Correspondence = null, string? Color = null, string? Censorship = null, string? SourceType = null)
 {
     public const int MaxItems = 16_000;
     public const string OtherPages = "other-pages";
@@ -18,6 +18,7 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
         if (!ValidText(Name, 160) || string.IsNullOrWhiteSpace(Name) || !ValidText(Language, 35) ||
             !ValidText(Publisher, 160) || !ValidText(Description, 8_000, multiline: true) ||
             !ValidText(Edition, 120) || !ValidText(Group, 120) || Cover is not null && !ValidPage(Cover) ||
+            !ReleaseTags.ValidColor(Color) || !ReleaseTags.ValidCensorship(Censorship) || !ReleaseTags.ValidSourceType(SourceType) ||
             Items is null || Items.Length > MaxItems)
             return false;
 

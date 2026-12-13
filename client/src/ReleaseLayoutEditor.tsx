@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, BookOpen, Copy, Focus, Image, ListChecks, Maximize2, Minimize2, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Copy, Focus, GripVertical, Image, Maximize2, Minimize2, Pencil, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { SelectionCheckbox } from './InventorySelection';
@@ -15,6 +15,7 @@ import { ReleaseDeletionDialog } from './ReleaseDeletionDialog';
 import { CopyReleaseChaptersDialog, ReleaseCoverageSummary, ReleaseManagementView } from './ReleaseManagementView';
 import { ReleaseSequencePreview } from './ReleaseSequencePreview';
 import { EditReleaseTags, EditSourceTags } from './ReleaseTagsEditor';
+import type { ReleaseTags } from './ReleaseTagsEditor';
 import type { MapFile } from './seriesStructure';
 import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
@@ -22,7 +23,8 @@ type PageReference = { contentId: string; manifest: string; index: number };
 export type LayoutItem = { id: string; parentId: string | null; kind: 'volume' | 'chapter' | 'page'; label?: string;
   title?: string; page?: PageReference; extra?: boolean; role?: string; exclusive?: boolean };
 export type Layout = { name: string; language?: string; publisher?: string; description?: string; edition?: string;
-  group?: string; cover?: PageReference; items: LayoutItem[]; correspondence?: ReleasePortion[] };
+  group?: string; cover?: PageReference; items: LayoutItem[]; correspondence?: ReleasePortion[];
+  color?: ReleaseTags['color'] | null; censorship?: ReleaseTags['censorship'] | null; sourceType?: ReleaseTags['sourceType'] | null };
 type DefaultSources = { mapped: number; alternatives: number; unavailable: number; beyondLayoutLimit: number };
 type Edition = { id: string; revision: number; isDefault: boolean; layout: Layout; defaultSources?: DefaultSources };
 type Summary = { id: string; revision: number; name: string; isDefault?: boolean };
@@ -50,7 +52,6 @@ const sourceScopes = [{ value: 'series', label: 'Entire series' }, { value: 'fil
   { value: 'selected', label: 'Selected files' }, { value: 'volume', label: 'Volume' },
   { value: 'release', label: 'Files assigned to this release' }] as const;
 type PublicationSource = { fileId: string; releaseId: string; mapped: boolean };
-type RangeSelection = { start: string; end: string };
 
 function releaseId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -78,15 +79,18 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [destination, setDestination] = useState<string | null>(null);
   const [assignmentMode, setAssignmentMode] = useState<'move' | 'add'>('add');
   const [dragged, setDragged] = useState<string | null>(null);
-  const [range, setRange] = useState<RangeSelection | null>(null);
+  const [mappedSelection, setMappedSelection] = useState<ReadonlySet<string>>(new Set());
+  const mappedSelectionAnchor = useRef<string>(undefined);
+  const [editingNode, setEditingNode] = useState<string>();
   const [rolePage, setRolePage] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [overview, setOverview] = useState<ReleaseOverview | null>(null);
   const [draftReport, setDraftReport] = useState<{ layout: Layout; overview: ReleaseOverview }>();
   const [checkingDraft, setCheckingDraft] = useState(false);
   const [sequenceOpen, setSequenceOpen] = useState(false);
-  const [offset, setOffset] = useState(0);
+  const [mappedOffsets, setMappedOffsets] = useState<Record<string, number>>({});
   const [selectedFile, setSelectedFile] = useState(initialFile ?? '');
+  const [showSourcePages, setShowSourcePages] = useState(!!initialFile);
   const [revealFile, setRevealFile] = useState(initialFile);
   const [books, setBooks] = useState<Record<string, Book>>({});
   const [maximized, setMaximized] = useState(false);
@@ -105,7 +109,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [structureSearch, setStructureSearch] = useState('');
   const [destinationSearch, setDestinationSearch] = useState('');
   const [checkedFiles, setCheckedFiles] = useState<ReadonlySet<string>>(new Set());
-  const [expandedVolumes, setExpandedVolumes] = useState<ReadonlySet<string>>(new Set());
+  const [expandedNodes, setExpandedNodes] = useState<ReadonlySet<string>>(new Set());
+  const [openMappedGroups, setOpenMappedGroups] = useState<ReadonlySet<string>>(new Set());
   const [sourceDrag, setSourceDrag] = useState<SourceRange[] | null>(null);
   const [revealSource, setRevealSource] = useState<number | null>(null);
   const [revealMapped, setRevealMapped] = useState<string | null>(null);
@@ -132,7 +137,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [mihon, setMihon] = useState<MihonExport | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const initialScope = useRef({ file: initialFile, volume: initialVolume });
-  const destinationByRelease = useRef<Record<string, { destination: string | null; offset: number; range: RangeSelection | null }>>({});
+  const destinationByRelease = useRef<Record<string, { destination: string | null; offsets: Record<string, number>;
+    selection: ReadonlySet<string>; expanded: ReadonlySet<string>; open: ReadonlySet<string> }>>({});
   const files = useMemo(() => sourceFiles.filter(file => !removedPaths.has(file.relativePath)), [sourceFiles, removedPaths]);
   const filesById = useMemo(() => new Map(files.map(file => [file.id, file])), [files]);
 
@@ -184,18 +190,42 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const readPage = chapterPage || savedItems?.find(item => item.page && !item.extra)?.page;
   const readFile = readPage && files.find(file => file.contentId === readPage.contentId);
   const previewQuery = new URLSearchParams({ revision: String(revision), ...(parent && { node: parent }), ...(extras && { extras: 'true' }) });
-  const items = layout?.items.filter(item => item.parentId === parent && !!item.extra === extras) ?? [];
-  const logicalPageNumbers = new Map(items.filter(item => item.page).map((item, index) => [item.id, index + 1]));
+  const itemsByDestination = useMemo(() => {
+    const groups = new Map<string, LayoutItem[]>();
+    for (const item of layout?.items ?? []) {
+      const key = mappedDestination(item.parentId, !!item.extra);
+      const group = groups.get(key) ?? [];
+      if (!groups.has(key)) groups.set(key, group);
+      group.push(item);
+    }
+    return groups;
+  }, [layout?.items]);
+  const items = itemsByDestination.get(mappedDestination(parent, extras)) ?? [];
+  const selectedPages = (layout?.items ?? []).filter(item => item.page && mappedSelection.has(item.id));
+  const selectedIds = new Set(selectedPages.map(item => item.id));
+  const branchPageIds = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    function add(key: string, id: string) {
+      const group = groups.get(key) ?? [];
+      if (!groups.has(key)) groups.set(key, group);
+      group.push(id);
+    }
+    for (const item of layout?.items ?? []) {
+      if (!item.page) continue;
+      const parent = item.parentId ?? '';
+      if (!parent || item.extra) add(parent + (item.extra ? ':extra' : ''), item.id);
+      if (parent) {
+        add(parent, item.id);
+        const volume = nodesById.get(parent)?.parentId;
+        if (volume) add(volume, item.id);
+      }
+    }
+    return groups;
+  }, [layout?.items, nodesById]);
   const activeChapter = parent && nodesById.get(parent)?.kind === 'chapter' && !extras ? nodesById.get(parent) : undefined;
   const chapterStatus = currentCoverage?.chapterDetails.find(chapter => chapter.id === activeChapter?.id);
-  const rangeA = range ? items.findIndex(item => item.id === range.start) : -1;
-  const rangeB = range ? items.findIndex(item => item.id === range.end) : -1;
-  const rangeItems = rangeA >= 0 && rangeB >= 0 ? items.slice(Math.min(rangeA, rangeB), Math.max(rangeA, rangeB) + 1) : [];
-  const selectedRange = rangeItems.every(item => item.kind === 'page') ? rangeItems : [];
-  const selectedIds = new Set(selectedRange.map(item => item.id));
   const changed = Object.entries(drafts).filter(([, value]) => dirty(value));
   const canSave = changed.length > 0 && changed.length <= 50 && changed.every(([, value]) => !!value.current.name.trim());
-  const pageOffset = Math.min(offset, Math.max(0, Math.ceil(items.length / visibleLimit) - 1) * visibleLimit);
   const parentsWithChildren = new Set(layout?.items.map(item => item.parentId) ?? []);
   const locations = useMemo(() => {
     if (!source?.contentId || !book) return [];
@@ -367,6 +397,12 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }, [url, selected, showOverview, includeOverviewSources, summary?.revision, draft?.baseline, onSignedOut]);
 
   const contentId = source?.contentId;
+  const containingVolume = parent ? nodesById.get(parent)?.parentId : null;
+  useEffect(() => {
+    if (parent) setExpandedNodes(current => current.has(parent) && (!containingVolume || current.has(containingVolume))
+      ? current : new Set([...current, parent, ...(containingVolume ? [containingVolume] : [])]));
+  }, [parent, containingVolume]);
+
   useEffect(() => {
     if (!layout) return;
     const { file: fileId, volume } = initialScope.current;
@@ -378,7 +414,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     const mappedParents = new Set(file?.contentId ? layout.items.flatMap(item =>
       item.page?.contentId === file.contentId && !item.extra ? [item.parentId] : []) : []);
     const previous = mappedParents.size === 1 ? [...mappedParents][0] : undefined;
-    if (volumeNode || previous !== undefined) setDestination(current => current ?? volumeNode?.id ?? previous ?? '');
+    if ((volumeNode || previous !== undefined) && destination === null) chooseDestination(volumeNode?.id ?? previous ?? '');
   }, [files, layout]);
 
   useEffect(() => {
@@ -397,17 +433,21 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }, [contentId, url, selectedFile, onSignedOut, book, revealSource]);
 
   useEffect(() => {
-    if (!revealMapped || !layout) return;
-    const index = items.findIndex(item => item.id === revealMapped);
-    if (index < 0) return;
-    setOffset(Math.floor(index / visibleLimit) * visibleLimit);
+    if (!revealMapped || destination === null) return;
+    const entries = itemsByDestination.get(destination) ?? [];
+    const index = entries.filter(item => item.page).findIndex(item => item.id === revealMapped);
+    const offset = index < 0 ? 0 : Math.floor(index / visibleLimit) * visibleLimit;
+    if ((mappedOffsets[destination] ?? 0) !== offset) {
+      setMappedOffsets(current => ({ ...current, [destination]: offset }));
+      return;
+    }
     const frame = requestAnimationFrame(() => {
       const element = document.getElementById('mapped-' + revealMapped);
       element?.focus({ preventScroll: true });
       element?.scrollIntoView({ block: 'nearest' });
     });
     return () => cancelAnimationFrame(frame);
-  }, [revealMapped, layout, destination, pageOffset]);
+  }, [revealMapped, destination, itemsByDestination, mappedOffsets]);
 
   function applyEdit(next: Record<string, Layout>, loaded: Record<string, Draft> = {}) {
     const previous = { ...drafts, ...loaded };
@@ -431,6 +471,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
 
   function chooseFile(id: string, reveal: number | null = null) {
     setSelectedFile(id);
+    setShowSourcePages(true);
     setRevealFile(reveal === null ? undefined : id);
     setRevealSource(reveal);
     setLocationsToShow(null);
@@ -444,10 +485,24 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
 
   function chooseDestination(value: string | null) {
     setDestination(value);
-    setOffset(0);
-    setRange(null);
+    if (value !== null) setOpenMappedGroups(current => current.has(value) ? current : new Set([...current, value]));
+    const node = value ? nodesById.get(value.split(':')[0]!) : undefined;
+    if (node) setExpandedNodes(current => new Set([...current, node.id, ...(node.parentId ? [node.parentId] : [])]));
     setRolePage(null);
     setRevealMapped(null);
+  }
+
+  function toggleMappedEntries(value: string) {
+    if (openMappedGroups.has(value)) {
+      setOpenMappedGroups(current => toggle(current, value));
+      setRevealMapped(null);
+    } else chooseDestination(value);
+  }
+
+  function toggleNode(id: string) {
+    if (expandedNodes.has(id)) setExpandedNodes(current => toggle(current, id));
+    else if (containingVolume === id) setExpandedNodes(current => new Set([...current, id]));
+    else chooseDestination(id);
   }
 
   function useVolume(label: string) {
@@ -486,7 +541,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   function locateMapping(target: Location) {
     if (target.releaseId !== selected) select(target.releaseId);
     const preceding = drafts[target.releaseId]?.current.items.find(item => item.id === target.parentId)?.parentId;
-    if (preceding) setExpandedVolumes(current => new Set([...current, preceding]));
+    if (preceding) setExpandedNodes(current => new Set([...current, preceding]));
     setView('mapping');
     setMappingPane('structure');
     chooseDestination((target.parentId ?? '') + (target.extra ? ':extra' : ''));
@@ -504,7 +559,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }
 
   function select(id: string) {
-    if (selected) destinationByRelease.current[selected] = { destination, offset, range };
+    if (selected) destinationByRelease.current[selected] = { destination, offsets: mappedOffsets, selection: mappedSelection,
+      open: openMappedGroups, expanded: expandedNodes };
     const previous = destinationByRelease.current[id];
     setError('');
     setHistory(null);
@@ -514,8 +570,12 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     setPlacement(null);
     setMoveFrom('');
     setOverview(null);
-    setOffset(previous?.offset ?? 0);
-    if (previous?.range) setRange(previous.range);
+    setMappedOffsets(previous?.offsets ?? {});
+    setOpenMappedGroups(previous?.open ?? new Set());
+    setExpandedNodes(previous?.expanded ?? new Set());
+    setMappedSelection(previous?.selection ?? new Set());
+    mappedSelectionAnchor.current = undefined;
+    setEditingNode(undefined);
     setSelected(id);
   }
 
@@ -766,7 +826,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
 
   function move(item: LayoutItem, next: LayoutItem | undefined, after = false) {
     if (!layout || !next) return;
-    const moving = selectedIds.has(item.id) ? selectedRange : [item];
+    const moving = selectedIds.has(item.id) ? selectedPages.filter(page => sameDestination(page, item.parentId, !!item.extra)) : [item];
     const movingIds = new Set(moving.map(entry => entry.id));
     if (movingIds.has(next.id)) return;
     const reordered = layout.items.filter(candidate => !movingIds.has(candidate.id));
@@ -788,17 +848,59 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
       return;
     }
     if (!item.page) return;
-    const moving = selectedIds.has(id) ? selectedRange : [item];
+    const moving = selectedIds.has(id) ? selectedPages : [item];
     const ids = new Set(moving.map(item => item.id));
     if (!extra && target && nodesById.get(target)?.kind === 'chapter' &&
         layout.items.some(item => item.parentId === target && item.page && !item.extra && !ids.has(item.id))) {
-      setError('Open the destination and drop the source pages at a specific position, or use the placement choices in the source panel.');
+      setMappedSelection(ids);
+      chooseDestination(target);
+      setMappingNotice('Use Move selected pages here to append them to this chapter.');
       return;
     }
-    update({ ...layout, items: [...layout.items.filter(item => !ids.has(item.id)),
-      ...moving.map(item => ({ ...item, parentId: target, extra }))] });
+    relocatePages(moving, target, extra);
+  }
+
+  function relocatePages(pages: LayoutItem[], target: string | null, extra: boolean, position?: { id: string; after: boolean }) {
+    if (!layout) return;
+    const moving = position ? pages : pages.filter(item => !sameDestination(item, target, extra));
+    if (!moving.length) return;
+    const ids = new Set(moving.map(item => item.id));
+    const remaining = layout.items.filter(item => !ids.has(item.id));
+    const anchor = position ? remaining.findIndex(item => item.id === position.id) : -1;
+    if (position && anchor < 0) return;
+    remaining.splice(position ? anchor + Number(position.after) : remaining.length, 0,
+      ...moving.map(item => ({ ...item, parentId: target, extra })));
+    update({ ...layout, items: remaining });
+    setMappedSelection(new Set());
     chooseDestination((target ?? '') + (extra ? ':extra' : ''));
-    setRevealMapped(id);
+    setRevealMapped(moving[0]!.id);
+    setMappingNotice(`${moving.length} ${moving.length === 1 ? 'page' : 'pages'} moved to ${destinationLabel(target, extra)}.`);
+  }
+
+  function removeMappedEntries(ids: ReadonlySet<string>) {
+    if (!layout) return;
+    update({ ...layout, items: layout.items.filter(item => !ids.has(item.id)),
+      correspondence: layout.correspondence?.filter(portion => !ids.has(portion.node) && !portion.occurrences.some(id => ids.has(id))) });
+    setMappedSelection(current => new Set([...current].filter(id => !ids.has(id))));
+  }
+
+  function toggleMappedPages(ids: string[]) {
+    setMappedSelection(current => {
+      const next = new Set(current);
+      const remove = ids.every(id => next.has(id));
+      for (const id of ids) {
+        if (remove) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function mappedBranchCheckbox(key: string, label: string) {
+    const ids = branchPageIds.get(key) ?? [];
+    const any = ids.some(id => selectedIds.has(id));
+    return <SelectionCheckbox label={`Select all pages in ${label}`} disabled={!ids.length}
+      checked={any && (ids.every(id => selectedIds.has(id)) || 'mixed')} onChange={() => toggleMappedPages(ids)} />;
   }
 
   function editItem(item: LayoutItem, changes: Partial<LayoutItem>) {
@@ -895,6 +997,117 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     if (saving || mapping) return;
     if (changed.length > 0) setConfirmClose(true);
     else onClose();
+  }
+
+  function nodeEditor(item: LayoutItem) {
+    const label = itemLabel(item);
+    const open = editingNode === item.id;
+    const siblings = open ? layout?.items.filter(entry => sameDestination(entry, item.parentId, false)) ?? [] : [];
+    const index = siblings.indexOf(item);
+    return <>
+      <Button icon={Pencil} variant="ghost" size="compact" aria-label={`Edit ${label}`} title={`Edit ${label}`}
+        aria-expanded={open} onClick={() => setEditingNode(open ? undefined : item.id)} />
+      {open && <div className="grid min-w-0 basis-full gap-1 p-1">
+        <div className="grid gap-1 sm:grid-cols-[5rem_minmax(0,1fr)]">
+          <input aria-label={item.kind === 'volume' ? 'Volume number' : 'Chapter number'} maxLength={100}
+            value={item.label ?? ''} onChange={event => editItem(item, { label: event.target.value })} />
+          <input aria-label="Title" placeholder={item.kind === 'volume' ? 'Volume title' : 'Chapter title'} maxLength={200}
+            value={item.title ?? ''} onChange={event => editItem(item, { title: event.target.value })} />
+        </div>
+        <div className="action-row">
+          <Button icon={ArrowUp} variant="ghost" size="compact" aria-label="Move up" disabled={index <= 0}
+            onClick={() => move(item, siblings[index - 1])} />
+          <Button icon={ArrowDown} variant="ghost" size="compact" aria-label="Move down" disabled={index >= siblings.length - 1}
+            onClick={() => move(item, siblings[index + 1], true)} />
+          <Button icon={Trash2} variant="ghost" size="compact" aria-label={`Remove ${label}`}
+            disabled={parentsWithChildren.has(item.id)} onClick={() => removeMappedEntries(new Set([item.id]))} />
+        </div>
+      </div>}
+    </>;
+  }
+
+  function renderMappedEntries(target: string | null, extra: boolean) {
+    const key = mappedDestination(target, extra);
+    const entries = itemsByDestination.get(key) ?? [];
+    const mappedPages = entries.filter(item => item.page);
+    const lastOffset = Math.max(0, Math.ceil(mappedPages.length / visibleLimit) - 1) * visibleLimit;
+    const pageOffset = Math.min(mappedOffsets[key] ?? 0, lastOffset);
+    const positions = new Map(entries.map((item, index) => [item.id, index]));
+    const selectedHere = entries.filter(item => selectedIds.has(item.id));
+    function showPage(offset: number) {
+      setRevealMapped(null);
+      setMappedOffsets(current => ({ ...current, [key]: offset }));
+    }
+    return <>
+      {mappedPages.length === 0 ? <p className="m-0 text-sm text-muted">No pages mapped here.</p> :
+        <ul className="m-0 grid list-none content-start gap-1 p-0" aria-label="Mapped pages">
+          {mappedPages.slice(pageOffset, pageOffset + visibleLimit).map((item, row) => {
+            const number = pageOffset + row + 1;
+            const label = `${extra ? 'Extra' : 'Reading page'} ${number}`;
+            const page = item.page!;
+            const selectedPage = selectedIds.has(item.id);
+            const firstSelected = selectedPage ? selectedHere[0]! : item;
+            const lastSelected = selectedPage ? selectedHere.at(-1)! : item;
+            const before = positions.get(firstSelected.id)! - 1;
+            const after = positions.get(lastSelected.id)! + 1;
+            return <li key={item.id} draggable id={'mapped-' + item.id} tabIndex={-1}
+              onDragStart={event => {
+                setDragged(item.id);
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', item.id);
+              }}
+              onDragEnd={() => setDragged(null)}
+              onDragOver={event => { if (dragged || sourceDrag) event.preventDefault(); }}
+              onDrop={event => {
+                event.preventDefault();
+                const source = layout?.items.find(entry => entry.id === dragged);
+                const bounds = event.currentTarget.getBoundingClientRect();
+                const after = event.clientY > (bounds.top + bounds.bottom) / 2;
+                if (source && sameDestination(source, target, extra)) move(source, item, after);
+                else if (source?.page) relocatePages(selectedIds.has(source.id) ? selectedPages : [source], target, extra, { id: item.id, after });
+                else if (sourceDrag) dropSource(target, extra, { id: item.id, after });
+                setDragged(null);
+              }}
+              className={`grid min-w-0 gap-1 rounded-lg border border-line p-2 ${selectedPage || revealMapped === item.id ? 'bg-accent/10' : ''}`}>
+              <div className="flex min-w-0 items-center gap-1">
+                <span draggable aria-hidden="true" title="Drag page" className="hidden shrink-0 cursor-grab p-1 active:cursor-grabbing lg:block">
+                  <GripVertical className="size-4 text-muted" />
+                </span>
+                <SelectionCheckbox label={`Select ${label.toLowerCase()}`} checked={selectedPage} onChange={event => {
+                  const anchor = mappedPages.findIndex(entry => entry.id === mappedSelectionAnchor.current);
+                  const index = number - 1;
+                  const extend = event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey;
+                  toggleMappedPages(extend && anchor >= 0
+                    ? mappedPages.slice(Math.min(anchor, index), Math.max(anchor, index) + 1).map(entry => entry.id) : [item.id]);
+                  mappedSelectionAnchor.current = item.id;
+                }} />
+                <span className="min-w-0 text-sm wrap-anywhere">{label} · Source page {page.index + 1} · {filesByContent.get(page.contentId) ?? 'Unavailable source'}
+                  {item.role && <span className="text-muted"> · {pageRoles.find(role => role.value === item.role)?.label}</span>}</span>
+              </div>
+              {rolePage === item.id && <Select label="Page role" value={item.role ?? ''} options={pageRoles}
+                onChange={role => { editItem(item, { role: role || undefined }); setRolePage(null); }} />}
+              <div className="action-row">
+                <Button icon={Focus} variant="ghost" size="compact" title="Locate source" aria-label="Locate source" onClick={() => locateSource(item)} />
+                <Button icon={Tag} variant="ghost" size="compact" aria-expanded={rolePage === item.id}
+                  title="Page role" aria-label="Page role" onClick={() => setRolePage(rolePage === item.id ? null : item.id)} />
+                <Button icon={ArrowUp} variant="ghost" size="compact" aria-label="Move up" disabled={before < 0}
+                  onClick={() => move(item, entries[before])} />
+                <Button icon={ArrowDown} variant="ghost" size="compact" aria-label="Move down" disabled={after >= entries.length}
+                  onClick={() => move(item, entries[after], true)} />
+                <Button icon={Trash2} variant="ghost" size="compact" aria-label="Remove assignment"
+                  onClick={() => removeMappedEntries(new Set([item.id]))} />
+              </div>
+            </li>;
+          })}
+        </ul>}
+      {mappedPages.length > visibleLimit && <div className="action-row">
+        <Button variant="secondary" size="compact" disabled={pageOffset === 0}
+          onClick={() => showPage(pageOffset - visibleLimit)}>Previous pages</Button>
+        <span className="text-sm text-muted">{pageOffset + 1}–{Math.min(pageOffset + visibleLimit, mappedPages.length)} of {mappedPages.length}</span>
+        <Button variant="secondary" size="compact" disabled={pageOffset + visibleLimit >= mappedPages.length}
+          onClick={() => showPage(pageOffset + visibleLimit)}>Next pages</Button>
+      </div>}
+    </>;
   }
 
   return <Modal title="Release layouts" wide onClose={close} bodyClassName="lg:px-6"
@@ -1102,13 +1315,24 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             }}>Choose destination</Button>}
           </div>
           <SourceTree label="Source files tree" entries={sourceEntries} active={batchSize === 0 ? selectedFile : undefined} reveal={revealFile}
+            focusReveal={revealSource === null}
             checked={checkedFiles} onCheck={entry => toggleFiles([entry.value])}
             onSelect={entry => { if (batchSize > 0) toggleFiles([entry.value]); else chooseFile(entry.value); }}
             onFolderSelect={entries => toggleFiles(entries.map(entry => entry.value))}
             onDrag={entry => setSourceDrag(wholeFiles(checkedFiles.has(entry.value) ? checkedFiles : [entry.value]))}
-            onFolderDrag={entries => setSourceDrag(wholeFiles(entries.map(entry => entry.value)))} />
-          {batchSize === 0 && showSourceDetails && book && <>
-            <h4 className="m-0 text-sm font-semibold">Archive pages</h4>
+            onFolderDrag={entries => setSourceDrag(wholeFiles(entries.map(entry => entry.value)))}
+            detailsEntry={selectedFile} showEntryContents={batchSize === 0 && showSourcePages}
+            onEntryToggle={entry => {
+              if (batchSize > 0) setCheckedFiles(new Set());
+              if (entry.value === selectedFile && batchSize === 0) {
+                setShowSourcePages(!showSourcePages);
+                if (showSourcePages) setRevealSource(null);
+                return;
+              }
+              chooseFile(entry.value);
+              if (sourceScope === 'selected') setSourceScope('series');
+            }}
+            entryContents={book ? <>
             <SegmentedControl label="Source assignment filter" value={filter} options={filters}
               onChange={value => { setFilter(value); setRevealSource(null); }} />
             {filter === 'unassigned' && <SelectionCheckbox label="Include pages mapped in other releases" showLabel checked={includeOther}
@@ -1149,7 +1373,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             <Button variant="ghost" disabled={!validRange} onClick={() => {
               if (contentId) update({ ...layout, cover: { contentId, manifest: book.manifestFingerprint, index: sourceRange.first } });
             }}>Use first selected page as release cover</Button>
-          </>}
+            </> : <p role="status" className="m-0 text-sm text-muted">Checking source pages…</p>} />
           {coverUrl && <div className="grid justify-items-start gap-2">
             <img className="max-h-40 max-w-full rounded-md object-contain" alt="Release cover"
               src={coverUrl} />
@@ -1174,21 +1398,36 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
                   last: reportedTotal?.toString() ?? '' })}>Add chapter range</Button>
               </div>
             </div>
-            <div className="action-row">
-              <Button variant="secondary" size="compact" aria-pressed={destination === ''} onClick={() => chooseDestination('')}
-                onDragOver={event => { if (sourceDrag || dragged) event.preventDefault(); }}
-                onDrop={event => {
-                  event.preventDefault();
-                  if (dragged) moveMapped(dragged, null, false);
-                  else dropSource(null);
-                }}>Series pages</Button>
-              <Button variant="secondary" size="compact" aria-pressed={!parent && extras} onClick={() => chooseDestination(':extra')}
-                onDragOver={event => { if (sourceDrag || dragged) event.preventDefault(); }}
-                onDrop={event => {
-                  event.preventDefault();
-                  if (dragged) moveMapped(dragged, null, true);
-                  else dropSource(null, true);
-                }}>Series Extras</Button>
+            {selectedPages.length > 0 && <div role="group" className="action-row rounded-md border border-line bg-inset p-2" aria-label="Selected page actions">
+              <span role="status" className="text-sm tabular-nums">{selectedPages.length} selected</span>
+              <Button variant="secondary" size="compact" onClick={() => relocatePages(selectedPages, parent, extras)}
+                disabled={!hasDestination || selectedPages.every(item => sameDestination(item, parent, extras))}>
+                Move selected pages here</Button>
+              {parent && !extras && <Button variant="ghost" size="compact" onClick={() => relocatePages(selectedPages, parent, true)}>
+                Move to Extras</Button>}
+              <Button variant="ghost" icon={Trash2} size="compact" onClick={() => removeMappedEntries(selectedIds)}>Remove selected assignments</Button>
+              <Button variant="ghost" size="compact" onClick={() => setMappedSelection(new Set())}>Clear selection</Button>
+            </div>}
+            <div className="grid gap-1">
+              {([false, true] as const).map(extra => {
+                const value = extra ? ':extra' : '';
+                const open = openMappedGroups.has(value);
+                return <div key={value} className="grid min-w-0 gap-1">
+                  <div className="action-row">
+                    {mappedBranchCheckbox(value, extra ? 'Series Extras' : 'Series pages')}
+                    <Button variant="secondary" size="compact" className="justify-self-start"
+                      icon={open ? ChevronDown : ChevronRight} aria-expanded={open} aria-pressed={destination === value}
+                      onClick={() => toggleMappedEntries(value)}
+                      onDragOver={event => { if (sourceDrag || dragged) event.preventDefault(); }}
+                      onDrop={event => {
+                        event.preventDefault();
+                        if (dragged) moveMapped(dragged, null, extra);
+                        else dropSource(null, extra);
+                      }}>{extra ? 'Series Extras' : 'Series pages'}</Button>
+                  </div>
+                  {open && <div className="ms-3 grid min-w-0 gap-2 border-s border-line py-1 ps-2">{renderMappedEntries(null, extra)}</div>}
+                </div>;
+              })}
             </div>
             <p className={`m-0 text-sm ${sourceDrag ? 'font-semibold text-accent-readable' : 'text-muted'}`}>
               {sourceDrag ? (sourceDrag.every(range => range.first === undefined && range.last === undefined)
@@ -1201,8 +1440,10 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             </label>
             <SelectionCheckbox label="Show linked destinations only" showLabel checked={linkedDestinations}
               onChange={() => setLinkedDestinations(value => !value)} />
-            <StructureTree nodes={structureNodes} selected={parent} expanded={expandedVolumes} search={structureSearch}
-              onExpand={id => setExpandedVolumes(current => toggle(current, id))} onSelect={chooseDestination}
+            <StructureTree nodes={structureNodes} selected={parent} expanded={expandedNodes} search={structureSearch}
+              onExpand={toggleNode} onSelect={chooseDestination} onTogglePages={toggleMappedEntries}
+              openGroups={openMappedGroups} renderPages={renderMappedEntries} selectPages={mappedBranchCheckbox} nodeEditor={nodeEditor}
+              onDragNode={setDragged}
               dragging={!!sourceDrag || !!dragged} onDrop={(target, extra) => {
                 if (dragged) moveMapped(dragged, target, extra);
                 else dropSource(target, extra);
@@ -1220,75 +1461,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
                 { release: selected, node: chapterPage && savedChapter ? savedChapter.id : undefined, fileId: readFile.id })}>
               {chapterPage ? 'Read saved chapter' : 'Read saved layout'}
             </ActionLink>}
-            {selectedRange.length > 0 && <>
-              {parent && !extras && <Button variant="secondary" onClick={() => moveMapped(selectedRange[0]!.id, parent, true)}>
-                Move selected pages to Extras</Button>}
-              <Button variant="ghost" onClick={() => setRange(null)}>Clear page selection ({selectedRange.length})</Button>
-            </>}
           </div>
           {sequenceOpen && revision > 0 && <ReleaseSequencePreview key={selected + previewQuery.toString()}
             url={`${url}/${selected}/sequence`} query={previewQuery.toString()} onSignedOut={onSignedOut} />}
-          {hasDestination && items.length === 0 && <p className="m-0 text-sm text-muted">This destination has no mapped pages or entries yet.</p>}
-          <ul className="m-0 grid list-none content-start gap-1 p-0" aria-label="Mapped pages and publication entries">
-            {items.slice(pageOffset, pageOffset + visibleLimit).map((item, row) => {
-              const selectedPage = selectedIds.has(item.id);
-              const selectLabel = range?.start === range?.end && range?.start !== item.id && selectedRange.length === 1
-                ? 'Select as range end' : 'Select page';
-              const before = selectedPage ? Math.min(rangeA, rangeB) - 1 : pageOffset + row - 1;
-              const after = selectedPage ? Math.max(rangeA, rangeB) + 1 : pageOffset + row + 1;
-              return <li key={item.id} draggable
-              onDragStart={event => { setDragged(item.id); event.dataTransfer.effectAllowed = 'move'; }}
-              onDragEnd={() => setDragged(null)}
-              id={'mapped-' + item.id} tabIndex={-1}
-              onDragOver={event => { if (dragged || sourceDrag) event.preventDefault(); }}
-              onDrop={event => {
-                event.preventDefault();
-                const source = items.find(entry => entry.id === dragged);
-                const bounds = event.currentTarget.getBoundingClientRect();
-                const after = event.clientY > (bounds.top + bounds.bottom) / 2;
-                if (source) move(source, item, after);
-                else if (sourceDrag) dropSource(parent, extras, { id: item.id, after });
-                setDragged(null);
-              }}
-              className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-line p-2 ${selectedPage || revealMapped === item.id ? 'bg-accent/10' : ''}`}>
-              {item.page ? <div className="grid gap-1">
-                <span className="text-sm wrap-anywhere">{extras ? 'Extra' : 'Reading page'} {logicalPageNumbers.get(item.id)} · Source page {item.page.index + 1} · {filesByContent.get(item.page.contentId) ?? 'Unavailable source'}
-                  {item.role && <span className="text-muted"> · {pageRoles.find(role => role.value === item.role)?.label}</span>}</span>
-                {rolePage === item.id && <Select label="Page role" value={item.role ?? ''} options={pageRoles}
-                  onChange={role => { editItem(item, { role: role || undefined }); setRolePage(null); }} />}
-              </div> :
-                <div className="grid gap-1 sm:grid-cols-[5rem_minmax(0,1fr)]">
-                  <input aria-label={item.kind === 'volume' ? 'Volume number' : 'Chapter number'} maxLength={100}
-                    value={item.label ?? ''} onChange={event => editItem(item, { label: event.target.value })} />
-                  <input aria-label="Title" placeholder={item.kind === 'volume' ? 'Volume title' : 'Chapter title'} maxLength={200}
-                    value={item.title ?? ''} onChange={event => editItem(item, { title: event.target.value })} />
-                </div>}
-              <div className="action-row">
-                {item.page && <>
-                  <Button icon={Focus} variant="ghost" size="compact" title="Locate source" aria-label="Locate source" onClick={() => locateSource(item)} />
-                  <Button icon={ListChecks} variant="ghost" size="compact" aria-pressed={selectedPage} title={selectLabel} aria-label={selectLabel}
-                    onClick={() => setRange(current => current && current.start === current.end && current.start !== item.id
-                      ? { start: current.start, end: item.id } : selectedPage ? null : { start: item.id, end: item.id })} />
-                  <Button icon={Tag} variant="ghost" size="compact" aria-expanded={rolePage === item.id}
-                    title="Page role" aria-label="Page role" onClick={() => setRolePage(rolePage === item.id ? null : item.id)} />
-                </>}
-                <Button icon={ArrowUp} variant="ghost" size="compact" aria-label="Move up" disabled={before < 0}
-                  onClick={() => move(item, items[before])} />
-                <Button icon={ArrowDown} variant="ghost" size="compact" aria-label="Move down" disabled={after >= items.length}
-                  onClick={() => move(item, items[after], true)} />
-                <Button icon={Trash2} variant="ghost" size="compact" aria-label="Remove assignment"
-                  disabled={parentsWithChildren.has(item.id)}
-                  onClick={() => update({ ...layout, items: layout.items.filter(entry => entry.id !== item.id),
-                    correspondence: layout.correspondence?.filter(portion => portion.node !== item.id) })} />
-              </div>
-            </li>; })}
-          </ul>
-          {items.length > visibleLimit && <div className="action-row">
-            <Button variant="secondary" size="compact" disabled={pageOffset === 0} onClick={() => setOffset(pageOffset - visibleLimit)}>Previous entries</Button>
-            <span className="text-sm text-muted">{pageOffset + 1}–{Math.min(pageOffset + visibleLimit, items.length)} of {items.length}</span>
-            <Button variant="secondary" size="compact" disabled={pageOffset + visibleLimit >= items.length}
-              onClick={() => setOffset(pageOffset + visibleLimit)}>Next entries</Button>
-          </div>}
         </section>
         </div>
       </div>}
@@ -1426,4 +1601,12 @@ function locationLabel(location: Location, releaseNodes: Map<string, Map<string,
 
 function pageKey(page: PageReference) {
   return page.contentId + ':' + page.manifest + ':' + page.index;
+}
+
+function sameDestination(item: LayoutItem, parent: string | null, extra: boolean) {
+  return item.parentId === parent && !!item.extra === extra;
+}
+
+function mappedDestination(parent: string | null, extra: boolean) {
+  return (parent ?? '') + (extra ? ':extra' : '');
 }

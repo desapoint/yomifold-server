@@ -1,6 +1,6 @@
 import { Check, ListChecks, ListX, Minus } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ChangeEvent, ReactNode } from 'react';
 import { Button } from './ui';
 
 export function useInventorySelection(scope: string, eligibleIds: string[], persistent = false, retainOffPage = false) {
@@ -34,7 +34,7 @@ export function useInventorySelection(scope: string, eligibleIds: string[], pers
 
 export function SelectionCheckbox({ label, checked, onChange, disabled = false, showLabel = false,
   children, className, indicatorClassName }: {
-  label: string; checked: boolean | 'mixed'; onChange: () => void; disabled?: boolean; showLabel?: boolean;
+  label: string; checked: boolean | 'mixed'; onChange: (event: ChangeEvent<HTMLInputElement>) => void; disabled?: boolean; showLabel?: boolean;
   children?: ReactNode; className?: string; indicatorClassName?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);

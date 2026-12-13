@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, Focus, GripVertical, Image, List } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button } from './ui';
 import type { LayoutItem } from './ReleaseLayoutEditor';
 import { SelectionCheckbox } from './InventorySelection';
@@ -9,30 +10,31 @@ type Folder = { path: string; folders: Map<string, Folder>; entries: SourceEntry
 const chunk = 48;
 
 export function SourceTree({ label, entries, active, activeRange, checked, onSelect, onCheck, onLocate, onDrag, onFolderDrag, preview,
-  reveal, onFolderSelect, onFolderLocate, onEntryLabel }: {
+  reveal, focusReveal = true, onFolderSelect, onFolderLocate, onEntryLabel, detailsEntry, showEntryContents, onEntryToggle, entryContents }: {
   label: string; entries: SourceEntry[]; active?: string; activeRange?: { first: number; last: number }; checked?: ReadonlySet<string>;
   onSelect: (entry: SourceEntry, range: boolean) => void; onCheck?: (entry: SourceEntry) => void;
   onLocate?: (entry: SourceEntry) => void; onDrag?: (entry: SourceEntry) => void;
   onFolderDrag?: (entries: SourceEntry[], path: string) => void; preview?: (entry: SourceEntry) => string | undefined;
-  reveal?: string; onFolderSelect?: (entries: SourceEntry[]) => void; onFolderLocate?: (entries: SourceEntry[]) => void;
+  reveal?: string; focusReveal?: boolean; onFolderSelect?: (entries: SourceEntry[]) => void; onFolderLocate?: (entries: SourceEntry[]) => void;
   onEntryLabel?: (entry: SourceEntry) => string;
+  detailsEntry?: string; showEntryContents?: boolean; onEntryToggle?: (entry: SourceEntry) => void; entryContents?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [offsets, setOffsets] = useState<Record<string, number>>({});
   const [thumbs, setThumbs] = useState(false);
   const tree = useMemo(() => sourceFolders(entries), [entries]);
   const target = reveal ? entries.find(entry => entry.value === reveal) : undefined;
-  const targetId = useMemo(() => `mapping-${crypto.getRandomValues(new Uint32Array(1))[0]}`, []);
+  const targetId = useId();
 
   useEffect(() => {
-    if (!target) return;
+    if (!target || !focusReveal) return;
     const frame = requestAnimationFrame(() => {
       const element = document.getElementById(targetId);
       element?.focus({ preventScroll: true });
       element?.scrollIntoView({ block: 'nearest' });
     });
     return () => cancelAnimationFrame(frame);
-  }, [reveal, target?.path, targetId]);
+  }, [reveal, target?.path, targetId, focusReveal]);
 
   function page<T>(entries: T[], key: string, required = -1) {
     const last = Math.max(0, Math.floor((entries.length - 1) / chunk) * chunk);
@@ -58,13 +60,15 @@ export function SourceTree({ label, entries, active, activeRange, checked, onSel
         const checkedCount = folderEntries.filter(entry => checked?.has(entry.value)).length;
         const folderChecked = checkedCount > 0 && (checkedCount === folderEntries.length || 'mixed');
         return <li key={child.path} className="min-w-0">
-          <div className={`flex min-w-0 items-center gap-1 rounded-md border border-line px-1 ${folderChecked ? 'bg-accent/10' : ''}`}
+          <div className={`flex min-w-0 items-center gap-1 rounded-md border border-line px-1 ${folderChecked ? 'bg-accent/10' : ''}
+            ${onFolderDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}
             draggable={!!onFolderDrag} onDragStart={event => {
               event.stopPropagation();
               onFolderDrag?.(onFolderSelect ? folderEntries : descendants(child), child.path);
               event.dataTransfer.effectAllowed = 'copyMove';
               event.dataTransfer.setData('text/plain', child.path);
             }}>
+            {onFolderDrag && <GripVertical className="hidden size-4 shrink-0 text-muted lg:block" aria-hidden="true" />}
             {onFolderSelect && <SelectionCheckbox label={`Select folder ${child.path}`} checked={folderChecked}
               onChange={() => onFolderSelect(folderEntries)} />}
             <Button icon={open ? ChevronDown : ChevronRight} variant="ghost" size="compact" aria-expanded={open}
@@ -85,27 +89,35 @@ export function SourceTree({ label, entries, active, activeRange, checked, onSel
       {leaves.entries.map(entry => {
         const selected = checked?.has(entry.value) || active === entry.value || !!(activeRange && entry.index !== undefined &&
           entry.index >= activeRange.first && entry.index <= activeRange.last);
-        return <li key={entry.value} className={`flex min-w-0 items-center gap-1 rounded-md border border-line px-1
+        const hasDetails = detailsEntry === entry.value;
+        const open = hasDetails && !!showEntryContents;
+        return <li key={entry.value} className="min-w-0">
+          <div className={`flex min-w-0 items-center gap-1 rounded-md border border-line px-1
           ${selected || reveal === entry.value ? 'bg-accent/15' : ''}`}
           draggable={!!onDrag} onDragStart={event => {
             event.stopPropagation(); onDrag?.(entry);
             event.dataTransfer.effectAllowed = 'copyMove';
             event.dataTransfer.setData('text/plain', entry.value);
           }}>
-          {onCheck && <SelectionCheckbox checked={checked?.has(entry.value) ?? false} label={`Select ${entry.path}`} onChange={() => onCheck(entry)} />}
-          {thumbs && preview?.(entry) && <img loading="lazy" alt="" className="my-1 h-12 w-8 shrink-0 rounded object-contain" src={preview(entry)} />}
-          <button className="flex min-w-0 grow cursor-pointer items-center gap-1 rounded border-0 bg-transparent
-            p-2 text-left text-sm text-ink hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent" type="button"
-            id={reveal === entry.value ? targetId : undefined} aria-pressed={selected}
-            title={entry.path} onClick={event => onSelect(entry, event.shiftKey)}>
-            {onDrag && <GripVertical className="hidden size-4 shrink-0 text-muted lg:block" aria-hidden="true" />}
-            <span className="min-w-0 wrap-anywhere">
-              {onEntryLabel?.(entry) ?? entry.path.split('/').at(-1)}
-              {entry.detail && <span className="block text-xs text-muted">{entry.detail}</span>}
-            </span>
-          </button>
-          {onLocate && <Button icon={Focus} variant="ghost" size="compact" title="Locate in mapping" aria-label={`Locate ${entry.path} in mapping`}
-            onClick={() => onLocate(entry)} />}
+            {onEntryToggle && <Button icon={open ? ChevronDown : ChevronRight} variant="ghost" size="compact"
+              aria-label={`Toggle pages for ${entry.path}`} title={open ? 'Hide pages' : 'Show pages'} aria-expanded={open}
+              onClick={() => onEntryToggle(entry)} />}
+            {onCheck && <SelectionCheckbox checked={checked?.has(entry.value) ?? false} label={`Select ${entry.path}`} onChange={() => onCheck(entry)} />}
+            {thumbs && preview?.(entry) && <img loading="lazy" alt="" className="my-1 h-12 w-8 shrink-0 rounded object-contain" src={preview(entry)} />}
+            <button className="flex min-w-0 grow cursor-pointer items-center gap-1 rounded border-0 bg-transparent
+              p-2 text-left text-sm text-ink hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent" type="button"
+              id={reveal === entry.value ? targetId : undefined} aria-pressed={selected}
+              title={entry.path} onClick={event => onSelect(entry, event.shiftKey)}>
+              {onDrag && <GripVertical className="hidden size-4 shrink-0 text-muted lg:block" aria-hidden="true" />}
+              <span className="min-w-0 wrap-anywhere">
+                {onEntryLabel?.(entry) ?? entry.path.split('/').at(-1)}
+                {entry.detail && <span className="block text-xs text-muted">{entry.detail}</span>}
+              </span>
+            </button>
+            {onLocate && <Button icon={Focus} variant="ghost" size="compact" title="Locate in mapping" aria-label={`Locate ${entry.path} in mapping`}
+              onClick={() => onLocate(entry)} />}
+          </div>
+          {hasDetails && <div className={open ? 'ms-3 grid min-w-0 gap-2 border-s border-line py-1 ps-2' : 'hidden'}>{entryContents}</div>}
         </li>;
       })}
       {leaves.controls && <li>{leaves.controls}</li>}
@@ -147,9 +159,13 @@ export function itemLabel(item: LayoutItem) {
   return item.title ? `${label} ${item.label} · ${item.title}` : `${label} ${item.label}`;
 }
 
-export function StructureTree({ nodes, selected, expanded, search, onSelect, onExpand, dragging, onDrop }: {
+export function StructureTree({ nodes, selected, expanded, search, onSelect, onExpand, dragging, onDrop,
+  openGroups, renderPages, onTogglePages, selectPages, nodeEditor, onDragNode }: {
   nodes: LayoutItem[]; selected: string | null; expanded: ReadonlySet<string>; search: string;
   onSelect: (id: string) => void; onExpand: (id: string) => void; dragging: boolean; onDrop: (id: string, extra: boolean) => void;
+  openGroups: ReadonlySet<string>; renderPages: (id: string, extra: boolean) => ReactNode; onTogglePages: (id: string) => void;
+  selectPages: (id: string, label: string) => ReactNode; nodeEditor: (item: LayoutItem) => ReactNode;
+  onDragNode: (id: string) => void;
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
@@ -162,47 +178,79 @@ export function StructureTree({ nodes, selected, expanded, search, onSelect, onE
     items.push(node);
     chapters.set(node.parentId, items);
   }
-  const matches = (item: LayoutItem) => itemLabel(item).toLowerCase().includes(query);
+  const matches = (item: LayoutItem) => item.id === selected || itemLabel(item).toLowerCase().includes(query);
   const rows: LayoutItem[] = [];
-  for (const item of nodes.filter(item => !item.parentId)) {
+  for (const item of nodes) {
+    if (item.parentId) continue;
     const children = chapters.get(item.id) ?? [];
     const relevant = query ? children.filter(matches) : children;
-    if (!matches(item) && relevant.length === 0 && item.id !== selected) continue;
+    if (!matches(item) && !relevant.length) continue;
     rows.push(item);
-    if (expanded.has(item.id) || query.length > 0 || children.some(child => child.id === selected)) {
-      rows.push(...(query ? relevant : children));
-    }
+    if (expanded.has(item.id) || query) rows.push(...relevant);
   }
-  const pageSize = 48;
-  const selectedIndex = rows.findIndex(item => item.id === selected);
-  const start = Math.min(queryOffset === search ? offset : 0, Math.max(0, Math.floor((rows.length - 1) / pageSize) * pageSize));
-  const visible = selectedIndex >= 0 && (selectedIndex < start || selectedIndex >= start + pageSize)
-      ? [rows[selectedIndex]!, ...rows.slice(start, start + pageSize)] : rows.slice(start, start + pageSize);
-  return <div aria-label="Publication structure tree" role="group" className="grid gap-1">
-    {visible.map(item => <div key={item.id}
-      className={`action-row min-w-0 rounded-md border p-1 ${item.parentId ? 'ml-4' : ''}
-        ${dragging && hovered === item.id ? 'border-accent bg-accent/20 ring-1 ring-accent'
-          : dragging ? 'border-dashed border-accent/65 bg-accent/5' : 'border-line'}
-        ${selected === item.id ? 'bg-accent/10' : ''}`}
-      onDragOver={event => { if (dragging) { event.preventDefault(); setHovered(item.id); } }}
-      onDragLeave={event => {
+  const start = Math.min(queryOffset === search ? offset : 0, Math.max(0, Math.floor((rows.length - 1) / chunk) * chunk));
+  const visible = new Set(rows.slice(start, start + chunk).map(item => item.id));
+  if (selected) visible.add(selected);
+  for (const item of rows) {
+    if (item.parentId && visible.has(item.id)) visible.add(item.parentId);
+  }
+
+  function dropProps(id: string, extra: boolean) {
+    const key = extra ? id + ':extra' : id;
+    return {
+      className: `action-row min-w-0 rounded-md border p-1 ${dragging && hovered === key ? 'border-accent bg-accent/20 ring-1 ring-accent'
+        : dragging ? 'border-dashed border-accent/65 bg-accent/5' : 'border-line'}`,
+      onDragOver: (event: React.DragEvent) => { if (dragging) { event.preventDefault(); setHovered(key); } },
+      onDragLeave: (event: React.DragEvent) => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setHovered(null);
-      }}
-      onDrop={event => { if (dragging) { event.preventDefault(); setHovered(null); onDrop(item.id, false); } }}>
-      {item.kind === 'volume' && <Button variant="ghost" size="compact" aria-expanded={expanded.has(item.id)}
-        aria-label={`Toggle ${itemLabel(item)}`} onClick={() => onExpand(item.id)}>{expanded.has(item.id) ? '−' : '+'}</Button>}
-      <Button variant="ghost" size="compact" className="min-w-0 grow justify-start"
-        aria-pressed={selected === item.id} onClick={() => onSelect(item.id)}>{itemLabel(item)}</Button>
-      <Button variant="ghost" size="compact" onClick={() => onSelect(item.id + ':extra')}
-        aria-label={itemLabel(item) + ' Extras'}
-        onDrop={event => { if (dragging) { event.preventDefault(); event.stopPropagation(); setHovered(null); onDrop(item.id, true); } }}>Extras</Button>
-    </div>)}
-    {rows.length > pageSize && <div className="action-row">
+      },
+      onDrop: (event: React.DragEvent) => { if (dragging) { event.preventDefault(); setHovered(null); onDrop(id, extra); } },
+    };
+  }
+
+  function render(item: LayoutItem): ReactNode {
+    const label = itemLabel(item);
+    const extraId = item.id + ':extra';
+    const extrasOpen = openGroups.has(extraId);
+    const open = expanded.has(item.id) || !!query && (chapters.get(item.id)?.some(matches) ?? false);
+    const children = open ? chapters.get(item.id)?.filter(child => visible.has(child.id)) : undefined;
+    return <li key={item.id} className="min-w-0">
+      <div {...dropProps(item.id, false)} id={'mapped-' + item.id} tabIndex={-1}>
+        {selectPages(item.id, label)}
+        <Button variant="ghost" size="compact" icon={open ? ChevronDown : ChevronRight}
+          aria-expanded={open} aria-label={`Toggle ${label}`} onClick={() => onExpand(item.id)} />
+        <Button variant="ghost" size="compact" className="min-w-0 grow justify-start"
+          draggable={item.kind === 'chapter'} onDragStart={event => {
+            onDragNode(item.id);
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', item.id);
+          }}
+          aria-pressed={selected === item.id} onClick={() => onSelect(item.id)}>{label}</Button>
+        {nodeEditor(item)}
+      </div>
+      {open && <ul className="m-0 ms-3 grid min-w-0 list-none gap-1 border-s border-line py-1 ps-2">
+        {openGroups.has(item.id) && <li>{renderPages(item.id, false)}</li>}
+        {children?.map(render)}
+        <li className="min-w-0">
+          <div {...dropProps(item.id, true)}>
+            {selectPages(extraId, label + ' Extras')}
+            <Button variant="ghost" size="compact" icon={extrasOpen ? ChevronDown : ChevronRight}
+              aria-label={label + ' Extras'} aria-expanded={extrasOpen} onClick={() => onTogglePages(extraId)}>Extras</Button>
+          </div>
+          {extrasOpen && <div className="ms-3 grid min-w-0 gap-2 border-s border-line py-1 ps-2">{renderPages(item.id, true)}</div>}
+        </li>
+      </ul>}
+    </li>;
+  }
+
+  return <div aria-label="Publication structure tree" role="group" className="grid min-w-0 gap-1">
+    <ul className="m-0 grid min-w-0 list-none gap-1 p-0">{rows.filter(item => !item.parentId && visible.has(item.id)).map(render)}</ul>
+    {rows.length > chunk && <div className="action-row">
       <Button variant="ghost" size="compact" disabled={start === 0}
-        onClick={() => { setQueryOffset(search); setOffset(start - pageSize); }}>Previous destinations</Button>
-      <span className="text-xs text-muted">{start + 1}–{Math.min(start + pageSize, rows.length)} of {rows.length}</span>
-      <Button variant="ghost" size="compact" disabled={start + pageSize >= rows.length}
-        onClick={() => { setQueryOffset(search); setOffset(start + pageSize); }}>Next destinations</Button>
+        onClick={() => { setQueryOffset(search); setOffset(start - chunk); }}>Previous destinations</Button>
+      <span className="text-xs text-muted">{start + 1}–{Math.min(start + chunk, rows.length)} of {rows.length}</span>
+      <Button variant="ghost" size="compact" disabled={start + chunk >= rows.length}
+        onClick={() => { setQueryOffset(search); setOffset(start + chunk); }}>Next destinations</Button>
     </div>}
   </div>;
 }

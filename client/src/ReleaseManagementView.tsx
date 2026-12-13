@@ -4,7 +4,7 @@ import { SelectionCheckbox } from './InventorySelection';
 import type { Layout } from './ReleaseLayoutEditor';
 import type { ReleaseOverview } from './ReleaseCorrespondenceEditor';
 import { itemLabel } from './ReleaseMappingTrees';
-import { EditReleaseTags, EditSourceTags } from './ReleaseTagsEditor';
+import { censorshipOptions, colorOptions, EditReleaseTags, EditSourceTags, sourceTypeOptions } from './ReleaseTagsEditor';
 import { Select } from './Select';
 import type { MapFile } from './seriesStructure';
 import { Button, Modal, ModalFooter } from './ui';
@@ -71,6 +71,15 @@ export function ReleaseManagementView({ layout, coverUrl, overview, reportedTota
           onChange={event => onChange({ publisher: event.target.value })} /></label>
         <label className="grid gap-1 text-sm sm:col-span-2">Description<textarea value={layout.description ?? ''} maxLength={8000}
           onChange={event => onChange({ description: event.target.value })} /></label>
+        <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0 text-sm sm:col-span-2 lg:grid-cols-3">
+          <legend className="mb-2 font-semibold">Release tags</legend>
+          <Select label="Censorship" value={layout.censorship ?? 'unknown'} options={censorshipOptions}
+            onChange={censorship => onChange({ censorship })} />
+          <Select label="Color" value={layout.color ?? 'unknown'} options={colorOptions}
+            onChange={color => onChange({ color })} />
+          <Select label="Source type" value={layout.sourceType ?? 'unknown'} options={sourceTypeOptions}
+            onChange={sourceType => onChange({ sourceType })} />
+        </fieldset>
       </div>
     </section>
     <section aria-label="Source file tags" className="grid min-w-0 gap-2 rounded-lg border border-line p-3">
