@@ -106,7 +106,8 @@ builder.Services.AddSingleton(services => new LibraryStore(dataDirectory, () =>
 builder.Services.AddSingleton<LibraryScanQueue>();
 builder.Services.AddSingleton<BookReader>();
 builder.Services.AddSingleton<ReaderProfileDetector>();
-builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(), dataDirectory));
+builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(),
+    services.GetRequiredService<BookReader>(), dataDirectory));
 builder.Services.AddProviderModules();
 builder.Services.AddMetadataProviderSources();
 builder.Services.AddSingleton<LibraryMetadataRefresh>();

@@ -203,7 +203,7 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
                   : current.filter(choice => choice.file.id !== file.id))} />
               <span><code>{file.relativePath}</code>
                 {intakeTransfer && !file.intakePath && <small className="block text-muted">
-                  {file.associationConfirmed ? 'Set a chapter or volume first' : 'Confirm series and metadata first'}
+                  {file.associationConfirmed ? 'Check the configured intake target' : 'Confirm series and metadata first'}
                 </small>}</span>
             </label>
           </li>)}

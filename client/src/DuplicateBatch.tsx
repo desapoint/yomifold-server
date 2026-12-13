@@ -6,10 +6,12 @@ import type { Chapter, CoverageChapter, CoverageFile, CoverageVolume } from './d
 import { postFileOperation } from './FileOperations';
 import type { Operation } from './FileOperations';
 import { Button, Modal, ModalFooter } from './ui';
+import type { ArchivePageCoverage } from './useArchiveEvidence';
 
 export const MAX_MARKED_FILES = 50;
 type Pair = { source: CoverageFile; keep: CoverageFile };
-type Impact = { retainedPath: string; volume: string | null; chapters: Chapter[]; language: string | null; edition: string | null };
+type Impact = { retainedPath: string; volume: string | null; chapters: Chapter[]; language: string | null; edition: string | null;
+  archive?: ArchivePageCoverage | null };
 type Preview = Pair & { plan?: Operation | null; impact?: Impact | null; error?: string | null };
 type BatchPreview = Pick<Preview, 'plan' | 'impact' | 'error'> & { index: number };
 type BatchResult = { id: string; result: Operation | null; error: string | null };
@@ -213,6 +215,12 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
                 impact.language ? `Language ${impact.language}` : 'Language unknown',
                 impact.edition ? `Edition ${impact.edition}` : 'Edition unknown',
               ].filter(Boolean).join(' · ')}</span>}
+              {impact?.archive && <details className="text-muted">
+                <summary className="cursor-pointer">{impact.archive.pageCount} pages retained · {impact.archive.unmappedPages} outside verified chapter ranges</summary>
+                <ul className="mb-0 pl-5">{impact.archive.ranges.map(range => <li key={range.chapterId}>
+                  {range.volume && `Volume ${range.volume} · `}Chapter {range.chapter} · pages {range.firstPage + 1}–{range.lastPage + 1}
+                </li>)}</ul>
+              </details>}
               {plan && <span className="font-mono text-xs text-muted">{plan.target}</span>}
               {(problem || result?.error) && <span role="status" className="text-warning">{problem ?? result?.error}</span>}
               {result?.result?.state === 'completed' && <span className="text-positive">Quarantined · Restore from file operation history</span>}

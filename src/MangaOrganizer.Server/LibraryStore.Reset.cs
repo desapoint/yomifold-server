@@ -54,6 +54,8 @@ internal sealed partial class LibraryStore
         new("structure_candidate_group", "Publication candidate proposals", SelectedRoot, "root_id, location_id, group_key, revision"),
         new("structure_path_snapshot", "Indexed structure path history", SelectedRoot, "root_id, location_id, revision"),
         new("structure_folder_context", "Indexed structure folder context", SelectedRoot, "root_id, relative_path"),
+        new("yomi_catalog_projection", "Cached mobile chapter lists", SelectedRoot, "root_id, series_key"),
+        new("yomi_virtual_chapter", "Active mobile chapter links", SelectedRoot + " AND active", "root_id, id", "active = 0"),
         new("library_file", "Indexed files", SelectedRoot, "root_id, relative_path"),
         new("library_root", "Folder scan records", SelectedState, "id", ClearScanState),
     ];
@@ -63,6 +65,7 @@ internal sealed partial class LibraryStore
         new("reading_progress_event", "Reading progress events", "owner_id = $owner", "content_id, update_id"),
         new("reading_progress", "Saved reading positions and file completion", "owner_id = $owner", "content_id"),
         new("reader_mapped_progress", "Saved chapter and release positions", "owner_id = $owner", "window_id"),
+        new("provisional_chapter_read", "Provisional chapter progress", "owner_id = $owner", "work_key, slot"),
         new("canonical_chapter_state", "Canonical chapter reading status", "owner_id = $owner AND (completed IS NOT NULL OR imported_completed IS NOT NULL)", "chapter_id",
             "completed = NULL, completion_members = NULL, imported_completed = NULL"),
         new("volume_completion", "Volume reading status", "owner_id = $owner", "work_key, volume"),

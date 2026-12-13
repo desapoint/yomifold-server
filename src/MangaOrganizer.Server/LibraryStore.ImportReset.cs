@@ -69,6 +69,7 @@ internal sealed partial class LibraryStore
             CREATE UNIQUE INDEX temp.reset_import_content_id ON reset_import_content(id);
             DELETE FROM inferred_volume_chapters WHERE content_id IN (SELECT id FROM reset_import_content);
             DELETE FROM content_chapter WHERE content_id IN (SELECT id FROM reset_import_content);
+            DELETE FROM structure_archive_extraction WHERE content_id IN (SELECT id FROM reset_import_content);
             DELETE FROM release_tag WHERE content_id IN (SELECT id FROM reset_import_content);
             UPDATE library_content SET archive_page_count = NULL, manual_volume = NULL
             WHERE id IN (SELECT id FROM reset_import_content);

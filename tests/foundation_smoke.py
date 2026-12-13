@@ -102,6 +102,7 @@ class Browser:
 def drop_yomi_registry_schema(database):
     # Synthetic downgrades through version 99 also remove the later release tables.
     database.execute("DROP TABLE IF EXISTS provisional_chapter_read")
+    database.execute("DROP INDEX IF EXISTS library_file_mobile_source")
     database.execute("DROP TABLE IF EXISTS provisional_chapter_number")
     database.execute("DROP TABLE IF EXISTS reader_release_policy")
     database.execute("DROP TABLE IF EXISTS publication_release_assignment")
@@ -4408,9 +4409,9 @@ def verify_library_releases(owner, root, path, *, filesystem_mutations=True):
     assert "unverified" in excluded(plan)[unresolved_volume.name]
     assert all(file.is_file() for file in (direct, volume_path, bundle, cover)), "Preview leaves files in place"
     _, complete = review("library-chapters", ["1:2", "1:4"])
-    assert paths(complete) == {direct.name, volume_path.name} and bundle.name in excluded(complete)
+    assert paths(complete) == {direct.name} and "share an archive" in excluded(complete)[volume_path.name]
     _, collection_plan = review("library-chapters", ["1:2", "1:4", "2:5"])
-    assert bundle.name in paths(collection_plan)
+    assert bundle.name in excluded(collection_plan) and "share an archive" in excluded(collection_plan)[bundle.name]
     protected_selection, only_protected = review("library-chapters", ["1:4", "3:3"])
     assert not only_protected["items"] and volume_path.name in excluded(only_protected)
     assert excluded(only_protected)["Chapter 3 (volume 3)"] == "No indexed file covers this entry."
@@ -4433,7 +4434,7 @@ def verify_library_releases(owner, root, path, *, filesystem_mutations=True):
                   body={"edition": "Reviewed fixture", "volume": "1", "chapters": ["2", "4"],
                         "contentIds": [locations[names[3]]["contentId"]]})
     _, verified_archive = review("library-chapters", ["1:2", "1:4"])
-    assert unresolved_volume.name in paths(verified_archive)
+    assert "share an archive" in excluded(verified_archive)[unresolved_volume.name]
 
     selection, plan = review("library-volumes", ["1"])
     assert paths(plan) == {direct.name, volume_path.name, unresolved_volume.name}
@@ -5621,7 +5622,7 @@ def verify_routed_intake(owner, media, source, target):
     owner.request(volume_url + "/metadata", 200, method="PUT", token=owner.csrf(),
                   body={"title": "Unnumbered Fixture", "kind": "manga"})
     draft = {**ready_plan, "fileId": no_number["id"], "targetPath": unnumbered.name}
-    preview(draft, 409)
+    assert preview(draft)["target"].endswith(unnumbered.name)
     whole_volume = {"contentId": no_number["contentId"], "volume": "07", "chapters": [], "wholeVolume": True}
     owner.request(volume_url + "/coverage", 204, method="PUT", token=owner.csrf(), body=whole_volume)
     owner.scan(source_id)
@@ -5633,7 +5634,7 @@ def verify_routed_intake(owner, media, source, target):
     (release,) = json.loads(owner.request(volume_url + "/volume-releases?volume=7&published=true", 200))
     assert release["contentId"] == no_number["contentId"] and release["unresolvedVolume"]
     owner.request(volume_url + "/coverage", 204, method="PUT", token=owner.csrf(), body={**whole_volume, "volume": "", "wholeVolume": False})
-    preview(draft, 409)
+    assert preview(draft)["target"].endswith(unnumbered.name)
     owner.request(volume_url + "/coverage", 204, method="PUT", token=owner.csrf(), body=whole_volume)
     volume_target = media / "archive" / volume_item["intakePath"]
     # Match the other managed fixture folders shared by the host and the non-root Docker user.
@@ -6851,6 +6852,11 @@ def verify_maintenance_resets(executable, fixture):
                 UNION ALL SELECT owner_id, 'fixture-work', 'rtl', 'single', 'page', 100, 15 FROM reading_progress
                 """)
             db.execute("INSERT INTO series_collection VALUES (?, 'Reset collection', NULL)", (uuid4().hex,))
+            db.execute("INSERT INTO provisional_chapter_number VALUES ('fixture-work', 4, 0, '3.5')")
+            db.execute("""
+                INSERT INTO provisional_chapter_read(owner_id, work_key, slot)
+                SELECT owner_id, 'fixture-work', 4 FROM reading_progress
+                """)
             db.execute("""
                 INSERT INTO series_metadata_provider (series_id, provider, external_id)
                 SELECT id, 'anilist', '934' FROM series_metadata WHERE title = 'Reset Fixture'
@@ -6878,11 +6884,14 @@ def verify_maintenance_resets(executable, fixture):
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []
             assert db.execute("SELECT work_key FROM reader_preference ORDER BY work_key").fetchall() == [("",), ("reader-profile/manga",)]
             for table in ("content_metadata", "series_metadata", "series_metadata_provider", "series_collection",
-                          "reading_progress", "canonical_chapter_state", "library_addition", "metadata_suggestion"):
+                          "reading_progress", "canonical_chapter_state", "library_addition", "metadata_suggestion",
+                          "provisional_chapter_number", "provisional_chapter_read", "yomi_virtual_chapter", "yomi_catalog_projection"):
                 assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
         with closing(sqlite3.connect(backup_root / complete["backupDirectory"] / "organizer.sqlite")) as backup:
             assert backup.execute("SELECT completed FROM reading_progress").fetchone() == (1,)
             assert backup.execute("SELECT COUNT(*) FROM series_metadata_provider").fetchone() == (1,)
+            assert backup.execute("SELECT label FROM provisional_chapter_number").fetchone() == ("3.5",)
+            assert backup.execute("SELECT slot FROM provisional_chapter_read").fetchone() == (4,)
 
         for root in (target_id, source_id):
             owner.scan(root, full=True)

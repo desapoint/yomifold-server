@@ -59,8 +59,9 @@ internal static class DuplicateEndpoints
         operations.MapGet("/duplicates/{root:guid}/{fileId}", (Guid root, string fileId, ManagedFileOperations manager) =>
             IsFileId(fileId) && manager.ReviewDuplicates(root, fileId.ToLowerInvariant()) is { } comparison ? Results.Ok(comparison) : Results.NotFound());
 
-        operations.MapGet("/duplicates/{root:guid}/{fileId}/archive", (Guid root, string fileId, ManagedFileOperations manager) =>
-            IsFileId(fileId) && manager.ReviewArchive(root, fileId.ToLowerInvariant()) is { } evidence ? Results.Ok(evidence) : Results.NotFound());
+        operations.MapGet("/duplicates/{root:guid}/{fileId}/archive", (Guid root, string fileId, ManagedFileOperations manager, CancellationToken cancellation) =>
+            IsFileId(fileId) && manager.ReviewArchive(root, fileId.ToLowerInvariant(), cancellation, includePageCoverage: true) is { } evidence
+                ? Results.Ok(evidence) : Results.NotFound());
         operations.MapGet("/duplicates/{root:guid}/{fileId}/alternative", (Guid root, string fileId, LibraryStore store) =>
             IsFileId(fileId) && store.ReadReleaseAlternative(root, fileId.ToLowerInvariant()) is { } review ? Results.Ok(review) : Results.NotFound());
         operations.MapPut("/duplicates/{root:guid}/{fileId}/alternative", async (Guid root, string fileId, AlternativeChange change,

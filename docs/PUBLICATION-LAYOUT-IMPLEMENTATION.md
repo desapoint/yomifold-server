@@ -141,7 +141,15 @@ The [Android 15 emulator run](https://github.com/desapoint/yomifold-server/actio
 - Stock Mihon 0.21.3 with Yomi Server extension 1.6.3 browsed and refreshed the catalog, downloaded all three pages of a bounded chapter byte for byte, and reopened it offline at page 2 with the image cache cleared. The same emulator verified the independent export's chapter order and reordered physical pages.
 - Yomifold Android used its built-in source and passed the same reading, download, refresh and offline tests. The test installed beta `0.1.0-beta.2026121201` over `0.1.0-beta.2026120501` with the download and local position already saved. After the upgrade, one chapter entry remained and offline playback resumed at page 2.
 
+## T12 Duplicate and publication lifecycle
+
+Duplicate review uses canonical chapter IDs when resolved, so reviewed aliases share a comparison and distinct chapter identities can keep the same displayed number. The archive inspector shows verified page ranges and pages outside those ranges. Chapter-level deletion protects shared archives. Exact-copy quarantine still checks both physical files, current assignments, hardlinks, and saved layout references.
+
+Confirmed Import files can transfer before their numbering is known. Unnumbered archives keep their original relative path in the transfer proposal. Catalog resets and root removal invalidate their mobile projections while retaining prior link IDs for matched source pages. Import evidence reset removes archive extraction for exclusively pending content so the next scan extracts it again. Full reset clears mobile projections, virtual entries, provisional numbering, and provisional reading marks. Reading-progress reset clears provisional reading marks for the current owner and preserves reviewed numbering.
+
+The T12 integration test covers canonical alias matches, duplicate decision invalidation, verified decimal chapter ranges, and shared archive protection. T19 covers transfer and restore without numbering. T08 covers stable chapter URLs through renames and retirement after a folder changes role or loses the archive. The foundation reset test checks that the backup retains the provisional state cleared by the full reset.
+
 ## Remaining gates
 
 - [x] T10 and T21 emulator qualification for preserved local progress and downloads, chapter-only continuation and the stock Mihon export.
-- [ ] T12–T15: duplicate and reset integration, authorization and performance measurements, upgrade validation, documentation and audit export.
+- [ ] T13–T15: authorization and performance measurements, upgrade validation, documentation and audit export.

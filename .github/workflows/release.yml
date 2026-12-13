@@ -130,6 +130,7 @@ jobs:
           python tests/t06_numbering_review.py --app "$executable"
           python tests/t07_chapter_titles.py --app "$executable"
           python tests/t08_reader_offsets.py --app "$executable"
+          python tests/t12_publication_lifecycle.py --app "$executable"
           python tests/t18_release_mapping.py --app "$executable"
           python tests/t19_release_intake.py --app "$executable"
           python tests/t20_release_deletion.py --app "$executable"

@@ -1,6 +1,6 @@
 import { comparePublicationLabels } from './publicationLabelOrder.ts';
 
-export type Chapter = { volume: string | null; chapter: string; source?: string };
+export type Chapter = { volume: string | null; chapter: string; source?: string; canonicalId?: string };
 export type CoverageFile = {
   rootId: string; fileId: string; seriesKey?: string; relativePath: string; fullPath: string; format: string; size: number;
   sha256: string | null; volume: string | null; volumeArchive: boolean; hasCover: boolean; seriesCoverKey: string | null; quarantineBlock?: string | null; chapters: Chapter[];
@@ -24,7 +24,8 @@ const paletteDistances = coveragePalette.map(([lightness, chroma, hue]) =>
     ((lightness - otherLightness) / 100) ** 2 + chroma ** 2 + otherChroma ** 2 -
     2 * chroma * otherChroma * Math.cos((hue - otherHue) * Math.PI / 180)));
 
-export const chapterKey = (chapter: Chapter) => `${chapter.volume ?? ''}:${chapter.chapter}`;
+export const chapterKey = (chapter: Chapter) => chapter.canonicalId ?? chapterTuple(chapter);
+const chapterTuple = (chapter: Chapter) => `${chapter.volume ?? ''}:${chapter.chapter}`;
 const volumeKey = (volume: string) => `volume/${volume}`;
 export const coverageNumber = (cell: CoverageCell) => cell.kind === 'volume' ? cell.volume : cell.chapter;
 export const coverageTitle = (cell: CoverageCell) => cell.kind === 'volume' ? `Volume ${cell.volume}` :
@@ -50,15 +51,20 @@ export function byteGroups(files: CoverageFile[]) {
 
 export function chapterCoverage(files: CoverageFile[], expected: Chapter[]): CoverageChapter[] {
   const map = new Map<string, { chapter: Chapter; files: CoverageFile[] }>();
-  for (const chapter of expected) map.set(chapterKey(chapter), { chapter, files: [] });
+  const observed = new Set<string>();
   for (const file of files) {
     for (const chapter of file.chapters) {
       const key = chapterKey(chapter);
+      observed.add(chapterTuple(chapter));
       const entry = map.get(key);
       if (entry) {
         if (entry.files.at(-1)?.fileId !== file.fileId) entry.files.push(file);
       } else map.set(key, { chapter, files: [file] });
     }
+  }
+  for (const chapter of expected) {
+    const key = chapterKey(chapter);
+    if (!map.has(key) && (chapter.canonicalId || !observed.has(chapterTuple(chapter)))) map.set(key, { chapter, files: [] });
   }
   return [...map].map(([key, entry]): CoverageChapter => ({ ...entry.chapter, kind: 'chapter', key, files: entry.files,
     state: cellState(entry.files),
@@ -148,8 +154,8 @@ export function fileColors(files: CoverageFile[], kind: CoverageCell['kind']) {
 
 function sameChapterList(a: CoverageFile, b: CoverageFile) {
   if (a.chapters.length !== b.chapters.length) return false;
-  const chapters = new Set(a.chapters.map(chapterKey));
-  return b.chapters.every(chapter => chapters.has(chapterKey(chapter)));
+  const chapters = new Set(a.chapters.map(chapterTuple));
+  return b.chapters.every(chapter => chapters.has(chapterTuple(chapter)));
 }
 
 export function sameVolume(a: CoverageFile, b: CoverageFile) {

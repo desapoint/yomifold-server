@@ -1,7 +1,7 @@
 namespace MangaOrganizer.Server;
 
 internal sealed record ArchiveMetadataField(string Label, string Value);
-internal sealed record ArchiveEvidence(int ImagePages, IReadOnlyList<ArchiveMetadataField> ComicInfo);
+internal sealed record ArchiveEvidence(int ImagePages, IReadOnlyList<ArchiveMetadataField> ComicInfo, DuplicatePageCoverage? Coverage);
 
 internal sealed partial class ManagedFileOperations
 {
@@ -13,9 +13,9 @@ internal sealed partial class ManagedFileOperations
         ("ScanInformation", "Scan information"), ("ScanlationGroup", "Release group"),
     ];
 
-    public ArchiveEvidence? ReviewArchive(Guid root, string fileId)
+    public ArchiveEvidence? ReviewArchive(Guid root, string fileId, CancellationToken cancellation = default, bool includePageCoverage = false)
     {
-        var indexed = store.ReadDuplicateFile(root, fileId);
+        var indexed = store.ReadDuplicateFile(root, fileId, readCoverage: false);
         if (indexed is null || !ArchivePages.Supports(indexed.Format) ||
             MediaFiles.Resolve(indexed.RootPath, indexed.RelativePath) is not { } file) return null;
 
@@ -35,7 +35,8 @@ internal sealed partial class ManagedFileOperations
                         if (value is { Length: > 0 }) fields.Add(new(label, value.Length > 300 ? value[..300] + "…" : value));
                     }
                 }
-                return new(ArchivePages.Entries(archive).Count(), fields);
+                var coverage = includePageCoverage ? ReadDuplicatePageCoverage(indexed, cancellation) : null;
+                return new(ArchivePages.Entries(archive).Count(), fields, coverage);
             });
         }
         catch (Exception error) when (ArchivePages.IsUnreadable(error))

@@ -9,7 +9,7 @@ internal sealed record FileOperationView(Guid Id, string State, string Source, s
     string? Recovery, string? Message, IReadOnlyList<FileOperationCoverView> Covers, string Kind, string SeriesKey);
 internal sealed class FileOperationException(string message) : Exception(message);
 
-internal sealed partial class ManagedFileOperations(LibraryStore store, string dataDirectory) : IDisposable
+internal sealed partial class ManagedFileOperations(LibraryStore store, BookReader books, string dataDirectory) : IDisposable
 {
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -42,7 +42,7 @@ internal sealed partial class ManagedFileOperations(LibraryStore store, string d
             if (request.SourceRoot == request.TargetRoot)
                 throw new FileOperationException("Confirmed files in this folder appear in Library without a transfer.");
             if (!store.CanPreviewIntakeTransfer(request.SourceRoot, request.TargetRoot, file.Id, file.ContentId))
-                throw new FileOperationException("Confirm the series and metadata, set a chapter or volume, and check the saved intake target.");
+                throw new FileOperationException("Confirm the series and metadata and check the saved intake target.");
         }
         else if (request.SourceRoot != request.TargetRoot && store.RequiresIntakeTransfer(request.SourceRoot))
         {
