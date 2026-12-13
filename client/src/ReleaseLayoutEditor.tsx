@@ -14,6 +14,7 @@ import { ReleaseCorrespondenceView } from './ReleaseCorrespondenceView';
 import { ReleaseDeletionDialog } from './ReleaseDeletionDialog';
 import { CopyReleaseChaptersDialog, ReleaseCoverageSummary, ReleaseManagementView } from './ReleaseManagementView';
 import { ReleaseSequencePreview } from './ReleaseSequencePreview';
+import { EditReleaseTags, EditSourceTags } from './ReleaseTagsEditor';
 import type { MapFile } from './seriesStructure';
 import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
@@ -30,7 +31,7 @@ type MihonExport = { releaseId: string; order: 'layout' | 'number'; numbering: '
 type Draft = { baseline: Layout | null; revision: number; current: Layout; defaultSources?: DefaultSources };
 type Edit = { before: Record<string, Layout>; after: Record<string, Layout> };
 const visibleLimit = 80;
-const assignmentModes = [{ value: 'move', label: 'Move' }, { value: 'add', label: 'Add' }] as const;
+const assignmentModes = [{ value: 'add', label: 'Add' }, { value: 'move', label: 'Move' }] as const;
 
 type Location = { releaseId: string; id: string; parentId?: string | null; extra: boolean; manifest: string; index: number };
 type Book = { manifestFingerprint: string; pageCount: number; spans: SourceSpan[]; roles: Record<number, string>;
@@ -39,8 +40,9 @@ type SourceRange = { fileId: string; first?: number; last?: number };
 type MappingRequest = { sources: SourceRange[]; destination: string | null };
 type MappingResult = { layout: Layout; assigned: number; unresolved: number;
   issues: { fileId: string; page?: number; message: string; canReview: boolean }[] };
-const structureViews = [{ value: 'mapping', label: 'Publication mapping' },
-  { value: 'correspondence', label: 'Release correspondence' }, { value: 'management', label: 'Release management' }] as const;
+const structureViews = [{ value: 'mapping', label: 'Map pages' },
+  { value: 'correspondence', label: 'Correspondence' }, { value: 'management', label: 'Manage release' }] as const;
+const mappingPanes = [{ value: 'source', label: 'Source files' }, { value: 'structure', label: 'Release layout' }] as const;
 export type ReleaseWorkspaceView = typeof structureViews[number]['value'];
 const filters = [{ value: 'unassigned', label: 'Unassigned' }, { value: 'assigned', label: 'Assigned' }, { value: 'all', label: 'All' }] as const;
 const sourceScopes = [{ value: 'series', label: 'Entire series' }, { value: 'file', label: 'Current file' },
@@ -89,6 +91,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [maximized, setMaximized] = useState(false);
   const [panelWidth, setPanelWidth] = useState(38);
   const [view, setView] = useState<ReleaseWorkspaceView>(initialView);
+  const [mappingPane, setMappingPane] = useState<typeof mappingPanes[number]['value']>('source');
+  const tagsEdited = useRef(false);
   const [filter, setFilter] = useState<typeof filters[number]['value']>('all');
   const [includeOther, setIncludeOther] = useState(false);
   const [sourceSearch, setSourceSearch] = useState('');
@@ -216,6 +220,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const assignedToRelease = useMemo(() => new Set(assignedSources.filter(source => source.releaseId === selected)
     .map(source => source.fileId)), [assignedSources, selected]);
   const mappedInDraft = useMemo(() => new Set(layout?.items.flatMap(item => item.page ? [item.page.contentId] : [])), [layout]);
+  const releaseSourceFiles = useMemo(() => files.filter(file => file.contentId &&
+    (assignedToRelease.has(file.id) || mappedInDraft.has(file.contentId))), [assignedToRelease, files, mappedInDraft]);
+  const releaseSourceIds = useMemo(() => new Set(releaseSourceFiles.map(file => file.id)), [releaseSourceFiles]);
   const unmappedAssignedFiles = files.filter(file => assignedToRelease.has(file.id) && file.contentId && !mappedInDraft.has(file.contentId));
   const mappedVolumeContents = useMemo(() => {
     const volumes = new Set(nodes.filter(item => item.kind === 'volume' && item.label === effectiveVolume).map(item => item.id));
@@ -224,10 +231,10 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }, [effectiveVolume, layout, nodes]);
   const scopedFiles = useMemo(() => files.filter(file => file.contentId && (
     sourceScope === 'series' || sourceScope === 'file' && file.id === selectedFile ||
-    sourceScope === 'release' && assignedToRelease.has(file.id) ||
+    sourceScope === 'release' && releaseSourceIds.has(file.id) ||
     sourceScope === 'selected' && checkedFiles.has(file.id) || sourceScope === 'volume' &&
       (file.coverage?.volume === effectiveVolume || mappedVolumeContents.has(file.contentId)))),
-    [assignedToRelease, checkedFiles, effectiveVolume, files, mappedVolumeContents, selectedFile, sourceScope]);
+    [checkedFiles, effectiveVolume, files, mappedVolumeContents, releaseSourceIds, selectedFile, sourceScope]);
   const sourceEntries = useMemo(() => {
     const inScope = new Set(scopedFiles.map(file => file.id));
     return files.filter(file => file.contentId && (file.id === revealFile || inScope.has(file.id) &&
@@ -472,6 +479,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     const preceding = drafts[target.releaseId]?.current.items.find(item => item.id === target.parentId)?.parentId;
     if (preceding) setExpandedVolumes(current => new Set([...current, preceding]));
     setView('mapping');
+    setMappingPane('structure');
     chooseDestination((target.parentId ?? '') + (target.extra ? ':extra' : ''));
     setRevealMapped(target.id);
     setLocationsToShow(null);
@@ -482,6 +490,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     const file = page && files.find(file => file.contentId === page.contentId);
     if (!page || !file) return setError('The mapped source is no longer in this series.');
     setView('mapping');
+    setMappingPane('source');
     chooseFile(file.id, page.index);
   }
 
@@ -503,6 +512,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
 
   function openChapterMapping(release: string, chapter: string) {
     if (release !== selected) select(release);
+    setMappingPane('structure');
     chooseDestination(chapter);
     setView('mapping');
   }
@@ -824,8 +834,13 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }
 
   function onClose() {
-    if (removedPaths.size > 0) onInventoryChanged();
+    if (tagsEdited.current || removedPaths.size > 0) onInventoryChanged();
     closeEditor();
+  }
+
+  function tagsSaved() {
+    // Refresh the inventory on close so a tag save cannot unmount an unsaved layout draft.
+    tagsEdited.current = true;
   }
 
   function close() {
@@ -834,21 +849,18 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     else onClose();
   }
 
-  return <Modal title="Release layouts" wide onClose={close}
+  return <Modal title="Release layouts" wide onClose={close} bodyClassName="lg:px-6"
     className={maximized ? '!m-0 !h-dvh !max-h-dvh !w-screen !max-w-none !rounded-none' : '!w-[min(86rem,calc(100%-2rem))]'}>
     {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
-    {view === 'mapping' && mappingNotice && <p role="status" className="m-0 rounded-lg border border-line bg-inset px-3 py-2 text-sm">{mappingNotice}</p>}
     <fieldset disabled={saving || mapping} className="grid min-w-0 gap-4 border-0 p-0"
       onDragEnd={() => { setSourceDrag(null); setDragged(null); }}>
-      <div className="action-row">
-        <SegmentedControl label="Release workspace" value={view} options={structureViews} onChange={setView} />
-        <Button icon={maximized ? Minimize2 : Maximize2} variant="ghost" aria-label={maximized ? 'Restore workspace size' : 'Maximize workspace'}
+      <div className="action-row sticky top-0 z-10 justify-between border-b border-line bg-panel pb-2">
+        <SegmentedControl label="Release workspace" value={view} options={structureViews} onChange={setView} compactOnNarrowScreens />
+        <Button icon={maximized ? Minimize2 : Maximize2} variant="ghost" size="compact"
+          aria-label={maximized ? 'Restore workspace size' : 'Maximize workspace'}
           onClick={() => setMaximized(value => !value)} />
-        {view === 'mapping' && <label className="hidden items-center gap-2 text-sm md:flex">Source panel width
-          <input type="range" min="25" max="60" value={panelWidth} onChange={event => setPanelWidth(+event.target.value)} />
-        </label>}
       </div>
-      <div className="action-row">
+      <div className="action-row items-end">
         {releases.length > 0 && <Select label="Release" value={selected} onChange={select}
           options={releases.map(release => ({ value: release.id, label: drafts[release.id]?.current.name ?? release.name }))} />}
         {view !== 'correspondence' && <Button icon={Plus} variant="secondary" onClick={() => create()}>New release</Button>}
@@ -894,12 +906,14 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
           {!savedCoverageApplies && <span className="text-muted">Counts reflect the saved revision.</span>}
         </> : <span role="status">Checking release coverage…</span>}
       </section>}
-      {view === 'management' && layout && <ReleaseManagementView layout={layout} coverUrl={coverUrl}
+      {view === 'management' && layout && <ReleaseManagementView key={selected} layout={layout} coverUrl={coverUrl}
         overview={draftCoverage ?? overview ?? undefined} reportedTotal={reportedTotal}
         showSavedCoverage={!savedCoverageApplies && !draftCoverage}
         checking={checkingDraft || !!draft?.baseline && !overview && !error}
         onPreview={!savedCoverageApplies && !draftCoverage && !!layout.name.trim() ? () => void previewCoverage() : undefined}
-        onChange={changes => update({ ...layout, ...changes })} onMapping={() => setView('mapping')} onCorrespondence={() => setView('correspondence')} />}
+        rootId={rootId} sourceFiles={releaseSourceFiles} onSignedOut={onSignedOut} onTagsSaved={tagsSaved}
+        onChange={changes => update({ ...layout, ...changes })}
+        onMapping={() => { setMappingPane('source'); setView('mapping'); }} onCorrespondence={() => setView('correspondence')} />}
       {view === 'correspondence' && layout && <ReleaseCorrespondenceView url={url} release={selected} items={layout.items}
         overview={currentCoverage} portions={layout.correspondence ?? []}
         peerOptions={releases.filter(release => release.id !== selected && (release.revision > 0 || release.isDefault))
@@ -913,32 +927,112 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
         onAdd={portion => update({ ...layout, correspondence: [...(layout.correspondence ?? []), { ...portion, id: releaseId() }] })}
         onRemove={id => update({ ...layout, correspondence: layout.correspondence?.filter(portion => portion.id !== id) })}
         onExclusive={() => { if (activeChapter) editItem(activeChapter, { exclusive: !activeChapter.exclusive }); }} />}
-      {view === 'mapping' && layout && <div className="grid gap-4 md:grid-cols-[minmax(0,var(--mapping-sources))_minmax(0,1fr)]"
-        style={{ '--mapping-sources': `${panelWidth}%` } as React.CSSProperties}>
+      {view === 'mapping' && layout && <div className="grid min-w-0 gap-3">
+        <section aria-label="Place in this release" className="grid min-w-0 gap-3 rounded-xl border border-line bg-inset p-3">
+          <div className="action-row justify-between">
+            <h3 className="m-0 text-sm">Place pages</h3>
+            <Button variant="secondary" size="compact" icon={Plus} onClick={() => setVolumeNumber('')}>Add volume</Button>
+          </div>
+          <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+            <div className="grid min-w-0 content-start gap-2">
+              {showSourceDetails && source ? <>
+                <div className="action-row justify-between">
+                  <div className="min-w-0">
+                    <p className="m-0 text-sm font-semibold wrap-anywhere" title={source.relativePath}>{source.relativePath.split('/').at(-1)}</p>
+                    {book && <p className="m-0 text-xs text-muted">{assigned} of {book.pageCount} pages assigned in this release</p>}
+                  </div>
+                  <EditReleaseTags rootId={rootId} fileId={source.id} onSignedOut={onSignedOut} onSaved={tagsSaved} />
+                </div>
+                {book ? <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="grid min-w-0 gap-1 text-sm">First page<input type="number" min="1" max={book.pageCount}
+                      value={first} onChange={event => setFirst(event.target.value)} /></label>
+                    <label className="grid min-w-0 gap-1 text-sm">Last page<input type="number" min={first || '1'} max={book.pageCount}
+                      value={last} onChange={event => setLast(event.target.value)} /></label>
+                  </div>
+                  <div className="action-row">
+                    <Button variant="secondary" size="compact" icon={Image} onClick={() => setPickSource('first')}>Pick first page</Button>
+                    <Button variant="secondary" size="compact" onClick={() => setPickSource('last')}>Pick last page</Button>
+                    <Button variant="ghost" size="compact" onClick={() => { setFirst('1'); setLast(String(book.pageCount)); }}>Whole file</Button>
+                  </div>
+                </> : <p role="status" className="m-0 text-sm text-muted">Checking source pages…</p>}
+              </> : <p className="m-0 text-sm text-muted">Choose a source file to place pages.
+                <span className="hidden lg:inline"> You can also drag a file onto a volume or chapter.</span></p>}
+            </div>
+            <div className="grid min-w-0 content-start gap-2">
+              {destinationOptions.length > 50 && <label className="grid gap-1 text-sm">Find destination
+                <input type="search" value={destinationSearch} onChange={event => setDestinationSearch(event.target.value)} />
+              </label>}
+              <Select label="Destination" value={currentDestination} options={[
+                { value: 'choose', label: 'Choose a volume, chapter or series' },
+                { value: 'series', label: 'Series pages' }, { value: ':extra', label: 'Series · Extras' },
+                ...(parent ? [{ value: currentDestination, label: destinationLabel(parent, extras) }] : []),
+                ...visibleDestinations,
+              ]} onChange={value => chooseDestination(value === 'choose' ? null : value === 'series' ? '' : value)} />
+              {!!suggestedVolume && suggestedVolumeNode?.id !== parent && <Button variant="secondary" size="compact"
+                className="justify-self-start" onClick={() => useVolume(suggestedVolume)}>
+                {suggestedVolumeNode ? 'Use' : 'Add and use'} Volume {suggestedVolume}</Button>}
+              <SegmentedControl label="Page assignment mode" value={assignmentMode} options={assignmentModes} onChange={setAssignmentMode} />
+              <p className="m-0 text-xs text-muted">{assignmentMode === 'add'
+                ? 'Add keeps existing page assignments.'
+                : moveFrom ? 'Move transfers pages that belong to the selected release.'
+                  : 'Move can reassign pages within this release.'}</p>
+              {assignmentMode === 'move' && <Select label="Move from" value={moveFrom} onChange={setMoveFrom}
+                options={[{ value: '', label: 'This release' }, ...releases.filter(release => release.id !== selected).map(release => ({
+                  value: release.id, label: drafts[release.id]?.current.name ?? release.name }))]} />}
+            </div>
+          </div>
+          {showSourceDetails && book && <div className="action-row justify-between border-t border-line pt-2">
+            <p role="status" className="m-0 text-xs text-muted">{validRange
+              ? first === last ? `Page ${first} selected` : `Pages ${first}–${last} selected (${+last - +first + 1})`
+              : `Choose an ordered range from 1 to ${book.pageCount}.`}</p>
+            <Button disabled={!validRange || !hasDestination} onClick={() => placePages(parent, extras, [sourceRange])}>
+              {assignmentMode === 'add' ? 'Add' : 'Move'} pages to {hasDestination ? destinationLabel(parent, extras) : 'destination'}</Button>
+          </div>}
+          {checkedFiles.size > 0 && <div className="action-row border-t border-line pt-2">
+            <Button variant="secondary" size="compact" disabled={!hasDestination} onClick={() => placePages(parent, extras, [...checkedFiles].map(fileId => ({ fileId })))}>
+              {assignmentMode === 'add' ? 'Add' : 'Move'} {checkedFiles.size} selected {checkedFiles.size === 1 ? 'file' : 'files'}</Button>
+            <EditSourceTags rootId={rootId} fileIds={[...checkedFiles]} label="Edit selected tags" compact
+              onSignedOut={onSignedOut} onSaved={tagsSaved} />
+            <Button variant="ghost" size="compact" onClick={() => setCheckedFiles(new Set())}>Clear selection</Button>
+          </div>}
+          {mappingNotice && <p role="status" className="m-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm">{mappingNotice}</p>}
+        </section>
+        <div className="action-row justify-between">
+          <div className="lg:hidden"><SegmentedControl label="Mapping panels" value={mappingPane}
+            options={mappingPanes} onChange={setMappingPane} /></div>
+          <label className="ms-auto hidden items-center gap-2 text-sm text-muted lg:flex">Source panel width
+            <input className="accent-accent" type="range" min="25" max="60" value={panelWidth} onChange={event => setPanelWidth(+event.target.value)} />
+          </label>
+        </div>
+        <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,var(--mapping-sources))_minmax(0,1fr)]"
+          style={{ '--mapping-sources': `${panelWidth}%` } as React.CSSProperties}>
         <section aria-label="Source files"
-          className="grid min-w-0 content-start gap-3 overflow-auto rounded-lg border border-line p-3 md:max-h-[58dvh]">
+          className={`${mappingPane === 'source' ? 'grid' : 'hidden'} min-w-0 content-start gap-3 rounded-xl border border-line p-3 lg:grid lg:max-h-[52dvh] lg:overflow-auto`}>
           <h3 className="m-0 text-sm">Source files</h3>
           <div className="action-row">
             <Select label="Source scope" value={sourceScope} options={sourceScopes.filter(({ value }) =>
               value === sourceScope || value === 'series' || value === 'file' && !!source || value === 'selected' && !!checkedFiles.size ||
-              value === 'volume' && !!volumeOptions.length || value === 'release' && !!assignedToRelease.size)}
+              value === 'volume' && !!volumeOptions.length || value === 'release' && !!releaseSourceFiles.length)}
               onChange={value => { setSourceScope(value); setRevealFile(undefined); }} />
             {sourceScope === 'volume' && volumeOptions.length > 0 && <Select label="Source volume" value={effectiveVolume ?? ''}
               onChange={value => { setScopeVolume(value); setRevealFile(undefined); }}
               options={volumeOptions.map(value => ({ value, label: `Volume ${value}` }))} />}
           </div>
-          {assignedToRelease.size > 0 && <div className="action-row">
-            <Button variant="secondary" onClick={() => { setSourceScope('release'); setRevealFile(undefined); }}>Show assigned files</Button>
-            <Button variant="ghost" disabled={extras || !unmappedAssignedFiles.length} onClick={() => void autoMap({
-              sources: unmappedAssignedFiles.map(file => ({ fileId: file.id })), destination: parent,
-            })}>Auto-map assigned files</Button>
-          </div>}
+
           {draft?.defaultSources && <p className="m-0 text-sm text-muted">
             {draft.defaultSources.mapped} sources mapped from this folder.
             {draft.defaultSources.alternatives > 0 && ` ${draft.defaultSources.alternatives} alternatives are available below.`}
             {draft.defaultSources.unavailable > 0 && ` ${draft.defaultSources.unavailable} could not be read.`}
             {draft.defaultSources.beyondLayoutLimit > 0 && ` ${draft.defaultSources.beyondLayoutLimit} exceed this layout’s page limit.`}
           </p>}
+          {(checkedFiles.size > 0 || unmappedAssignedFiles.length > 0) && <div className="action-row">
+            {checkedFiles.size > 0 && <Button variant="ghost" size="compact" disabled={extras} onClick={() => void autoMap({
+              sources: [...checkedFiles].map(fileId => ({ fileId })), destination: parent })}>Auto-map {checkedFiles.size} selected files</Button>}
+            {unmappedAssignedFiles.length > 0 && <Button variant="ghost" size="compact" disabled={extras} onClick={() => void autoMap({
+              sources: unmappedAssignedFiles.map(file => ({ fileId: file.id })), destination: parent,
+            })}>Auto-map assigned files</Button>}
+          </div>}
           <label className="grid gap-1 text-sm">Find sources
             <input type="search" value={sourceSearch} onChange={event => setSourceSearch(event.target.value)} />
           </label>
@@ -948,57 +1042,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             onFolderSelect={entries => setCheckedFiles(current => new Set([...current, ...entries.map(entry => entry.value)]))}
             onDrag={entry => setSourceDrag((checkedFiles.has(entry.value) ? [...checkedFiles] : [entry.value]).map(fileId => ({ fileId })))}
             onFolderDrag={entries => setSourceDrag(entries.map(entry => ({ fileId: entry.value })))} />
-          <section aria-label="Place in this release" className="grid min-w-0 gap-2 rounded-lg border border-line bg-inset p-3">
-            {destinationOptions.length > 50 && <label className="grid gap-1 text-sm">Find destination
-              <input type="search" value={destinationSearch} onChange={event => setDestinationSearch(event.target.value)} />
-            </label>}
-            <Select label="Destination" value={currentDestination} options={[
-              { value: 'choose', label: 'Choose a volume, chapter or series' },
-              { value: 'series', label: 'Series pages' }, { value: ':extra', label: 'Series · Extras' },
-              ...(parent ? [{ value: currentDestination, label: destinationLabel(parent, extras) }] : []),
-              ...visibleDestinations,
-            ]} onChange={value => chooseDestination(value === 'choose' ? null : value === 'series' ? '' : value)} />
-            {!!suggestedVolume && suggestedVolumeNode?.id !== parent && <Button variant="secondary" size="compact"
-              className="justify-self-start" onClick={() => useVolume(suggestedVolume)}>
-              {suggestedVolumeNode ? 'Use' : 'Add and use'} Volume {suggestedVolume}</Button>}
-            <SegmentedControl label="Page assignment mode" value={assignmentMode} options={assignmentModes} onChange={setAssignmentMode} />
-            <p className="m-0 text-xs text-muted">{assignmentMode === 'add'
-              ? 'Add places pages that are unassigned in this release. Drop files or page ranges on a volume to keep them together.'
-              : moveFrom ? 'Move transfers pages that belong to the selected release.'
-                : 'Move relocates mapped pages and places unassigned pages in the same destination.'}</p>
-            {assignmentMode === 'move' && <Select label="Move from" value={moveFrom} onChange={setMoveFrom}
-              options={[{ value: '', label: 'This release' }, ...releases.filter(release => release.id !== selected).map(release => ({
-                value: release.id, label: drafts[release.id]?.current.name ?? release.name }))]} />}
-          </section>
-          {checkedFiles.size > 0 && <div className="action-row">
-            <Button variant="secondary" disabled={!hasDestination} onClick={() => placePages(parent, extras, [...checkedFiles].map(fileId => ({ fileId })))}>
-              {assignmentMode === 'add' ? 'Add' : 'Move'} {checkedFiles.size} selected {checkedFiles.size === 1 ? 'file' : 'files'}</Button>
-            <Button variant="secondary" disabled={extras} onClick={() => void autoMap({
-              sources: [...checkedFiles].map(fileId => ({ fileId })), destination: parent })}>Auto-map {checkedFiles.size} selected files</Button>
-            <Button variant="ghost" size="compact" onClick={() => setCheckedFiles(new Set())}>Clear selection</Button>
-          </div>}
-          {showSourceDetails && !book && <p role="status" className="m-0 text-sm text-muted">Checking source pages…</p>}
-          {showSourceDetails && book && <><p className="m-0 text-sm text-muted">{assigned} of {book.pageCount} pages assigned in this release</p>
-            <div className="grid gap-2 rounded-lg border border-line p-2">
-              <div className="grid grid-cols-2 gap-2">
-                <label className="grid gap-1 text-sm">First page<input type="number" min="1" max={book.pageCount}
-                  value={first} onChange={event => setFirst(event.target.value)} /></label>
-                <label className="grid gap-1 text-sm">Last page<input type="number" min={first || '1'} max={book.pageCount}
-                  value={last} onChange={event => setLast(event.target.value)} /></label>
-              </div>
-              <div className="action-row">
-                <Button variant="secondary" size="compact" icon={Image} onClick={() => setPickSource('first')}>Pick first page</Button>
-                <Button variant="secondary" size="compact" onClick={() => setPickSource('last')}>Pick last page</Button>
-                <Button variant="ghost" size="compact" onClick={() => { setFirst('1'); setLast(String(book.pageCount)); }}>Whole file</Button>
-              </div>
-              <div className="action-row">
-                <p role="status" className="m-0 me-auto text-xs text-muted">{validRange
-                  ? first === last ? `Page ${first} selected` : `Pages ${first}–${last} selected (${+last - +first + 1})`
-                  : `Choose an ordered range from 1 to ${book.pageCount}.`}</p>
-                <Button variant="secondary" disabled={!validRange || !hasDestination} onClick={() => placePages(parent, extras, [sourceRange])}>
-                  {assignmentMode === 'add' ? 'Add' : 'Move'} pages to {hasDestination ? destinationLabel(parent, extras) : 'destination'}</Button>
-              </div>
-            </div>
+          {showSourceDetails && book && <>
+            <h4 className="m-0 text-sm font-semibold">Archive pages</h4>
             <SegmentedControl label="Source assignment filter" value={filter} options={filters}
               onChange={value => { setFilter(value); setRevealSource(null); }} />
             {filter === 'unassigned' && <SelectionCheckbox label="Include pages mapped in other releases" showLabel checked={includeOther}
@@ -1055,7 +1100,15 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
           </details>}
         </section>
         <section aria-label="Mapped structure"
-          className="grid min-w-0 content-start gap-3 overflow-auto rounded-lg border border-line p-3 md:max-h-[58dvh]">
+          className={`${mappingPane === 'structure' ? 'grid' : 'hidden'} min-w-0 content-start gap-3 rounded-xl border border-line p-3 lg:grid lg:max-h-[52dvh] lg:overflow-auto`}>
+            <div className="action-row justify-between">
+              <h3 className="m-0 text-sm">Release layout</h3>
+              <div className="action-row">
+                <Button variant="secondary" size="compact" disabled={!canAddChapters} onClick={addChapter}>Add chapter</Button>
+                <Button variant="ghost" size="compact" disabled={!canAddChapters} onClick={() => setChapterNumbers({ first: '1',
+                  last: reportedTotal?.toString() ?? '' })}>Add chapter range</Button>
+              </div>
+            </div>
             <div className="action-row">
               <Button variant="secondary" size="compact" aria-pressed={destination === ''} onClick={() => chooseDestination('')}
                 onDragOver={event => { if (sourceDrag || dragged) event.preventDefault(); }}
@@ -1089,10 +1142,6 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             {chapterStatus.exclusive ? ' · Release exclusive' : ` · ${chapterStatus.unresolvedPages} pages without verified correspondence`}
           </p>}
           <div className="action-row">
-            <Button variant="secondary" onClick={() => setVolumeNumber('')}>Add volume</Button>
-            <Button variant="secondary" disabled={!canAddChapters} onClick={addChapter}>Add chapter</Button>
-            <Button variant="secondary" disabled={!canAddChapters} onClick={() => setChapterNumbers({ first: '1',
-              last: reportedTotal?.toString() ?? '' })}>Add chapter range</Button>
             <Button variant="ghost" disabled={!revision} aria-expanded={sequenceOpen}
               onClick={() => setSequenceOpen(open => !open)}>Preview saved order</Button>
             {activeChapter && <Button variant="ghost" onClick={() => setView('correspondence')}>Review chapter correspondence</Button>}
@@ -1109,7 +1158,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
           </div>
           {sequenceOpen && revision > 0 && <ReleaseSequencePreview key={selected + previewQuery.toString()}
             url={`${url}/${selected}/sequence`} query={previewQuery.toString()} onSignedOut={onSignedOut} />}
-          <ul className="m-0 grid max-h-80 list-none content-start gap-1 overflow-auto p-0" aria-label="Mapped pages and publication entries">
+          {hasDestination && items.length === 0 && <p className="m-0 text-sm text-muted">This destination has no mapped pages or entries yet.</p>}
+          <ul className="m-0 grid list-none content-start gap-1 p-0" aria-label="Mapped pages and publication entries">
             {items.slice(pageOffset, pageOffset + visibleLimit).map((item, row) => {
               const selectedPage = selectedIds.has(item.id);
               const selectLabel = range?.start === range?.end && range?.start !== item.id && selectedRange.length === 1
@@ -1170,6 +1220,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
               onClick={() => setOffset(pageOffset + visibleLimit)}>Next entries</Button>
           </div>}
         </section>
+        </div>
       </div>}
       {review && <Modal title="Review Auto-map conflicts" onClose={() => { setReview(null); setAutoMapResult(null); }}>
         <p>Apply the verified ranges to {nodesById.has(review.destination ?? '') ? itemLabel(nodesById.get(review.destination!)!) : layout?.name}?

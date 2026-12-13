@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Focus, Image, List } from 'lucide-react';
+import { ChevronDown, ChevronRight, Focus, GripVertical, Image, List } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from './ui';
 import type { LayoutItem } from './ReleaseLayoutEditor';
@@ -86,11 +86,15 @@ export function SourceTree({ label, entries, active, activeRange, checked, onSel
           }}>
           {onCheck && <SelectionCheckbox checked={checked?.has(entry.value) ?? false} label={`Select ${entry.path}`} onChange={() => onCheck(entry)} />}
           {thumbs && preview?.(entry) && <img loading="lazy" alt="" className="my-1 h-12 w-8 shrink-0 rounded object-contain" src={preview(entry)} />}
-          <button className="min-w-0 grow rounded p-2 text-left text-sm wrap-anywhere" type="button"
+          <button className="flex min-w-0 grow cursor-pointer items-center gap-1 rounded border-0 bg-transparent
+            p-2 text-left text-sm text-ink hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent" type="button"
             id={reveal === entry.value ? targetId : undefined} aria-pressed={selected}
             title={entry.path} onClick={event => onSelect(entry, event.shiftKey)}>
-            {onEntryLabel?.(entry) ?? entry.path.split('/').at(-1)}
-            {entry.detail && <span className="block text-xs text-muted">{entry.detail}</span>}
+            {onDrag && <GripVertical className="hidden size-4 shrink-0 text-muted lg:block" aria-hidden="true" />}
+            <span className="min-w-0 wrap-anywhere">
+              {onEntryLabel?.(entry) ?? entry.path.split('/').at(-1)}
+              {entry.detail && <span className="block text-xs text-muted">{entry.detail}</span>}
+            </span>
           </button>
           {onLocate && <Button icon={Focus} variant="ghost" size="compact" title="Locate in mapping" aria-label={`Locate ${entry.path} in mapping`}
             onClick={() => onLocate(entry)} />}
@@ -167,7 +171,8 @@ export function StructureTree({ nodes, selected, expanded, search, onSelect, onE
       ? [rows[selectedIndex]!, ...rows.slice(start, start + pageSize)] : rows.slice(start, start + pageSize);
   return <div aria-label="Publication structure tree" role="group" className="grid gap-1">
     {visible.map(item => <div key={item.id}
-      className={`action-row min-w-0 rounded-md border border-line p-1 ${item.parentId ? 'ml-4' : ''} ${selected === item.id ? 'bg-accent/10' : ''}`}
+      className={`action-row min-w-0 rounded-md border p-1 ${item.parentId ? 'ml-4' : ''}
+        ${dragging ? 'border-dashed border-accent/65 bg-accent/5' : 'border-line'} ${selected === item.id ? 'bg-accent/10' : ''}`}
       onDragOver={event => { if (dragging) event.preventDefault(); }}
       onDrop={event => { event.preventDefault(); onDrop(item.id, false); }}>
       {item.kind === 'volume' && <Button variant="ghost" size="compact" aria-expanded={expanded.has(item.id)}

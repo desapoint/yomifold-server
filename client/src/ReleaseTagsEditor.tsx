@@ -53,12 +53,11 @@ export function ReleaseSelectionActions({ selection, pageIds, rootId, onSignedOu
   selection: ReturnType<typeof useInventorySelection>; pageIds: string[]; rootId: string; onSignedOut: () => void;
   onSaved: () => void; persistent?: boolean; showSelectionControls?: boolean;
 }) {
-  const [targets, setTargets] = useState<string[] | null>(null);
   const ids = selection.selected;
   if (!selection.enabled) return <Button variant="secondary" icon={Tags} onClick={selection.start}>Select releases</Button>;
   return <>
-    <Button variant="secondary" icon={Tags} onClick={() => setTargets([...ids])}
-      disabled={ids.size === 0 || ids.size > maxReleaseBatchFiles}>Edit selected tags</Button>
+    <EditSourceTags rootId={rootId} fileIds={[...ids]} label="Edit selected tags"
+      onSignedOut={onSignedOut} onSaved={() => { selection.stop(); onSaved(); }} />
     {showSelectionControls && <>
       <Button variant="ghost" onClick={() => selection.select(pageIds)} disabled={!pageIds.some(id => !ids.has(id))}>Select this page</Button>
       <Button variant="ghost" onClick={selection.stop} disabled={persistent && ids.size === 0}>
@@ -66,9 +65,6 @@ export function ReleaseSelectionActions({ selection, pageIds, rootId, onSignedOu
       </Button>
       <span role="status" className="w-28 text-sm text-muted tabular-nums">{ids.size.toLocaleString()} selected</span>
     </>}
-    {ids.size > maxReleaseBatchFiles && <p role="alert" className="m-0 text-sm text-warning">Select up to 5,000 files per batch.</p>}
-    {targets && <BulkReleaseTagsDialog rootId={rootId} fileIds={targets} onSignedOut={onSignedOut}
-      onClose={() => setTargets(null)} onSaved={() => { setTargets(null); selection.stop(); onSaved(); }} />}
   </>;
 }
 
@@ -337,6 +333,19 @@ export function EditReleaseTags({ iconOnly, className, ...props }: EditorProps &
       {!iconOnly && 'Edit release tags'}
     </Button>
     {open && <ReleaseTagsDialog {...props} onClose={() => setOpen(false)} />}
+  </>;
+}
+
+export function EditSourceTags({ rootId, fileIds, onSignedOut, onSaved, label, compact }: {
+  rootId: string; fileIds: string[]; onSignedOut: () => void; onSaved: () => void; label: string; compact?: boolean;
+}) {
+  const [targets, setTargets] = useState<string[] | null>(null);
+  return <>
+    <Button variant="secondary" size={compact ? 'compact' : undefined} icon={Tags} disabled={!fileIds.length || fileIds.length > maxReleaseBatchFiles}
+      onClick={() => setTargets([...fileIds])}>{label}</Button>
+    {fileIds.length > maxReleaseBatchFiles && <p role="alert" className="m-0 text-sm text-warning">Select up to 5,000 files per batch.</p>}
+    {targets && <BulkReleaseTagsDialog rootId={rootId} fileIds={targets} onSignedOut={onSignedOut}
+      onClose={() => setTargets(null)} onSaved={() => { setTargets(null); onSaved(); }} />}
   </>;
 }
 
