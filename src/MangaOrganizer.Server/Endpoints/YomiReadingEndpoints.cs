@@ -60,16 +60,16 @@ internal static class YomiReadingEndpoints
             var preferred = nativeLayouts == true && ReaderEndpoints.TryOwner(context, out var owner)
                 ? store.ReadReleasePolicy(owner, root, series.Key)?.ReleaseId : null;
             var metadata = store.ReadPublishedMetadata(root, series.Key);
-            if (preferred is not null)
+            if (preferred is not null && books.ReadNativeReleaseCatalog(root, series.Key, preferred, cancellation) is { Count: > 0 } nativeChapters)
                 return Results.Ok(new
                 {
                     series.Title, series.HasCover, series.CoverRevision,
                     Chapters = Array.Empty<MihonReleaseEntry>(),
-                    NativeChapters = books.ReadNativeReleaseCatalog(root, series.Key, preferred, cancellation),
+                    NativeChapters = nativeChapters,
                     Author = metadata?.Author, Artist = metadata?.Artist, Description = metadata?.Summary,
                 });
             var exported = context.Items.ContainsKey(MihonRequest) ? store.ReadMihonReleaseEntries(root, series.Key) : null;
-            var chapters = exported ?? books.ReadYomiCatalog(root, series.Key, cancellation);
+            var chapters = exported is { Count: > 0 } ? exported : books.ReadYomiCatalog(root, series.Key, cancellation);
             if (chapters is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             return Results.Ok(new
             {
