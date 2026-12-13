@@ -293,12 +293,11 @@ def verify_audit_fixtures(owner, root, path, png, library_roots, *, cleanup_scan
         owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"blocks": settings["defaultBlocks"]})
         rows = inventory(owner, root, entries)
         without_coverage = inventory(owner, root, entries, include=False)
-        # The real API admits a preview only for an eligible numbered or
-        # reviewed release. A blocked preview is not an offered rename:
-        # the pure PathFor tests separately require original-path fallback.
+        # Unnumbered releases transfer using their original paths. A reviewed
+        # release can opt into lossless naming with the saved pattern.
         def expected_destination(case, title_only=False, reviewed=False):
             if not reviewed and case.volume is None and case.chapter is None and not case.chapters:
-                return None
+                return case.path
             if case.preserve_name or title_only and case.preserve_title_only:
                 return case.path
             return f"{case.work}/{case.work} - {case.destination}.cbz"
@@ -327,7 +326,7 @@ def verify_audit_fixtures(owner, root, path, png, library_roots, *, cleanup_scan
         # before asserting the lossless normalization and lossy-template guard.
         qualified = next(case for case in AUDIT_RELEASES if case.case == "F02.19")
         row = inventory(owner, root, [qualified.path], suggest=True)[qualified.path]
-        assert row["intakePath"] is None and not row["coverage"].get("reviewed"), row
+        assert row["intakePath"] == qualified.path and not row["coverage"].get("reviewed"), row
         proposal = row["coverage"].get("suggestion")
         assert proposal and set(proposal["chapters"]) == {"1:1", "1:2", "2:3"}, row
         owner.request(f"{library_roots}/{root}/file-coverage?published=true", 204, method="PUT", token=owner.csrf(),
