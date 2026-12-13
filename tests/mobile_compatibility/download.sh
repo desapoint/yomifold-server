@@ -17,5 +17,5 @@ download mihonapp/mihon v0.21.3 mihon-x86_64-v0.21.3.apk "$destination/mihon"
 download desapoint/yomifold-server mihon-1.6.3-20261204175832 yomifold-mihon.apk "$destination/extension" --pattern SHA256SUMS.txt
 download desapoint/yomifold-android v0.1.0-beta.2026120501 yomifold-x86_64-v0.1.0-beta.2026120501.apk "$destination/yomifold-before" --pattern SHA256SUMS.txt
 download desapoint/yomifold-android v0.1.0-beta.2026121201 yomifold-x86_64-v0.1.0-beta.2026121201.apk "$destination/yomifold" --pattern SHA256SUMS.txt
-download desapoint/yomifold-server v0.1.0-snapshot.20261212225319.192 MangaOrganizer-linux-x64.tar.gz "$destination/server" --pattern SHA256SUMS.txt
+download desapoint/yomifold-server v0.1.0-snapshot.20261213025949.193 MangaOrganizer-linux-x64.tar.gz "$destination/server" --pattern SHA256SUMS.txt
 tar -xzf "$destination/server/MangaOrganizer-linux-x64.tar.gz" -C "$destination/server"

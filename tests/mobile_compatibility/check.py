@@ -25,8 +25,8 @@ MIHON = "app.mihon"
 YOMIFOLD = "app.yomifold"
 
 
-def adb(*args):
-    return subprocess.check_output(["adb", *map(str, args)], stderr=subprocess.STDOUT, timeout=45)
+def adb(*args, timeout=45):
+    return subprocess.check_output(["adb", *map(str, args)], stderr=subprocess.STDOUT, timeout=timeout)
 
 
 class Device:
@@ -47,8 +47,12 @@ class Device:
         return adb("exec-out", "screencap", "-p")
 
     def nodes(self):
-        adb("shell", "uiautomator", "dump", "/sdcard/window.xml")
-        return list(ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/window.xml")).iter("node"))
+        dump = adb("shell", "uiautomator", "dump", "/sdcard/window.xml", timeout=12)
+        if b"dumped to" not in dump:
+            raise ElementTree.ParseError(dump.decode(errors="replace"))
+        tree = ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/window.xml"))
+        self.parents = {child: parent for parent in tree.iter("node") for child in parent}
+        return list(tree.iter("node"))
 
     def find(self, *labels, timeout=25, field=None, last=False):
         stop = time.monotonic() + timeout
@@ -57,6 +61,12 @@ class Device:
                 nodes = self.nodes()
             except (subprocess.SubprocessError, ElementTree.ParseError):
                 continue
+            if any(node.get("text") == "New version available!" for node in nodes):
+                dismiss = next((node for node in nodes if node.get("text") == "Not now"), None)
+                if dismiss is not None:
+                    self.tap_node(dismiss)
+                    time.sleep(0.5)
+                    continue
             matches = [
                 node for node in nodes if node.get("enabled") == "true" and (
                     node.get(field) in labels if field else
@@ -68,6 +78,11 @@ class Device:
         return None
 
     def tap_node(self, node, *, hold=False):
+        candidate = node
+        while candidate is not None and candidate.get("clickable") != "true":
+            candidate = self.parents.get(candidate)
+        if candidate is not None:
+            node = candidate
         left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
         x, y = (left + right) // 2, (top + bottom) // 2
         if hold:
@@ -109,14 +124,11 @@ class Device:
 
     def pages(self):
         self.expect_page(0)
-        self.swipe(0.82, 0.52, 0.18, 0.52)
-        try:
-            self.expect_page(1)
-            return (0.82, 0.52, 0.18, 0.52)
-        except AssertionError:
-            self.swipe(0.18, 0.52, 0.82, 0.52)
-            self.expect_page(1)
-            return (0.18, 0.52, 0.82, 0.52)
+        # Both clean profiles default to the right-to-left pager.
+        direction = (0.18, 0.52, 0.82, 0.52)
+        self.swipe(*direction)
+        self.expect_page(1)
+        return direction
 
     def record_failure(self, name):
         try:
@@ -126,27 +138,27 @@ class Device:
             labels = [node.get("text") or node.get("content-desc") for node in nodes
                       if node.get("class") != "android.widget.EditText"]
             print("Visible controls:", list(dict.fromkeys(label for label in labels if label)), flush=True)
+            print("Action bounds:", [node.attrib for node in nodes if node.get("text") in
+                                     {"Next", "Get started", "Select a folder", "Chapter 2"}], flush=True)
+        except (subprocess.SubprocessError, ElementTree.ParseError) as error:
+            print(f"Unable to capture the accessibility tree: {error}", flush=True)
         finally:
             self.reports.joinpath(f"{name}-crashes.log").write_bytes(adb("logcat", "-d", "-b", "crash"))
 
     def onboarding(self, folder):
         adb("shell", "mkdir", "-p", f"/sdcard/Documents/{folder}")
-        for _ in range(6):
-            if self.find("Library", timeout=4):
-                return
-            if self.find("Select a folder", timeout=4):
-                self.tap("Select a folder")
-                if not self.find(folder, timeout=4):
-                    self.tap("Show roots", "Show navigation drawer")
-                    self.tap("Internal storage", "sdk_gphone64_x86_64")
-                    self.tap("Documents")
-                self.tap(folder)
-                self.tap("USE THIS FOLDER", "Use this folder")
-                self.tap("Allow", "ALLOW")
-            if self.find("Get started", timeout=4):
-                self.tap("Get started")
-            elif self.find("Next", timeout=4):
-                self.tap("Next")
+        self.tap("Next")
+        self.tap("Select a folder")
+        if not self.find(folder, timeout=4):
+            self.tap("Show roots", "Show navigation drawer")
+            self.tap("Internal storage", "sdk_gphone64_x86_64")
+            self.tap("Documents")
+        self.tap(folder)
+        self.tap("USE THIS FOLDER", "Use this folder")
+        self.tap("Allow", "ALLOW")
+        self.tap("Next")
+        self.tap("Next")
+        self.tap("Get started")
         assert self.find("Library"), "Onboarding did not open the library"
 
     def browse_mihon(self, url, token):
@@ -155,7 +167,8 @@ class Device:
         self.tap("Trust")
         self.tap("Trust", "OK", last=True)
         self.tap("Sources")
-        self.tap("Yomi Server", hold=True)
+        self.tap("Yomi Server")
+        self.tap("More options")
         self.tap("Source settings", "Settings")
         self.tap("Server address")
         self.edit(url)
@@ -164,7 +177,10 @@ class Device:
         self.edit(token)
         self.tap("OK")
         self.back()
-        self.tap("Yomi Server")
+        if self.find("Retry", timeout=4):
+            self.tap("Retry")
+        else:
+            self.swipe(0.5, 0.30, 0.5, 0.76)
 
     def browse_yomifold(self, url):
         self.tap("More")
@@ -173,20 +189,21 @@ class Device:
         self.tap("Server connection")
         self.edit(url)
         self.edit(PASSWORD, index=1)
+        self.back()
         self.tap("Connect")
         self.tap("Browse server library")
 
-    def details(self):
+    def details(self, chapter):
         self.tap(TITLE)
-        assert self.find("Chapter 2"), "Chapter 2 missing from the series"
+        assert self.find(chapter), f"{chapter} missing from the series"
 
     def save_in_library(self):
         self.tap("Add to library", "Add to Library")
         if self.find("OK", timeout=4):
             self.tap("OK")
 
-    def download(self, folder):
-        self.tap("Chapter 2", hold=True)
+    def download(self, folder, chapter):
+        self.tap(chapter, hold=True)
         self.tap("Download")
         if self.find("Download", timeout=3):
             self.tap("Download")
@@ -195,6 +212,8 @@ class Device:
             files = adb("shell", "find", f"/sdcard/Documents/{folder}", "-type", "f").decode().splitlines()
             pages = []
             for file in files:
+                if any(part.endswith("_tmp") for part in Path(file).parts):
+                    continue
                 if file.endswith(".cbz"):
                     with ZipFile(io.BytesIO(adb("exec-out", "cat", shell_quote(file)))) as archive:
                         pages = [archive.read(name) for name in sorted(archive.namelist()) if name.endswith(".png")]
@@ -254,40 +273,44 @@ def offline(port):
 
 def verify_client(device, directory, package, address, state):
     owner, scope, metadata, api, chapter, token = state
+    label = chapter["title"]
     folder = "MihonT10" if package == MIHON else "YomifoldT10"
     install(directory, "mihon" if package == MIHON else "yomifold-before")
     device.launch(package)
     device.onboarding(folder)
+    print(f"{package}: completed onboarding", flush=True)
     if package == MIHON:
         device.browse_mihon(address, token)
     else:
         device.browse_yomifold(address)
-    device.details()
+    device.details(label)
+    print(f"{package}: opened the server series and found the bounded chapter", flush=True)
     device.save_in_library()
-    device.tap("Chapter 2")
+    device.tap(label)
     direction = device.pages()
     device.back()
-    assert device.find("Chapter 2")
-    device.download(folder)
+    assert device.find(label)
+    device.download(folder, label)
     print(f"{package}: opened the bounded chapter and downloaded the exact images", flush=True)
     if package == YOMIFOLD:
         install(directory, "yomifold", update=True)
+    summary = f"Refreshed compatibility fixture for {package}"
     owner.request(scope + "/metadata", 200, method="PUT", token=owner.csrf(),
-                  body={**metadata, "description": "Refreshed compatibility fixture"})
+                  body={**metadata, "summary": summary})
     chapters = json.loads(owner.request(api, 200))["chapters"]
     assert [row["contentId"] for row in chapters if row["chapter"] == "2"] == [chapter["contentId"]]
 
     device.launch(package)
     device.tap("Library")
-    device.details()
+    device.details(label)
     device.swipe(0.5, 0.24, 0.5, 0.80)
-    time.sleep(2)
-    assert len([node for node in device.nodes() if node.get("text") == "Chapter 2"]) == 1
+    assert device.find(summary), "The refreshed catalog summary did not appear"
+    assert len([node for node in device.nodes() if node.get("text") == label]) == 1
     with offline(address.rsplit(":", 1)[-1]):
         device.launch(package)
         device.tap("Library")
-        device.details()
-        device.tap("Chapter 2")
+        device.details(label)
+        device.tap(label)
         device.expect_page(1)
         device.swipe(*direction)
         device.expect_page(2)
@@ -295,7 +318,7 @@ def verify_client(device, directory, package, address, state):
     print(f"{package}: refresh kept one chapter, and offline reopening restored page 2 then displayed page 3", flush=True)
 
 
-def main(directory):
+def main(directory, client):
     reports = directory / "reports"
     reports.mkdir(exist_ok=True)
     device = Device(reports)
@@ -314,20 +337,20 @@ def main(directory):
             state = fixture(address, primary)
             adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
             adb("shell", "wm", "dismiss-keyguard")
+            adb("shell", "svc", "power", "stayon", "true")
             adb("reverse", f"tcp:{address.rsplit(':', 1)[-1]}", f"tcp:{address.rsplit(':', 1)[-1]}")
             install(directory, "extension")
-            errors = []
-            for package in (MIHON, YOMIFOLD):
-                try:
-                    verify_client(device, directory, package, address, state)
-                except Exception as error:
-                    device.record_failure(package)
-                    print(f"{package}: {error}", flush=True)
-                    errors.append(package)
-            assert not errors, f"Failed on: {', '.join(errors)}"
+            package = MIHON if client == "mihon" else YOMIFOLD
+            try:
+                verify_client(device, directory, package, address, state)
+            except Exception:
+                device.record_failure(package)
+                raise
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path)
-    main(parser.parse_args().artifacts)
+    parser.add_argument("--client", required=True, choices=("mihon", "yomifold"))
+    args = parser.parse_args()
+    main(args.artifacts, args.client)
