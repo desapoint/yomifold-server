@@ -4,6 +4,9 @@ import { SelectionCheckbox } from './InventorySelection';
 import type { Layout } from './ReleaseLayoutEditor';
 import type { ReleaseOverview } from './ReleaseCorrespondenceEditor';
 import { itemLabel } from './ReleaseMappingTrees';
+import { EditReleaseTags, EditSourceTags } from './ReleaseTagsEditor';
+import { Select } from './Select';
+import type { MapFile } from './seriesStructure';
 import { Button, Modal, ModalFooter } from './ui';
 
 export function ReleaseCoverageSummary({ overview, reportedTotal }: { overview: ReleaseOverview; reportedTotal?: number | null }) {
@@ -31,17 +34,62 @@ export function ReleaseCoverageSummary({ overview, reportedTotal }: { overview: 
 }
 
 export function ReleaseManagementView({ layout, coverUrl, overview, reportedTotal, showSavedCoverage, checking, onPreview, onChange,
-  onMapping, onCorrespondence }: {
+  onMapping, onCorrespondence, rootId, sourceFiles, onSignedOut, onTagsSaved }: {
   layout: Layout; coverUrl?: string; overview?: ReleaseOverview; reportedTotal?: number | null;
   showSavedCoverage: boolean; checking: boolean; onPreview?: () => void; onChange: (changes: Partial<Layout>) => void;
   onMapping: () => void; onCorrespondence: () => void;
+  rootId: string; sourceFiles: MapFile[]; onSignedOut: () => void; onTagsSaved: () => void;
 }) {
+  const [tagFileId, setTagFileId] = useState('');
+  const [tagFileSearch, setTagFileSearch] = useState('');
+  const tagFile = sourceFiles.find(file => file.id === tagFileId) ?? sourceFiles[0];
+  const tagFileMatches = tagFile ? [tagFile, ...sourceFiles.filter(file => file.id !== tagFile.id &&
+    file.relativePath.toLowerCase().includes(tagFileSearch.trim().toLowerCase())).slice(0, 49)] : [];
   const volumes = layout.items.filter(item => item.kind === 'volume').length;
   const chapters = layout.items.filter(item => item.kind === 'chapter').length;
   const reading = layout.items.filter(item => item.page && !item.extra).length;
   const extras = layout.items.filter(item => item.extra).length;
   return <section aria-label="Release management" className="grid min-w-0 gap-4">
-    <div className="grid gap-3 rounded-lg border border-line p-3">
+    <section aria-label="Release details" className="grid min-w-0 gap-4 rounded-lg border border-line p-3 sm:grid-cols-[minmax(7rem,10rem)_minmax(0,1fr)]">
+      <div className="grid justify-items-start content-start gap-2">
+        <h3 className="m-0 text-sm">Release artwork</h3>
+        {coverUrl && <img className="max-h-40 rounded border border-line object-contain" alt="Release cover" src={coverUrl} />}
+        <Button icon={Image} variant="secondary" size="compact" onClick={onMapping}>{coverUrl ? 'Choose another page' : 'Choose cover page'}</Button>
+        {coverUrl && <Button variant="ghost" size="compact" onClick={() => onChange({ cover: undefined })}>Clear release cover</Button>}
+      </div>
+      <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+        <h3 className="m-0 text-sm sm:col-span-2">Release details</h3>
+        <label className="grid gap-1 text-sm">Release name<input value={layout.name} maxLength={160}
+          onChange={event => onChange({ name: event.target.value })} /></label>
+        <label className="grid gap-1 text-sm">Language code<input value={layout.language ?? ''} maxLength={35}
+          onChange={event => onChange({ language: event.target.value })} /></label>
+        <label className="grid gap-1 text-sm">Edition<input value={layout.edition ?? ''} maxLength={120}
+          onChange={event => onChange({ edition: event.target.value })} /></label>
+        <label className="grid gap-1 text-sm">Release group<input value={layout.group ?? ''} maxLength={120}
+          onChange={event => onChange({ group: event.target.value })} /></label>
+        <label className="grid gap-1 text-sm">Publisher<input value={layout.publisher ?? ''} maxLength={160}
+          onChange={event => onChange({ publisher: event.target.value })} /></label>
+        <label className="grid gap-1 text-sm sm:col-span-2">Description<textarea value={layout.description ?? ''} maxLength={8000}
+          onChange={event => onChange({ description: event.target.value })} /></label>
+      </div>
+    </section>
+    <section aria-label="Source file tags" className="grid min-w-0 gap-2 rounded-lg border border-line p-3">
+      <h3 className="m-0 text-sm">Source file tags</h3>
+      <p className="m-0 text-sm text-muted">Edit censorship, color, source type, language, edition, or group. Tags are saved to the selected files.</p>
+      {sourceFiles.length > 50 && <label className="grid min-w-0 gap-1 text-sm">Find a source file
+        <input type="search" value={tagFileSearch} onChange={event => setTagFileSearch(event.target.value)} />
+      </label>}
+      {tagFile ? <div className="grid items-end gap-2 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <Select label="Source file" value={tagFile.id} onChange={setTagFileId}
+          options={tagFileMatches.map(file => ({ value: file.id, label: file.relativePath }))} />
+        <div className="action-row">
+          <EditReleaseTags rootId={rootId} fileId={tagFile.id} onSignedOut={onSignedOut} onSaved={onTagsSaved} />
+          {sourceFiles.length > 1 && <EditSourceTags rootId={rootId} fileIds={sourceFiles.map(file => file.id)}
+            onSignedOut={onSignedOut} onSaved={onTagsSaved} label={`Edit tags for all ${sourceFiles.length} sources`} />}
+        </div>
+      </div> : <p className="m-0 text-sm text-muted">This layout has no source files yet.</p>}
+    </section>
+    <section aria-label="Release coverage" className="grid gap-3 rounded-lg border border-line p-3">
       <div className="action-row justify-between">
         <div><h3 className="m-0 text-sm">Release coverage</h3>
           <p className="m-0 text-sm text-muted">{volumes} volumes · {chapters} chapters · {reading} reading pages · {extras} Extras</p></div>
@@ -56,29 +104,7 @@ export function ReleaseManagementView({ layout, coverUrl, overview, reportedTota
         <ReleaseCoverageSummary overview={overview} reportedTotal={reportedTotal} />
       </>}
       {onPreview && !overview && !checking && <p className="m-0 text-sm text-muted">Preview the draft to check availability and correspondence before saving.</p>}
-    </div>
-    <div className="grid gap-4 rounded-lg border border-line p-3 sm:grid-cols-[minmax(7rem,10rem)_minmax(0,1fr)]">
-      <div className="grid justify-items-start content-start gap-2">
-        <h3 className="m-0 text-sm">Release artwork</h3>
-        {coverUrl && <img className="max-h-40 rounded border border-line object-contain" alt="Release cover" src={coverUrl} />}
-        <Button icon={Image} variant="secondary" size="compact" onClick={onMapping}>{coverUrl ? 'Choose another page' : 'Choose cover page'}</Button>
-        {coverUrl && <Button variant="ghost" size="compact" onClick={() => onChange({ cover: undefined })}>Clear release cover</Button>}
-      </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm">Release name<input value={layout.name} maxLength={160}
-          onChange={event => onChange({ name: event.target.value })} /></label>
-        <label className="grid gap-1 text-sm">Language code<input value={layout.language ?? ''} maxLength={35}
-          onChange={event => onChange({ language: event.target.value })} /></label>
-        <label className="grid gap-1 text-sm">Edition<input value={layout.edition ?? ''} maxLength={120}
-          onChange={event => onChange({ edition: event.target.value })} /></label>
-        <label className="grid gap-1 text-sm">Release group<input value={layout.group ?? ''} maxLength={120}
-          onChange={event => onChange({ group: event.target.value })} /></label>
-        <label className="grid gap-1 text-sm">Publisher<input value={layout.publisher ?? ''} maxLength={160}
-          onChange={event => onChange({ publisher: event.target.value })} /></label>
-        <label className="grid gap-1 text-sm sm:col-span-2">Description<textarea value={layout.description ?? ''} maxLength={8000}
-          onChange={event => onChange({ description: event.target.value })} /></label>
-      </div>
-    </div>
+    </section>
   </section>;
 }
 
