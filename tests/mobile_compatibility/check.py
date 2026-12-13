@@ -1,0 +1,333 @@
+"""Exercise the signed extension and Android releases on an Android emulator."""
+import argparse
+from contextlib import contextmanager
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+from uuid import uuid4
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+from PIL import Image
+
+from foundation_smoke import Browser, LIBRARY_ROOTS, start_app, synthetic_png, wait_for_server
+
+
+TITLE = "Mobile Compatibility"
+PASSWORD = "mobile-fixture-owner"
+COLORS = [(206, 50, 43), (26, 170, 93), (33, 87, 208)]
+SLICES = [synthetic_png(*color, 320, 480) for color in COLORS]
+MIHON = "app.mihon"
+YOMIFOLD = "app.yomifold"
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", *map(str, args)], stderr=subprocess.STDOUT, timeout=45)
+
+
+class Device:
+    def __init__(self, reports):
+        self.reports = reports
+
+    def event(self, *args):
+        adb("shell", "input", *args)
+
+    def back(self):
+        self.event("keyevent", "KEYCODE_BACK")
+
+    def launch(self, package):
+        adb("shell", "am", "force-stop", package)
+        adb("shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", 1)
+
+    def screenshot(self):
+        return adb("exec-out", "screencap", "-p")
+
+    def nodes(self):
+        adb("shell", "uiautomator", "dump", "/sdcard/window.xml")
+        return list(ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/window.xml")).iter("node"))
+
+    def find(self, *labels, timeout=25, field=None, last=False):
+        stop = time.monotonic() + timeout
+        while time.monotonic() < stop:
+            try:
+                nodes = self.nodes()
+            except (subprocess.SubprocessError, ElementTree.ParseError):
+                continue
+            matches = [
+                node for node in nodes if node.get("enabled") == "true" and (
+                    node.get(field) in labels if field else
+                    bool(set(labels) & {node.get("text"), node.get("content-desc")})
+                )
+            ]
+            if matches:
+                return matches[-1] if last else matches[0]
+        return None
+
+    def tap_node(self, node, *, hold=False):
+        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+        x, y = (left + right) // 2, (top + bottom) // 2
+        if hold:
+            self.event("swipe", x, y, x, y, 950)
+        else:
+            self.event("tap", x, y)
+
+    def tap(self, *labels, hold=False, field=None, last=False, timeout=25):
+        node = self.find(*labels, field=field, last=last, timeout=timeout)
+        assert node is not None, f"Control not found: {labels}"
+        self.tap_node(node, hold=hold)
+        time.sleep(0.5)
+
+    def text(self, value):
+        self.event("text", value.replace(" ", "%s"))
+
+    def edit(self, value, index=0):
+        editors = [node for node in self.nodes() if node.get("class") == "android.widget.EditText"]
+        assert len(editors) > index, "Text input missing"
+        self.tap_node(editors[index])
+        self.text(value)
+
+    def swipe(self, start_x, start_y, end_x, end_y):
+        with Image.open(io.BytesIO(self.screenshot())) as image:
+            width, height = image.size
+        self.event("swipe", int(width * start_x), int(height * start_y), int(width * end_x), int(height * end_y), 390)
+
+    def expect_page(self, index):
+        deadline = time.monotonic() + 22
+        last = None
+        while time.monotonic() < deadline:
+            with Image.open(io.BytesIO(self.screenshot())).convert("RGB") as image:
+                x, y = image.width // 2, image.height // 2
+                last = image.getpixel((x, y))
+            if all(abs(actual - expected) < 8 for actual, expected in zip(last, COLORS[index])):
+                return
+            time.sleep(0.8)
+        raise AssertionError(f"Page {index + 1} color was {last}, expected {COLORS[index]}")
+
+    def pages(self):
+        self.expect_page(0)
+        self.swipe(0.82, 0.52, 0.18, 0.52)
+        try:
+            self.expect_page(1)
+            return (0.82, 0.52, 0.18, 0.52)
+        except AssertionError:
+            self.swipe(0.18, 0.52, 0.82, 0.52)
+            self.expect_page(1)
+            return (0.18, 0.52, 0.82, 0.52)
+
+    def record_failure(self, name):
+        try:
+            self.reports.joinpath(f"{name}.png").write_bytes(self.screenshot())
+            nodes = self.nodes()
+            self.reports.joinpath(f"{name}-ui.txt").write_text("\n".join(str(node.attrib) for node in nodes))
+            labels = [node.get("text") or node.get("content-desc") for node in nodes
+                      if node.get("class") != "android.widget.EditText"]
+            print("Visible controls:", list(dict.fromkeys(label for label in labels if label)), flush=True)
+        finally:
+            self.reports.joinpath(f"{name}-crashes.log").write_bytes(adb("logcat", "-d", "-b", "crash"))
+
+    def onboarding(self, folder):
+        adb("shell", "mkdir", "-p", f"/sdcard/Documents/{folder}")
+        for _ in range(6):
+            if self.find("Library", timeout=4):
+                return
+            if self.find("Select a folder", timeout=4):
+                self.tap("Select a folder")
+                if not self.find(folder, timeout=4):
+                    self.tap("Show roots", "Show navigation drawer")
+                    self.tap("Internal storage", "sdk_gphone64_x86_64")
+                    self.tap("Documents")
+                self.tap(folder)
+                self.tap("USE THIS FOLDER", "Use this folder")
+                self.tap("Allow", "ALLOW")
+            if self.find("Get started", timeout=4):
+                self.tap("Get started")
+            elif self.find("Next", timeout=4):
+                self.tap("Next")
+        assert self.find("Library"), "Onboarding did not open the library"
+
+    def browse_mihon(self, url, token):
+        self.tap("Browse")
+        self.tap("Extensions")
+        self.tap("Trust")
+        self.tap("Trust", "OK", last=True)
+        self.tap("Sources")
+        self.tap("Yomi Server", hold=True)
+        self.tap("Source settings", "Settings")
+        self.tap("Server address")
+        self.edit(url)
+        self.tap("OK")
+        self.tap("Reader token")
+        self.edit(token)
+        self.tap("OK")
+        self.back()
+        self.tap("Yomi Server")
+
+    def browse_yomifold(self, url):
+        self.tap("More")
+        self.tap("Settings")
+        self.tap("Yomi Server")
+        self.tap("Server connection")
+        self.edit(url)
+        self.edit(PASSWORD, index=1)
+        self.tap("Connect")
+        self.tap("Browse server library")
+
+    def details(self):
+        self.tap(TITLE)
+        assert self.find("Chapter 2"), "Chapter 2 missing from the series"
+
+    def save_in_library(self):
+        self.tap("Add to library", "Add to Library")
+        if self.find("OK", timeout=4):
+            self.tap("OK")
+
+    def download(self, folder):
+        self.tap("Chapter 2", hold=True)
+        self.tap("Download")
+        if self.find("Download", timeout=3):
+            self.tap("Download")
+        stop = time.monotonic() + 35
+        while time.monotonic() < stop:
+            files = adb("shell", "find", f"/sdcard/Documents/{folder}", "-type", "f").decode().splitlines()
+            pages = []
+            for file in files:
+                if file.endswith(".cbz"):
+                    with ZipFile(io.BytesIO(adb("exec-out", "cat", shell_quote(file)))) as archive:
+                        pages = [archive.read(name) for name in sorted(archive.namelist()) if name.endswith(".png")]
+                    if pages:
+                        break
+                if file.endswith(".png"):
+                    pages.append(adb("exec-out", "cat", shell_quote(file)))
+            if len(pages) == len(SLICES) and set(pages) == set(SLICES):
+                return
+            time.sleep(1)
+        raise AssertionError("Chapter download did not contain all three expected images")
+
+
+def shell_quote(value):
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+def install(directory, part, *, update=False):
+    apk, = (directory / part).glob("*.apk")
+    args = ["-r"] if update else []
+    print(adb("install", *args, apk).decode().strip(), part, flush=True)
+
+
+def fixture(address, media):
+    owner = Browser(address)
+    owner.sign_in(PASSWORD)
+    root = next(item["id"] for item in owner.roots() if Path(item["path"]) == media)
+    owner.scan(root)
+    volume, = owner.files(root, "?view=all")["items"]
+    scope = f"{LIBRARY_ROOTS}/{root}/series/{volume['seriesKey']}"
+    metadata = {"title": TITLE, "kind": "manga", "totalChapters": 2}
+    owner.request(scope + "/metadata", 200, method="PUT", token=owner.csrf(), body=metadata)
+    api = f"/api/yomi/v1/series/{root}/{volume['seriesKey']}"
+    token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+    chapter = next(row for row in json.loads(owner.request(api, 200))["chapters"] if row["chapter"] == "2")
+    chapter_path = f"/api/yomi/v1/chapters/{root}/{chapter['contentId']}"
+    reader = Browser(address)
+    manifest = json.loads(reader.request(chapter_path, 200, bearer=token))
+    assert manifest["pageCount"] == len(SLICES), manifest
+    for index, image in enumerate(SLICES):
+        page = f"{chapter_path}/pages/{index}?revision={manifest['pageRevision']}"
+        assert reader.request(page, 200, bearer=token) == image
+    assert any(row["contentId"] == chapter["contentId"] for row in
+               json.loads(reader.request(api, 200, bearer=token))["chapters"])
+    print("Server fixture exposes a three-page bounded Chapter 2 with the expected bytes", flush=True)
+    return owner, scope, metadata, api, chapter, token
+
+
+@contextmanager
+def offline(port):
+    adb("reverse", "--remove", f"tcp:{port}")
+    try:
+        yield
+    finally:
+        adb("reverse", f"tcp:{port}", f"tcp:{port}")
+
+
+def verify_client(device, directory, package, address, state):
+    owner, scope, metadata, api, chapter, token = state
+    folder = "MihonT10" if package == MIHON else "YomifoldT10"
+    install(directory, "mihon" if package == MIHON else "yomifold-before")
+    device.launch(package)
+    device.onboarding(folder)
+    if package == MIHON:
+        device.browse_mihon(address, token)
+    else:
+        device.browse_yomifold(address)
+    device.details()
+    device.save_in_library()
+    device.tap("Chapter 2")
+    direction = device.pages()
+    device.back()
+    assert device.find("Chapter 2")
+    device.download(folder)
+    print(f"{package}: opened the bounded chapter and downloaded the exact images", flush=True)
+    if package == YOMIFOLD:
+        install(directory, "yomifold", update=True)
+    owner.request(scope + "/metadata", 200, method="PUT", token=owner.csrf(),
+                  body={**metadata, "description": "Refreshed compatibility fixture"})
+    chapters = json.loads(owner.request(api, 200))["chapters"]
+    assert [row["contentId"] for row in chapters if row["chapter"] == "2"] == [chapter["contentId"]]
+
+    device.launch(package)
+    device.tap("Library")
+    device.details()
+    device.swipe(0.5, 0.24, 0.5, 0.80)
+    time.sleep(2)
+    assert len([node for node in device.nodes() if node.get("text") == "Chapter 2"]) == 1
+    with offline(address.rsplit(":", 1)[-1]):
+        device.launch(package)
+        device.tap("Library")
+        device.details()
+        device.tap("Chapter 2")
+        device.expect_page(1)
+        device.swipe(*direction)
+        device.expect_page(2)
+        device.back()
+    print(f"{package}: refresh kept one chapter, and offline reopening restored page 2 then displayed page 3", flush=True)
+
+
+def main(directory):
+    reports = directory / "reports"
+    reports.mkdir(exist_ok=True)
+    device = Device(reports)
+    executable, = (directory / "server").rglob("MangaOrganizer.Server")
+    with TemporaryDirectory(prefix="mobile-compatibility-") as temp:
+        workspace = Path(temp)
+        primary = workspace / "primary"
+        primary.mkdir()
+        with ZipFile(primary / f"{TITLE} Vol.01.cbz", "w") as archive:
+            archive.writestr("cover.png", synthetic_png(230, 200, 20, 320, 480))
+            archive.writestr("Ch.01/01.png", synthetic_png(180, 40, 180, 320, 480))
+            for index, image in enumerate(SLICES):
+                archive.writestr(f"Ch.02/{index + 1:02}.png", image)
+        with start_app(executable.resolve(), workspace / "data", workspace, PASSWORD) as address:
+            wait_for_server(address)
+            state = fixture(address, primary)
+            adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+            adb("shell", "wm", "dismiss-keyguard")
+            adb("reverse", f"tcp:{address.rsplit(':', 1)[-1]}", f"tcp:{address.rsplit(':', 1)[-1]}")
+            install(directory, "extension")
+            errors = []
+            for package in (MIHON, YOMIFOLD):
+                try:
+                    verify_client(device, directory, package, address, state)
+                except Exception as error:
+                    device.record_failure(package)
+                    print(f"{package}: {error}", flush=True)
+                    errors.append(package)
+            assert not errors, f"Failed on: {', '.join(errors)}"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("artifacts", type=Path)
+    main(parser.parse_args().artifacts)

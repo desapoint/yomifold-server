@@ -1,0 +1,49 @@
+name: Mobile reader compatibility
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/t10-mobile-compatibility]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Read and download on Android 15
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download the published clients and server
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tests/mobile_compatibility/download.sh "$RUNNER_TEMP/yomifold-mobile"
+      - name: Enable emulator acceleration
+        run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - name: Install the screenshot decoder
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mobile-python"
+          "$RUNNER_TEMP/mobile-python/bin/pip" install Pillow==12.2.0
+      - name: Exercise the published clients
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: PYTHONPATH=tests "$RUNNER_TEMP/mobile-python/bin/python" tests/mobile_compatibility/check.py "$RUNNER_TEMP/yomifold-mobile"
+      - name: Upload emulator reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mobile-compatibility
+          path: ${{ runner.temp }}/yomifold-mobile/reports
+          if-no-files-found: ignore
