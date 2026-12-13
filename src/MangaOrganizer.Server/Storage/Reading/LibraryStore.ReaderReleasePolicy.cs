@@ -26,6 +26,8 @@ internal sealed partial class LibraryStore
             SELECT release.id, policy.fallback, policy.priority_order FROM reader_release_policy policy
             LEFT JOIN publication_release release ON release.id = policy.release_id AND
             """ + " " + ReleaseLayoutScope + """
+                AND EXISTS (SELECT 1 FROM publication_release_page page
+                    WHERE page.release_id = release.id AND page.node = '' AND NOT page.extra)
             WHERE policy.owner_id = $owner AND (policy.work_id = $workId OR policy.work_id IN (
                 SELECT previous_id FROM catalog_work_redirect WHERE work_id = $workId))
             ORDER BY policy.work_id = $workId DESC, policy.work_id LIMIT 1;

@@ -879,15 +879,11 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
           {series && <p className="m-0 text-sm text-muted">{series.fileCount.toLocaleString()} {series.fileCount === 1 ? 'file' : 'files'}
             {metadata && ` · ${publicationType(metadata)}`}</p>}
           {metadata?.summary && <p className="m-0 line-clamp-3 max-w-prose text-sm text-detail">{metadata.summary}</p>}
-          {page?.total === 0 && <div className="action-row">
-            <Button variant="secondary" icon={ListTree} onClick={() => openChapterMap()}>Chapter and volume map</Button>
-          </div>}
           {series && <div className="action-row">
             {reading && <ActionLink icon={BookOpen} href={seriesReaderHref(reading.contentId, rootId, reading.seriesKey ?? seriesKey, !published,
               { fileId: reading.fileId, atEnding: reading.atEnding })}>
               {!published ? 'Preview file' : reading.pageIndex !== null ? 'Continue reading' : reading.hasFinishedFile ? 'Read next file' : 'Start reading'}
             </ActionLink>}
-            {published && <Button variant="secondary" icon={ListOrdered} onClick={() => openChapterMap({ view: 'mapping', volume: volume ?? undefined })}>Map pages</Button>}
             <Button variant="secondary" icon={Info} onClick={() => setDialog('info')}>More info</Button>
             <MoreOptions variant="secondary" options={[
               ...(metadata ? [{ label: 'Change cover', icon: ImagePlus, onSelect: () => setDialog('cover-editor') }] : []),
@@ -898,6 +894,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
               { label: 'Chapter and volume map', icon: ListTree, onSelect: () => openChapterMap() },
               ...(published ? [
+                { label: 'Map pages', icon: ListOrdered, onSelect: () => openChapterMap({ view: 'mapping', volume: volume ?? undefined }) },
                 { label: 'Release correspondence', icon: Link2, onSelect: () => openChapterMap({ view: 'correspondence' }) },
                 { label: 'Release management', icon: Settings2, onSelect: () => openChapterMap({ view: 'management' }) },
               ] : []),
@@ -954,6 +951,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             {volume && <div className="action-row p-3"><span>Volume {volume}{selectedVolumePages != null && ` (${pageCountLabel(selectedVolumePages)})`}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all chapters</Button></div>}
             <SeriesChapterList key={volume ?? 'all-chapters'} {...seriesTools} rootId={rootId} seriesKey={seriesKey} volume={volume}
               canEditDetails={!!details?.metadata} reportedTotal={reportedChapters}
+              onBrowseFiles={() => setView('files')}
               onAssignChapters={assignment => { setView('chapters'); openChapterMap({ view: 'structure', assignment }); }} />
           </>}
           {view === 'volumes' && details && <SeriesVolumeList {...seriesTools} details={details} rootId={rootId} seriesKey={seriesKey}

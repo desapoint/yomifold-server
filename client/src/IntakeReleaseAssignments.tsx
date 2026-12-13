@@ -26,7 +26,7 @@ export function IntakeReleaseButton({ compact, label, ...props }: Props) {
   return <>
     <Button variant={compact ? 'ghost' : 'secondary'} size={compact ? 'compact' : 'regular'} icon={Layers}
       disabled={!props.sources.length} onClick={() => setOpen(true)}>
-      {label ?? 'Assign releases'}
+      {label ?? 'Choose release'}
     </Button>
     {open && <IntakeReleaseDialog {...props} onClose={() => setOpen(false)} />}
   </>;
@@ -106,9 +106,9 @@ function IntakeReleaseDialog({ rootId, seriesKey, sources, metadataId, onSignedO
     } finally { setBusy(false); }
   }
 
-  return <Modal title="Assign releases" wide onClose={() => { if (!busy) onClose(); }}>
+  return <Modal title="Choose release" wide onClose={() => { if (!busy) onClose(); }}>
     <div className="grid min-w-0 gap-3">
-      <p className="m-0 text-sm text-muted">Release choices take effect when Import confirms the files. You can map their chapters and pages later.</p>
+      <p className="m-0 text-sm text-muted">This is optional. Import uses Default automatically. Choose another release here if you want to organize these files separately.</p>
       {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
       {!result && !error && <p role="status" className="m-0 text-sm text-muted">Loading files and releases…</p>}
       {result && <>

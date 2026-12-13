@@ -592,9 +592,10 @@ function ProvisionalNumberEditor({ chapter, url, onSignedOut, onChange, onClose 
 }
 
 export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onSignedOut, onChange, published, canEditDetails, allowDeletion,
-  onAssignChapters, managementOnly = false, reportedTotal }: SeriesTools & {
+  onAssignChapters, onBrowseFiles, managementOnly = false, reportedTotal }: SeriesTools & {
   volume: string | null; rootId: string; seriesKey: string; canEditDetails: boolean;
-  onAssignChapters: (assignment: ChapterVolumeSelection) => void; managementOnly?: boolean; reportedTotal?: number | null;
+  onAssignChapters: (assignment: ChapterVolumeSelection) => void; onBrowseFiles?: () => void;
+  managementOnly?: boolean; reportedTotal?: number | null;
 }) {
   const [chosen, setChosen] = useState<Chapter | null>(null);
   const [declaring, setDeclaring] = useState(false);
@@ -719,7 +720,12 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
           {canEditDetails && !chapter.provisional && <Button variant="ghost" icon={Pencil} aria-label={`Edit ${releaseLabel(chapter)} details`} onClick={() => setEditing(chapter)} />}
         </div>
       </li>)}
-    </ul> : query.page && <p className="m-0 p-4 text-sm text-muted">{filter || volume || filters !== defaultCoverageFilters ? 'No matching chapters.' : 'No chapter numbers are known for this series.'}</p>}
+    </ul> : query.page && <div className="action-row p-4">
+      <p className="m-0 text-sm text-muted">{filter || volume || filters !== defaultCoverageFilters
+        ? 'No matching chapters.'
+        : onBrowseFiles ? 'No chapter numbers are known. You can still open the complete files.' : 'No chapter numbers are known for this series.'}</p>
+      {onBrowseFiles && !filter && filters === defaultCoverageFilters && <Button variant="secondary" onClick={onBrowseFiles}>Browse files</Button>}
+    </div>}
     {query.page && <div className="px-4"><PageControls label="Chapter pages" offset={query.offset}
       count={query.page.items.length} total={query.page.total} onChange={query.setOffset} /></div>}
     {renaming && <ProvisionalNumberEditor chapter={renaming} url={url} onSignedOut={onSignedOut}

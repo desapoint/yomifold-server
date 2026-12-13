@@ -138,7 +138,7 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
     ({ fileId, revision, ...coverageValues({ volume, chapters }) }))
     .filter(({ volume, chapters }) => volume || chapters.length);
 
-  async function submit(skipNumbering = false) {
+  async function submit(action: 'automatic' | 'preview' | 'reviewed' | 'keep') {
     if (busy || !canGroup) return;
     setBusy(true);
     try {
@@ -150,7 +150,7 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
         pendingMatch: pendingMatch?.cachedSuggestion && pendingMatch.references?.[0] ? {
           revision: pendingMatch.cachedSuggestion.revision, reference: pendingMatch.references[0] } : undefined,
         tags: manualTags.length > 0 ? manualTags : undefined };
-      const send = async (options: { previewNumbering: true } | { numbering: NumberingEdit[] }) => {
+      const send = async (options: { previewNumbering?: true; numbering?: NumberingEdit[] }) => {
         const response = await fetch(ROOTS_URL + '/' + rootId + '/group-series', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
@@ -163,16 +163,14 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
         }
         return response;
       };
-      if (!skipNumbering && numbering === null) {
+      if (action === 'preview') {
         const preview = await send({ previewNumbering: true });
         if (!preview) return;
         const proposed = await preview.json() as NumberingPreview[];
-        if (proposed.length) {
-          setNumbering(proposed.map(({ chapter, volume, ...row }) => ({ ...row, volume: volume ?? '', chapters: chapter ?? '' })));
-          return;
-        }
+        setNumbering(proposed.map(({ chapter, volume, ...row }) => ({ ...row, volume: volume ?? '', chapters: chapter ?? '' })));
+        return;
       }
-      const response = await send({ numbering: skipNumbering ? [] : edits });
+      const response = await send(action === 'automatic' ? {} : { numbering: action === 'keep' ? [] : edits });
       if (!response) return;
       if (response.status === 202) notify('info', `Grouping queued · ${reviewed.length} files.`);
       else notify('success', 'Selected entries grouped.');
@@ -189,8 +187,11 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
   }
 
   return <Modal title="Group selected entries" onClose={() => { if (!busy) onClose(); }}>
-    <form id={formId} className="grid min-w-0 gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <p className="m-0 text-sm text-muted">Group {reviewed.length} reviewed files in the selected entries.</p>
+    <form id={formId} className="grid min-w-0 gap-3" onSubmit={event => {
+      event.preventDefault(); void submit(numbering === null ? 'automatic' : 'reviewed');
+    }}>
+      <p className="m-0 text-sm text-muted">{reviewed.length} reviewed {reviewed.length === 1 ? 'file' : 'files'}.
+        {numbering === null && ' Detected numbers are used automatically.'}</p>
       {!canReview && <p role="alert" className="m-0 text-sm text-danger">Verify the selected files in a scan before grouping them.</p>}
       <ul aria-label="Selected entries" className="m-0 rounded-lg border border-line px-6 py-2 text-sm text-muted">
         {series.map(item => <li key={item.key} className="wrap-anywhere">
@@ -223,8 +224,9 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
         </>}
         {!target && !libraryTarget && <p className="m-0 text-sm text-muted">You can link the grouped series to a metadata provider from its Import row.</p>}
         {numbering && <section aria-label="Review chapter and volume assignments" className="grid gap-2">
-          <h3 className="m-0 text-sm font-semibold">Review chapter and volume assignments</h3>
-          <CoverageHelp clearHint="Leave both fields blank to skip a file." />
+          <h3 className="m-0 text-sm font-semibold">Optional numbering review</h3>
+          {numbering.length ? <CoverageHelp clearHint="Leave both fields blank to skip a file." />
+            : <p className="m-0 text-sm text-muted">There are no numbering suggestions for these files. You can group them as they are.</p>}
           <div className="grid max-h-80 gap-2 overflow-auto">
             {numbering.map(row => <fieldset key={row.fileId} disabled={busy} className="m-0 min-w-0 rounded-lg border border-line p-3">
               <legend className="max-w-full break-all px-1 text-sm">{row.path}</legend>
@@ -237,10 +239,12 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
           </div>
         </section>}
         <ModalFooter>
-          {(!numbering || edits.length > 0) && <Button type="button" variant="secondary" disabled={busy || !canGroup}
-            onClick={() => void submit(true)}>Group without assignments</Button>}
+          {numbering === null ? <Button type="button" variant="ghost" disabled={busy || !canGroup}
+            onClick={() => void submit('preview')}>Review numbering</Button> :
+            edits.length > 0 && <Button type="button" variant="secondary" disabled={busy || !canGroup}
+              onClick={() => void submit('keep')}>Group with current numbering</Button>}
           <Button type="submit" form={formId} icon={Group} disabled={busy || !canGroup}>
-            {busy ? 'Working…' : !numbering ? 'Review and group' : edits.length ? 'Group with assignments' : 'Group without assignments'}
+            {busy ? 'Working…' : edits.length ? 'Group with reviewed numbers' : 'Group files'}
           </Button>
         </ModalFooter>
       </>}

@@ -22,8 +22,9 @@ def verify(app, workspace):
     unnumbered = alpha / "Northbound.cbz"
     control = alpha / "Northbound Vol.04.cbz"
     southbound = beta / "Southbound Vol.01.cbz"
+    ordinary = primary / "Quiet House.cbz"
     files = seed, later, selected_existing, unnumbered, control, southbound
-    for index, path in enumerate(files, 1):
+    for index, path in enumerate((*files, ordinary), 1):
         write_archive(path, [("cover.png", index + 30), ("01.png", index + 60)])
     data = workspace / "data"
     password = uuid4().hex
@@ -67,6 +68,47 @@ def verify(app, workspace):
             return [release for release in get(release_url(file)) if release["name"] == name]
 
         initial = inventory()
+        # Import accepts an archive with no coverage, release choice or manually mapped pages.
+        plain = initial[ordinary.name]
+        assert plain["chapter"] is None and plain["volume"] is None
+        confirm(plain, "Quiet House", [plain])
+        details = get(scope(plain) + "/details?published=true")
+        assert details["defaultInventoryView"] == "files"
+        assert details["reading"]["contentId"] == plain["contentId"]
+        (default_layout,) = get(release_url(plain))
+        assert default_layout["isDefault"] and default_layout["revision"] == 0
+        reader_url = f"/api/reader/{plain['contentId']}"
+        assert get(reader_url)["pageCount"] == 2
+        assert owner.request(reader_url + "/pages/1", 200) == synthetic_png(67, 30, 40)
+        catalog_url = f"/api/yomi/v1/series/{root_id}/{plain['seriesKey']}"
+        raw_entries = get(catalog_url)["chapters"]
+        assert [entry["contentId"] for entry in raw_entries] == [plain["contentId"]]
+        token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        mihon = Browser(url)
+        assert json.loads(mihon.request(catalog_url, 200, bearer=token))["chapters"] == raw_entries
+        mobile_url = f"/api/yomi/v1/chapters/{root_id}/{plain['contentId']}"
+        mobile_manifest = json.loads(mihon.request(mobile_url, 200, bearer=token))
+        assert mobile_manifest["pageCount"] == 2
+        assert mihon.request(mobile_url + f"/pages/1?revision={mobile_manifest['pageRevision']}", 200,
+                             bearer=token) == synthetic_png(67, 30, 40)
+
+        # A previously selected layout can be emptied. Both clients fall back to the archive catalog.
+        chosen = uuid4().hex
+        chosen_url = f"{release_url(plain)}/{chosen}"
+        layout = {"name": "Custom", "items": [{"id": uuid4().hex, "kind": "page",
+                  "page": {"contentId": plain["contentId"], "manifest": get(reader_url)["manifestFingerprint"], "index": 0}}]}
+        put(chosen_url, {"revision": 0, "layout": layout}, 200)
+        preference = catalog_url + "/layout-reader"
+        put(preference, {"releaseId": chosen})
+        put(release_url(plain) + "/mihon", {"export": {"releaseId": chosen, "order": "layout", "numbering": "release"}})
+        assert get(catalog_url + "?nativeLayouts=true")["nativeChapters"]
+        assert json.loads(mihon.request(catalog_url, 200, bearer=token))["chapters"] != raw_entries
+        put(chosen_url, {"revision": 1, "layout": {**layout, "items": []}}, 200)
+        assert get(preference)["preferred"] is None
+        assert get(catalog_url + "?nativeLayouts=true")["chapters"] == raw_entries
+        assert json.loads(mihon.request(catalog_url, 200, bearer=token))["chapters"] == raw_entries
+        assert get(reader_url + "?useReleasePreference=true")["pageCount"] == 2
+
         first, second, third, unknown, fourth, other = (initial[path.name] for path in files)
         assert len({row["seriesKey"] for row in (first, second, third, unknown, fourth)}) == 1, initial
         assert unknown["chapter"] is None and unknown["volume"] is None
@@ -208,7 +250,7 @@ def verify(app, workspace):
         ]
         assert get(release_url(first) + "/" + custom_id) == authority
 
-    print("T19 passed staged choices, partial and bulk acceptance, retries, verified renames, replacement bytes, atomic conflicts, and managed transfer.")
+    print("T19 passed optional mapping, archive catalog fallback, staged choices, scan reconciliation, and managed transfer.")
 
 
 if __name__ == "__main__":
