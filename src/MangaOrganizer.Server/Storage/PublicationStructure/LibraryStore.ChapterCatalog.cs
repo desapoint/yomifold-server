@@ -153,7 +153,7 @@ internal sealed partial class LibraryStore
     }
 
     private static string ListedChapterCatalog(bool published, bool includeEstimates = false) =>
-        ChapterCatalog(published, includeManualCompletion: includeEstimates) + (includeEstimates ? ProvisionalNumberingSql : "") + $"""
+        ChapterCatalog(published, includeManualCompletion: includeEstimates) + (includeEstimates ? ProvisionalNumberingSql : "") + $$"""
         , volume_links AS ({{VolumeLinks}}),
         ranked AS (
             SELECT catalog.*, volume_links.chapter IS NOT NULL AS volume_linked,
@@ -329,7 +329,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$chapters", JsonSerializer.Serialize(chapters));
         command.Parameters.AddWithValue("$volume", volume);
         var indexed = IndexedChapterRows("library_file_numbered", "f.content_id", "f.root_id = $root AND " + GroupSeriesKeys + SeriesVisibility(true));
-        command.CommandText = ChapterCatalog(true) + ProvisionalNumberingSql + $"""
+        command.CommandText = ChapterCatalog(true) + ProvisionalNumberingSql + $$"""
             , requested AS (
                 SELECT json_extract(value, '$.Chapter') AS chapter, json_extract(value, '$.Volume') AS expected
                 FROM json_each($chapters)

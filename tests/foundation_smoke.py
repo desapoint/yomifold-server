@@ -4557,6 +4557,7 @@ def verify_provisional_chapter_mapping(owner, root, path):
     state = get(url + "/details?published=true")
     assert state["readCatalogChapters"] == state["chapterSummary"]["approximateReadChapterCount"] == 5
     assert state["availableChapters"] == state["chapterSummary"]["identifiedChapterCount"] == 0
+    assert state["reading"]["hasFinishedFile"] is False
     assert get(listing + "&reading=read")["total"] == 5
     assert get(listing + "&reading=unread")["total"] == 120
 
@@ -4571,6 +4572,9 @@ def verify_provisional_chapter_mapping(owner, root, path):
     rename(6, "6", "5.5", True)
     assert numbers("&offset=5&limit=4") == [("5.5", 6, False), ("6", 7, True), ("7", 8, False), ("8", 9, False)]
     assert numbers("&offset=124&limit=1") == [("124", 125, False)]
+    report(100_000)
+    assert numbers("&offset=99998&limit=5") == [("99998", 99999, False), ("99999", 100000, False)]
+    report(125)
     assert numbers("&reading=read")[-1] == ("6", 7, True)
     mark([(7, "7"), (1, "1")], False, status=409)
     assert get(listing + "&reading=read")["total"] == 5
