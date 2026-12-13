@@ -33,7 +33,10 @@ internal sealed partial class LibraryStore
                             COALESCE(draft.tags ->> '$.Revision', tag.revision), json(COALESCE(coverage.chapters, (
                                 SELECT json_group_array(json_array(label.volume, label.chapter) ORDER BY label.volume, label.chapter)
                                 FROM chapter_labels label WHERE label.id = f.id
-                            )))) END) ORDER BY f.id)
+                            ))), (SELECT json_group_array(canonical_id ORDER BY canonical_id)
+                                FROM resolved_chapters resolved WHERE resolved.id = f.id),
+                            (SELECT json_array(start.manifest, json(start.starts))
+                                FROM reader_chapter_starts start WHERE start.content_id = f.content_id)) END) ORDER BY f.id)
                     FROM reasons r JOIN scoped f ON f.id = r.id JOIN library_root root ON root.id = f.root_id
                     LEFT JOIN release_tag tag ON tag.content_id = f.content_id
                     LEFT JOIN import_release_draft draft ON draft.file_id = f.id AND draft.content_id = f.content_id

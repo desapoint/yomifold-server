@@ -187,6 +187,10 @@ internal sealed partial class LibraryStore
                     SELECT 1 FROM reviewed_volumes v WHERE v.content_id = f.content_id
                         AND NOT EXISTS(SELECT 1 FROM file_chapters c WHERE c.content_id = v.content_id AND c.volume = v.volume)
                 ) THEN 'The file is also linked to a volume with unknown chapter coverage.'
+                WHEN NOT $byVolume AND (
+                    EXISTS (SELECT 1 FROM whole_volumes whole WHERE whole.content_id = f.content_id)
+                    OR (SELECT COUNT(*) FROM file_chapters c WHERE c.content_id = f.content_id) > 1
+                ) THEN 'These chapters share an archive. Use the volume or series removal preview to review the whole archive.'
                 END AS exclusion
             FROM scoped f WHERE EXISTS(SELECT 1 FROM selected_releases release WHERE release.content_id = f.content_id)
         )

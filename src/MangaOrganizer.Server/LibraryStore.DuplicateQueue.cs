@@ -30,9 +30,27 @@ internal sealed partial class LibraryStore
         """;
 
     private const string DuplicateReasons = ScopedDuplicateCoverage + """
-        , repeated_chapters AS (
+        , resolved_chapters AS MATERIALIZED (
+            SELECT DISTINCT label.id, label.root_id, label.series_key, ref.canonical_id
+            FROM chapter_labels label JOIN chapter_location_work location ON location.id = label.id
+            JOIN chapter_reference ref ON ref.work_key = location.work_key AND ref.source = ''
+                AND ref.volume = label.volume AND ref.label = label.chapter
+            WHERE NOT EXISTS (
+                SELECT 1 FROM edition_volume_release release JOIN edition_volume_manifest manifest ON manifest.id = release.manifest_id
+                WHERE release.content_id = location.content_id AND manifest.work_key = location.work_key AND manifest.volume = label.volume
+            )
+            UNION
+            SELECT file.id, file.root_id, file.series_key, member.canonical_id
+            FROM scoped file JOIN edition_volume_release release ON release.content_id = file.content_id
+            JOIN chapter_edition_member member ON member.manifest_id = release.manifest_id
+            JOIN chapter_location_work location ON location.id = file.id AND location.work_key = member.work_key
+            WHERE EXISTS (SELECT 1 FROM chapter_labels label WHERE label.id = file.id AND label.volume = member.volume AND label.chapter = member.label)
+        ), repeated_chapters AS (
             SELECT DISTINCT a.id FROM chapter_labels a JOIN chapter_labels b USING (root_id, series_key, chapter)
             WHERE a.id <> b.id AND (a.volume = b.volume OR a.volume = '' OR b.volume = '')
+            UNION
+            SELECT a.id FROM resolved_chapters a JOIN resolved_chapters b USING (root_id, series_key, canonical_id)
+            WHERE a.id <> b.id
         ), repeated_volumes AS (
             SELECT root_id, series_key, volume_hint FROM scoped f
             WHERE volume_hint IS NOT NULL AND chapter_hint IS NULL
@@ -145,7 +163,8 @@ internal sealed partial class LibraryStore
         {
             while (rows.Read()) files.Add(ReadDuplicateRow(rows));
         }
-        return files.Select(file => WithDuplicateCoverage(command, file)).ToArray();
+        var canonical = ReadDuplicateCanonicalCoverage(database, transaction, root, series);
+        return files.Select(file => WithDuplicateCoverage(command, file, file.RootId == root ? canonical : null)).ToArray();
     }
 
     private static SqliteCommand DuplicateQueueCommand(SqliteConnection database, SqliteTransaction transaction, Guid? root,

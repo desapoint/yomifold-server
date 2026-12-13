@@ -824,6 +824,8 @@ def verify_yomi_registry(executable, fixture):
         assert [row["contentId"] for row in get(catalog_path)["chapters"]] == [row["contentId"] for row in initial]
         folder = next(item for item in owner.roots() if item["id"] == root)
         put(f"{LIBRARY_ROOTS}/{root}", {"path": folder["path"], "kind": "import"}, 200)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT active FROM yomi_virtual_chapter WHERE id = ?", (target,)).fetchone() == (0,)
         reader.request(catalog_path, 404, bearer=token)
         reader.request(path, 422, bearer=token)
         put(f"{LIBRARY_ROOTS}/{root}", {"path": folder["path"], "kind": "library"}, 200)
@@ -832,6 +834,8 @@ def verify_yomi_registry(executable, fixture):
         write_archive(primary / "Unrelated Control.cbz", [("01.png", 209)])
         renamed.unlink()
         owner.scan(root)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT active FROM yomi_virtual_chapter WHERE id = ?", (target,)).fetchone() == (0,)
         reader.request(catalog_path, 404, bearer=token)
         reader.request(path, 422, bearer=token)
         reader.request(path + f"/pages/0?revision={changed['pageRevision']}", 422, bearer=token)

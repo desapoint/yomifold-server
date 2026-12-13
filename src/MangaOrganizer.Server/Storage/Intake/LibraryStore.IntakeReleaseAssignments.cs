@@ -29,15 +29,6 @@ internal sealed partial class LibraryStore
         (assignment.work_id = $workId OR assignment.work_id IN (SELECT previous_id FROM catalog_work_redirect WHERE work_id = $workId))
         """;
 
-    private const string ConfirmedPublicationRelease = """
-        EXISTS (SELECT 1 FROM publication_release_assignment assignment
-            JOIN content_metadata cm ON cm.content_id = f.content_id
-            JOIN catalog_work_alias alias ON alias.work_key = cm.metadata_id
-            WHERE assignment.file_id = f.id AND assignment.content_id = f.content_id AND
-                (assignment.work_id = alias.work_id OR EXISTS (SELECT 1 FROM catalog_work_redirect redirected
-                    WHERE redirected.previous_id = assignment.work_id AND redirected.work_id = alias.work_id)))
-        """;
-
     private const string IntakeReleaseLabel = """
         COALESCE(
             (SELECT CASE draft.choice WHEN 'new' THEN 'New · ' || draft.new_name WHEN 'default' THEN 'Default'

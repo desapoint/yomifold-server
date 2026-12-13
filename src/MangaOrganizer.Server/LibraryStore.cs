@@ -228,7 +228,7 @@ internal sealed partial class LibraryStore
                 (SELECT cover.series_key FROM library_series_cover cover WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key),
                 COALESCE(m.title, f.series_title), NOT (
             """ + " " + MissingMetadata + "), f.series_key, " + ConfirmedSeries + ", f.series_title IS NOT NULL, "
-            + (namingBlocks is null ? IntakeNumbered : IntakeTransferCoverage)
+            + IntakeNumbered
             + ", " + FinishedOneShot + ", json_extract(m.provider_details, '$.StartYear'), " + InferredFileVolume + ", " + AssignedFileChapters
             + (includeCoverage ? ", c.manual_volume, " + InferredFileChapters : "")
             + (suggestCoverage ? ", m.title, m.alternate_titles, f.series_title" : "")
@@ -299,7 +299,9 @@ internal sealed partial class LibraryStore
             if (!suggestCoverage && coverage is { Reviewed: true }) coverage = coverage with { Reviewed = false };
             if (coverage is not null && effectiveVolumes is not null) coverage = InheritFileVolumes(coverage, effectiveVolumes);
             string? intakePath = null;
-            if (namingBlocks is not null && confirmed && rows.GetBoolean(17) && title is not null)
+            if (namingBlocks is not null && confirmed && !rows.GetBoolean(17))
+                intakePath = path;
+            else if (namingBlocks is not null && confirmed && title is not null)
             {
                 var fields = ReadText(rows, releaseTagsColumn) is { } json ? JsonSerializer.Deserialize<string?[]>(json)! : new string?[5];
                 var namingAssigned = assigned;

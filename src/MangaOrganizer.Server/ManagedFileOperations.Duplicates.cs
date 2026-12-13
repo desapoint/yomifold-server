@@ -9,7 +9,8 @@ internal sealed record DuplicateReview(DuplicateFileView Source, IReadOnlyList<D
 internal sealed record QuarantineRequest(Guid RootId, string? SourceFile, string? KeepFile, Guid? KeepRootId = null, int? TrashRetentionDays = null);
 internal sealed record QuarantineBatchRequest(QuarantineRequest[]? Items);
 internal sealed record QuarantineImpact(string RetainedPath, string? Volume, IReadOnlyList<SeriesChapter> Chapters,
-    string? Language, string? Edition);
+    string? Language, string? Edition, DuplicatePageCoverage? Archive);
+internal sealed record DuplicatePageCoverage(int PageCount, int UnmappedPages, ChapterSpan[] Ranges);
 internal sealed record QuarantineBatchItem(int Index, FileOperationView? Plan, QuarantineImpact? Impact, string? Error);
 
 internal sealed partial class ManagedFileOperations
@@ -21,7 +22,10 @@ internal sealed partial class ManagedFileOperations
         var source = store.ReadDuplicateFile(root, file);
         if (source is null) return null;
         var identity = Identity(source);
-        var comparisons = store.ReadDuplicateCandidates(source).Select(candidate => Compare(source, candidate, identity))
+        var alignments = store.ReadChapterAlignments(source.ContentId)
+            .Where(item => item.FirstPage == 0 && item.ChapterPages == item.ReleasePages).ToArray();
+        var comparisons = store.ReadDuplicateCandidates(source).Select(candidate => Compare(source, candidate, identity,
+            SameArchivePages(source, candidate, alignments)))
             .Where(item => item.Kind != "unrelated").ToArray();
         return new(FileView(source), comparisons, source.Format != LooseImagePages.Format && source.Managed && source.State == "complete");
     }
@@ -51,7 +55,7 @@ internal sealed partial class ManagedFileOperations
                 var (operation, keep) = BuildQuarantinePlan(request);
                 var tags = store.ReadStoredRelease(keep.RootId, keep.FileId)?.Tags;
                 var impact = new QuarantineImpact(Path.Combine(keep.RootPath, keep.RelativePath), keep.VolumeHint, keep.Coverage,
-                    tags?.Language, tags?.Edition);
+                    tags?.Language, tags?.Edition, ReadDuplicatePageCoverage(keep));
                 store.RecordFileOperation(operation);
                 result.Add(new(index, View(operation), impact, null));
             }
@@ -67,8 +71,6 @@ internal sealed partial class ManagedFileOperations
     {
         var root = request.RootId;
         var (source, keep) = QuarantineFiles(root, request.SourceFile!.ToLowerInvariant(), request.KeepRootId ?? root, request.KeepFile!.ToLowerInvariant());
-        if (store.HasPublicationReleaseReference(source.ContentId))
-            throw new FileOperationException("This file is assigned to a saved release layout.");
         VerifyExactCopy(source, keep);
         var id = Guid.NewGuid();
         var targetPath = QuarantineDirectory + "/" + id.ToString("N") + ".recovery";
@@ -115,24 +117,30 @@ internal sealed partial class ManagedFileOperations
     private static PhysicalFile? Identity(DuplicateFile item) => MediaFiles.Resolve(item.RootPath, item.RelativePath) is { } file
         ? RegularFile.Identity(file, item.Size, item.ModifiedAt.UtcDateTime) : null;
 
-    private static DuplicateComparison Compare(DuplicateFile source, DuplicateFile candidate, PhysicalFile? sourceIdentity)
+    private static DuplicateComparison Compare(DuplicateFile source, DuplicateFile candidate, PhysicalFile? sourceIdentity,
+        bool samePages = false)
     {
         var exact = source.Size == candidate.Size && source.Sha256.AsSpan().SequenceEqual(candidate.Sha256);
-        var sourceKeys = source.Coverage.Select(item => (item.Volume, item.Chapter)).ToHashSet();
-        var candidateKeys = candidate.Coverage.Select(item => (item.Volume, item.Chapter)).ToHashSet();
-        var sourceOnly = source.Coverage.Where(item => !candidateKeys.Contains((item.Volume, item.Chapter))).ToArray();
-        var candidateOnly = candidate.Coverage.Where(item => !sourceKeys.Contains((item.Volume, item.Chapter))).ToArray();
-        var shared = source.Coverage.Where(item => candidateKeys.Contains((item.Volume, item.Chapter))).ToArray();
+        (string?, string?, string?) Key(SeriesChapter item) => !exact && item.CanonicalId is { } id
+            ? (id, null, null) : (null, item.Volume, item.Chapter);
+        var sourceKeys = source.Coverage.Select(Key).ToHashSet();
+        var candidateKeys = candidate.Coverage.Select(Key).ToHashSet();
+        var sourceOnly = source.Coverage.Where(item => !candidateKeys.Contains(Key(item))).ToArray();
+        var candidateOnly = candidate.Coverage.Where(item => !sourceKeys.Contains(Key(item))).ToArray();
+        var shared = source.Coverage.Where(item => candidateKeys.Contains(Key(item))).ToArray();
         var possible = !exact && source.Coverage.Any(item => candidate.Coverage.Any(other =>
-            item.Chapter == other.Chapter && (item.Volume is null || other.Volume is null)));
+            item.Chapter == other.Chapter && (item.CanonicalId is null || other.CanonicalId is null) &&
+            (item.Volume == other.Volume || item.Volume is null || other.Volume is null)));
         var sameVolume = source.VolumeHint is not null && source.VolumeHint == candidate.VolumeHint &&
             source.ChapterHint is null && candidate.ChapterHint is null;
-        var kind = exact ? "exact" : shared.Length > 0 ? (sourceOnly.Length == 0 && candidateOnly.Length == 0 ? "alternate" : "overlap")
+        var kind = exact ? "exact" : samePages ? "same-pages" : shared.Length > 0 ? (sourceOnly.Length == 0 && candidateOnly.Length == 0 ? "alternate" : "overlap")
             : possible ? "possible-overlap" : sameVolume ? "same-volume" : "unrelated";
         var reason = kind switch
         {
             "possible-overlap" => "The chapter label matches, but its volume or edition is unresolved. Keep both files.",
             "same-volume" => "The indexed volume number matches. Compare the archive details to distinguish the releases.",
+            "same-pages" => "Verified page alignment covers both archives. Keep both copies for review because their packaging differs.",
+            "overlap" => "The archives cover different chapter sets and may contain unique pages. Keep both files.",
             _ => "Different bytes can contain different pages, chapters, or translations. Keep both files.",
         };
         if (!exact) return new(FileView(candidate), kind, false, reason, shared, sourceOnly, candidateOnly, false, reason);
@@ -168,6 +176,7 @@ internal sealed partial class ManagedFileOperations
 
     private static string? QuarantineBlock(DuplicateFile source, DuplicateFile keep, PhysicalFile identity, bool matchingAssignments)
     {
+        if (source.LayoutSource) return "This file is assigned to a saved release layout.";
         if (identity.Links != 1) return "The file selected for quarantine has hardlink aliases and is protected.";
         if (!source.Managed) return "Enable managed file operations for the copy’s folder to quarantine it.";
         if (source.State != "complete" || keep.State != "complete") return "Complete a scan of both folders before quarantining a copy.";
@@ -178,7 +187,32 @@ internal sealed partial class ManagedFileOperations
     internal static DuplicateFileView FileView(DuplicateFile file) => new(file.RootId, file.FileId, file.RelativePath,
         Path.Combine(file.RootPath, file.RelativePath), file.Format, file.Size, Convert.ToHexStringLower(file.Sha256),
         file.VolumeHint, file.VolumeHint is not null && file.ChapterHint is null, file.Coverage, file.HasCover, file.SeriesCoverKey,
-        file.Format == LooseImagePages.Format ? "Loose image folders are read-only."
+        file.LayoutSource ? "This file is assigned to a saved release layout."
+            : file.Format == LooseImagePages.Format ? "Loose image folders are read-only."
             : !file.Managed ? "Enable managed file operations for this folder to quarantine the copy."
             : file.State != "complete" ? "Complete a scan of this folder before quarantining a copy." : null, file.SeriesKey);
+
+    private bool SameArchivePages(DuplicateFile source, DuplicateFile candidate, ChapterAlignment[] alignments)
+    {
+        var matches = alignments.Where(item => item.ChapterContentId == candidate.ContentId || item.ReleaseContentId == candidate.ContentId).ToArray();
+        return matches.Length > 0 && store.ReadPageManifest(source.ContentId) is { } original &&
+            store.ReadPageManifest(candidate.ContentId) is { } copy &&
+            matches.Any(item => item.Matches(source.ContentId, original) && item.Matches(candidate.ContentId, copy));
+    }
+
+    private DuplicatePageCoverage? ReadDuplicatePageCoverage(DuplicateFile file, CancellationToken cancellation = default)
+    {
+        if (books.ReadIndexedBook(file.ContentId, file.FileId, file.RootId) is not { } book) return null;
+        var ranges = books.ReadLayoutSourceSpans(book, file.ContentId, cancellation)
+            .Where(span => span.FirstPage >= 0 && span.LastPage >= span.FirstPage && span.LastPage < book.Pages.Count)
+            .OrderBy(span => span.FirstPage).ToArray();
+        var covered = 0;
+        var next = 0;
+        foreach (var range in ranges)
+        {
+            if (next <= range.LastPage) covered += range.LastPage - Math.Max(next, range.FirstPage) + 1;
+            next = Math.Max(next, range.LastPage + 1);
+        }
+        return new(book.Pages.Count, book.Pages.Count - covered, ranges);
+    }
 }

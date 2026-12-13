@@ -237,6 +237,16 @@ def verify(app, workspace):
         put(f"{LIBRARY_ROOTS}/{root_id}/intake-target", {"targetRoot": destination["id"]})
         ready = owner.files(root_id, "?view=ready")["items"]
         assert any(row["id"] == unknown["id"] for row in ready)
+        assert next(row for row in ready if row["id"] == plain["id"])["intakePath"] == ordinary.name
+        plain_plan = json.loads(owner.request("/api/file-operations/preview", 200, method="POST", token=owner.csrf(), body={
+            "sourceRoot": root_id, "targetRoot": destination["id"], "fileId": plain["id"],
+            "targetPath": ordinary.name, "intakeTransfer": True,
+        }))
+        owner.request(f"/api/file-operations/{plain_plan['id']}/apply", 200, method="POST", token=owner.csrf())
+        assert (destination_path / ordinary.name).is_file()
+        assert owner.request(reader_url + "/pages/1", 200) == synthetic_png(67, 30, 40)
+        owner.request(f"/api/file-operations/{plain_plan['id']}/restore", 200, method="POST", token=owner.csrf())
+        assert ordinary.is_file()
         plan = json.loads(owner.request("/api/file-operations/preview", 200, method="POST", token=owner.csrf(), body={
             "sourceRoot": root_id, "targetRoot": destination["id"], "fileId": unknown["id"],
             "targetPath": unnumbered.name, "intakeTransfer": True,

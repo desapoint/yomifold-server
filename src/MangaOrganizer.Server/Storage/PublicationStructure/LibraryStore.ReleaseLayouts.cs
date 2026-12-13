@@ -310,15 +310,6 @@ internal sealed partial class LibraryStore
         return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    public bool HasPublicationReleaseReference(string content)
-    {
-        using var database = OpenDatabase();
-        using var command = database.CreateCommand();
-        command.Parameters.AddWithValue("$content", content);
-        command.CommandText = "SELECT " + PublicationReleaseReference("$content") + ";";
-        return (long)command.ExecuteScalar()! != 0;
-    }
-
     private static string PublicationReleaseReference(string content) => $$"""
         (EXISTS(SELECT 1 FROM publication_release_source used WHERE used.content_id = {{content}})
             OR EXISTS(SELECT 1 FROM publication_release_assignment used

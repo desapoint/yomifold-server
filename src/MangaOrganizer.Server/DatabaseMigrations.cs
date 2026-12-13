@@ -115,6 +115,7 @@ internal static class DatabaseMigrations
         new("0101-intake-release-assignments"),
         new("0102-reader-release-policy"),
         new("0103-provisional-chapter-progress"),
+        new("0104-retire-unavailable-mobile-chapters"),
     ];
 
     public static int Apply(string dataDirectory)

@@ -30,6 +30,12 @@ function FileEvidence({ file, color, note, onSignedOut, version, actions }: {
     </div>
     <code className="text-xs text-muted wrap-anywhere">{file.fullPath}</code>
     {note && <p className="m-0 text-xs text-muted">{note}</p>}
+    {evidence?.coverage && <details className="border-t border-line text-xs text-muted">
+      <summary className="cursor-pointer py-2">{evidence.coverage.ranges.length} verified chapter ranges · {evidence.coverage.unmappedPages} unassigned pages</summary>
+      <ul className="mb-0 pl-5">{evidence.coverage.ranges.map(range => <li key={range.chapterId}>
+        {range.volume && `Volume ${range.volume} · `}Chapter {range.chapter} · pages {range.firstPage + 1}–{range.lastPage + 1}
+      </li>)}</ul>
+    </details>}
     {file.sha256 && <div className="action-row">{actions}
       <ReleaseAlternative rootId={rootId} fileId={fileId} onSignedOut={onSignedOut} />
       <EditReleaseTags rootId={rootId} fileId={fileId} onSignedOut={onSignedOut} /></div>}

@@ -45,6 +45,8 @@ internal sealed partial class LibraryStore
         ClearTable("reading_progress", "Reading positions and file completion", "owner_id, content_id"),
         ClearTable("reader_mapped_progress", "Saved chapter and release positions", "owner_id, window_id"),
         ClearTable("canonical_chapter_state", "Chapter completion and preferred releases", "owner_id, chapter_id"),
+        ClearTable("provisional_chapter_read", "Provisional chapter progress", "owner_id, work_key, slot"),
+        ClearTable("provisional_chapter_number", "Reviewed provisional chapter numbering", "work_key, slot"),
         ClearTable("canonical_chapter_title", "Saved chapter display titles", "chapter_id"),
         ClearTable("chapter_publication_declaration", "Reviewed publication declarations", "reference_id"),
         ClearTable("volume_completion", "Volume completion", "owner_id, work_key, volume"),

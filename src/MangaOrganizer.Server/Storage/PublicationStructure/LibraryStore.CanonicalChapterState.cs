@@ -66,9 +66,13 @@ internal sealed partial class LibraryStore
     }
 
     // The tuple is an input alias. An ambiguous tuple has no single logical target.
+    // When a file changes work keys on publication, its old inferred reference is kept as history.
+    // Only current file evidence or an explicit review should compete for an active tuple.
     private static string ChapterStateQueries = $$"""
         chapter_refs AS MATERIALIZED (
             SELECT * FROM chapter_reference WHERE work_key IN ({{GroupWorkKeys}})
+        ), active_legacy_coverage AS MATERIALIZED (
+            SELECT work_key, content_id, volume, chapter FROM canonical_legacy_coverage WHERE work_key IN ({{GroupWorkKeys}})
         ), edition_claims AS MATERIALIZED (
             SELECT DISTINCT ref.volume, ref.label, ref.canonical_id, asset.content_id FROM chapter_refs ref
             JOIN chapter_edition_member member ON member.reference_id = ref.id
@@ -81,9 +85,15 @@ internal sealed partial class LibraryStore
         ), chapter_tuples AS MATERIALIZED (
             SELECT volume, label, MIN(canonical_id) AS canonical_id
             FROM (
-                SELECT ref.volume, ref.label, ref.canonical_id FROM chapter_refs ref WHERE ref.source = '' AND (
+                SELECT ref.volume, ref.label, ref.canonical_id FROM chapter_refs ref WHERE ref.source = ''
+                AND (ref.resolution IN ('reviewed', 'separate')
+                    OR EXISTS (SELECT 1 FROM active_legacy_coverage active WHERE active.work_key = ref.work_key
+                        AND active.volume = ref.volume AND active.chapter = ref.label)
+                    OR NOT EXISTS (SELECT 1 FROM active_legacy_coverage active
+                        WHERE active.volume = ref.volume AND active.chapter = ref.label))
+                AND (
                     NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE claim.volume = ref.volume AND claim.label = ref.label)
-                    OR EXISTS (SELECT 1 FROM canonical_legacy_coverage c
+                    OR EXISTS (SELECT 1 FROM active_legacy_coverage c
                         WHERE c.work_key = ref.work_key AND c.volume = ref.volume AND c.chapter = ref.label
                             AND NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE claim.volume = c.volume
                                 AND claim.label = c.chapter AND claim.content_id = c.content_id)))
@@ -92,7 +102,7 @@ internal sealed partial class LibraryStore
                 UNION
                 SELECT member.volume, ref.label, ref.canonical_id FROM unowned_membership member
                 JOIN chapter_refs ref ON ref.label = member.label AND ref.source = '' AND ref.volume = ''
-                WHERE NOT EXISTS (SELECT 1 FROM canonical_legacy_coverage c JOIN chapter_refs known
+                WHERE NOT EXISTS (SELECT 1 FROM active_legacy_coverage c JOIN chapter_refs known
                         ON known.work_key = c.work_key AND known.source = '' AND known.volume = c.volume AND known.label = c.chapter
                     WHERE c.chapter = member.label)
                 UNION

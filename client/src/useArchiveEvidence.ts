@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 
-type ArchiveEvidence = { imagePages: number; comicInfo: { label: string; value: string }[] };
+export type ArchivePageCoverage = {
+  pageCount: number; unmappedPages: number;
+  ranges: { chapterId: string; chapter: string; volume: string; firstPage: number; lastPage: number }[];
+};
+type ArchiveEvidence = { imagePages: number; comicInfo: { label: string; value: string }[]; coverage?: ArchivePageCoverage | null };
 
 export function useArchiveEvidence(rootId: string, fileId: string | undefined, onSignedOut: () => void, version = '') {
   const url = fileId ? `/api/file-operations/duplicates/${rootId}/${fileId}/archive` : undefined;

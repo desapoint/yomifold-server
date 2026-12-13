@@ -199,6 +199,10 @@ internal sealed partial class LibraryStore
             UNION
             SELECT ref.canonical_id, alignment.release_content_id
             FROM reader_chapter_alignment alignment JOIN chapter_refs ref ON ref.id = alignment.chapter_id
+            JOIN reader_page_manifest original ON original.content_id = alignment.chapter_content_id
+                AND original.page_revision = alignment.page_revision AND original.fingerprint = alignment.chapter_manifest
+            JOIN reader_page_manifest release ON release.content_id = alignment.release_content_id
+                AND release.page_revision = alignment.page_revision AND release.fingerprint = alignment.release_manifest
             JOIN volume_archives archive ON archive.content_id = alignment.release_content_id
             JOIN chapter_tuples tuple ON tuple.canonical_id = ref.canonical_id
             JOIN library_file_numbered f ON f.content_id = archive.content_id AND f.volume_hint = tuple.volume
