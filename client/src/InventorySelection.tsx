@@ -33,9 +33,10 @@ export function useInventorySelection(scope: string, eligibleIds: string[], pers
 }
 
 export function SelectionCheckbox({ label, checked, onChange, disabled = false, showLabel = false,
-  children, className, indicatorClassName }: {
+  children, className, indicatorClassName, onRangeSelect }: {
   label: string; checked: boolean | 'mixed'; onChange: (event: ChangeEvent<HTMLInputElement>) => void; disabled?: boolean; showLabel?: boolean;
   children?: ReactNode; className?: string; indicatorClassName?: string;
+  onRangeSelect?: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const Mark = checked === 'mixed' ? Minus : Check;
@@ -43,9 +44,19 @@ export function SelectionCheckbox({ label, checked, onChange, disabled = false, 
     if (input.current) input.current.indeterminate = checked === 'mixed';
   }, [checked]);
 
-  return <label className={`shrink-0 has-enabled:cursor-pointer ${className ?? (showLabel ? 'flex min-h-11 w-fit items-center gap-2' : 'grid size-11 place-items-center')}`}>
+  // Keep the visually hidden input inside its own row's scroll container.
+  return <label className={`relative shrink-0 has-enabled:cursor-pointer ${className ?? (showLabel ? 'flex min-h-11 w-fit items-center gap-2' : 'grid size-11 place-items-center')}`}
+    onClick={onRangeSelect && !disabled ? event => {
+      if (!event.shiftKey || event.target === input.current) return;
+      event.preventDefault();
+      input.current?.focus({ preventScroll: true });
+      onRangeSelect();
+    } : undefined}>
     <input ref={input} className="peer sr-only" type="checkbox" aria-label={showLabel ? undefined : label} checked={checked === true}
-      disabled={disabled} onChange={onChange} />
+      disabled={disabled} onChange={event => {
+        if (onRangeSelect && event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey) onRangeSelect();
+        else onChange(event);
+      }} />
     <span aria-hidden="true" className={`size-5 shrink-0 rounded-full border border-control bg-field
       peer-checked:border-accent peer-checked:bg-accent peer-checked:text-accent-ink
       peer-indeterminate:border-accent peer-indeterminate:text-accent-readable peer-disabled:opacity-45
