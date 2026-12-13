@@ -5,7 +5,9 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ChapterVolumeAssignment(string? Chapter, string? Volume, string? ExpectedVolume);
 internal sealed record ChapterVolumeTarget(string? Chapter, string? ExpectedVolume);
-internal sealed record ChapterVolumeBatch(string? Volume, ChapterVolumeTarget?[]? Chapters, bool IncludeProvisional = false);
+internal sealed record ProvisionalChapterPositions(int First, int Last);
+internal sealed record ChapterVolumeBatch(string? Volume, ChapterVolumeTarget?[]? Chapters, bool IncludeProvisional = false,
+    ProvisionalChapterPositions? Positions = null);
 
 internal sealed record VolumeCompletion(string? Volume, bool Completed);
 internal sealed record VolumeCompletionBatch(string?[]? Volumes, bool Completed);
@@ -13,6 +15,8 @@ internal sealed record ChapterCompletionTarget(string? Volume, string? Chapter);
 internal sealed record ChapterCompletionBatch(ChapterCompletionTarget?[]? Chapters, bool Completed);
 
 internal sealed record ChapterCompletion(string? Volume, string? Chapter, bool Completed);
+internal sealed record ProvisionalChapterCompletion(ProvisionalChapterTarget?[]? Chapters, bool Completed);
+internal sealed record ProvisionalChapterRename(ProvisionalChapterTarget? Target, string? Label, bool ShiftFollowing);
 
 internal sealed record ChapterPreference(string? Volume, string? Chapter, string? ContentId);
 
@@ -144,15 +148,27 @@ internal static class ChapterEditionEndpoints
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
-                || change.Volume is null || !BookNumbers.IsNumber(change.Volume)
-                || change.Chapters is not { Length: >= 1 and <= 500 } chapters
-                || chapters.Any(target => target is null || !IsChapter(seriesKey, target.ExpectedVolume, target.Chapter)))
+                || change.Volume is null || !BookNumbers.IsNumber(change.Volume))
                 return Results.BadRequest();
-            var targets = chapters.Select(target => new SeriesChapter(NormalizeVolume(target!.ExpectedVolume),
-                NormalizeChapter(target.Chapter))).Distinct().ToArray();
-            if (targets.DistinctBy(target => target.Chapter).Count() != targets.Length) return Results.BadRequest();
+
+            SeriesChapter[] targets = [];
+            if (change.Positions is { } positions)
+            {
+                if (change.Chapters is { Length: > 0 } || positions.First < 1 || positions.Last < positions.First
+                    || positions.Last - positions.First >= 500) return Results.BadRequest();
+            }
+            else
+            {
+                if (change.Chapters is not { Length: >= 1 and <= 500 } chapters
+                    || chapters.Any(target => target is null || !IsChapter(seriesKey, target.ExpectedVolume, target.Chapter)))
+                    return Results.BadRequest();
+                targets = chapters.Select(target => new SeriesChapter(NormalizeVolume(target!.ExpectedVolume),
+                    NormalizeChapter(target.Chapter))).Distinct().ToArray();
+                if (targets.DistinctBy(target => target.Chapter).Count() != targets.Length) return Results.BadRequest();
+            }
+
             return store.AssignChapterVolumes(root, seriesKey.ToLowerInvariant(), targets, NormalizeVolume(change.Volume), owner,
-                change.IncludeProvisional) is { } message
+                change.IncludeProvisional || change.Positions is not null, change.Positions) is { } message
                 ? Results.Conflict(new { message }) : Results.NoContent();
         }).WithMetadata(new RequestSizeLimitAttribute(256 * 1024));
 
@@ -249,6 +265,32 @@ internal static class ChapterEditionEndpoints
             return store.SaveChapterCompletions(root, seriesKey.ToLowerInvariant(), normalized, owner, change.Completed, published: true)
                 ? Results.NoContent() : Results.Conflict(new { message = "The chapter selection changed. Refresh the list and try again." });
         }).WithMetadata(new RequestSizeLimitAttribute(256 * 1024));
+
+        series.MapPut("/provisional-chapters/progress", async (Guid root, string seriesKey, ProvisionalChapterCompletion change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || change.Chapters is not { Length: >= 1 and <= 500 } targets
+                || targets.Any(target => target is null || target.Chapter is not { Length: > 0 and <= 32 }))
+                return Results.BadRequest();
+            return store.SaveProvisionalChapterProgress(root, seriesKey.ToLowerInvariant(), owner,
+                targets.Select(target => target!).ToArray(), change.Completed)
+                ? Results.NoContent() : Results.Conflict(new { message = "The selected chapters changed. Refresh the list and try again." });
+        }).WithMetadata(new RequestSizeLimitAttribute(64 * 1024));
+
+        series.MapPut("/provisional-chapters/number", async (Guid root, string seriesKey, ProvisionalChapterRename change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            var label = change.Label?.Trim();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || change.Target is not { Chapter.Length: > 0 and <= 32 } target || label is null || !BookNumbers.IsNumber(label))
+                return Results.BadRequest(new { message = "Enter a chapter number such as 6 or 5.5." });
+            var error = store.RenameProvisionalChapter(root, seriesKey.ToLowerInvariant(), owner, target,
+                BookNumbers.Canonical(label), change.ShiftFollowing);
+            return error is null ? Results.NoContent() : Results.Conflict(new { message = error });
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         series.MapPut("/chapter-preference", async (Guid root, string seriesKey, ChapterPreference preference, bool? published, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>

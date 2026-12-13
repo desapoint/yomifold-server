@@ -76,7 +76,7 @@ export type Details = {
   readCatalogChapters: number;
   chapterSummary?: { identifiedChapterCount: number; ownedChapterCount: number; readableChapterCount: number;
     knownMissingChapterCount: number; unavailableChapterCount: number; unresolvedChapterCount: number;
-    readChapterCount: number; ownedReadChapterCount: number; historicalReadCount: number; declaredChapterCount: number;
+    readChapterCount: number; approximateReadChapterCount?: number; ownedReadChapterCount: number; historicalReadCount: number; declaredChapterCount: number;
     reportedChapterCount: number | null; reportedChapterSource?: string; highestObservedChapterLabel: string | null; countScope: string;
     reportedCountScope: string; catalogCompleteness: string; verifiedFinalChapterLabel: string | null; coverageEvidence: string };
   volumes: string[];
@@ -89,7 +89,7 @@ export type Details = {
   volumeCoverage: Record<string, { chapterCount: number; pageCount?: number; owned: boolean; completed: boolean }>;
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
     preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; pagesRead?: number;
-    fromVolumeArchive?: boolean; volumeLinked?: boolean; chapterId?: string; provisional?: boolean }[];
+    fromVolumeArchive?: boolean; volumeLinked?: boolean; chapterId?: string; provisional?: boolean; provisionalSlot?: number }[];
   reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean;
     fileId?: string; seriesKey?: string; atEnding?: boolean } | null;
 };

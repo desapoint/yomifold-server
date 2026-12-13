@@ -23,7 +23,9 @@ function chapterScope(scope: string) {
   }
 }
 
-export function ChapterCountOverview({ summary, allowPreview }: { summary: Summary; allowPreview: boolean }) {
+export function ChapterCountOverview({ summary, allowPreview, onViewChapters }: {
+  summary: Summary; allowPreview: boolean; onViewChapters?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const { reportedChapterCount: total, identifiedChapterCount: identified, reportedChapterSource, reportedCountScope } = summary;
   const canPreview = allowPreview && canPreviewChapters(total);
@@ -41,9 +43,9 @@ export function ChapterCountOverview({ summary, allowPreview }: { summary: Summa
       </p>
       {context && <p className="m-0 text-xs text-muted wrap-anywhere">{context}</p>}
     </div>
-    {canPreview && <Button variant="secondary" icon={ListOrdered} className="justify-self-start" aria-haspopup="dialog"
-      onClick={() => setOpen(true)}>
-      {total === 1 ? 'Preview chapter 1' : `Preview chapters 1–${total.toLocaleString()}`}
+    {canPreview && <Button variant="secondary" icon={ListOrdered} className="justify-self-start"
+      aria-haspopup={onViewChapters ? undefined : 'dialog'} onClick={onViewChapters ?? (() => setOpen(true))}>
+      {onViewChapters ? 'View chapters' : total === 1 ? 'Preview chapter 1' : `Preview chapters 1–${total.toLocaleString()}`}
     </Button>}
     {open && canPreview && <ProvisionalChapterDialog total={total} source={source} scope={scope} onClose={() => setOpen(false)} />}
   </div>;

@@ -909,15 +909,19 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
         <ActionLink variant="secondary" href={organizeToolsHref(rootId, seriesKey)}>Review files in Tools</ActionLink></div>}
       {series && detailsError && <p role="alert" className="m-0 text-danger">{detailsError}</p>}
       {series && details && <section aria-label="Reading and collection progress" className="surface grid min-w-0 gap-4 p-4">
-        {details.chapterSummary && <ChapterCountOverview key={rootId + ':' + seriesKey} summary={details.chapterSummary} allowPreview={published} />}
+        {details.chapterSummary && <ChapterCountOverview key={rootId + ':' + seriesKey} summary={details.chapterSummary}
+          allowPreview={published} onViewChapters={() => { setVolume(null); setView('chapters'); }} />}
         <div className="grid min-w-0 gap-4 sm:grid-cols-3">
-          <CollectionTotal label="Read · identified chapters" value={details.readCatalogChapters}
-            total={details.chapterSummary?.identifiedChapterCount ?? null} />
-          <CollectionTotal label="Owned · identified chapters" value={details.availableChapters} total={details.chapterSummary?.identifiedChapterCount ?? null} />
+          <CollectionTotal label="Chapters read" value={details.readCatalogChapters}
+            total={reportedChapters ?? details.chapterSummary?.identifiedChapterCount ?? null} />
+          <CollectionTotal label="Chapters owned" value={details.availableChapters}
+            total={reportedChapters ?? details.chapterSummary?.identifiedChapterCount ?? null} />
           <CollectionTotal label="Indexed volumes · released" value={details.indexedVolumes} total={metadata?.totalVolumes ?? null} />
         </div>
         {(details.chapterSummary || details.canRefreshPublicationProgress) && <div className="action-row justify-between">
           {details.chapterSummary && <p className="m-0 grow text-sm text-muted">
+            {!!details.chapterSummary.approximateReadChapterCount &&
+              `${details.chapterSummary.approximateReadChapterCount.toLocaleString()} read from provisional entries · `}
             {details.chapterSummary.knownMissingChapterCount.toLocaleString()} known missing · {details.chapterSummary.unavailableChapterCount.toLocaleString()} unavailable · {details.chapterSummary.unresolvedChapterCount.toLocaleString()} unresolved
             {details.chapterSummary.catalogCompleteness === 'unknown' && ' · Publication completeness unknown'}
           </p>}

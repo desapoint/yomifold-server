@@ -45,7 +45,8 @@ internal sealed record LibraryChapter(string? Volume, string Chapter, string? Co
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PagesRead = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool VolumeLinked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChapterId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Provisional = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Provisional = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ProvisionalSlot = null);
 internal sealed record SeriesReading(string ContentId, string RelativePath, int? PageIndex, int? PageCount, bool HasFinishedFile,
     string? FileId = null, string? SeriesKey = null, bool AtEnding = false);
 internal sealed record VolumeReading(string Volume, string ContentId, int ReleaseCount,
@@ -259,7 +260,7 @@ internal sealed partial class LibraryStore
         {
             ReportedChapterSource = metadata?.TotalChapters is not null ? metadata.FieldOrigins?.GetValueOrDefault("chapters")?.Source : null,
         };
-        var catalogRead = chapterSummary.ReadChapterCount;
+        var catalogRead = chapterSummary.ReadChapterCount + chapterSummary.ApproximateReadChapterCount;
         command.CommandText = "SELECT volume, title FROM series_release_metadata WHERE series_id = $work AND chapter = '' AND title IS NOT NULL;";
         var volumeTitles = new Dictionary<string, string>();
         using (var rows = command.ExecuteReader())
@@ -272,7 +273,7 @@ internal sealed partial class LibraryStore
             MetadataProviderCapabilities.CanRefreshPublication(link.Provider)) == true;
         return new(metadata, chapterSummary.OwnedChapterCount, chapterSummary.OwnedReadChapterCount, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
-            ReadSeriesReading(command, root, owner, published, catalogRead > 0 || volumeStatus.Values.Any(completed => completed)),
+            ReadSeriesReading(command, root, owner, published, chapterSummary.ReadChapterCount > 0 || volumeStatus.Values.Any(completed => completed)),
             indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
             published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null, workId,
             providerLinks, canRefreshProgress, chapterSummary);
