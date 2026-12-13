@@ -89,7 +89,7 @@ export function ReleaseCorrespondenceView({ url, release, items, portions, overv
   const peerMatches = peerChapters.filter(row => chapterName(row).toLocaleLowerCase().includes(comparedSearch.trim().toLocaleLowerCase()));
   const peerRows = peerMatches.slice(0, 50);
   const peerReviews = peer?.correspondence.filter(row => row.node === peerChapter?.id && row.verified) ?? [];
-  const occurrences = chapter ? items.filter(item => item.parentId === chapter.id && item.page && !item.extra).map(item => item.id) : [];
+  const occurrences = chapter ? items.filter(item => item.parentId === chapter.id && item.page && !item.extra) : [];
   const fileRows = fileOptions.filter(option => option.label.toLocaleLowerCase().includes(fileSearch.trim().toLocaleLowerCase())).slice(0, 50);
   const currentFile = fileOptions.find(option => option.value === selectedFile);
 

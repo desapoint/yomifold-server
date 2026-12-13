@@ -114,7 +114,26 @@ def verify(executable, fixture):
         assert next(item for item in assignments if item["index"] == 1)["parentId"] == chapter_13_5
         assert owner.request(named_release + f"/sequence/0?revision=1&node={chapter_13_5}", 200) == synthetic_png(53, 30, 40)
         assert read_source(volume)["spans"] == volume_details["spans"]
-    print("T18 Auto-map scope, ranges, conflict review, draft isolation, exact bytes and saved source assignments passed.")
+
+        # The editor can place a whole archive directly in a volume without creating chapter nodes.
+        direct_release = f"{endpoint}/{uuid4().hex}"
+        direct_volume = uuid4().hex
+        manifest = volume_details["manifestFingerprint"]
+        direct_layout = {"name": "Volume only", "items": [
+            {"id": direct_volume, "kind": "volume", "label": "3"},
+            *({"id": uuid4().hex, "kind": "page", "parentId": direct_volume,
+               "page": {"contentId": volume["contentId"], "manifest": manifest, "index": index}}
+              for index in range(volume_details["pageCount"])),
+        ]}
+        direct = json.loads(owner.request(direct_release, 200, method="PUT", token=owner.csrf(),
+                                          body={"layout": direct_layout, "revision": 0}))
+        assert [node["kind"] for node in direct["layout"]["items"]] == ["volume"] + ["page"] * 5
+        volume_sequence = f"{direct_release}/sequence"
+        query = f"?revision=1&node={direct_volume}"
+        assert get(volume_sequence + query)["pageCount"] == 5
+        assert owner.request(volume_sequence + "/0" + query, 200) == synthetic_png(50, 30, 40)
+        assert owner.request(volume_sequence + "/4" + query, 200) == synthetic_png(54, 30, 40)
+    print("T18 Auto-map, conflict review, draft isolation, and exact saved chapter and volume pages passed.")
 
 
 if __name__ == "__main__":

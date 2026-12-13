@@ -232,7 +232,7 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       </section>}
       {view === 'files' && <>
         <CoverageHelp />
-        <p className="m-0 text-sm text-muted">Edit file associations or compare the numbering evidence from local releases.</p>
+        {!published && <p className="m-0 text-sm text-muted">A volume number is enough to associate the whole file. Once the series is in your Library, use Map pages to arrange its pages or Set chapter starts when you know the boundaries.</p>}
         <div className="action-row">
           <Button variant="secondary" disabled={saving || !editableFiles.some(file => file.coverage?.reviewed)} onClick={() => restoreEvidence(editableFiles)}>Restore all reviewed files to detected evidence</Button>
           <Button variant="ghost" disabled={saving || !drafts.size} onClick={() => setDrafts(new Map())}>Discard drafts</Button>

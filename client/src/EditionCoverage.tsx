@@ -258,9 +258,10 @@ function VolumeReleasePicker({ volume, rootId, seriesKey, url, version, onSigned
   </Modal>;
 }
 
-export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManageVolume, onAssignRange, ...tools }: SeriesTools & {
+export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManageVolume, onMapPages, onAssignRange, ...tools }: SeriesTools & {
   details: Details; rootId: string; seriesKey: string; onBrowse: (kind: 'chapters' | 'files', volume: string) => void;
   onManageVolume: (volume: string) => void;
+  onMapPages?: (volume: string) => void;
   onAssignRange?: (volume: string) => void;
 }) {
   const { offset, setOffset, pageSize } = usePageOffset();
@@ -344,6 +345,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
                 label: `Choose release (${reading.releaseCount})`, icon: Layers, onSelect: () => setReleaseVolume(volume),
               }] : []),
               { label: 'Link chapters', icon: Link2, onSelect: () => onManageVolume(volume) },
+              ...(onMapPages ? [{ label: 'Map pages to this volume', icon: ListOrdered, onSelect: () => onMapPages(volume) }] : []),
               ...(onAssignRange ? [{ label: 'Assign chapter range', icon: ListOrdered, onSelect: () => onAssignRange(volume) }] : []),
               { label: 'View chapters', icon: ListOrdered, onSelect: () => onBrowse('chapters', volume) },
               { label: 'View files', icon: Files, onSelect: () => onBrowse('files', volume) },

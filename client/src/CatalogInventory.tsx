@@ -10,6 +10,7 @@ import { BatchOrganizer } from './BatchOrganizer';
 import { BulkCoverageRow, useBulkFileCoverage } from './BulkFileCoverage';
 import type { FileCoverageState } from './BulkFileCoverage';
 import { CoverageHelp, SingleFileCoverageDialog } from './FileCoverageEditor';
+import { ChapterStartDialog } from './ChapterStartDialog';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import type { ChapterMapContext } from './SeriesChapterMapDialog';
 import { SeriesProviderLinks } from './SeriesProviderLinks';
@@ -344,6 +345,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
   onReleaseTagsChanged?: () => void; showNumbering: boolean; publishedCoverage: boolean; previewReading: boolean;
 }) {
   const [showCoverage, setShowCoverage] = useState(false);
+  const [showChapterStarts, setShowChapterStarts] = useState(false);
   const [move, setMove] = useState<'organize' | 'transfer' | null>(null);
   const [moving, setMoving] = useState(false);
   const intake = !!onInspect;
@@ -372,6 +374,8 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
       aria-label={intake ? 'Read file' : undefined} title={intake ? 'Read file' : undefined}>{!intake && 'Read file'}</ActionLink>}
     {intake && canEditFileCoverage && <Button variant="ghost" size="icon" icon={ListOrdered} aria-label={coverageLabel}
       title={coverageLabel} onClick={() => setShowCoverage(true)} />}
+    {!intake && !previewReading && seriesKey && (file.coverage?.chapters.length ?? 0) > 1 && <Button variant="ghost"
+      onClick={() => setShowChapterStarts(true)}>Set chapter starts</Button>}
     {intake && management && <EditReleaseTags rootId={rootId} fileId={file.id} iconOnly
       onSignedOut={onSignedOut} onSaved={() => finish(management.onDataChanged)} />}
     {!onAssociationChanged && !intake && <ActionLink variant="ghost"
@@ -448,6 +452,9 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
         {showCoverage && canEditFileCoverage && saveCoverage && <SingleFileCoverageDialog
           rootId={rootId} file={file} published={publishedCoverage} title={coverageLabel}
           onSaved={() => finish(saveCoverage)} onSignedOut={onSignedOut} onClose={() => setShowCoverage(false)} />}
+        {showChapterStarts && seriesKey && <ChapterStartDialog rootId={rootId} seriesKey={file.seriesKey}
+          fileId={file.id} contentId={file.contentId} path={file.relativePath}
+          onSignedOut={onSignedOut} onClose={() => setShowChapterStarts(false)} />}
         {move && management && (move === 'organize' || transferTarget) && <Modal
           title={move === 'transfer' ? 'Review intake transfer' : 'Move or rename file'} wide onClose={() => { if (!moving) setMove(null); }}>
           <FileMove rootId={rootId} fileId={file.id} relativePath={file.relativePath} folders={management.managedFolders}
@@ -880,6 +887,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               { fileId: reading.fileId, atEnding: reading.atEnding })}>
               {!published ? 'Preview file' : reading.pageIndex !== null ? 'Continue reading' : reading.hasFinishedFile ? 'Read next file' : 'Start reading'}
             </ActionLink>}
+            {published && <Button variant="secondary" icon={ListOrdered} onClick={() => openChapterMap({ view: 'mapping', volume: volume ?? undefined })}>Map pages</Button>}
             <Button variant="secondary" icon={Info} onClick={() => setDialog('info')}>More info</Button>
             <MoreOptions variant="secondary" options={[
               ...(metadata ? [{ label: 'Change cover', icon: ImagePlus, onSelect: () => setDialog('cover-editor') }] : []),
@@ -890,7 +898,6 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
               { label: 'Chapter and volume map', icon: ListTree, onSelect: () => openChapterMap() },
               ...(published ? [
-                { label: 'Publication mapping', icon: ListOrdered, onSelect: () => openChapterMap({ view: 'mapping', volume: volume ?? undefined }) },
                 { label: 'Release correspondence', icon: Link2, onSelect: () => openChapterMap({ view: 'correspondence' }) },
                 { label: 'Release management', icon: Settings2, onSelect: () => openChapterMap({ view: 'management' }) },
               ] : []),
@@ -950,6 +957,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               onAssignChapters={assignment => { setView('chapters'); openChapterMap({ view: 'structure', assignment }); }} />
           </>}
           {view === 'volumes' && details && <SeriesVolumeList {...seriesTools} details={details} rootId={rootId} seriesKey={seriesKey}
+            onMapPages={published ? volume => openChapterMap({ view: 'mapping', volume }) : undefined}
             onAssignRange={published && canPreviewChapters(reportedChapters) ? volume => openChapterMap({ view: 'structure',
               assignment: { chapters: [], batch: true, reportedTotal: reportedChapters, targetVolume: volume } }) : undefined}
             onManageVolume={volume => openChapterMap({ view: 'editions', volume })} onBrowse={(kind, number) => { setVolume(number); setView(kind); }} />}

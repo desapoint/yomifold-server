@@ -8,9 +8,9 @@ export type SourceEntry = { value: string; path: string; index?: number; detail?
 type Folder = { path: string; folders: Map<string, Folder>; entries: SourceEntry[]; count: number };
 const chunk = 48;
 
-export function SourceTree({ label, entries, active, checked, onSelect, onCheck, onLocate, onDrag, onFolderDrag, preview,
+export function SourceTree({ label, entries, active, activeRange, checked, onSelect, onCheck, onLocate, onDrag, onFolderDrag, preview,
   reveal, onFolderSelect, onFolderLocate, onEntryLabel }: {
-  label: string; entries: SourceEntry[]; active?: string; checked?: ReadonlySet<string>;
+  label: string; entries: SourceEntry[]; active?: string; activeRange?: { first: number; last: number }; checked?: ReadonlySet<string>;
   onSelect: (entry: SourceEntry, range: boolean) => void; onCheck?: (entry: SourceEntry) => void;
   onLocate?: (entry: SourceEntry) => void; onDrag?: (entry: SourceEntry) => void;
   onFolderDrag?: (entries: SourceEntry[], path: string) => void; preview?: (entry: SourceEntry) => string | undefined;
@@ -76,22 +76,26 @@ export function SourceTree({ label, entries, active, checked, onSelect, onCheck,
         </li>;
       })}
       {children.controls && <li>{children.controls}</li>}
-      {leaves.entries.map(entry => <li key={entry.value} className={`flex min-w-0 items-center gap-1 rounded-md border border-line px-1
-        ${active === entry.value || reveal === entry.value ? 'bg-accent/15' : ''}`}
-        draggable={!!onDrag} onDragStart={event => {
-          event.stopPropagation(); onDrag?.(entry); event.dataTransfer.setData('text/plain', entry.value);
-        }}>
-        {onCheck && <SelectionCheckbox checked={checked?.has(entry.value) ?? false} label={`Select ${entry.path}`} onChange={() => onCheck(entry)} />}
-        {thumbs && preview?.(entry) && <img loading="lazy" alt="" className="my-1 h-12 w-8 shrink-0 rounded object-contain" src={preview(entry)} />}
-        <button className="min-w-0 grow rounded p-2 text-left text-sm wrap-anywhere" type="button"
-          id={reveal === entry.value ? targetId : undefined} aria-pressed={active === entry.value}
-          title={entry.path} onClick={event => onSelect(entry, event.shiftKey)}>
-          {onEntryLabel?.(entry) ?? entry.path.split('/').at(-1)}
-          {entry.detail && <span className="block text-xs text-muted">{entry.detail}</span>}
-        </button>
-        {onLocate && <Button icon={Focus} variant="ghost" size="compact" title="Locate in mapping" aria-label={`Locate ${entry.path} in mapping`}
-          onClick={() => onLocate(entry)} />}
-      </li>)}
+      {leaves.entries.map(entry => {
+        const selected = active === entry.value || !!(activeRange && entry.index !== undefined &&
+          entry.index >= activeRange.first && entry.index <= activeRange.last);
+        return <li key={entry.value} className={`flex min-w-0 items-center gap-1 rounded-md border border-line px-1
+          ${selected || reveal === entry.value ? 'bg-accent/15' : ''}`}
+          draggable={!!onDrag} onDragStart={event => {
+            event.stopPropagation(); onDrag?.(entry); event.dataTransfer.setData('text/plain', entry.value);
+          }}>
+          {onCheck && <SelectionCheckbox checked={checked?.has(entry.value) ?? false} label={`Select ${entry.path}`} onChange={() => onCheck(entry)} />}
+          {thumbs && preview?.(entry) && <img loading="lazy" alt="" className="my-1 h-12 w-8 shrink-0 rounded object-contain" src={preview(entry)} />}
+          <button className="min-w-0 grow rounded p-2 text-left text-sm wrap-anywhere" type="button"
+            id={reveal === entry.value ? targetId : undefined} aria-pressed={selected}
+            title={entry.path} onClick={event => onSelect(entry, event.shiftKey)}>
+            {onEntryLabel?.(entry) ?? entry.path.split('/').at(-1)}
+            {entry.detail && <span className="block text-xs text-muted">{entry.detail}</span>}
+          </button>
+          {onLocate && <Button icon={Focus} variant="ghost" size="compact" title="Locate in mapping" aria-label={`Locate ${entry.path} in mapping`}
+            onClick={() => onLocate(entry)} />}
+        </li>;
+      })}
       {leaves.controls && <li>{leaves.controls}</li>}
     </ul>;
   }
