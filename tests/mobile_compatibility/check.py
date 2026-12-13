@@ -127,6 +127,10 @@ class Device:
                 last = image.getpixel((x, y))
             if all(abs(actual - expected) < 8 for actual, expected in zip(last, COLORS[index])):
                 return
+            if all(abs(2 * actual - expected) < 8 for actual, expected in zip(last, COLORS[index])):
+                dismiss = self.find("Got it", timeout=3)
+                if dismiss is not None:
+                    self.tap_node(dismiss)
             time.sleep(0.8)
         raise AssertionError(f"Page {index + 1} color was {last}, expected {COLORS[index]}")
 
@@ -322,6 +326,8 @@ def verify_client(device, directory, package, address, state):
     assert device.find(summary) is not None, "The refreshed catalog summary did not appear"
     assert len([node for node in device.nodes() if node.get("text") == label]) == 1
     with offline(address.rsplit(":", 1)[-1]):
+        adb("shell", "am", "force-stop", package)
+        adb("shell", "rm", "-rf", f"/data/user/0/{package}/cache")
         device.launch(package)
         device.tap("Library")
         device.details(label)
@@ -355,6 +361,7 @@ def main(directory, client):
             assert adb("shell", "id", "-u").strip() == b"0", "The emulator image must support root for fixture setup"
             adb("shell", "wm", "size", "720x1280")
             adb("shell", "wm", "density", "300")
+            adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
             adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
             adb("shell", "wm", "dismiss-keyguard")
             adb("shell", "svc", "power", "stayon", "true")
