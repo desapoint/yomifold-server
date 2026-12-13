@@ -49,7 +49,7 @@ def verify(app, workspace):
         model = base + "/chapter-model?published=true"
         rows = get(model)["items"]
         chapter = next(row for row in rows if row["label"] == "6")
-        renamed = next(row for row in rows if row["label"] == "106")
+        renamed = next(row for row in rows if row["label"] == "106" and row["resolution"] == "legacy alias")
         change = {"referenceId": renamed["id"], "expectedId": renamed["canonicalId"], "canonicalId": chapter["canonicalId"]}
 
         duplicates = f"/api/file-operations/duplicates/{root['id']}"
