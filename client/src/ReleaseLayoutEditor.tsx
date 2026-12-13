@@ -32,6 +32,7 @@ type Draft = { baseline: Layout | null; revision: number; current: Layout; defau
 type Edit = { before: Record<string, Layout>; after: Record<string, Layout> };
 const visibleLimit = 80;
 const assignmentModes = [{ value: 'add', label: 'Add' }, { value: 'move', label: 'Move' }] as const;
+const archiveOrder = new Intl.Collator(undefined, { numeric: true });
 
 type Location = { releaseId: string; id: string; parentId?: string | null; extra: boolean; manifest: string; index: number };
 type Book = { manifestFingerprint: string; pageCount: number; spans: SourceSpan[]; roles: Record<number, string>;
@@ -92,6 +93,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [panelWidth, setPanelWidth] = useState(38);
   const [view, setView] = useState<ReleaseWorkspaceView>(initialView);
   const [mappingPane, setMappingPane] = useState<typeof mappingPanes[number]['value']>('source');
+  const placementPanel = useRef<HTMLElement>(null);
   const tagsEdited = useRef(false);
   const [filter, setFilter] = useState<typeof filters[number]['value']>('all');
   const [includeOther, setIncludeOther] = useState(false);
@@ -132,6 +134,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const initialScope = useRef({ file: initialFile, volume: initialVolume });
   const destinationByRelease = useRef<Record<string, { destination: string | null; offset: number; range: RangeSelection | null }>>({});
   const files = useMemo(() => sourceFiles.filter(file => !removedPaths.has(file.relativePath)), [sourceFiles, removedPaths]);
+  const filesById = useMemo(() => new Map(files.map(file => [file.id, file])), [files]);
 
   const draft = drafts[selected];
   const autoMapResult = mappingResults[selected];
@@ -153,8 +156,10 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const nodes = useMemo(() => layout?.items.filter(item => item.kind !== 'page') ?? [], [layout]);
   const nodesById = useMemo(() => new Map(nodes.map(item => [item.id, item])), [nodes]);
   const filesByContent = new Map(files.map(file => [file.contentId, file.relativePath]));
-  const source = files.find(file => file.id === selectedFile);
+  const source = filesById.get(selectedFile);
   const book = books[selectedFile] ?? null;
+  const batchSize = checkedFiles.size;
+  const batchLabel = `${batchSize.toLocaleString()} ${batchSize === 1 ? 'file' : 'files'}`;
   const destinationId = destination?.split(':')[0] ?? '';
   const parent = nodesById.has(destinationId) ? destinationId : null;
   const extras = destination?.endsWith(':extra') ?? false;
@@ -169,7 +174,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const currentDestination = hasDestination ? destination || 'series' : 'choose';
   const visibleDestinations = destinationOptions.filter(option => option.value !== currentDestination &&
     option.label.toLowerCase().includes(destinationSearch.trim().toLowerCase())).slice(0, 50);
-  const suggestedVolume = !source?.coverage?.multipleVolumes && source?.coverage?.volume || null;
+  const volumesForSelection = new Set((batchSize ? [...checkedFiles].map(id => filesById.get(id)?.coverage) : [source?.coverage])
+    .map(coverage => coverage?.multipleVolumes ? null : coverage?.volume ?? null));
+  const suggestedVolume = volumesForSelection.size === 1 ? [...volumesForSelection][0] : null;
   const suggestedVolumeNode = suggestedVolume ? nodes.find(node => node.kind === 'volume' && node.label === suggestedVolume) : undefined;
   const savedItems = revision > 0 ? draft?.baseline?.items : undefined;
   const savedChapter = !extras && parent && savedItems?.find(item => item.id === parent && item.kind === 'chapter');
@@ -244,6 +251,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
           ? 'Assigned to this release · pages unmapped'
           : file.pageCount == null ? undefined : `${file.pageCount} ${file.pageCount === 1 ? 'page' : 'pages'}` }));
   }, [assignedToRelease, files, mappedInDraft, revealFile, scopedFiles, selectedFile, sourceSearch]);
+  const listedFileIds = sourceEntries.map(entry => entry.value);
+  const allListedSelected = listedFileIds.length > 0 && listedFileIds.every(id => checkedFiles.has(id));
   const showSourceDetails = sourceEntries.some(entry => entry.value === selectedFile);
   const structureNodes = useMemo(() => {
     if (!linkedDestinations || structureSearch.trim()) return nodes;
@@ -600,11 +609,39 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     setChapterNumbers(undefined);
   }
 
+  function toggleFiles(fileIds: string[]) {
+    setCheckedFiles(current => {
+      const selected = new Set(current);
+      const uncheck = fileIds.every(id => selected.has(id));
+      for (const id of fileIds) {
+        if (uncheck) selected.delete(id);
+        else selected.add(id);
+      }
+      return selected;
+    });
+  }
+
+  function wholeFiles(fileIds: Iterable<string>): SourceRange[] {
+    return [...fileIds].sort((a, b) => archiveOrder.compare(
+      filesById.get(a)?.relativePath ?? a, filesById.get(b)?.relativePath ?? b,
+    )).map(fileId => ({ fileId }));
+  }
+
+  function clearAssignedFiles(sources: SourceRange[]) {
+    const remaining = new Set(checkedFiles);
+    for (const { fileId, first, last } of sources) {
+      if (first === undefined && last === undefined) remaining.delete(fileId);
+    }
+    if (remaining.size === checkedFiles.size) return;
+    if (!remaining.size && sourceScope === 'selected') setSourceScope('series');
+    setCheckedFiles(remaining);
+  }
+
   async function addPages(target: string | null, extra: boolean, sources: SourceRange[],
     position?: { id: string; after: boolean }, replace = false) {
     if (!layout || mapping) return;
     setError('');
-    setMappingNotice('');
+    setMappingNotice(sources.length > 1 ? `Assigning ${sources.length} files…` : 'Assigning pages…');
     setMapping(true);
     try {
       const transfer = assignmentMode === 'move' && moveFrom && moveFrom !== selected ? moveFrom : '';
@@ -615,26 +652,33 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
       const removed = new Set<string>();
       const pages: LayoutItem[] = [];
       const seen = new Set<string>();
-      for (const range of sources) {
-        const file = files.find(item => item.id === range.fileId);
-        if (!file?.contentId) throw new Error('One of the selected source files is unavailable.');
-        const details = books[range.fileId] ?? await request<Book>(`${url}/source/${file.contentId}?${new URLSearchParams({ file: file.id })}`);
-        for (let index = range.first ?? 0; index <= (range.last ?? details.pageCount - 1); index++) {
-          if (index < 0 || index >= details.pageCount) throw new Error('The source page range changed.');
-          const page = { contentId: file.contentId, manifest: details.manifestFingerprint, index };
-          const key = pageKey(page);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const existing = used.get(key);
-          const previous = fromByPage.get(key);
-          const replacingExisting = replace && existing && existing.parentId === target && !!existing.extra === extra;
-          if (transfer && !previous || existing && !replacingExisting && (assignmentMode === 'add' || transfer)) continue;
-          if (existing) moved.add(existing.id);
-          if (previous) removed.add(previous.id);
-          pages.push({ id: existing?.id ?? releaseId(), kind: 'page', parentId: target, extra,
-            role: existing?.role ?? previous?.role ?? details.roles[index], page });
-          if (pages.length > 16000) throw new Error('A release can contain up to 16,000 mapped items.');
+      for (let start = 0; start < sources.length; start += 4) {
+        const archives = await Promise.all(sources.slice(start, start + 4).map(async range => {
+          const file = filesById.get(range.fileId);
+          if (!file?.contentId) throw new Error('One of the selected source files is unavailable.');
+          const details = books[file.id] ?? await request<Book>(`${url}/source/${file.contentId}?${new URLSearchParams({ file: file.id })}`);
+          return { range, contentId: file.contentId, details };
+        }));
+        for (const { range, contentId, details } of archives) {
+          for (let index = range.first ?? 0; index <= (range.last ?? details.pageCount - 1); index++) {
+            if (index < 0 || index >= details.pageCount) throw new Error('The source page range changed.');
+            const page = { contentId, manifest: details.manifestFingerprint, index };
+            const key = pageKey(page);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const existing = used.get(key);
+            const previous = fromByPage.get(key);
+            const replacingExisting = replace && existing && existing.parentId === target && !!existing.extra === extra;
+            if (transfer && !previous || existing && !replacingExisting && (assignmentMode === 'add' || transfer)) continue;
+            if (existing) moved.add(existing.id);
+            if (previous) removed.add(previous.id);
+            pages.push({ id: existing?.id ?? releaseId(), kind: 'page', parentId: target, extra,
+              role: existing?.role ?? previous?.role ?? details.roles[index], page });
+            if (pages.length > 16000) throw new Error('A release can contain up to 16,000 mapped items.');
+          }
         }
+        if (start + archives.length < sources.length)
+          setMappingNotice(`Checked ${start + archives.length} of ${sources.length} sources…`);
       }
       if (!pages.length) {
         const alreadyThere = seen.size > 0 && [...seen].every(key => {
@@ -665,7 +709,11 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
       setRevealMapped(pages[0]!.id);
       setMappingNotice(`${pages.length} ${pages.length === 1 ? 'page' : 'pages'} placed in ${destinationLabel(target, extra)}.` +
         (seen.size > pages.length ? ` ${seen.size - pages.length} skipped ${transfer ? 'because of the selected move source' : 'because they were already mapped'}.` : ''));
-    } catch (failure) { failed(failure); } finally { setMapping(false); }
+      if (seen.size === pages.length) clearAssignedFiles(sources);
+    } catch (failure) {
+      setMappingNotice('');
+      failed(failure);
+    } finally { setMapping(false); }
   }
 
   async function draftFor(id: string): Promise<Draft> {
@@ -928,14 +976,19 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
         onRemove={id => update({ ...layout, correspondence: layout.correspondence?.filter(portion => portion.id !== id) })}
         onExclusive={() => { if (activeChapter) editItem(activeChapter, { exclusive: !activeChapter.exclusive }); }} />}
       {view === 'mapping' && layout && <div className="grid min-w-0 gap-3">
-        <section aria-label="Place in this release" className="grid min-w-0 gap-3 rounded-xl border border-line bg-inset p-3">
+        <section ref={placementPanel} aria-label="Place in this release" tabIndex={-1}
+          className="grid min-w-0 scroll-mt-24 gap-3 rounded-xl border border-line bg-inset p-3">
           <div className="action-row justify-between">
             <h3 className="m-0 text-sm">Place pages</h3>
             <Button variant="secondary" size="compact" icon={Plus} onClick={() => setVolumeNumber('')}>Add volume</Button>
           </div>
           <div className="grid min-w-0 gap-3 lg:grid-cols-2">
             <div className="grid min-w-0 content-start gap-2">
-              {showSourceDetails && source ? <>
+              {batchSize > 0 ? <div>
+                <p className="m-0 font-semibold">{batchLabel} selected</p>
+                <p className="m-0 mt-1 text-sm text-muted">Choose one destination for all selected files.
+                  <span className="hidden lg:inline"> You can also drag any checked file to drop the whole selection.</span></p>
+              </div> : showSourceDetails && source ? <>
                 <div className="action-row justify-between">
                   <div className="min-w-0">
                     <p className="m-0 text-sm font-semibold wrap-anywhere" title={source.relativePath}>{source.relativePath.split('/').at(-1)}</p>
@@ -956,8 +1009,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
                     <Button variant="ghost" size="compact" onClick={() => { setFirst('1'); setLast(String(book.pageCount)); }}>Whole file</Button>
                   </div>
                 </> : <p role="status" className="m-0 text-sm text-muted">Checking source pages…</p>}
-              </> : <p className="m-0 text-sm text-muted">Choose a source file to place pages.
-                <span className="hidden lg:inline"> You can also drag a file onto a volume or chapter.</span></p>}
+              </> : <p className="m-0 text-sm text-muted">Check files to assign them together, or open a file to pick pages.
+                <span className="hidden lg:inline"> Drag a file or folder to a volume or chapter to place it directly.</span></p>}
             </div>
             <div className="grid min-w-0 content-start gap-2">
               {destinationOptions.length > 50 && <label className="grid gap-1 text-sm">Find destination
@@ -982,19 +1035,22 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
                   value: release.id, label: drafts[release.id]?.current.name ?? release.name }))]} />}
             </div>
           </div>
-          {showSourceDetails && book && <div className="action-row justify-between border-t border-line pt-2">
+          {batchSize === 0 && showSourceDetails && book && <div className="action-row justify-between border-t border-line pt-2">
             <p role="status" className="m-0 text-xs text-muted">{validRange
               ? first === last ? `Page ${first} selected` : `Pages ${first}–${last} selected (${+last - +first + 1})`
               : `Choose an ordered range from 1 to ${book.pageCount}.`}</p>
             <Button disabled={!validRange || !hasDestination} onClick={() => placePages(parent, extras, [sourceRange])}>
               {assignmentMode === 'add' ? 'Add' : 'Move'} pages to {hasDestination ? destinationLabel(parent, extras) : 'destination'}</Button>
           </div>}
-          {checkedFiles.size > 0 && <div className="action-row border-t border-line pt-2">
-            <Button variant="secondary" size="compact" disabled={!hasDestination} onClick={() => placePages(parent, extras, [...checkedFiles].map(fileId => ({ fileId })))}>
-              {assignmentMode === 'add' ? 'Add' : 'Move'} {checkedFiles.size} selected {checkedFiles.size === 1 ? 'file' : 'files'}</Button>
-            <EditSourceTags rootId={rootId} fileIds={[...checkedFiles]} label="Edit selected tags" compact
-              onSignedOut={onSignedOut} onSaved={tagsSaved} />
-            <Button variant="ghost" size="compact" onClick={() => setCheckedFiles(new Set())}>Clear selection</Button>
+          {batchSize > 0 && <div className="action-row justify-between border-t border-line pt-2">
+            <div className="action-row">
+              <EditSourceTags rootId={rootId} fileIds={[...checkedFiles]} label="Edit selected tags" compact
+                onSignedOut={onSignedOut} onSaved={tagsSaved} />
+              <Button variant="ghost" size="compact" onClick={() => { setCheckedFiles(new Set()); if (sourceScope === 'selected') setSourceScope('series'); }}>
+                Clear selection</Button>
+            </div>
+            <Button disabled={!hasDestination} onClick={() => placePages(parent, extras, wholeFiles(checkedFiles))}>
+              {assignmentMode === 'add' ? 'Assign' : 'Move'} {batchLabel}{hasDestination ? ` to ${destinationLabel(parent, extras)}` : ''}</Button>
           </div>}
           {mappingNotice && <p role="status" className="m-0 rounded-lg border border-line bg-panel px-3 py-2 text-sm">{mappingNotice}</p>}
         </section>
@@ -1036,13 +1092,22 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
           <label className="grid gap-1 text-sm">Find sources
             <input type="search" value={sourceSearch} onChange={event => setSourceSearch(event.target.value)} />
           </label>
-          <SourceTree label="Source files tree" entries={sourceEntries} active={selectedFile} reveal={revealFile}
-            checked={checkedFiles} onCheck={entry => setCheckedFiles(current => toggle(current, entry.value))}
-            onSelect={entry => chooseFile(entry.value)}
-            onFolderSelect={entries => setCheckedFiles(current => new Set([...current, ...entries.map(entry => entry.value)]))}
-            onDrag={entry => setSourceDrag((checkedFiles.has(entry.value) ? [...checkedFiles] : [entry.value]).map(fileId => ({ fileId })))}
-            onFolderDrag={entries => setSourceDrag(entries.map(entry => ({ fileId: entry.value })))} />
-          {showSourceDetails && book && <>
+          <div className="action-row justify-between">
+            <SelectionCheckbox label="Select all listed files" showLabel disabled={!listedFileIds.length} checked={allListedSelected ||
+              (listedFileIds.some(id => checkedFiles.has(id)) ? 'mixed' : false)} onChange={() => toggleFiles(listedFileIds)} />
+            {batchSize > 0 && <Button variant="secondary" size="compact" onClick={() => {
+              const panel = placementPanel.current;
+              panel?.scrollIntoView({ block: 'start' });
+              panel?.querySelector<HTMLElement>('input[type="search"], [role="combobox"]')?.focus({ preventScroll: true });
+            }}>Choose destination</Button>}
+          </div>
+          <SourceTree label="Source files tree" entries={sourceEntries} active={batchSize === 0 ? selectedFile : undefined} reveal={revealFile}
+            checked={checkedFiles} onCheck={entry => toggleFiles([entry.value])}
+            onSelect={entry => { if (batchSize > 0) toggleFiles([entry.value]); else chooseFile(entry.value); }}
+            onFolderSelect={entries => toggleFiles(entries.map(entry => entry.value))}
+            onDrag={entry => setSourceDrag(wholeFiles(checkedFiles.has(entry.value) ? checkedFiles : [entry.value]))}
+            onFolderDrag={entries => setSourceDrag(wholeFiles(entries.map(entry => entry.value)))} />
+          {batchSize === 0 && showSourceDetails && book && <>
             <h4 className="m-0 text-sm font-semibold">Archive pages</h4>
             <SegmentedControl label="Source assignment filter" value={filter} options={filters}
               onChange={value => { setFilter(value); setRevealSource(null); }} />
@@ -1125,7 +1190,12 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
                   else dropSource(null, true);
                 }}>Series Extras</Button>
             </div>
-            <p className="m-0 text-sm text-muted">{hasDestination ? destinationLabel(parent, extras) : 'Choose a destination or drop files onto a volume or chapter.'}</p>
+            <p className={`m-0 text-sm ${sourceDrag ? 'font-semibold text-accent-readable' : 'text-muted'}`}>
+              {sourceDrag ? (sourceDrag.every(range => range.first === undefined && range.last === undefined)
+                ? `Drop ${sourceDrag.length} ${sourceDrag.length === 1 ? 'file' : 'files'} on a destination.`
+                : 'Drop the selected pages on a destination.')
+                : hasDestination ? destinationLabel(parent, extras) : 'Choose a destination.'}
+            </p>
             <label className="grid gap-1 text-sm">Find volumes and chapters
               <input type="search" value={structureSearch} onChange={event => setStructureSearch(event.target.value)} />
             </label>

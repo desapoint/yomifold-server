@@ -54,11 +54,19 @@ export function SourceTree({ label, entries, active, activeRange, checked, onSel
     return <ul className={`m-0 grid list-none gap-1 ${level ? 'border-l border-line pl-2' : 'p-0'}`}>
       {children.entries.map(([name, child]) => {
         const open = expanded.has(child.path) || !!target?.path.startsWith(child.path + '/');
+        const folderEntries = onFolderSelect ? descendants(child) : [];
+        const checkedCount = folderEntries.filter(entry => checked?.has(entry.value)).length;
+        const folderChecked = checkedCount > 0 && (checkedCount === folderEntries.length || 'mixed');
         return <li key={child.path} className="min-w-0">
-          <div className="flex min-w-0 items-center gap-1 rounded-md border border-line px-1"
+          <div className={`flex min-w-0 items-center gap-1 rounded-md border border-line px-1 ${folderChecked ? 'bg-accent/10' : ''}`}
             draggable={!!onFolderDrag} onDragStart={event => {
-              event.stopPropagation(); onFolderDrag?.(descendants(child), child.path); event.dataTransfer.setData('text/plain', child.path);
+              event.stopPropagation();
+              onFolderDrag?.(onFolderSelect ? folderEntries : descendants(child), child.path);
+              event.dataTransfer.effectAllowed = 'copyMove';
+              event.dataTransfer.setData('text/plain', child.path);
             }}>
+            {onFolderSelect && <SelectionCheckbox label={`Select folder ${child.path}`} checked={folderChecked}
+              onChange={() => onFolderSelect(folderEntries)} />}
             <Button icon={open ? ChevronDown : ChevronRight} variant="ghost" size="compact" aria-expanded={open}
               title={child.path} className="min-w-0 justify-start wrap-anywhere"
               onClick={() => setExpanded(current => {
@@ -67,8 +75,6 @@ export function SourceTree({ label, entries, active, activeRange, checked, onSel
                 else next.add(child.path);
                 return next;
               })}>{name} <span className="text-xs text-muted">({child.count})</span></Button>
-            {onFolderSelect && <Button variant="ghost" size="compact" title="Select folder" aria-label={`Select ${child.path}`}
-              onClick={() => onFolderSelect(descendants(child))}>Select</Button>}
             {onFolderLocate && <Button icon={Focus} variant="ghost" size="compact" title="Locate folder in mapping"
               aria-label={`Locate ${child.path} in mapping`} onClick={() => onFolderLocate(descendants(child))} />}
           </div>
@@ -77,12 +83,14 @@ export function SourceTree({ label, entries, active, activeRange, checked, onSel
       })}
       {children.controls && <li>{children.controls}</li>}
       {leaves.entries.map(entry => {
-        const selected = active === entry.value || !!(activeRange && entry.index !== undefined &&
+        const selected = checked?.has(entry.value) || active === entry.value || !!(activeRange && entry.index !== undefined &&
           entry.index >= activeRange.first && entry.index <= activeRange.last);
         return <li key={entry.value} className={`flex min-w-0 items-center gap-1 rounded-md border border-line px-1
           ${selected || reveal === entry.value ? 'bg-accent/15' : ''}`}
           draggable={!!onDrag} onDragStart={event => {
-            event.stopPropagation(); onDrag?.(entry); event.dataTransfer.setData('text/plain', entry.value);
+            event.stopPropagation(); onDrag?.(entry);
+            event.dataTransfer.effectAllowed = 'copyMove';
+            event.dataTransfer.setData('text/plain', entry.value);
           }}>
           {onCheck && <SelectionCheckbox checked={checked?.has(entry.value) ?? false} label={`Select ${entry.path}`} onChange={() => onCheck(entry)} />}
           {thumbs && preview?.(entry) && <img loading="lazy" alt="" className="my-1 h-12 w-8 shrink-0 rounded object-contain" src={preview(entry)} />}
@@ -143,6 +151,7 @@ export function StructureTree({ nodes, selected, expanded, search, onSelect, onE
   nodes: LayoutItem[]; selected: string | null; expanded: ReadonlySet<string>; search: string;
   onSelect: (id: string) => void; onExpand: (id: string) => void; dragging: boolean; onDrop: (id: string, extra: boolean) => void;
 }) {
+  const [hovered, setHovered] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [queryOffset, setQueryOffset] = useState(search);
   const query = search.trim().toLowerCase();
@@ -172,15 +181,21 @@ export function StructureTree({ nodes, selected, expanded, search, onSelect, onE
   return <div aria-label="Publication structure tree" role="group" className="grid gap-1">
     {visible.map(item => <div key={item.id}
       className={`action-row min-w-0 rounded-md border p-1 ${item.parentId ? 'ml-4' : ''}
-        ${dragging ? 'border-dashed border-accent/65 bg-accent/5' : 'border-line'} ${selected === item.id ? 'bg-accent/10' : ''}`}
-      onDragOver={event => { if (dragging) event.preventDefault(); }}
-      onDrop={event => { event.preventDefault(); onDrop(item.id, false); }}>
+        ${dragging && hovered === item.id ? 'border-accent bg-accent/20 ring-1 ring-accent'
+          : dragging ? 'border-dashed border-accent/65 bg-accent/5' : 'border-line'}
+        ${selected === item.id ? 'bg-accent/10' : ''}`}
+      onDragOver={event => { if (dragging) { event.preventDefault(); setHovered(item.id); } }}
+      onDragLeave={event => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setHovered(null);
+      }}
+      onDrop={event => { if (dragging) { event.preventDefault(); setHovered(null); onDrop(item.id, false); } }}>
       {item.kind === 'volume' && <Button variant="ghost" size="compact" aria-expanded={expanded.has(item.id)}
         aria-label={`Toggle ${itemLabel(item)}`} onClick={() => onExpand(item.id)}>{expanded.has(item.id) ? '−' : '+'}</Button>}
-      <Button variant="ghost" size="compact" aria-pressed={selected === item.id} onClick={() => onSelect(item.id)}>{itemLabel(item)}</Button>
+      <Button variant="ghost" size="compact" className="min-w-0 grow justify-start"
+        aria-pressed={selected === item.id} onClick={() => onSelect(item.id)}>{itemLabel(item)}</Button>
       <Button variant="ghost" size="compact" onClick={() => onSelect(item.id + ':extra')}
         aria-label={itemLabel(item) + ' Extras'}
-        onDrop={event => { if (dragging) { event.preventDefault(); event.stopPropagation(); onDrop(item.id, true); } }}>Extras</Button>
+        onDrop={event => { if (dragging) { event.preventDefault(); event.stopPropagation(); setHovered(null); onDrop(item.id, true); } }}>Extras</Button>
     </div>)}
     {rows.length > pageSize && <div className="action-row">
       <Button variant="ghost" size="compact" disabled={start === 0}
