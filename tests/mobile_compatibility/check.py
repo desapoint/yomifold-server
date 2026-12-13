@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 from uuid import uuid4
 from xml.etree import ElementTree
@@ -41,7 +41,10 @@ class Device:
 
     def launch(self, package):
         adb("shell", "am", "force-stop", package)
-        adb("shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", 1)
+        launch = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
+                     "-c", "android.intent.category.LAUNCHER", package).decode().strip().splitlines()[-1]
+        assert launch.startswith(package + "/"), f"No launcher activity for {package}"
+        print(adb("shell", "am", "start", "-W", "-n", launch).decode().strip(), flush=True)
 
     def screenshot(self):
         return adb("exec-out", "screencap", "-p")
@@ -66,6 +69,11 @@ class Device:
                 if dismiss is not None:
                     self.tap_node(dismiss)
                     time.sleep(0.5)
+                    continue
+            if any(node.get("text") == "Pixel Launcher isn't responding" for node in nodes):
+                close = next((node for node in nodes if node.get("text") == "Close app"), None)
+                if close is not None:
+                    self.tap_node(close)
                     continue
             matches = [
                 node for node in nodes if node.get("enabled") == "true" and (
@@ -145,22 +153,6 @@ class Device:
         finally:
             self.reports.joinpath(f"{name}-crashes.log").write_bytes(adb("logcat", "-d", "-b", "crash"))
 
-    def onboarding(self, folder):
-        adb("shell", "mkdir", "-p", f"/sdcard/Documents/{folder}")
-        self.tap("Next")
-        self.tap("Select a folder")
-        if not self.find(folder, timeout=4):
-            self.tap("Show roots", "Show navigation drawer")
-            self.tap("Internal storage", "sdk_gphone64_x86_64")
-            self.tap("Documents")
-        self.tap(folder)
-        self.tap("USE THIS FOLDER", "Use this folder")
-        self.tap("Allow", "ALLOW")
-        self.tap("Next")
-        self.tap("Next")
-        self.tap("Get started")
-        assert self.find("Library"), "Onboarding did not open the library"
-
     def browse_mihon(self, url, token):
         self.tap("Browse")
         self.tap("Extensions")
@@ -209,7 +201,7 @@ class Device:
             self.tap("Download")
         stop = time.monotonic() + 35
         while time.monotonic() < stop:
-            files = adb("shell", "find", f"/sdcard/Documents/{folder}", "-type", "f").decode().splitlines()
+            files = adb("shell", "find", folder, "-type", "f").decode().splitlines()
             pages = []
             for file in files:
                 if any(part.endswith("_tmp") for part in Path(file).parts):
@@ -235,6 +227,30 @@ def install(directory, part, *, update=False):
     apk, = (directory / part).glob("*.apk")
     args = ["-r"] if update else []
     print(adb("install", *args, apk).decode().strip(), part, flush=True)
+
+
+def prepare_storage(package):
+    # Seed the throwaway emulator's first-launch storage preference. The signed APK and chapter data stay untouched.
+    app = f"/data/user/0/{package}"
+    directory = app + "/files/compatibility"
+    prefs = app + "/shared_prefs"
+    settings = prefs + f"/{package}_preferences.xml"
+    owner = adb("shell", "stat", "-c", "%u:%g", app).decode().strip()
+    context = adb("shell", "ls", "-Zd", app).decode().split()[0]
+    assert re.fullmatch(r"\d+:\d+", owner) and context.startswith("u:object_r:app_data_file:")
+    xml = ElementTree.Element("map")
+    ElementTree.SubElement(xml, "boolean", name="__APP_STATE_onboarding_complete", value="true")
+    ElementTree.SubElement(xml, "string", name="__APP_STATE_storage_dir").text = "file://" + directory
+    with NamedTemporaryFile() as file:
+        ElementTree.ElementTree(xml).write(file.name, encoding="utf-8", xml_declaration=True)
+        adb("push", file.name, "/data/local/tmp/t10-preferences.xml")
+    adb("shell", "mkdir", "-p", prefs, directory)
+    adb("shell", "cp", "/data/local/tmp/t10-preferences.xml", settings)
+    adb("shell", "chown", "-R", owner, prefs, app + "/files")
+    adb("shell", "chcon", "-R", context, prefs, app + "/files")
+    adb("shell", "chmod", "660", settings)
+    adb("shell", "rm", "/data/local/tmp/t10-preferences.xml")
+    return directory
 
 
 def fixture(address, media):
@@ -274,11 +290,10 @@ def offline(port):
 def verify_client(device, directory, package, address, state):
     owner, scope, metadata, api, chapter, token = state
     label = chapter["title"]
-    folder = "MihonT10" if package == MIHON else "YomifoldT10"
     install(directory, "mihon" if package == MIHON else "yomifold-before")
+    folder = prepare_storage(package)
     device.launch(package)
-    device.onboarding(folder)
-    print(f"{package}: completed onboarding", flush=True)
+    assert device.find("Library"), "The app did not open the library"
     if package == MIHON:
         device.browse_mihon(address, token)
     else:
@@ -335,6 +350,11 @@ def main(directory, client):
         with start_app(executable.resolve(), workspace / "data", workspace, PASSWORD) as address:
             wait_for_server(address)
             state = fixture(address, primary)
+            adb("root")
+            adb("wait-for-device")
+            assert adb("shell", "id", "-u").strip() == b"0", "The emulator image must support root for fixture setup"
+            adb("shell", "wm", "size", "720x1280")
+            adb("shell", "wm", "density", "300")
             adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
             adb("shell", "wm", "dismiss-keyguard")
             adb("shell", "svc", "power", "stayon", "true")
