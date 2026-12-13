@@ -169,7 +169,7 @@ class Device:
         self.edit(token)
         self.tap("OK")
         self.back()
-        if self.find("Retry", timeout=4):
+        if self.find("Retry", timeout=4) is not None:
             self.tap("Retry")
         else:
             self.swipe(0.5, 0.30, 0.5, 0.76)
@@ -187,17 +187,17 @@ class Device:
 
     def details(self, chapter):
         self.tap(TITLE)
-        assert self.find(chapter), f"{chapter} missing from the series"
+        assert self.find(chapter) is not None, f"{chapter} missing from the series"
 
     def save_in_library(self):
         self.tap("Add to library", "Add to Library")
-        if self.find("OK", timeout=4):
+        if self.find("OK", timeout=4) is not None:
             self.tap("OK")
 
     def download(self, folder, chapter):
         self.tap(chapter, hold=True)
         self.tap("Download")
-        if self.find("Download", timeout=3):
+        if self.find("Download", timeout=3) is not None:
             self.tap("Download")
         stop = time.monotonic() + 35
         while time.monotonic() < stop:
@@ -293,7 +293,7 @@ def verify_client(device, directory, package, address, state):
     install(directory, "mihon" if package == MIHON else "yomifold-before")
     folder = prepare_storage(package)
     device.launch(package)
-    assert device.find("Library"), "The app did not open the library"
+    assert device.find("Library") is not None, "The app did not open the library"
     if package == MIHON:
         device.browse_mihon(address, token)
     else:
@@ -304,7 +304,7 @@ def verify_client(device, directory, package, address, state):
     device.tap(label)
     direction = device.pages()
     device.back()
-    assert device.find(label)
+    assert device.find(label) is not None
     device.download(folder, label)
     print(f"{package}: opened the bounded chapter and downloaded the exact images", flush=True)
     if package == YOMIFOLD:
@@ -319,7 +319,7 @@ def verify_client(device, directory, package, address, state):
     device.tap("Library")
     device.details(label)
     device.swipe(0.5, 0.24, 0.5, 0.80)
-    assert device.find(summary), "The refreshed catalog summary did not appear"
+    assert device.find(summary) is not None, "The refreshed catalog summary did not appear"
     assert len([node for node in device.nodes() if node.get("text") == label]) == 1
     with offline(address.rsplit(":", 1)[-1]):
         device.launch(package)
