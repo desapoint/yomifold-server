@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -6,6 +7,9 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ReviewedPage(int Index, string? Chapter = null, int? ChapterEnd = null, int? ExtrasEnd = null, bool Hidden = false);
 internal sealed record ReviewedChapterPage(string Volume, string Chapter, int First, int? Last);
+internal sealed record PageChapterNumber(int Index, string Label);
+internal sealed record PageChapterRename(string File, string Content, string Manifest, string Revision, PageChapterNumber[] Chapters);
+internal sealed record PageChapterRenameResult(IReadOnlyDictionary<string, ArchivePageReview>? Reviews, string? Error = null);
 internal sealed record ArchivePageReview(string Manifest, string Revision, ReviewedPage[] Marks)
 {
     public ReaderPageVisibility? BuildVisibility(int count)
@@ -57,28 +61,131 @@ internal sealed partial class LibraryStore
         return ArchivePageReview.Create(manifest, [.. marks]);
     }
 
-    public IReadOnlyDictionary<string, ReviewedPage[]> ReadSeriesPageReviews(Guid root, string series)
+    public IReadOnlyDictionary<string, ReviewedPage[]> ReadSeriesPageReviews(Guid root, string series) =>
+        ReadSeriesPageReviewMarks(root, series).ToDictionary(entry => entry.Key, entry => entry.Value.Marks.ToArray(), StringComparer.Ordinal);
+
+    public IReadOnlyDictionary<string, ArchivePageReview> ReadSeriesPageReviewSnapshots(Guid root, string series) =>
+        ReadSeriesPageReviewMarks(root, series).ToDictionary(entry => entry.Key,
+            entry => ArchivePageReview.Create(entry.Value.Manifest, [.. entry.Value.Marks]), StringComparer.Ordinal);
+
+    private Dictionary<string, (string Manifest, List<ReviewedPage> Marks)> ReadSeriesPageReviewMarks(Guid root, string series)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, series, published: true);
         command.CommandText = $$"""
-            SELECT content_id, page_index, chapter, chapter_end, extras_end, hidden
+            SELECT content_id, page_index, chapter, chapter_end, extras_end, hidden, manifest
             FROM active_reader_page_review review
             WHERE EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.content_id = review.content_id
                 AND {{GroupSeriesKeys}}{{SeriesVisibility(true)}})
             ORDER BY content_id, page_index;
             """;
-        var marks = new Dictionary<string, List<ReviewedPage>>(StringComparer.Ordinal);
+        var marks = new Dictionary<string, (string Manifest, List<ReviewedPage> Marks)>(StringComparer.Ordinal);
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
             var content = rows.GetString(0);
-            if (!marks.TryGetValue(content, out var pages)) marks.Add(content, pages = []);
-            pages.Add(new(rows.GetInt32(1), ReadText(rows, 2), ReadInt(rows, 3), ReadInt(rows, 4), rows.GetBoolean(5)));
+            if (!marks.TryGetValue(content, out var review)) marks.Add(content, review = (rows.GetString(6), []));
+            review.Marks.Add(new(rows.GetInt32(1), ReadText(rows, 2), ReadInt(rows, 3), ReadInt(rows, 4), rows.GetBoolean(5)));
         }
-        return marks.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray(), StringComparer.Ordinal);
+        return marks;
     }
+
+    public PageChapterRenameResult RenameReviewedChapters(Guid root, string series, PageChapterRename[] changes)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (GroupHasActiveDeletion(command)) return new(null);
+        AddWorkKey(command, root);
+        var file = command.Parameters.Add("$file", SqliteType.Text);
+        var content = command.Parameters.Add("$content", SqliteType.Text);
+        var manifest = command.Parameters.Add("$manifest", SqliteType.Text);
+        command.Parameters.AddWithValue("$pageRevision", BookReader.PageRevision);
+        var readCount = $$"""
+            SELECT json_array_length(manifest.pages) FROM library_file f
+            JOIN reader_page_manifest manifest ON manifest.content_id = f.content_id AND manifest.page_revision = $pageRevision
+                AND manifest.fingerprint = $manifest
+            WHERE f.id = $file AND f.root_id = $root AND f.content_id = $content AND {{GroupSeriesKeys}}{{LibraryVisibility}};
+            """;
+        var reviewed = new Dictionary<string, (ArchivePageReview Review, ReviewedPage[] Updates, int PhysicalCount)>(StringComparer.Ordinal);
+
+        foreach (var change in changes)
+        {
+            file.Value = change.File;
+            content.Value = change.Content;
+            manifest.Value = change.Manifest;
+            command.CommandText = readCount;
+            if (command.ExecuteScalar() is not long count) return new(null);
+            var review = ReadPageReview(command, change.Content, change.Manifest);
+            if (review.Revision != change.Revision) return new(null);
+            var labels = change.Chapters.ToDictionary(chapter => chapter.Index, chapter => chapter.Label);
+            if (labels.Keys.Except(review.Marks.Where(mark => mark.Chapter is not null).Select(mark => mark.Index)).Any())
+                return new(null);
+            var marks = review.Marks.Select(mark => labels.TryGetValue(mark.Index, out var label) ? mark with { Chapter = label } : mark).ToArray();
+            if (marks.Where(mark => mark.Chapter is not null).GroupBy(mark => mark.Chapter).Any(group => group.Count() > 1))
+                return new(null, "Use each chapter number once in this file.");
+            PreserveRenumberedChapterEndings(command, marks);
+            var updates = marks.Where((mark, index) => mark != review.Marks[index]).ToArray();
+            reviewed.Add(change.Content, (ArchivePageReview.Create(change.Manifest, marks), updates, checked((int)count)));
+        }
+
+        var page = command.Parameters.Add("$page", SqliteType.Integer);
+        var labelValue = command.Parameters.Add("$chapter", SqliteType.Text);
+        var ending = command.Parameters.Add("$end", SqliteType.Integer);
+        foreach (var change in changes)
+        {
+            var (review, updates, physicalCount) = reviewed[change.Content];
+            content.Value = change.Content;
+            manifest.Value = change.Manifest;
+            command.CommandText = """
+                UPDATE reader_page_review SET chapter = $chapter, chapter_end = $end
+                WHERE content_id = $content AND manifest = $manifest AND page_index = $page;
+                """;
+            foreach (var chapter in updates)
+            {
+                page.Value = chapter.Index;
+                labelValue.Value = chapter.Chapter!;
+                ending.Value = (object?)chapter.ChapterEnd ?? DBNull.Value;
+                command.ExecuteNonQuery();
+            }
+            WritePageReviewProjection(database, transaction, change.Content, physicalCount, review);
+            command.CommandText = RecordReviewedChapterLabels;
+            command.ExecuteNonQuery();
+        }
+        RecordChapterIdentities(database, command, GroupWorkKeys);
+        transaction.Commit();
+        return new(reviewed.ToDictionary(entry => entry.Key, entry => entry.Value.Review, StringComparer.Ordinal));
+    }
+
+    private static void PreserveRenumberedChapterEndings(SqliteCommand command, ReviewedPage[] marks)
+    {
+        command.CommandText = """
+            SELECT page_index, last_page FROM active_reader_review_chapters
+            WHERE content_id = $content AND manifest = $manifest AND last_page IS NOT NULL;
+            """;
+        var previousEnds = new Dictionary<int, int>();
+        using (var rows = command.ExecuteReader())
+            while (rows.Read()) previousEnds.Add(rows.GetInt32(0), rows.GetInt32(1));
+
+        // Keep page ranges whose original ending was inferred from the next chapter number.
+        // A rename can make the two labels nonconsecutive even though their pages stay the same.
+        decimal? next = null;
+        for (var index = marks.Length - 1; index >= 0; index--)
+        {
+            var mark = marks[index];
+            if (mark.Chapter is null) continue;
+            var number = decimal.Parse(mark.Chapter, CultureInfo.InvariantCulture);
+            if (mark.ChapterEnd is null && next != number + 1 && previousEnds.TryGetValue(mark.Index, out var last))
+                marks[index] = mark with { ChapterEnd = last };
+            next = number;
+        }
+    }
+
+    private const string RecordReviewedChapterLabels = """
+        INSERT OR IGNORE INTO canonical_chapter(work_key, source, volume, label, kind)
+        SELECT $work, '', volume, chapter, 'chapter' FROM reader_page_review WHERE content_id = $content AND chapter IS NOT NULL;
+        """;
 
     public ReviewedChapterPage[] ReadReviewedChapterPages(string content, string manifest)
     {
@@ -138,10 +245,7 @@ internal sealed partial class LibraryStore
         }
 
         AddWorkKey(command, root);
-        command.CommandText = """
-            INSERT OR IGNORE INTO canonical_chapter(work_key, source, volume, label, kind)
-            SELECT $work, '', volume, chapter, 'chapter' FROM reader_page_review WHERE content_id = $content AND chapter IS NOT NULL;
-            """;
+        command.CommandText = RecordReviewedChapterLabels;
         command.ExecuteNonQuery();
         var review = ArchivePageReview.Create(book.Manifest.Fingerprint, ordered);
         WritePageReviewProjection(database, transaction, content, book.Pages.Count, review);

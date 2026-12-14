@@ -425,6 +425,72 @@ def verify_visible_counts_upgrade(executable, fixture):
     print("Visibility backfill retained saved reading positions and mobile revision. Cover renditions survived upgrades and revalidated independently.")
 
 
+def verify_atomic_review_renumber(executable, fixture):
+    primary = fixture / "media" / "primary"
+    folder = primary / "Reviewed Numbers"
+    folder.mkdir(parents=True)
+    for volume in (1, 2):
+        write_archive(folder / f"Reviewed Numbers Vol.0{volume}.cbz", [(f"0{page}.png", volume * 10 + page) for page in range(4)])
+    password = uuid4().hex
+    with start_app(executable, fixture / "data", primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        first, second = sorted(owner.files(root, "?view=all")["items"], key=lambda file: file["relativePath"])
+        base = f"{LIBRARY_ROOTS}/{root}/series/{first['seriesKey']}"
+        reviews = base + "/release-layouts/page-review"
+
+        def get(path):
+            return json.loads(owner.request(path, 200))
+
+        def put(path, body, status=200):
+            return json.loads(owner.request(path, status, method="PUT", token=owner.csrf(), body=body))
+
+        put(base + "/metadata", {"title": "Reviewed Numbers", "kind": "manga"})
+        for file, marks in ((first, [{"index": 0, "chapter": "0"}, {"index": 1, "chapter": "0.5"}, {"index": 2, "chapter": "1", "chapterEnd": 3}]),
+                            (second, [{"index": 0, "chapter": "1.5"}, {"index": 1, "hidden": True}, {"index": 2, "chapter": "2", "chapterEnd": 3}])):
+            path = f"{reviews}/{file['contentId']}?file={file['id']}"
+            initial = get(path)["review"]
+            put(path, {"manifest": initial["manifest"], "revision": initial["revision"], "marks": marks})
+        initial = get(reviews + "?revisions=true")
+
+        def edit(file, labels):
+            content = file["contentId"]
+            return {"file": file["id"], "content": content, "manifest": initial[content]["manifest"],
+                    "revision": initial[content]["revision"], "chapters": [{"index": index, "label": label} for index, label in labels]}
+
+        put(reviews + "/chapter-numbers", [edit(first, [(0, "1")])], 400)
+        first_edit = edit(first, [(0, "1"), (1, "1.5"), (2, "2")])
+        second_edit = edit(second, [(0, "2.5"), (2, "3")])
+        put(reviews + "/chapter-numbers", [first_edit, dict(second_edit, revision="0" * 64)], 409)
+        assert get(reviews + "?revisions=true") == initial
+        changed = put(reviews + "/chapter-numbers", [first_edit, second_edit])
+        assert get(reviews + "?revisions=true") == changed
+        assert [mark["chapter"] for mark in changed[first['contentId']]["marks"]] == ["1", "1.5", "2"]
+        assert changed[second['contentId']]["marks"][1] == initial[second['contentId']]["marks"][1]
+        assert changed[second['contentId']]["marks"][2]["chapterEnd"] == 3
+        chapters = get(base + "/chapters?published=true")["items"]
+        assert [chapter["chapter"] for chapter in chapters] == ["1", "1.5", "2", "2.5", "3"]
+        assert chapters[-1]["pageCount"] == 2
+        put(reviews + "/chapter-numbers", [first_edit, second_edit], 409)
+
+        first_review = f"{reviews}/{first['contentId']}?file={first['id']}"
+        initial = {**changed, first['contentId']: put(first_review, {
+            "manifest": changed[first['contentId']]["manifest"], "revision": changed[first['contentId']]["revision"],
+            "marks": [{"index": 0, "chapter": "6"}, {"index": 1, "chapter": "7"}, {"index": 3, "chapter": "8"}],
+        })}
+        shifted = put(reviews + "/chapter-numbers", [edit(first, [(1, "6.5"), (3, "7")])])[first['contentId']]
+        assert shifted["marks"][1]["chapterEnd"] == 2
+        reader = f"/api/reader/{first['contentId']}?root={root}&series={first['seriesKey']}&file={first['id']}&bounded=true&chapter=6.5&volume=1"
+        assert get(reader)["pageCount"] == 2
+        put(first_review, {"manifest": shifted["manifest"], "revision": shifted["revision"],
+                           "marks": [*shifted["marks"], {"index": 2, "hidden": True}]})
+        assert get(reader)["pageCount"] == 1
+    print("Simple mapping renumbered reviewed chapters atomically across files and rejected stale or duplicate changes.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
@@ -433,3 +499,4 @@ if __name__ == "__main__":
         verify(str(args.app.resolve()), Path(directory) / "layout")
         verify_page_review(str(args.app.resolve()), Path(directory) / "page-review")
         verify_visible_counts_upgrade(str(args.app.resolve()), Path(directory) / "visible-counts")
+        verify_atomic_review_renumber(str(args.app.resolve()), Path(directory) / "chapter-rename")

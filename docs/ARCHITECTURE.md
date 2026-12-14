@@ -38,6 +38,8 @@ The Library cover grid requests a smaller rendition with its own ETag. The serve
 
 Page review saves visible-page counts and merged excluded ranges for the active archive manifest. A confirmed chapter range has a saved visible count. A chapter start without a known ending can be used for navigation and has an unknown count. Reader views and the catalog use the saved evidence, while file inventory shows the physical archive count. Upgrades rebuild these counts from saved manifests and review marks without changing physical reading positions.
 
+Simple page mapping previews chapter renumbering before saving. An optional shift follows reviewed starts in file and page order until numbering restarts. Gaps, decimal order and established page boundaries are preserved. The server checks the saved review revisions and commits all changed labels together with their updated counts.
+
 ## Provider source organization
 
 Provider modules and shared service clients live at the root of `src/MangaOrganizer.Server/Providers/`, while capability-specific adapters live under the corresponding capability directory. `ProviderModules` registers each service once, the registry reports its implemented typed contracts, and endpoints are grouped under `/api/providers/{capability}`. Library-owned metadata workflows and persistence are grouped under `Library/Metadata/`, and shared embedded XML parsing under `Media/Formats/ComicInfo/`. Generic metadata workflows use the registered capabilities; the authenticated WebUI receives module-owned presentation rather than duplicating provider lists. Future capabilities require their own approved implementation. See [Provider source organization](METADATA-PROVIDERS.md).
