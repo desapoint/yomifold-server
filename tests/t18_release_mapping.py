@@ -488,6 +488,22 @@ def verify_atomic_review_renumber(executable, fixture):
         put(first_review, {"manifest": shifted["manifest"], "revision": shifted["revision"],
                            "marks": [*shifted["marks"], {"index": 2, "hidden": True}]})
         assert get(reader)["pageCount"] == 1
+
+        # The editable Volume 1 default can be renamed and saved with later changes in one transaction.
+        for source in (first, second):
+            path = f"{reviews}/{source['contentId']}?file={source['id']}"
+            prior = get(path)["review"]
+            put(path, {"manifest": prior["manifest"], "revision": prior["revision"], "marks": []})
+        fresh = {source["contentId"]: get(f"{reviews}/{source['contentId']}?file={source['id']}")["review"] for source in (first, second)}
+        def add_start(source):
+            snapshot = fresh[source["contentId"]]
+            return {"file": source["id"], "content": source["contentId"], "manifest": snapshot["manifest"],
+                    "revision": snapshot["revision"], "chapters": [{"index": 0, "label": "0", "addStart": True}]}
+
+        put(reviews + "/chapter-numbers", [add_start(second)], 409)
+        new = put(reviews + "/chapter-numbers", [add_start(first)])[first["contentId"]]
+        assert [(mark["index"], mark["chapter"]) for mark in new["marks"]] == [(0, "0")]
+        put(reviews + "/chapter-numbers", [dict(add_start(first), revision=new["revision"])], 409)
     print("Simple mapping renumbered reviewed chapters atomically across files and rejected stale or duplicate changes.")
 
 

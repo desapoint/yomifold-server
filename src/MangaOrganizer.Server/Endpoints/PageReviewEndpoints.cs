@@ -26,7 +26,8 @@ internal static class PageReviewEndpoints
                 changes.Any(change => change is null || !Valid(seriesKey, change.Content, change.File) ||
                     !ReleaseLayout.IsId(change.Manifest, 64) || !ReleaseLayout.IsId(change.Revision, 64) ||
                     change.Chapters is not { Length: > 0 and <= ReleaseLayout.MaxItems } ||
-                    change.Chapters.Any(chapter => chapter is null || chapter.Index < 0 || !BookNumbers.IsNumber(chapter.Label)) ||
+                    change.Chapters.Any(chapter => chapter is null || chapter.Index < 0 || (chapter.AddStart && chapter.Index != 0) ||
+                        !BookNumbers.IsNumber(chapter.Label)) ||
                     change.Chapters.Select(chapter => chapter.Index).Distinct().Count() != change.Chapters.Length) ||
                 changes.Select(change => change!.Content).Distinct(StringComparer.OrdinalIgnoreCase).Count() != changes.Length)
                 return Results.BadRequest(new { message = "Check the chapter numbers and try again." });

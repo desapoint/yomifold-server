@@ -7,7 +7,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ReviewedPage(int Index, string? Chapter = null, int? ChapterEnd = null, int? ExtrasEnd = null, bool Hidden = false);
 internal sealed record ReviewedChapterPage(string Volume, string Chapter, int First, int? Last);
-internal sealed record PageChapterNumber(int Index, string Label);
+internal sealed record PageChapterNumber(int Index, string Label, bool AddStart = false);
 internal sealed record PageChapterRename(string File, string Content, string Manifest, string Revision, PageChapterNumber[] Chapters);
 internal sealed record PageChapterRenameResult(IReadOnlyDictionary<string, ArchivePageReview>? Reviews, string? Error = null);
 internal sealed record ArchivePageReview(string Manifest, string Revision, ReviewedPage[] Marks)
@@ -101,12 +101,18 @@ internal sealed partial class LibraryStore
         var file = command.Parameters.Add("$file", SqliteType.Text);
         var content = command.Parameters.Add("$content", SqliteType.Text);
         var manifest = command.Parameters.Add("$manifest", SqliteType.Text);
+        var addStart = command.Parameters.Add("$addStart", SqliteType.Integer);
         command.Parameters.AddWithValue("$pageRevision", BookReader.PageRevision);
         var readCount = $$"""
-            SELECT json_array_length(manifest.pages) FROM library_file f
+            SELECT json_array_length(manifest.pages) FROM library_file_numbered f
             JOIN reader_page_manifest manifest ON manifest.content_id = f.content_id AND manifest.page_revision = $pageRevision
                 AND manifest.fingerprint = $manifest
-            WHERE f.id = $file AND f.root_id = $root AND f.content_id = $content AND {{GroupSeriesKeys}}{{LibraryVisibility}};
+            WHERE f.id = $file AND f.root_id = $root AND f.content_id = $content AND {{GroupSeriesKeys}}{{LibraryVisibility}}
+                AND (NOT $addStart OR (f.chapter_hint IS NULL AND (f.volume_hint = '1' OR (
+                        f.volume_hint IS NULL AND EXISTS(SELECT 1 FROM content_chapter chapter WHERE chapter.content_id = f.content_id AND chapter.volume = '1')
+                        AND NOT EXISTS(SELECT 1 FROM content_chapter chapter WHERE chapter.content_id = f.content_id AND chapter.volume <> '1')))
+                    AND NOT EXISTS(SELECT 1 FROM reader_chapter_starts starts, json_each(starts.starts) start
+                        WHERE starts.content_id = f.content_id AND starts.manifest = $manifest)));
             """;
         var reviewed = new Dictionary<string, (ArchivePageReview Review, ReviewedPage[] Updates, int PhysicalCount)>(StringComparer.Ordinal);
 
@@ -115,18 +121,24 @@ internal sealed partial class LibraryStore
             file.Value = change.File;
             content.Value = change.Content;
             manifest.Value = change.Manifest;
+            var starting = change.Chapters.SingleOrDefault(chapter => chapter.AddStart);
+            addStart.Value = starting is not null;
             command.CommandText = readCount;
             if (command.ExecuteScalar() is not long count) return new(null);
             var review = ReadPageReview(command, change.Content, change.Manifest);
             if (review.Revision != change.Revision) return new(null);
+            if (starting is not null && (starting.Index != 0 || count == 0 || review.Marks.Any(mark =>
+                mark.Chapter is not null || mark.Index == 0 && (mark.Hidden || mark.ExtrasEnd is not null)))) return new(null);
             var labels = change.Chapters.ToDictionary(chapter => chapter.Index, chapter => chapter.Label);
-            if (labels.Keys.Except(review.Marks.Where(mark => mark.Chapter is not null).Select(mark => mark.Index)).Any())
+            if (change.Chapters.Where(chapter => !chapter.AddStart).Select(chapter => chapter.Index)
+                .Except(review.Marks.Where(mark => mark.Chapter is not null).Select(mark => mark.Index)).Any())
                 return new(null);
-            var marks = review.Marks.Select(mark => labels.TryGetValue(mark.Index, out var label) ? mark with { Chapter = label } : mark).ToArray();
+            var existing = starting is not null && !review.Marks.Any(mark => mark.Index == 0) ? [new ReviewedPage(0), .. review.Marks] : review.Marks;
+            var marks = existing.Select(mark => labels.TryGetValue(mark.Index, out var label) ? mark with { Chapter = label } : mark).ToArray();
             if (marks.Where(mark => mark.Chapter is not null).GroupBy(mark => mark.Chapter).Any(group => group.Count() > 1))
                 return new(null, "Use each chapter number once in this file.");
             PreserveRenumberedChapterEndings(command, marks);
-            var updates = marks.Where((mark, index) => mark != review.Marks[index]).ToArray();
+            var updates = marks.Where((mark, index) => mark != existing[index]).ToArray();
             reviewed.Add(change.Content, (ArchivePageReview.Create(change.Manifest, marks), updates, checked((int)count)));
         }
 
@@ -139,8 +151,9 @@ internal sealed partial class LibraryStore
             content.Value = change.Content;
             manifest.Value = change.Manifest;
             command.CommandText = """
-                UPDATE reader_page_review SET chapter = $chapter, chapter_end = $end
-                WHERE content_id = $content AND manifest = $manifest AND page_index = $page;
+                INSERT INTO reader_page_review(content_id, manifest, page_index, volume, chapter, chapter_end, hidden)
+                VALUES ($content, $manifest, $page, '1', $chapter, $end, 0)
+                ON CONFLICT(content_id, page_index) DO UPDATE SET chapter = excluded.chapter, chapter_end = excluded.chapter_end;
                 """;
             foreach (var chapter in updates)
             {
