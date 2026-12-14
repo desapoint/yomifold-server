@@ -49,6 +49,7 @@ import { duplicateCoverageHref, duplicateToolsHref, formatSize, linkedSeriesActi
   intakeSeriesHref, seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
 import { MoreOptions } from './MoreOptions';
+import { canAssignWholeVolume, WholeVolumeAssignment } from './WholeVolumeAssignment';
 import { ActionLink, Button, Modal, ModalFooter, PageHeader, ProgressBar, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
 import { navigate, WebLink } from './navigation';
 
@@ -338,13 +339,14 @@ function fileCoverageLabel(file: CatalogEntry, compact: boolean) {
 }
 
 function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSignedOut, selection, onAssociationChanged, importGroupSize, onCoverageChanged,
-  onReleaseTagsChanged, showNumbering, publishedCoverage, previewReading }:
+  onReleaseTagsChanged, showNumbering, publishedCoverage, previewReading, knownVolumes }:
   Pick<InventoryProps, 'rootId' | 'version'> & {
   file: CatalogEntry; seriesKey?: string; onInspect?: Inspect; onSignedOut: () => void; management?: FileManagement;
   selection: ReturnType<typeof useInventorySelection>; onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
-  onReleaseTagsChanged?: () => void; showNumbering: boolean; publishedCoverage: boolean; previewReading: boolean;
+  onReleaseTagsChanged?: () => void; showNumbering: boolean; publishedCoverage: boolean; previewReading: boolean; knownVolumes: string[];
 }) {
   const [showCoverage, setShowCoverage] = useState(false);
+  const [showVolumeAssignment, setShowVolumeAssignment] = useState(false);
   const [showChapterStarts, setShowChapterStarts] = useState(false);
   const [move, setMove] = useState<'organize' | 'transfer' | null>(null);
   const [moving, setMoving] = useState(false);
@@ -358,6 +360,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
       seriesKey ? seriesReaderHref(file.contentId, rootId, seriesKey, previewReading) : `/read/${file.contentId}`) + `?file=${file.id}` : null;
   const saveCoverage = onCoverageChanged ?? management?.onDataChanged;
   const canEditFileCoverage = !!saveCoverage;
+  const showFileMenu = !intake && publishedCoverage && !!seriesKey && canEditFileCoverage;
   const coverageLabel = onCoverageChanged ? 'Assign volume or chapters' : 'Set chapter coverage';
   const destination = management?.intakeDestinations?.find(folder => folder.id === file.intakeDestinationId);
   const transferTarget = file.intakePath ? destination : undefined;
@@ -374,7 +377,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
       aria-label={intake ? 'Read file' : undefined} title={intake ? 'Read file' : undefined}>{!intake && 'Read file'}</ActionLink>}
     {intake && canEditFileCoverage && <Button variant="ghost" size="icon" icon={ListOrdered} aria-label={coverageLabel}
       title={coverageLabel} onClick={() => setShowCoverage(true)} />}
-    {!intake && !previewReading && seriesKey && (file.coverage?.chapters.length ?? 0) > 1 && <Button variant="ghost"
+    {!showFileMenu && !intake && !previewReading && seriesKey && (file.coverage?.chapters.length ?? 0) > 1 && <Button variant="ghost"
       onClick={() => setShowChapterStarts(true)}>Set chapter starts</Button>}
     {intake && management && <EditReleaseTags rootId={rootId} fileId={file.id} iconOnly
       onSignedOut={onSignedOut} onSaved={() => finish(management.onDataChanged)} />}
@@ -390,7 +393,11 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
       <SplitIntakeFile rootId={rootId} file={file} onSignedOut={onSignedOut} onChange={() => finish(updateAssociation)} />}
     {onReleaseTagsChanged && !intake && <EditReleaseTags rootId={rootId} fileId={file.id} onSignedOut={onSignedOut}
       onSaved={() => finish(onReleaseTagsChanged)} />}
-    {!intake && canEditFileCoverage && <Button variant="ghost" onClick={() => setShowCoverage(true)}>{coverageLabel}</Button>}
+    {showFileMenu ? <MoreOptions label={`File actions for ${name}`} options={[
+      ...(canAssignWholeVolume(file) ? [{ label: 'Assign to volume', icon: ListOrdered, onSelect: () => setShowVolumeAssignment(true) }] : []),
+      { label: 'Edit file coverage', icon: Pencil, onSelect: () => setShowCoverage(true) },
+      ...((file.coverage?.chapters.length ?? 0) > 1 ? [{ label: 'Set chapter starts', icon: ListOrdered, onSelect: () => setShowChapterStarts(true) }] : []),
+    ]} /> : !intake && canEditFileCoverage && <Button variant="ghost" onClick={() => setShowCoverage(true)}>{coverageLabel}</Button>}
     {intake && file.associationConfirmed && !staysInPlace && !destination &&
       <ActionLink variant="ghost" size="icon" icon={Settings2} href="/settings" aria-label={destinationLabel} title={destinationLabel} />}
     {transferTarget && <Button variant={intake ? 'ghost' : 'secondary'} size={intake ? 'icon' : 'regular'}
@@ -449,6 +456,9 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
           aria-label="Verify file in a scan" title="Verify file in a scan" onClick={management.onQuickScan} />}
       </div> : file.contentId && <div className={`action-row col-span-full empty:hidden${onAssociationChanged ? ' justify-end' : ''}`}>{actions}</div>}
       {file.contentId && <>
+        {showVolumeAssignment && saveCoverage && seriesKey && <WholeVolumeAssignment rootId={rootId} seriesKey={seriesKey}
+          initialFile={file} version={version} volumes={knownVolumes} onSignedOut={onSignedOut}
+          onSaved={() => finish(saveCoverage)} onClose={() => setShowVolumeAssignment(false)} />}
         {showCoverage && canEditFileCoverage && saveCoverage && <SingleFileCoverageDialog
           rootId={rootId} file={file} published={publishedCoverage} title={coverageLabel}
           onSaved={() => finish(saveCoverage)} onSignedOut={onSignedOut} onClose={() => setShowCoverage(false)} />}
@@ -488,13 +498,13 @@ function useReleaseFolders(url: string, version: string, onSignedOut: () => void
 const selectionIconClass = 'size-11 px-0 py-0';
 
 export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut, management, onInspect, search = '', catalogView = 'all',
-  onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading, rootPath, previewReading = false }: InventoryProps & {
+  onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading, rootPath, previewReading = false, knownVolumes = [] }: InventoryProps & {
   seriesKey?: string; volume?: string; management?: FileManagement; onInspect?: Inspect; search?: string; catalogView?: CatalogView;
   onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
   seriesToolbar?: (actions: ReactNode) => ReactNode;
   sort?: FileSort | IntakeFileSort;
   filters?: CatalogFilterValues;
-  reading?: ReadingStatus; rootPath?: string; previewReading?: boolean;
+  reading?: ReadingStatus; rootPath?: string; previewReading?: boolean; knownVolumes?: string[];
 }) {
   const bulkCoverage = useBulkFileCoverage(rootId, catalogView === 'library', onSignedOut, () => {
     selection.stop();
@@ -637,7 +647,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
                 ...entries.map(file => <FileRow key={file.id} file={file} rootId={rootId} seriesKey={seriesKey} version={version}
                   onInspect={onInspect} onSignedOut={onSignedOut} management={management} selection={selection} showNumbering={showNumbering}
                   onReleaseTagsChanged={onReleaseTagsChanged}
-                  publishedCoverage={catalogView === 'library'} previewReading={previewReading}
+                  publishedCoverage={catalogView === 'library'} previewReading={previewReading} knownVolumes={knownVolumes}
                   onAssociationChanged={onAssociationChanged} importGroupSize={importGroupSize} onCoverageChanged={onCoverageChanged} />),
               ];
             })}
@@ -941,7 +951,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             <div className="action-row p-3"><ActionLink variant="ghost" href={organizeToolsHref(rootId, seriesKey)}>Organize series in Tools</ActionLink></div>
             {volume && <div className="action-row p-3"><span>Volume {volume}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all files</Button></div>}
             <FileInventory key={volume ?? 'all-files'} {...catalog} seriesKey={seriesKey} volume={volume ?? undefined} catalogView={catalogView}
-              rootPath={rootPath} onCoverageChanged={onDataChanged} previewReading={!published} />
+              rootPath={rootPath} onCoverageChanged={onDataChanged} previewReading={!published}
+              knownVolumes={[...(details?.volumes ?? []), ...Array.from({ length: metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))]} />
           </>}
           {view === 'chapters' && <>
             {volume && <div className="action-row p-3"><span>Volume {volume}{selectedVolumePages != null && ` (${pageCountLabel(selectedVolumePages)})`}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all chapters</Button></div>}

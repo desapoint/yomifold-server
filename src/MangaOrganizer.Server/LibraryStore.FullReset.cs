@@ -61,6 +61,7 @@ internal sealed partial class LibraryStore
         ClearTable("publication_release_source", "Publication layout sources", "release_id, content_id"),
         ClearTable("publication_release_revision", "Publication layout revisions", "release_id, revision"),
         ClearTable("publication_release", "Publication layouts", "id"),
+        ClearTable("volume_file_preference", "Preferred volume files", "owner_id, root_id, work_id, volume"),
         ClearTable("catalog_work_alias", "Catalog work aliases", "work_key"),
         ClearTable("catalog_work_redirect", "Catalog work redirects", "previous_id"),
         ClearTable("catalog_work", "Catalog work identities", "id"),

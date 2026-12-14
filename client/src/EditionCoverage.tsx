@@ -13,6 +13,7 @@ import { canPreviewChapters, chapterRange } from './provisionalChapters';
 import { Select } from './Select';
 import type { Details } from './SeriesInfo';
 import { useToast } from './Toast';
+import { WholeVolumeAssignment } from './WholeVolumeAssignment';
 import { ActionLink, Button, FormGroup, Modal, ModalFooter, ProgressBar, SectionHeader, StickyActionBar } from './ui';
 
 type Chapter = Details['chapters'][number];
@@ -20,7 +21,7 @@ export type ChapterVolumeSelection = { chapters: Chapter[]; batch: boolean; onAp
   reportedTotal?: number; targetVolume?: string };
 const maxVolumeAssignments = 500;
 type Release = { contentId: string; relativePath: string; format: string; pageIndex: number | null; pageCount: number | null;
-  unresolvedVolume: boolean; preferred: boolean };
+  unresolvedVolume: boolean; preferred: boolean; openWholeFile?: boolean };
 type EditionVolume = {
   id: string; edition: string; volume: string; chapters: string[]; contentIds: string[];
   available: string[]; absoluteNumbering?: boolean; state: 'complete' | 'partial' | 'missing' | 'unknown'; revision: string;
@@ -248,10 +249,10 @@ function VolumeReleasePicker({ volume, rootId, seriesKey, url, version, onSigned
       {items.map(file => <li key={file.contentId} className="flex flex-wrap items-center justify-between gap-2 py-3">
         <div className="min-w-0 wrap-anywhere">
           <code>{file.relativePath}</code>
-          <p className="m-0 text-sm text-muted">{file.format.toUpperCase()}{file.unresolvedVolume && ' · Chapter coverage unknown'}
+          <p className="m-0 text-sm text-muted">{file.format.toUpperCase()}{file.preferred && ' · Preferred file'}{file.unresolvedVolume && ' · Chapter coverage unknown'}
             {file.pageIndex !== null ? ` · Page ${file.pageIndex + 1} of ${file.pageCount}` : file.pageCount != null && ` · ${pageCountLabel(file.pageCount)}`}</p>
         </div>
-        <ActionLink href={seriesReaderHref(file.contentId, rootId, seriesKey, published === false, { volume })} icon={BookOpen} variant="secondary"
+        <ActionLink href={seriesReaderHref(file.contentId, rootId, seriesKey, published === false, { volume, whole: file.openWholeFile })} icon={BookOpen} variant="secondary"
           onClick={onClose}>{file.pageIndex === null ? 'Open file' : 'Resume file'}</ActionLink>
       </li>)}
     </ul>}
@@ -267,6 +268,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
   const { offset, setOffset, pageSize } = usePageOffset();
   const [filters, setFilters] = useState(defaultCoverageFilters);
   const [releaseVolume, setReleaseVolume] = useState<string | null>(null);
+  const [attachVolume, setAttachVolume] = useState<string | null>(null);
   const [editing, setEditing] = useState<ReleaseLabel | null>(null);
   const [marking, setMarking] = useState(false);
   const [error, setError] = useState('');
@@ -334,9 +336,13 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
             </div>
           </div>
           <div className="action-row">
-            {reading && <ActionLink variant="ghost" icon={BookOpen} className="size-11 px-0 py-0"
+            {reading && <ActionLink variant="ghost" icon={BookOpen} className={reading.openWholeFile ? undefined : 'size-11 px-0 py-0'}
               aria-label={`Read volume ${volume}`} title={`Read volume ${volume}`}
-              href={seriesReaderHref(reading.contentId, rootId, seriesKey, tools.published === false, { volume })} />}
+              href={seriesReaderHref(reading.contentId, rootId, seriesKey, tools.published === false, { volume, whole: reading.openWholeFile })}>
+              {reading.openWholeFile && 'Read volume'}
+            </ActionLink>}
+            {tools.published && <Button variant="secondary" size="compact" onClick={() => setAttachVolume(volume)}
+              aria-label={`Attach file to Volume ${volume}`}>Attach file</Button>}
             {tools.published && <Button variant="ghost" icon={completed ? undefined : Check} disabled={marking}
               onClick={() => void mark([volume], !completed)}>{completed ? 'Mark unread' : 'Mark read'}</Button>}
             {details.metadata && <Button variant="ghost" icon={Pencil} aria-label={`Edit volume ${volume} details`}
@@ -346,7 +352,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
                 label: `Choose release (${reading.releaseCount})`, icon: Layers, onSelect: () => setReleaseVolume(volume),
               }] : []),
               { label: 'Link chapters', icon: Link2, onSelect: () => onManageVolume(volume) },
-              ...(onMapPages ? [{ label: 'Map pages to this volume', icon: ListOrdered, onSelect: () => onMapPages(volume) }] : []),
+              ...(onMapPages ? [{ label: 'Refine mapping', icon: ListOrdered, onSelect: () => onMapPages(volume) }] : []),
               ...(onAssignRange ? [{ label: 'Assign chapter range', icon: ListOrdered, onSelect: () => onAssignRange(volume) }] : []),
               { label: 'View chapters', icon: ListOrdered, onSelect: () => onBrowse('chapters', volume) },
               { label: 'View files', icon: Files, onSelect: () => onBrowse('files', volume) },
@@ -359,6 +365,8 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
       count={pageItems.length} total={items.length} onChange={setOffset} /></div>
     {releaseVolume && <VolumeReleasePicker {...tools} volume={releaseVolume} rootId={rootId} seriesKey={seriesKey}
       onClose={() => setReleaseVolume(null)} />}
+    {attachVolume && <WholeVolumeAssignment rootId={rootId} seriesKey={seriesKey} targetVolume={attachVolume} volumes={volumes}
+      version={tools.version} onSignedOut={tools.onSignedOut} onSaved={tools.onChange} onClose={() => setAttachVolume(null)} />}
     {editing && <ReleaseMetadataDialog {...tools} label={editing} onClose={() => setEditing(null)} />}
   </>;
 }

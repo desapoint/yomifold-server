@@ -21,7 +21,8 @@ internal sealed record EditablePublicationFacts(string? Format, string? Country,
         StartYear is not (< 1 or > 9999) && EndYear is not (< 1 or > 9999);
 }
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
-internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
+internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters,
+    bool AssignWholeVolume = false, bool MakePreferred = false);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
 internal sealed record ExistingMatchConfirmation(string? MetadataId, SeriesFileReview[]? ReviewFiles, long? ImportRevision, string? DraftRevision = null,
     bool SelectLibraryWork = false, string? ReleaseBatch = null);
@@ -302,6 +303,7 @@ internal static class MetadataEndpoints
 
             var edits = new List<FileCoverageEdit>(changes.Length);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Guid? volumeOwner = null;
             foreach (var change in changes)
             {
                 if (change is null || !IsContentId(change.FileId) || !IsContentId(change.ContentId) ||
@@ -311,11 +313,19 @@ internal static class MetadataEndpoints
                     return Results.BadRequest();
                 if (NormalizeCoverage(change.Volume, change.Chapters) is not { } labels)
                     return Results.BadRequest(new { message = InvalidCoverage });
+                if (change.MakePreferred && !change.AssignWholeVolume) return Results.BadRequest();
+                if (change.AssignWholeVolume)
+                {
+                    if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+                    if (published != true || changes.Length != 1 || labels.Volume.Length == 0 || labels.Chapters.Length != 0)
+                        return Results.BadRequest();
+                    volumeOwner = owner;
+                }
 
                 edits.Add(new(change.FileId!.ToLowerInvariant(), change.ContentId!.ToLowerInvariant(), change.SeriesKey.ToLowerInvariant(),
-                    revision.ToLowerInvariant(), labels.Volume, labels.Chapters));
+                    revision.ToLowerInvariant(), labels.Volume, labels.Chapters, change.MakePreferred));
             }
-            return store.SaveFileCoverage(root, edits, published == true) ? Results.NoContent() :
+            return store.SaveFileCoverage(root, edits, published == true, volumeOwner) ? Results.NoContent() :
                 Results.Conflict(new { message = "A release or its coverage changed. Refresh the file list and review the batch again." });
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
     }

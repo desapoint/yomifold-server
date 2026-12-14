@@ -19,7 +19,7 @@ internal sealed record FileCoverageState(string? Volume, string[] Chapters, bool
     public FileCoverageSuggestion? Evidence { get; init; }
 }
 internal sealed record FileCoverageEdit(string FileId, string ContentId, string SeriesKey, string Revision,
-    string Volume, SeriesChapter[] Chapters);
+    string Volume, SeriesChapter[] Chapters, bool MakePreferred = false);
 
 internal sealed partial class LibraryStore
 {
@@ -109,13 +109,14 @@ internal sealed partial class LibraryStore
             volume != current.Volume ? new(volume, current.Chapters) : null;
     }
 
-    public bool SaveFileCoverage(Guid root, IReadOnlyList<FileCoverageEdit> edits, bool published)
+    public bool SaveFileCoverage(Guid root, IReadOnlyList<FileCoverageEdit> edits, bool published, Guid? volumeOwner = null)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var check = database.CreateCommand();
         check.Transaction = transaction;
         check.Parameters.AddWithValue("$root", root);
+        check.Parameters.AddWithValue("$assignVolume", volumeOwner.HasValue);
         var file = check.Parameters.Add("$file", SqliteType.Text);
         var content = check.Parameters.Add("$content", SqliteType.Text);
         var series = check.Parameters.Add("$series", SqliteType.Text);
@@ -123,11 +124,14 @@ internal sealed partial class LibraryStore
             SELECT f.volume_hint, f.chapter_hint, {FinishedOneShot}, {InferredFileVolume}, {AssignedFileChapters},
                 c.manual_volume, {InferredFileChapters}, {DraftCoverageColumns}
             FROM library_file_numbered f JOIN library_content c ON c.id = f.content_id
+            JOIN library_root r ON r.id = f.root_id
             {DraftCoverageJoin}
             WHERE f.root_id = $root AND f.id = $file AND f.content_id = $content AND f.series_key = $series
+            AND (NOT $assignVolume OR ({ReadableLocation}))
             AND NOT EXISTS (SELECT 1 FROM file_operation WHERE content_id = $content AND state IN ('applying', 'restoring'))
             {SeriesVisibility(published)};
             """;
+        SeriesChapter[]? keptChapters = null;
         foreach (var edit in edits)
         {
             file.Value = edit.FileId;
@@ -135,11 +139,17 @@ internal sealed partial class LibraryStore
             series.Value = edit.SeriesKey;
             using var rows = check.ExecuteReader();
             if (!rows.Read()) return false;
+            var storedChapters = JsonSerializer.Deserialize<string[][]>(rows.GetString(4)) ?? [];
             var current = FileCoverage(ReadText(rows, 0), ReadText(rows, 1), rows.GetBoolean(2), ReadText(rows, 3),
-                JsonSerializer.Deserialize<string[][]>(rows.GetString(4)) ?? [], ReadText(rows, 5), ReadText(rows, 6));
+                storedChapters, ReadText(rows, 5), ReadText(rows, 6));
             if (!published && DraftCoverage(rows, 7, () => FileCoverage(ReadText(rows, 0), ReadText(rows, 1),
                 rows.GetBoolean(2), ReadText(rows, 3), [], null, ReadText(rows, 6))) is { } draft) current = draft;
             if (current.Revision != edit.Revision) return false;
+            if (volumeOwner.HasValue)
+            {
+                if (current.MultipleVolumes) return false;
+                keptChapters = storedChapters.Select(chapter => new SeriesChapter(edit.Volume, chapter[1])).ToArray();
+            }
         }
 
         using var write = database.CreateCommand();
@@ -151,8 +161,10 @@ internal sealed partial class LibraryStore
             write.Parameters.AddWithValue("$root", root);
             write.Parameters.AddWithValue("$content", edit.ContentId);
             var whole = edit.Volume.Length > 0 && edit.Chapters.Length == 0;
-            var chapters = edit.Chapters;
+            var chapters = keptChapters ?? edit.Chapters;
             if (!published && StageImportCoverage(write, edit.FileId, edit.Volume, chapters, whole)) continue;
+            if (volumeOwner is { } owner)
+                PreserveVolumePreference(database, transaction, root, edit, owner);
             WriteCoverage(write, edit.Volume, chapters, whole);
             committed.Add(edit.ContentId);
         }
@@ -164,5 +176,22 @@ internal sealed partial class LibraryStore
             """);
         CommitCoverChanges(transaction);
         return true;
+    }
+
+    private static void PreserveVolumePreference(SqliteConnection database, SqliteTransaction transaction, Guid root, FileCoverageEdit edit, Guid owner)
+    {
+        using var command = GroupCommand(database, transaction, root, edit.SeriesKey, published: true);
+        if (ReleaseLayoutWork(command, root) is null) return;
+        var current = ReadVolumeReleases(command, edit.Volume, owner, published: true).FirstOrDefault();
+        command.Parameters.AddWithValue("$content", edit.ContentId);
+        command.Parameters.AddWithValue("$preferred", edit.MakePreferred ? edit.ContentId : current?.ContentId ?? edit.ContentId);
+        command.CommandText = """
+            DELETE FROM volume_file_preference WHERE root_id = $root AND work_id = $workId
+                AND content_id = $content AND volume <> $volume;
+            INSERT INTO volume_file_preference(owner_id, root_id, work_id, volume, content_id)
+            VALUES ($owner, $root, $workId, $volume, $preferred)
+            ON CONFLICT(owner_id, root_id, work_id, volume) DO UPDATE SET content_id = excluded.content_id;
+            """;
+        command.ExecuteNonQuery();
     }
 }

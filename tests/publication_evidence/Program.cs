@@ -25,6 +25,7 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE volume_file_preference;
         DROP TABLE provisional_chapter_read;
         DROP TABLE provisional_chapter_number;
         DROP TABLE reader_release_policy;

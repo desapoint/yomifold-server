@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record ChapterRelease(string ContentId, string RelativePath, string Format, int? PageIndex, int? PageCount,
-    bool UnresolvedVolume = false, bool Preferred = false);
+    bool UnresolvedVolume = false, bool Preferred = false, bool OpenWholeFile = false);
 internal sealed record EditionVolume(string Id, string Edition, string Volume, string[] Chapters, string[] ContentIds,
     string[] Available, string State, bool AbsoluteNumbering, string Revision);
 internal sealed record EditionVolumeChange(string? Edition, string? Volume, string[]? Chapters, string[]? ContentIds, string? FullVolumeContentId, bool? AbsoluteNumbering = null);
@@ -110,7 +110,12 @@ internal sealed partial class LibraryStore
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, series, published);
         if (!GroupExists(command, published)) return null;
+        AddWorkKey(command, root);
+        return ReadVolumeReleases(command, volume, owner, published);
+    }
 
+    private static IReadOnlyList<ChapterRelease> ReadVolumeReleases(SqliteCommand command, string volume, Guid owner, bool published)
+    {
         command.Parameters.AddWithValue("$volume", volume);
         command.Parameters.AddWithValue("$owner", owner);
         command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + "), volume_archive AS (" + GroupVolumeArchives
@@ -118,13 +123,16 @@ internal sealed partial class LibraryStore
             )
             SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, COALESCE(p.page_count, content.archive_page_count),
                 NOT EXISTS(SELECT 1 FROM covered c WHERE c.content_id = f.content_id AND c.volume = $volume),
-                0
+                COALESCE(preference.content_id = f.content_id, 0),
+                COALESCE(content.manual_volume = $volume, 0)
             FROM volume_archive a JOIN readable f ON f.content_id = a.content_id
             JOIN library_content content ON content.id = f.content_id
             LEFT JOIN reading_progress p ON p.content_id = f.content_id AND p.owner_id = $owner
                 AND {{ReadingActivity("p")}}
+            LEFT JOIN volume_file_preference preference ON preference.owner_id = $owner AND preference.root_id = $root
+                AND preference.work_id = $workId AND preference.volume = a.volume AND preference.content_id = f.content_id
             WHERE a.volume = $volume
-            GROUP BY f.content_id ORDER BY MIN(f.relative_path);
+            GROUP BY f.content_id ORDER BY preference.content_id IS NOT NULL DESC, p.updated_at DESC, MIN(f.relative_path), f.content_id;
             """;
         return ReadReleases(command);
     }
@@ -317,7 +325,7 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         var releases = new List<ChapterRelease>();
         while (rows.Read()) releases.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), ReadInt(rows, 3), ReadInt(rows, 4),
-            !rows.IsDBNull(5) && rows.GetBoolean(5), rows.GetBoolean(6)));
+            !rows.IsDBNull(5) && rows.GetBoolean(5), rows.GetBoolean(6), rows.FieldCount > 7 && rows.GetBoolean(7)));
         return releases;
     }
 
