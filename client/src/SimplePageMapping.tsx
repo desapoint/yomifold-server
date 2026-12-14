@@ -166,15 +166,18 @@ function ArchiveGrid({ file, archive, endpoint, scope, selected, pending, disabl
             </span>
           </header>)}
           <article className="grid min-w-0 gap-2 rounded-lg border border-line bg-panel p-2" aria-label={`Page ${index + 1}`}>
-            <div className={`relative grid aspect-[3/4] place-items-center overflow-hidden rounded bg-page ${mark?.hidden || inExtras ? 'opacity-50' : ''}`}>
-              <img loading="lazy" decoding="async" src={pageUrl(endpoint, archive, file, index, true)} alt="" className="size-full object-contain"
+            <button type="button" className="group relative grid aspect-[3/4] w-full cursor-pointer place-items-center overflow-hidden rounded border-0 bg-page p-0"
+              aria-label={`Preview page ${index + 1}`} title="Preview page" onClick={() => onPreview(index)}>
+              <img loading="lazy" decoding="async" src={pageUrl(endpoint, archive, file, index, true)} alt=""
+                className={`size-full object-contain ${mark?.hidden || inExtras ? 'opacity-50' : ''}`}
                 onError={event => {
                   if (new URL(event.currentTarget.src).searchParams.has('thumbnail'))
                     event.currentTarget.src = pageUrl(endpoint, archive, file, index);
                 }} />
-              <Button variant="secondary" size="icon" icon={Eye} className="absolute top-1 right-1"
-                aria-label={`Preview page ${index + 1}`} title="Preview page" onClick={() => onPreview(index)} />
-            </div>
+              <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 grid size-9 place-items-center rounded-lg border border-control bg-panel text-ink group-hover:bg-elevated">
+                <Eye className="size-4" />
+              </span>
+            </button>
             <div className="action-row justify-between"><span className="text-sm font-medium">Page {index + 1}</span>
               <Button variant="ghost" size="icon" icon={mark?.hidden ? Eye : EyeOff}
                 aria-label={mark?.hidden ? `Restore page ${index + 1} to reader` : `Hide page ${index + 1} from reader`}
