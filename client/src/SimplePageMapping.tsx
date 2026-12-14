@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, ChevronRight, Eye, EyeOff, FileArchive, Folder, ListOrdered, Pencil, Settings2, X } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { isReadableArchive } from './library';
@@ -19,7 +19,7 @@ type FolderRange = { id: string; name: string; first: number; last: number; chil
 type FileTree = { folders: Map<string, FileTree>; files: SourceFile[] };
 type RenameMode = 'single' | 'shift';
 type ChapterRename = {
-  file: SourceFile; page: number; original: string; label: string; mode: RenameMode;
+  file: SourceFile; controlId: string; original: string; label: string; mode: RenameMode;
   reviews: Map<string, Review>; single: ReturnType<typeof planPageRenumbering>; shift: ReturnType<typeof planPageRenumbering>;
   hasFollowing: boolean; draftStart: boolean; error?: string; stale?: boolean;
 };
@@ -72,6 +72,13 @@ function folderRanges(paths: string[]) {
   return { roots, starts };
 }
 
+const emptyFolders = folderRanges([]);
+
+function detectedFolderEnd(archive: Archive | undefined, index: number, folders: FolderRange[] | undefined) {
+  const last = archive?.spans.find(span => span.firstPage === index)?.lastPage;
+  return folders?.some(folder => folder.last === last) ? last : undefined;
+}
+
 function fileTree(files: SourceFile[]) {
   const root: FileTree = { folders: new Map(), files: [] };
   for (const file of files) {
@@ -109,7 +116,9 @@ function SourceTree({ tree, render }: { tree: FileTree; render: (file: SourceFil
   </>;
 }
 
-function ChapterNumber({ id, value, disabled, onSave }: { id: string; value: string; disabled: boolean; onSave: (label: string | null) => void }) {
+function ChapterNumber({ id, value, disabled, labeled, onSave }: {
+  id: string; value: string; disabled: boolean; labeled?: boolean; onSave: (label: string | null) => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [label, setLabel] = useState(value);
   const [invalid, setInvalid] = useState(false);
@@ -128,19 +137,39 @@ function ChapterNumber({ id, value, disabled, onSave }: { id: string; value: str
     <Button variant="ghost" size="compact" disabled={disabled} onClick={() => { onSave(null); setEditing(false); }}>Remove start</Button>
     {invalid && <span role="alert" className="text-sm text-danger">Enter a chapter number.</span>}
   </form> : <Button id={id} variant="ghost" size="compact" icon={Pencil} disabled={disabled}
-    aria-label={`Edit Chapter ${value}`} onClick={() => { setLabel(value); setEditing(true); }}>Chapter {value}</Button>;
+    aria-label={`Edit Chapter ${value}`} onClick={() => { setLabel(value); setEditing(true); }}>
+    {labeled ? `Edit Chapter ${value}` : `Chapter ${value}`}
+  </Button>;
 }
 
-function ArchiveGrid({ file, archive, endpoint, scope, columns, selected, pending, disabled, draftStart, onSave, onRename, onLoad, onPreview }: {
-  file: SourceFile; archive?: Archive; endpoint: string; scope: HTMLElement | null; columns: string;
+function PageChapterControl({ id, chapter, disabled, labeled, onStart, onChange }: {
+  id: string; chapter?: string | null; disabled: boolean; labeled?: boolean; onStart: () => void; onChange: (label: string | null) => void;
+}) {
+  return chapter ? <ChapterNumber id={id} value={chapter} disabled={disabled} labeled={labeled} onSave={onChange} />
+    : <Button id={id} variant="secondary" size="compact" icon={ListOrdered} disabled={disabled} onClick={onStart}>
+      Start chapter here
+    </Button>;
+}
+
+function PageVisibilityButton({ index, hidden, disabled, labeled = false, onToggle }: {
+  index: number; hidden?: boolean; disabled: boolean; labeled?: boolean; onToggle: () => void;
+}) {
+  return <Button variant={labeled ? 'secondary' : 'ghost'} size={labeled ? 'compact' : 'icon'} icon={hidden ? Eye : EyeOff}
+    aria-label={hidden ? `Restore page ${index + 1} to reader` : `Hide page ${index + 1} from reader`}
+    title={hidden ? 'Restore page to reader' : 'Hide page from reader'} disabled={disabled} onClick={onToggle}>
+    {labeled && (hidden ? 'Restore page' : 'Hide page')}
+  </Button>;
+}
+
+function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selected, pending, disabled, draftStart, onSave, onRename, onLoad, onPreview }: {
+  file: SourceFile; archive?: Archive; folders: ReturnType<typeof folderRanges>; endpoint: string; scope: HTMLElement | null; columns: string;
   selected?: number; pending: boolean; disabled: boolean; draftStart: boolean;
   onSave: (index: number, change: Partial<Mark>, startChapter?: boolean) => void;
-  onRename: (index: number, label: string) => void;
+  onRename: (index: number, label: string, controlId: string) => void;
   onLoad: () => void; onPreview: (index: number) => void;
 }) {
   const [limit, setLimit] = useState(batchSize);
   const [edge, setEdge] = useState<HTMLDivElement | null>(null);
-  const folders = useMemo(() => folderRanges(archive?.paths ?? []), [archive?.paths]);
   const marks = useMemo(() => {
     const saved = archive?.review.marks ?? [];
     return new Map((draftStart ? withVolumeStart(saved) : saved).map(mark => [mark.index, mark]));
@@ -168,16 +197,14 @@ function ArchiveGrid({ file, archive, endpoint, scope, columns, selected, pendin
     return () => observer.disconnect();
   }, [archive, edge, onLoad, scope, visible]);
 
-  function chapterControl(index: number, end?: number) {
-    const mark = marks.get(index);
-    const knownEnd = archive?.spans.find(span => span.firstPage === index)?.lastPage;
-    const detectedFolderEnd = folders.starts.get(index)?.some(folder => folder.last === knownEnd) ? knownEnd : undefined;
-    return mark?.chapter ? <ChapterNumber id={chapterControlId(file.id, index)} value={mark.chapter} disabled={disabled} onSave={value => {
-      if (value === null) onSave(index, { chapter: null, chapterEnd: null });
-      else onRename(index, value);
-    }} />
-      : <Button variant="secondary" size="compact" icon={ListOrdered} disabled={disabled}
-        onClick={() => onSave(index, { chapterEnd: end ?? detectedFolderEnd ?? null }, true)}>Start chapter here</Button>;
+  function chapterControl(index: number, folder?: FolderRange) {
+    const id = folder ? `${chapterControlId(file.id, index)}-folder-${folder.id}` : chapterControlId(file.id, index);
+    return <PageChapterControl id={id} chapter={marks.get(index)?.chapter} disabled={disabled}
+      onStart={() => onSave(index, { chapterEnd: folder?.last ?? detectedFolderEnd(archive, index, folders.starts.get(index)) ?? null }, true)}
+      onChange={value => {
+        if (value === null) onSave(index, { chapter: null, chapterEnd: null });
+        else onRename(index, value, id);
+      }} />;
   }
 
   return <section id={`map-file-${file.id}`} aria-label={leaf(file.relativePath)} className="grid min-w-0 gap-3 scroll-mt-3">
@@ -196,7 +223,7 @@ function ArchiveGrid({ file, archive, endpoint, scope, columns, selected, pendin
           {(folders.starts.get(index) ?? []).map(folder => <header id={`map-folder-${file.id}-${folder.id}`} key={folder.id}
             className="action-row col-span-full scroll-mt-3 justify-between rounded-lg border border-line bg-page px-3 py-2">
             <span className="flex min-w-0 items-center gap-2 text-sm font-semibold wrap-anywhere"><Folder size={16} />{folder.name}</span>
-            <span className="action-row">{(index !== 0 || !draftStart) && chapterControl(index, folder.last)}
+            <span className="action-row">{(index !== 0 || !draftStart) && chapterControl(index, folder)}
               <Button variant="ghost" size="compact" disabled={disabled} onClick={() =>
                 onSave(index, { extrasEnd: mark?.extrasEnd === folder.last ? null : folder.last })}>
                 {mark?.extrasEnd === folder.last ? 'Restore folder to reader' : 'Mark folder as extras'}
@@ -217,10 +244,8 @@ function ArchiveGrid({ file, archive, endpoint, scope, columns, selected, pendin
               </span>
             </button>
             <div className="action-row justify-between"><span className="text-sm font-medium">Page {index + 1}</span>
-              <Button variant="ghost" size="icon" icon={mark?.hidden ? Eye : EyeOff}
-                aria-label={mark?.hidden ? `Restore page ${index + 1} to reader` : `Hide page ${index + 1} from reader`}
-                title={mark?.hidden ? 'Restore page to reader' : 'Hide page from reader'} disabled={disabled}
-                onClick={() => onSave(index, { hidden: !mark?.hidden })} />
+              <PageVisibilityButton index={index} hidden={mark?.hidden} disabled={disabled}
+                onToggle={() => onSave(index, { hidden: !mark?.hidden })} />
             </div>
             {(mark?.hidden || inExtras || detected || archive.roles[index] === 'front-cover') &&
               <span className="text-xs text-muted">{[mark?.hidden && 'Hidden', inExtras && 'Extra',
@@ -422,7 +447,7 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
     } finally { setSaving(null); }
   }
 
-  function reviewRename(file: SourceFile, page: number, label: string) {
+  function reviewRename(file: SourceFile, page: number, label: string, controlId: string) {
     const seen = new Set<string>();
     const reviews = new Map<string, Review>();
     const starts: ChapterStart[] = [];
@@ -442,7 +467,7 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
     const single = planPageRenumbering(starts, index, label, false);
     const shift = planPageRenumbering(starts, index, label, true);
     const hasFollowing = index < starts.length - 1;
-    setRename({ file, page, original: starts[index]!.chapter, label, reviews, single, shift, hasFollowing, draftStart,
+    setRename({ file, controlId, original: starts[index]!.chapter, label, reviews, single, shift, hasFollowing, draftStart,
       mode: hasFollowing && !shift.error && (shift.changes.length > 1 || single.error) ? 'shift' : 'single' });
   }
 
@@ -489,6 +514,7 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
 
   function reloadReviews() {
     setRename(null);
+    setPreview(null);
     setAllReviews(null);
     setArchives({});
     setLoading(new Set());
@@ -498,31 +524,40 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
 
   function closeRename(request: ChapterRename) {
     setRename(null);
-    window.requestAnimationFrame(() => document.getElementById(chapterControlId(request.file.id, request.page))?.focus());
+    window.requestAnimationFrame(() => document.getElementById(request.controlId)?.focus());
   }
 
   const previewArchive = preview && archives[preview.file.id];
+  const previewPageCount = previewArchive?.paths.length ?? 0;
+  const previewMark = preview && previewArchive?.review.marks.find(mark => mark.index === preview.index);
+  const previewDraftStart = preview?.index === 0 && hasDraftStart(preview.file, previewArchive ?? undefined);
+  const previewControlId = preview ? `${chapterControlId(preview.file.id, preview.index)}-preview` : '';
+  const editsDisabled = !!saving || allReviews === null;
   const folderTrees = useMemo(() => Object.fromEntries(Object.entries(archives).map(([id, archive]) =>
-    [id, folderRanges(archive.paths).roots])), [archives]);
+    [id, folderRanges(archive.paths)])), [archives]);
+  const movePreview = useCallback((amount: number) => {
+    if (!previewPageCount) return;
+    setPreview(prior => {
+      if (!prior) return prior;
+      const index = Math.max(0, Math.min(previewPageCount - 1, prior.index + amount));
+      return index === prior.index ? prior : { ...prior, index };
+    });
+  }, [previewPageCount]);
   useEffect(() => {
-    if (!previewArchive) return;
+    if (!previewPageCount || rename) return;
     function key(event: KeyboardEvent) {
+      if (event.defaultPrevented || (event.target instanceof HTMLElement &&
+        (event.target.closest('input, textarea, select') || event.target.isContentEditable))) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
-      const last = previewArchive!.paths.length - 1;
-      const step = event.key === 'ArrowLeft' ? -1 : 1;
-      setPreview(prior => prior && { ...prior, index: Math.max(0, Math.min(last, prior.index + step)) });
+      movePreview(event.key === 'ArrowLeft' ? -1 : 1);
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [previewArchive]);
-  function movePreview(amount: number) {
-    if (!preview || !previewArchive) return;
-    setPreview({ ...preview, index: Math.max(0, Math.min(previewArchive.paths.length - 1, preview.index + amount)) });
-  }
+  }, [previewPageCount, rename, movePreview]);
   const renderSource = (file: SourceFile) => {
     const archive = archives[file.id];
-    const hierarchy = archive && folderTrees[file.id];
+    const hierarchy = archive && folderTrees[file.id]?.roots;
     return <div key={file.id} className="min-w-0">
       <div className="flex min-w-0 items-start gap-1">
         <Button variant={active === file.id ? 'secondary' : 'ghost'} size="compact" icon={FileArchive}
@@ -563,11 +598,12 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
             <div className="grid gap-6">
               {!sources.length && <p className="text-muted">There are no readable files for this series.</p>}
               {(scope === 'all' ? sources : sources.filter(file => file.id === active)).map(file => <div key={file.id} className="min-w-0">
-                <ArchiveGrid file={file} archive={archives[file.id]} endpoint={endpoint} scope={port} columns={columns} pending={loading.has(file.id)}
-                  selected={target?.id === file.id ? target.folder?.first : undefined} disabled={!!saving || allReviews === null}
+                <ArchiveGrid file={file} archive={archives[file.id]} folders={folderTrees[file.id] ?? emptyFolders}
+                  endpoint={endpoint} scope={port} columns={columns} pending={loading.has(file.id)}
+                  selected={target?.id === file.id ? target.folder?.first : undefined} disabled={editsDisabled}
                   draftStart={hasDraftStart(file, archives[file.id])}
                   onLoad={() => load(file)} onSave={(index, change, start) => void save(file, index, change, start)}
-                  onRename={(index, label) => reviewRename(file, index, label)}
+                  onRename={(index, label, controlId) => reviewRename(file, index, label, controlId)}
                   onPreview={index => setPreview({ file, index })} />
                 {errors[file.id] && <div className="action-row"><p role="alert" className="text-sm text-danger">{errors[file.id]}</p>
                   <Button variant="ghost" onClick={() => load(file, true)}>Retry</Button></div>}
@@ -581,6 +617,33 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
         <Button variant="secondary" disabled={!!saving} onClick={onClose}>Close</Button>
       </ModalFooter>
     </Modal>
+    {preview && previewArchive && <Modal title={`Page ${preview.index + 1}`} wide dismissOnBackdrop
+      onClose={() => { if (!saving) setPreview(null); }}>
+      <img src={pageUrl(endpoint, previewArchive, preview.file, preview.index)} alt={leaf(previewArchive.paths[preview.index]!)}
+        className="mx-auto block max-h-[min(72dvh,calc(100dvh-12rem))] max-w-full object-contain" />
+      <ModalFooter>
+        {errors.save && <p role="alert" className="m-0 w-full text-sm text-danger">{errors.save}</p>}
+        <div className="action-row w-full justify-between">
+          <div className="action-row">
+            <Button variant="ghost" size="compact" icon={ArrowLeft} disabled={preview.index === 0} onClick={() => movePreview(-1)}>Previous</Button>
+            <Button variant="ghost" size="compact" icon={ArrowRight} disabled={preview.index + 1 >= previewPageCount} onClick={() => movePreview(1)}>Next</Button>
+          </div>
+          <div className="action-row" key={previewControlId}>
+            <PageChapterControl id={previewControlId} chapter={previewDraftStart ? '1' : previewMark?.chapter} disabled={editsDisabled} labeled
+              onStart={() => void save(preview.file, preview.index, {
+                chapterEnd: detectedFolderEnd(previewArchive, preview.index, folderTrees[preview.file.id]?.starts.get(preview.index)) ?? null,
+              }, true)} onChange={value => {
+                if (value === null) void save(preview.file, preview.index, { chapter: null, chapterEnd: null });
+                else reviewRename(preview.file, preview.index, value, previewControlId);
+              }} />
+            <PageVisibilityButton index={preview.index} hidden={previewMark?.hidden} disabled={editsDisabled} labeled
+              onToggle={() => void save(preview.file, preview.index, { hidden: !previewMark?.hidden })} />
+            {previewDraftStart && <span className="text-xs text-muted">Draft start</span>}
+            {saving && !rename && <span role="status" className="text-sm text-muted">Saving…</span>}
+          </div>
+        </div>
+      </ModalFooter>
+    </Modal>}
     {rename && <Modal title={`Rename Chapter ${rename.original} to ${rename.label}`} onClose={() => { if (!saving) closeRename(rename); }}>
       <div className="grid min-w-0 gap-3">
         {rename.hasFollowing && <SegmentedControl label="Chapter numbering" value={rename.mode} disabled={!!saving || rename.stale}
@@ -604,16 +667,6 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
             {saving ? 'Saving…' : rename[rename.mode].changes.length > 1 ? 'Rename chapters' : 'Rename chapter'}
           </Button>}
       </ModalFooter>
-    </Modal>}
-    {preview && previewArchive && <Modal title={`Page ${preview.index + 1}`} wide dismissOnBackdrop onClose={() => setPreview(null)}>
-      <div>
-        <img src={pageUrl(endpoint, previewArchive, preview.file, preview.index)} alt={leaf(previewArchive.paths[preview.index]!)}
-          className="mx-auto block max-h-[72dvh] max-w-full object-contain" />
-        <div className="action-row justify-center">
-          <Button variant="ghost" size="compact" icon={ArrowLeft} autoFocus disabled={preview.index === 0} onClick={() => movePreview(-1)}>Previous</Button>
-          <Button variant="ghost" size="compact" icon={ArrowRight} disabled={preview.index + 1 >= previewArchive.paths.length} onClick={() => movePreview(1)}>Next</Button>
-        </div>
-      </div>
     </Modal>}
   </>;
 }

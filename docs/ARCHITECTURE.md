@@ -40,6 +40,8 @@ Page review saves visible-page counts and merged excluded ranges for the active 
 
 Simple page mapping previews chapter renumbering before saving. An optional shift follows reviewed starts in file and page order until numbering restarts. Gaps, decimal order and established page boundaries are preserved. The server checks the saved review revisions and commits all changed labels together with their updated counts.
 
+The enlarged page preview uses the same chapter and reader visibility controls as the page tiles. Saving a change keeps the preview open on the same page so review can continue with Previous or Next.
+
 The first page of an unreviewed Volume 1 archive opens with an editable Chapter 1 draft, including the archive cover when it is the first page. Starting another chapter, setting an end, or confirming a rename saves the start with that edit. Existing reviewed starts take priority.
 
 ## Provider source organization
