@@ -30,7 +30,7 @@ internal sealed partial class BookReader
             var snapshot = store.ReadYomiCatalogSnapshot(root, series);
             if (snapshot.Chapters is { } stored) return stored;
             var candidate = BuildYomiCatalog(root, series, cancellationToken);
-            if (store.SaveYomiCatalog(root, series, snapshot.Generation, candidate) is { } saved) return saved;
+            if (store.SaveYomiCatalog(root, series, snapshot, candidate) is { } saved) return saved;
         }
         return null;
     }
@@ -41,6 +41,11 @@ internal sealed partial class BookReader
         var rows = new Dictionary<string, YomiCatalogRow>(StringComparer.Ordinal);
         var volumes = new List<(CatalogEntry File, string? Volume)>();
         var standalone = new HashSet<string>(StringComparer.Ordinal);
+        var mapping = ReadSimpleChapterMapping(root, series);
+        var labels = mapping.Starts.ToLookup(start => (start.Content, start.Index));
+        var mappedByContent = mapping.Starts.ToLookup(start => start.Content);
+        var continuedSources = mapping.Joins.SelectMany(join => join.Runs.Skip(1)).Where(run => run.First == 0)
+            .Select(run => run.Content).ToHashSet(StringComparer.Ordinal);
         var reviewedSources = store.ReadSeriesPageReviews(root, series).Where(entry => entry.Value.Any(mark => mark.Chapter is not null))
             .Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
         for (var offset = 0; ; offset += batchSize)
@@ -53,6 +58,7 @@ internal sealed partial class BookReader
                 var chapters = file.Coverage?.Chapters ?? [];
                 var volume = file.Coverage?.Volume ?? file.Volume;
                 var name = Path.GetFileNameWithoutExtension(file.RelativePath);
+                var suppressed = continuedSources.Contains(content);
                 var title = file.Coverage?.MultipleVolumes == true ? name
                     : file.Coverage?.WholeVolume == true && volume is not null ? $"Volume {volume}"
                     : chapters is [var chapter] ? volume is null ? $"Chapter {chapter}" : $"Vol. {volume}, Chapter {chapter}"
@@ -63,8 +69,8 @@ internal sealed partial class BookReader
                 else if (chapters.Length == 1 && file.Coverage?.MultipleVolumes != true)
                     standalone.Add(content);
                 rows.TryAdd(content, new(content, title == name ? name : $"{title} · {name}", volume,
-                    volume is null && file.Coverage?.MultipleVolumes != true && chapters is [var single] ? single : null,
-                    chapters.OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).FirstOrDefault()));
+                    !suppressed && volume is null && file.Coverage?.MultipleVolumes != true && chapters is [var single] ? single : null,
+                    suppressed ? null : chapters.OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).FirstOrDefault()));
             }
             if (page.Items.Count < batchSize || offset + page.Items.Count >= page.Total) break;
         }
@@ -84,6 +90,11 @@ internal sealed partial class BookReader
                 ? WholeVolumeChapters(book, content, volume, alignments, standalone, cancellationToken) : [];
             var spans = automatic.Count > 0 ? automatic.Select(item => item.Span).ToArray()
                 : ReadLayoutSourceSpans(book, content, cancellationToken);
+            var extra = mappedByContent[content].Where(start => start.Manifest == book.Manifest.Fingerprint && start.End >= start.Index &&
+                start.End < book.Pages.Count && !spans.Any(span => span.FirstPage <= start.End && start.Index <= span.LastPage))
+                .Select(start => new ChapterSpan(start.Canonical ?? WindowHash($"simple-chapter:{content}:{start.Index}")[..32],
+                    start.Chapter, start.Volume ?? "", start.Index, start.End!.Value)).ToArray();
+            if (extra.Length > 0) spans = [.. spans.Concat(extra).OrderBy(span => span.FirstPage)];
             if (spans.Length == 0) continue;
             var name = Path.GetFileNameWithoutExtension(file.RelativePath);
 
@@ -102,13 +113,32 @@ internal sealed partial class BookReader
                         item.FirstPage == span.FirstPage && item.ChapterPages == span.LastPage - span.FirstPage + 1);
                 if (exactStandalone) equivalent.Add(proof!);
                 var source = new YomiSpan(content, span.ChapterId, book.Manifest.Fingerprint, span.FirstPage, span.LastPage - span.FirstPage + 1);
-                var label = string.IsNullOrEmpty(span.Volume) ? $"Chapter {span.Chapter}" : $"Vol. {span.Volume}, Chapter {span.Chapter}";
+                var absolute = labels[(content, span.FirstPage)].FirstOrDefault(start => start.Manifest == book.Manifest.Fingerprint)?.Absolute ?? span.Chapter;
+                var label = string.IsNullOrEmpty(span.Volume) ? $"Chapter {absolute}" : $"Vol. {span.Volume}, Chapter {absolute}";
                 slices.Add(new(content, $"{label} · {name}", string.IsNullOrEmpty(span.Volume) ? null : span.Volume, null,
-                    span.Chapter, source, Listed: !exactStandalone));
+                    absolute, source, Listed: !exactStandalone));
             }
+        }
+        foreach (var join in mapping.Joins)
+        {
+            if (!rows.ContainsKey(join.Start.Content) || !VerifySimpleJoin(root, series, join)) continue;
+            var start = join.Start;
+            var span = new YomiSpan(start.Content, start.Canonical ?? WindowHash($"simple-chapter:{start.Content}:{start.Index}")[..32],
+                start.Manifest, start.Index, join.Runs[0].Count, join.Revision);
+            slices.RemoveAll(row => row.Span is { } old && old.Content == start.Content && old.First == start.Index);
+            slices.Add(new(start.Content, $"Chapter {start.Absolute}", start.Volume, start.Absolute, start.Absolute, span));
         }
         return rows.Values.Select(row => equivalent.Contains(row.ContentId) ? row with { Chapter = row.FirstChapter } : row)
             .Concat(slices).ToList();
+    }
+
+    internal SimpleChapterJoin? ReadYomiSimpleJoin(Guid root, YomiVirtualChapter chapter)
+    {
+        var span = chapter.Span;
+        var plan = ReadSimpleChapterMapping(root, chapter.Series);
+        var join = plan.Joins.FirstOrDefault(item => item.Revision == span.Sequence && item.Start.Content == span.Content &&
+            item.Start.Manifest == span.Manifest && item.Start.Index == span.First);
+        return join is not null && VerifySimpleJoin(root, chapter.Series, join) ? join : null;
     }
 
     private static bool CoversYomiArchive(ReaderBook book, ChapterSpan[] spans)

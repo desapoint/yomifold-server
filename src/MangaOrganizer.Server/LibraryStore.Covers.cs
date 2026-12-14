@@ -46,7 +46,7 @@ internal sealed partial class LibraryStore
     }
 
     public SeriesCoverPicture? ReadCover(Guid rootId, string seriesKey, bool highResolution = false, bool localOnly = false,
-        bool publishedOnly = false, string[]? knownTags = null)
+        bool publishedOnly = false, string[]? knownTags = null, bool thumbnail = false)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
@@ -67,27 +67,42 @@ internal sealed partial class LibraryStore
         }
 
         command.Parameters.AddWithValue("$coverMetadata", (object?)metadataId ?? DBNull.Value);
-        if (!localOnly && metadataId is not null && ReadPreferredCover(command, "$coverMetadata", knownTags) is { } preferred &&
+        if (!localOnly && metadataId is not null && ReadPreferredCover(command, "$coverMetadata", knownTags, thumbnail) is { } preferred &&
             (preferred.Data is not null || preferred.ETag is not null ||
                 preferred.Provider is { } provider && MetadataProviderSettings.AllowsAutomatic(this, provider)))
         {
-            if (preferred.Data is not null || preferred.ETag is not null) return preferred with { ProviderUrl = null };
+            if (preferred.Data is not null || preferred.ETag is not null)
+            {
+                if (!preferred.NeedsThumbnail) return preferred with { ProviderUrl = null };
+                transaction.Commit();
+                var preview = CoverCache.SaveCoverThumbnail(database, metadataId, new(preferred.Data, preferred.ETag, true), preferred: true);
+                return preferred with { Data = preview.Data, ETag = preview.ETag, ProviderUrl = null };
+            }
             return highResolution && preferred.Provider is { } coverSource &&
                 ProviderArtworkUrls.Validate(coverSource, ReadMetadataById(command, "$coverMetadata")?.ProviderDetails?.CoverLargeUrl) is { } larger
                 ? preferred with { ProviderUrl = larger } : preferred;
         }
 
         if (source is null) return null;
-        if (new CoverCache(database, transaction).Read(source.Sha256, knownTags) is { } image)
+        if (new CoverCache(database, transaction).Read(source.Sha256, knownTags, thumbnail) is { } image)
+        {
+            if (image.NeedsThumbnail)
+            {
+                transaction.Commit();
+                image = CoverCache.SaveCoverThumbnail(database, source.Sha256, image);
+            }
             return new(image.Data, null, ETag: image.ETag);
+        }
 
         // Populate older series cover records on their first request after an upgrade.
         command.CommandText = "SELECT path FROM library_folder WHERE root_id = $root;";
         var path = command.ExecuteScalar() as string;
         transaction.Commit();
         var cache = new CoverCache(database);
-        return path is not null && CoverArt.Read(path, source) is { } original && cache.StoreVerified(original, source.Sha256) is { } digest
-            && cache.Read(digest, knownTags) is { } rebuilt ? new(rebuilt.Data, null, ETag: rebuilt.ETag) : null;
+        if (path is null || CoverArt.Read(path, source) is not { } original || cache.StoreVerified(original, source.Sha256) is not { } digest ||
+            cache.Read(digest, knownTags, thumbnail) is not { } rebuilt) return null;
+        rebuilt = CoverCache.SaveCoverThumbnail(database, digest, rebuilt);
+        return new(rebuilt.Data, null, ETag: rebuilt.ETag);
     }
 
     public CachedCoverImage? ReadFileCover(Guid rootId, string fileId, string[]? knownTags)

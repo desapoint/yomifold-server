@@ -141,9 +141,11 @@ internal sealed partial class LibraryStore
         if (ending.Next is not { } next) return null;
         var target = ending.Gap ? current.Release : next;
         command.Parameters.AddWithValue("$target", target.FileId);
-        command.CommandText = """
-            SELECT file.relative_path, COALESCE(progress.page_index, 0), COALESCE(progress.page_count, content.archive_page_count)
+        command.CommandText = $$"""
+            SELECT file.relative_path, {{ReaderDisplayPageIndex("file.content_id", "COALESCE(progress.page_index, 0)", "visibility")}},
+                COALESCE(visibility.visible_count, progress.page_count, content.archive_page_count)
             FROM library_file file JOIN library_content content ON content.id = file.content_id
+            LEFT JOIN active_reader_review_projection visibility ON visibility.content_id = file.content_id
             LEFT JOIN reading_progress progress ON progress.owner_id = $owner AND progress.content_id = content.id
             WHERE file.root_id = $root AND file.id = $target;
             """;

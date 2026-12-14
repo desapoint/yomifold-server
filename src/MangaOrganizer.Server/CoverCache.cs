@@ -6,7 +6,7 @@ using SkiaSharp;
 namespace MangaOrganizer.Server;
 
 internal sealed record EncodedCoverFingerprint(string Sha256, int Width, int Height);
-internal sealed record CachedCoverImage(byte[]? Data, string? ETag);
+internal sealed record CachedCoverImage(byte[]? Data, string? ETag, bool NeedsThumbnail = false);
 
 internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? transaction = null)
 {
@@ -41,7 +41,9 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
                 sha256 BLOB PRIMARY KEY CHECK (length(sha256) = 32),
                 data BLOB NOT NULL,
                 encoder_version INTEGER NOT NULL DEFAULT 0,
-                etag TEXT
+                etag TEXT,
+                thumbnail_data BLOB,
+                thumbnail_etag TEXT
             ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS artwork.archive_cover (
                 archive_sha BLOB PRIMARY KEY CHECK (length(archive_sha) = 32),
@@ -72,6 +74,20 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
             if ((long)command.ExecuteScalar()! != 0) continue;
             command.CommandText = $"ALTER TABLE artwork.{table} ADD COLUMN codec_version INTEGER NOT NULL DEFAULT 0;";
             command.ExecuteNonQuery();
+        }
+
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('image', 'artwork') WHERE name = 'thumbnail_etag';";
+        if ((long)command.ExecuteScalar()! == 0)
+        {
+            using var thumbnails = database.BeginTransaction(deferred: false);
+            command.Transaction = thumbnails;
+            command.CommandText = """
+                ALTER TABLE artwork.image ADD COLUMN thumbnail_data BLOB;
+                ALTER TABLE artwork.image ADD COLUMN thumbnail_etag TEXT;
+                """;
+            command.ExecuteNonQuery();
+            thumbnails.Commit();
+            command.Transaction = null;
         }
 
         command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('image', 'artwork') WHERE name = 'etag';";
@@ -110,7 +126,8 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         if (encoded is null) return null;
         command.CommandText = """
             INSERT INTO artwork.image(sha256, data, encoder_version, etag) VALUES ($digest, $data, $imageEncoderVersion, $etag)
-            ON CONFLICT(sha256) DO UPDATE SET data = excluded.data, encoder_version = excluded.encoder_version, etag = excluded.etag
+            ON CONFLICT(sha256) DO UPDATE SET data = excluded.data, encoder_version = excluded.encoder_version, etag = excluded.etag,
+                thumbnail_data = NULL, thumbnail_etag = NULL
             WHERE excluded.encoder_version > image.encoder_version;
             """;
         command.Parameters.AddWithValue("$data", encoded);
@@ -157,15 +174,25 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         return encoded is { Size: <= MaxCachedBytes } ? encoded.ToArray() : null;
     }
 
-    internal static byte[]? EncodePageThumbnail(RasterImage image)
+    internal static byte[]? EncodePageThumbnail(RasterImage image) => EncodeThumbnail(image, 420);
+
+    private static byte[]? EncodeThumbnail(RasterImage image, int edge)
     {
-        const int edge = 420;
         if (image.MediaType == JpegXl.MediaType) return JpegXl.ToJpeg(image, edge);
         using var bitmap = SKBitmap.Decode(image.Bytes);
         if (bitmap is null) return null;
         using var smaller = Math.Max(bitmap.Width, bitmap.Height) > edge ? Resize(bitmap, edge) : null;
         using var webp = (smaller ?? bitmap).Encode(SKEncodedImageFormat.Webp, 75);
         return webp?.ToArray();
+    }
+
+    internal static CachedCoverImage MakeCoverThumbnail(byte[] data, string sourceTag)
+    {
+        const int edge = 512;
+        if (RasterImage.Inspect(data) is { } image && Math.Max(image.Width, image.Height) > edge &&
+            EncodeThumbnail(image, edge) is { Length: > 0 } encoded)
+            return new(encoded, EntityTag(encoded));
+        return new(data, sourceTag);
     }
 
     private static SKBitmap? Resize(SKBitmap bitmap, int maxEdge)
@@ -176,32 +203,68 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         return bitmap.Resize(size, new SKSamplingOptions(SKCubicResampler.Mitchell));
     }
 
-    public CachedCoverImage? Read(byte[] digest, string[]? knownTags = null)
+    public CachedCoverImage? Read(byte[] digest, string[]? knownTags = null, bool thumbnail = false)
     {
         using var command = database.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = $"SELECT {SelectPayload(command, "image", knownTags)}, image.etag FROM artwork.image image WHERE sha256 = $digest;";
+        command.CommandText = $"SELECT {SelectRendition(command, "image", knownTags, thumbnail)}, image.thumbnail_etag IS NULL FROM artwork.image image WHERE sha256 = $digest;";
         command.Parameters.AddWithValue("$digest", digest);
-        return ReadImage(command);
+        return ReadImage(command, thumbnail);
     }
 
-    internal static CachedCoverImage? ReadImage(SqliteCommand command)
+    internal static CachedCoverImage? ReadImage(SqliteCommand command, bool thumbnail = false)
     {
         using var rows = command.ExecuteReader();
         return rows.Read() ? new(rows.IsDBNull(0) ? null : rows.GetFieldValue<byte[]>(0),
-            rows.IsDBNull(1) ? null : rows.GetString(1)) : null;
+            rows.IsDBNull(1) ? null : rows.GetString(1), thumbnail && rows.GetBoolean(2)) : null;
     }
 
-    internal static string SelectPayload(SqliteCommand command, string alias, string[]? knownTags)
+    internal static string SelectRendition(SqliteCommand command, string alias, string[]? knownTags, bool thumbnail)
     {
-        if (knownTags is not { Length: > 0 }) return alias + ".data";
+        if (!thumbnail) return $"{SelectPayload(command, alias, knownTags)}, {alias}.etag";
+        var etag = $"{alias}.thumbnail_etag";
+        var data = $"COALESCE({alias}.thumbnail_data, {alias}.data)";
+        return $"{SelectPayload(command, alias, knownTags, data, etag)}, COALESCE({etag}, {alias}.etag)";
+    }
+
+    internal static string SelectPayload(SqliteCommand command, string alias, string[]? knownTags, string? data = null, string? etag = null)
+    {
+        data ??= alias + ".data";
+        etag ??= alias + ".etag";
+        if (knownTags is not { Length: > 0 }) return data;
         command.Parameters.AddWithValue("$knownCoverTags", JsonSerializer.Serialize(knownTags));
         // Let SQLite skip the BLOB entirely when the client already has this representation.
         return $$"""
-            CASE WHEN {{alias}}.etag IS NOT NULL AND EXISTS (
-                SELECT 1 FROM json_each($knownCoverTags) WHERE value = {{alias}}.etag OR value = '*')
-            THEN NULL ELSE {{alias}}.data END
+            CASE WHEN {{etag}} IS NOT NULL AND EXISTS (
+                SELECT 1 FROM json_each($knownCoverTags) WHERE value = {{etag}} OR value = '*')
+            THEN NULL ELSE {{data}} END
             """;
+    }
+
+    internal static CachedCoverImage SaveCoverThumbnail(SqliteConnection database, object key, CachedCoverImage source, bool preferred = false)
+    {
+        if (!source.NeedsThumbnail || source.Data is not { } original || source.ETag is not { } sourceTag) return source;
+
+        var result = MakeCoverThumbnail(original, sourceTag);
+        using var command = database.CreateCommand();
+        command.CommandTimeout = 1;
+        command.CommandText = preferred ? """
+            UPDATE series_cover_preference SET thumbnail_data = $thumbnail, thumbnail_etag = $tag
+            WHERE series_id = $key AND etag = $source AND thumbnail_etag IS NULL;
+            """ : """
+            UPDATE artwork.image SET thumbnail_data = $thumbnail, thumbnail_etag = $tag
+            WHERE sha256 = $key AND etag = $source AND thumbnail_etag IS NULL;
+            """;
+        command.Parameters.AddWithValue("$key", key);
+        command.Parameters.AddWithValue("$source", sourceTag);
+        command.Parameters.AddWithValue("$tag", result.ETag!);
+        command.Parameters.AddWithValue("$thumbnail", ReferenceEquals(result.Data, original) ? DBNull.Value : result.Data!);
+        try { command.ExecuteNonQuery(); }
+        catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
+        {
+            // Return the generated rendition even if another writer holds the cache.
+        }
+        return result;
     }
 
     public CoverSource? FindArchive(byte[] archiveDigest, string path, long size, DateTimeOffset modified)

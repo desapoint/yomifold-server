@@ -38,18 +38,28 @@ internal sealed partial class LibraryStore
         return ReadYomiCatalogSnapshot(command);
     }
 
+    public long ReadChapterMappingGeneration()
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT generation FROM yomi_catalog_epoch WHERE id = 1;";
+        return (long)command.ExecuteScalar()!;
+    }
+
     private static YomiCatalogSnapshot ReadYomiCatalogSnapshot(SqliteCommand command)
     {
         if (!command.Parameters.Contains("$policy")) command.Parameters.AddWithValue("$policy", BookReader.PageRevision);
         command.CommandText = """
-            SELECT epoch.generation, projection.chapters FROM yomi_catalog_epoch epoch
+            SELECT epoch.generation, projection.chapters, mapping.revision FROM yomi_catalog_epoch epoch
             LEFT JOIN yomi_catalog_projection projection ON projection.root_id = $root AND projection.series_key = $series
                 AND projection.generation = epoch.generation AND projection.page_policy = $policy
+            LEFT JOIN simple_chapter_mapping mapping ON mapping.root_id = $root AND mapping.series_key = $series AND NOT mapping.dirty
             WHERE epoch.id = 1;
             """;
         using var row = command.ExecuteReader();
         row.Read();
-        return new(row.GetInt64(0), row.IsDBNull(1) ? null : JsonSerializer.Deserialize<MihonReleaseEntry[]>(row.GetString(1)));
+        return new(row.GetInt64(0), row.IsDBNull(1) ? null : JsonSerializer.Deserialize<MihonReleaseEntry[]>(row.GetString(1)),
+            row.IsDBNull(2) ? null : row.GetInt64(2));
     }
 
     public bool YomiCatalogIsCurrent(Guid root, string series)
@@ -95,13 +105,14 @@ internal sealed partial class LibraryStore
         return command.ExecuteScalar() is not null;
     }
 
-    public MihonReleaseEntry[]? SaveYomiCatalog(Guid root, string series, long generation, IReadOnlyList<YomiCatalogRow> rows)
+    public MihonReleaseEntry[]? SaveYomiCatalog(Guid root, string series, YomiCatalogSnapshot expected, IReadOnlyList<YomiCatalogRow> rows)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published: true);
         var snapshot = ReadYomiCatalogSnapshot(command);
-        if (snapshot.Generation != generation || ReleaseLayoutWork(command, root) is not { } work) return null;
+        if (snapshot.Generation != expected.Generation || snapshot.MappingRevision != expected.MappingRevision ||
+            ReleaseLayoutWork(command, root) is not { } work) return null;
         if (snapshot.Chapters is { } ready) return ready;
 
         var spans = rows.Select(row => row.Span).OfType<YomiSpan>().Distinct().ToArray();
@@ -110,7 +121,7 @@ internal sealed partial class LibraryStore
         var assigned = MatchVirtualChapters(work, series, spans, previous, oldLinks);
 
         command.Parameters.AddWithValue("$assigned", JsonSerializer.Serialize(assigned.Values));
-        command.Parameters.AddWithValue("$generation", generation);
+        command.Parameters.AddWithValue("$generation", snapshot.Generation);
         var chapters = YomiCatalogOrder.Sort(rows, assigned);
         command.Parameters.AddWithValue("$chapters", JsonSerializer.Serialize(chapters));
         command.CommandText = """
@@ -118,13 +129,14 @@ internal sealed partial class LibraryStore
                 (work_id = $workId OR work_id IN (SELECT previous_id FROM catalog_work_redirect WHERE work_id = $workId))
                 AND id NOT IN (SELECT value ->> 'Id' FROM json_each($assigned));
             INSERT INTO yomi_virtual_chapter(root_id, id, work_id, series_key, content_id, canonical_id, manifest, page_policy,
-                first_page, page_count, page_revision, legacy_unversioned, active)
+                first_page, page_count, page_revision, legacy_unversioned, active, sequence_revision)
             SELECT $root, value ->> 'Id', $workId, $series, value ->> '$.Span.Content', value ->> '$.Span.Canonical',
                 value ->> '$.Span.Manifest', $policy, value ->> '$.Span.First', value ->> '$.Span.Count',
-                value ->> 'Revision', value ->> 'LegacyUnversioned', 1 FROM json_each($assigned) WHERE TRUE
+                value ->> 'Revision', value ->> 'LegacyUnversioned', 1, value ->> '$.Span.Sequence' FROM json_each($assigned) WHERE TRUE
             ON CONFLICT(root_id, id) DO UPDATE SET work_id = excluded.work_id, series_key = excluded.series_key,
                 canonical_id = excluded.canonical_id, first_page = excluded.first_page, page_count = excluded.page_count,
-                page_revision = excluded.page_revision, legacy_unversioned = excluded.legacy_unversioned, active = 1;
+                page_revision = excluded.page_revision, legacy_unversioned = excluded.legacy_unversioned, active = 1,
+                sequence_revision = excluded.sequence_revision;
             INSERT INTO yomi_catalog_projection(root_id, series_key, generation, page_policy, chapters)
             VALUES ($root, $series, $generation, $policy, $chapters)
             ON CONFLICT(root_id, series_key) DO UPDATE SET generation = excluded.generation,
@@ -157,7 +169,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$count", legacy.PageCount);
         command.CommandText = "SELECT " + VirtualChapterColumns + """
              FROM yomi_virtual_chapter WHERE root_id = $root AND active AND content_id = $content AND page_policy = $policy
-                AND first_page = $first AND page_count = $count;
+                AND first_page = $first AND page_count = $count AND sequence_revision IS NULL;
             """;
         var matches = new List<YomiVirtualChapter>();
         using var rows = command.ExecuteReader();
@@ -213,11 +225,11 @@ internal sealed partial class LibraryStore
     }
 
     private const string VirtualChapterColumns =
-        "id, work_id, series_key, content_id, canonical_id, manifest, first_page, page_count, page_policy, page_revision, legacy_unversioned, active";
+        "id, work_id, series_key, content_id, canonical_id, manifest, first_page, page_count, page_policy, page_revision, legacy_unversioned, active, sequence_revision";
 
     private static YomiVirtualChapter ReadVirtualChapter(SqliteDataReader row) =>
         new(row.GetString(0), row.GetString(1), row.GetString(2),
-            new(row.GetString(3), row.GetString(4), row.GetString(5), row.GetInt32(6), row.GetInt32(7)),
+            new(row.GetString(3), row.GetString(4), row.GetString(5), row.GetInt32(6), row.GetInt32(7), ReadText(row, 12)),
             row.GetInt32(8), row.GetInt32(9), row.GetBoolean(10), row.GetBoolean(11));
 
     private static YomiVirtualChapter[] ReadWorkVirtualChapters(SqliteCommand command)
@@ -266,13 +278,13 @@ internal sealed partial class LibraryStore
             var existing = exact is [var scope] ? scope : sameChapter is [var chapter] ? chapter : null;
             if (existing is not null)
             {
-                var boundsChanged = existing.Span.First != span.First || existing.Span.Count != span.Count;
+                var boundsChanged = existing.Span.First != span.First || existing.Span.Count != span.Count || existing.Span.Sequence != span.Sequence;
                 used.Add(existing.Id);
                 assigned.Add(span, existing with { Span = span, Revision = existing.Revision + (boundsChanged ? 1 : 0),
                     LegacyUnversioned = existing.LegacyUnversioned && !boundsChanged });
                 continue;
             }
-            var links = legacy[(span.Content, span.First, span.Count)].Where(entry => entry.PageRevision == BookReader.PageRevision &&
+            var links = legacy[(span.Content, span.First, span.Count)].Where(entry => span.Sequence is null && entry.PageRevision == BookReader.PageRevision &&
                 (entry.Manifest == span.Manifest || entry.Manifest is null && entry.Id == span.LegacyId) && !used.Contains(entry.Id)).ToArray();
             var old = links.FirstOrDefault(entry => entry.Id == span.LegacyId) ?? (links is [var unique] ? unique : null);
             var id = old?.Id ?? Guid.NewGuid().ToString("N");

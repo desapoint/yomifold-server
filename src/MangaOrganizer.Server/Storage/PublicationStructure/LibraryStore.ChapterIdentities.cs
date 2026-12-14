@@ -52,7 +52,7 @@ internal sealed partial class LibraryStore
         var total = (long)command.ExecuteScalar()!;
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
-        command.CommandText = ChapterCatalog(published) + """
+        command.CommandText = ChapterCatalog(published, progressOnly: true) + """
             SELECT c.id, c.label, c.kind, NULLIF(c.source, ''), NULLIF(c.volume, ''),
                 c.canonical_id, target.label, NULLIF(target.volume, ''), NULLIF(target.source, ''),
                 (SELECT COUNT(DISTINCT asset.content_id) FROM chapter_assets asset
@@ -224,18 +224,17 @@ internal sealed partial class LibraryStore
             )
             SELECT file.content_id, MIN(file.relative_path), file.extension,
                 CASE WHEN review.content_id IS NULL AND NOT EXISTS(SELECT 1 FROM volume_archives WHERE content_id = file.content_id)
-                    THEN progress.page_index END,
-                CASE WHEN review.content_id IS NOT NULL THEN CASE WHEN review.last_page IS NOT NULL THEN
-                    NULLIF(review.last_page - review.page_index + 1 -
-                        {{ReaderExcludedPageCount("file.content_id", "review.page_index", "review.last_page")}}, 0) END
+                    THEN {{ReaderDisplayPageIndex("file.content_id", "progress.page_index", "visibility")}} END,
+                CASE WHEN review.content_id IS NOT NULL THEN NULLIF(review.visible_count, 0)
                     WHEN NOT EXISTS(SELECT 1 FROM volume_archives WHERE content_id = file.content_id)
-                        THEN COALESCE(progress.page_count, content.archive_page_count) END, 0,
+                        THEN COALESCE(visibility.visible_count, progress.page_count, content.archive_page_count) END, 0,
                 COALESCE(state.preference = file.content_id, 0) AS preferred
             FROM chapter_refs ref JOIN chapter_assets asset ON asset.canonical_id = ref.canonical_id
             JOIN readable file USING (content_id)
             JOIN library_content content ON content.id = file.content_id
             LEFT JOIN chapter_state state ON state.canonical_id = ref.canonical_id
-            LEFT JOIN reader_review_chapter_ranges review ON review.content_id = file.content_id
+            LEFT JOIN active_reader_review_projection visibility ON visibility.content_id = file.content_id
+            LEFT JOIN active_reader_review_chapters review ON review.content_id = file.content_id
                 AND review.chapter = ref.label AND (review.volume = ref.volume OR review.volume = '')
             LEFT JOIN reading_progress progress ON progress.content_id = file.content_id AND progress.owner_id = $owner
                 AND {{ReadingActivity("progress")}}

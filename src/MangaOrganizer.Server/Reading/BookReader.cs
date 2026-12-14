@@ -148,12 +148,11 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
         looseDigests.Dispose();
         alignmentCache.Dispose();
         readerLayouts.Dispose();
+        simpleChapterMappings.Dispose();
     }
 
     internal ReaderManifest? CachedManifest(string contentId) =>
         manifests.TryGetValue<ReaderManifest>(contentId, out var manifest) ? manifest : null;
-
-    internal ReaderManifest? ReadIndexedDeliveryManifest(string contentId) => IndexedManifest(contentId);
 
     private ReaderManifest? IndexedManifest(string contentId)
     {

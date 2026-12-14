@@ -47,7 +47,9 @@ internal sealed record LibraryChapter(string? Volume, string Chapter, string? Co
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool VolumeLinked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChapterId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Provisional = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ProvisionalSlot = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ProvisionalSlot = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AbsoluteChapter = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VolumeChapter = null);
 internal sealed record SeriesReading(string ContentId, string RelativePath, int? PageIndex, int? PageCount, bool HasFinishedFile,
     string? FileId = null, string? SeriesKey = null, bool AtEnding = false);
 internal sealed record VolumeReading(string Volume, string ContentId, int ReleaseCount,
@@ -169,22 +171,12 @@ internal sealed partial class LibraryStore
         var visible = SeriesVisibility(published);
         var coverage = ScopedGroupCoverage(published);
         command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
-        command.CommandText = ChapterCatalog(published, progressOnly: true) + """
-            SELECT volume, chapter, completed, readable_count, content_id, preferred, canonical_id
-            FROM catalog WHERE NOT missing AND NOT EXISTS (
-                SELECT 1 FROM catalog alias WHERE alias.canonical_id = catalog.canonical_id AND alias.chapter = catalog.chapter
-                    AND alias.volume <> '' AND catalog.volume = '');
-            """;
-        var chapters = new List<LibraryChapter>();
-        using (var rows = command.ExecuteReader())
+        var (chapters, volumeCoverage, volumeStatus, chapterSummary, reading) =
+            ReadSeriesChapterStructure(command, root, owner, published, metadata?.TotalChapters);
+        chapterSummary = chapterSummary with
         {
-            while (rows.Read())
-            {
-                var volume = rows.GetString(0);
-                var count = rows.GetInt32(3);
-                chapters.Add(new(volume.Length == 0 ? null : volume, rows.GetString(1), count == 1 ? rows.GetString(4) : null, count, rows.GetBoolean(2), ReadText(rows, 5), ChapterId: ReadText(rows, 6)));
-            }
-        }
+            ReportedChapterSource = metadata?.TotalChapters is not null ? metadata.FieldOrigins?.GetValueOrDefault("chapters")?.Source : null,
+        };
 
         command.CommandText = """
             SELECT DISTINCT volume_hint FROM library_file_numbered f WHERE root_id = $root AND
@@ -224,14 +216,15 @@ internal sealed partial class LibraryStore
                     SELECT 1 FROM edition_volume_release release JOIN edition_volume_manifest edition ON edition.id = release.manifest_id
                     WHERE release.content_id = ranked.content_id AND edition.volume = ranked.volume
                         AND edition.work_key IN ({{GroupWorkKeys}})
-                ) THEN COALESCE(progress.page_count, content.archive_page_count) -
-                    {{ReaderExcludedPageCount("ranked.content_id", "0", "COALESCE(progress.page_count, content.archive_page_count) - 1")}} END,
-                progress.page_index - {{ReaderExcludedPageCount("ranked.content_id", "0", "progress.page_index")}}, COALESCE(progress.completed, 0),
+                ) THEN COALESCE(visibility.visible_count, progress.page_count, content.archive_page_count) END,
+                CASE WHEN visibility.visibility_revision IS NULL THEN progress.page_index ELSE
+                    progress.page_index - {{ReaderExcludedPageCount("ranked.content_id", "0", "progress.page_index")}} END, COALESCE(progress.completed, 0),
                 ranked.release_count = 1 AND ranked.single_volume AND NOT EXISTS (
                     SELECT 1 FROM covered c WHERE c.content_id = ranked.content_id AND c.volume <> ranked.volume
                 ) AS direct_archive, ranked.completed_volume,
                 COALESCE(content.manual_volume = ranked.volume, 0)
             FROM ranked JOIN library_content content ON content.id = ranked.content_id
+            LEFT JOIN active_reader_review_projection visibility ON visibility.content_id = ranked.content_id
             LEFT JOIN reading_progress progress ON progress.content_id = ranked.content_id AND progress.owner_id = $owner
                 AND {{ReadingActivity("progress")}}
             WHERE priority = 1;
@@ -256,29 +249,6 @@ internal sealed partial class LibraryStore
         }
         var listedVolumes = volumes.OrderBy(Numeric).ToArray();
         volumeReading.Sort((first, second) => Numeric(first.Volume).CompareTo(Numeric(second.Volume)));
-        command.CommandText = VolumeStatusCatalog(published) + """
-            SELECT status.volume, status.completed, c.read_count, c.chapter_count, c.page_count, c.owned, c.completed
-            FROM volume_status status LEFT JOIN chapter_status c USING(volume)
-            UNION ALL SELECT volume, 0, read_count, chapter_count, page_count, owned, completed
-            FROM chapter_status WHERE volume = '';
-            """;
-        var volumeCoverage = new Dictionary<string, VolumeCoverage>();
-        var volumeStatus = new Dictionary<string, bool>();
-        using (var rows = command.ExecuteReader())
-        {
-            while (rows.Read())
-            {
-                var volume = rows.GetString(0);
-                if (volume.Length > 0) volumeStatus.Add(volume, rows.GetBoolean(1));
-                if (rows.IsDBNull(2)) continue;
-                if (volume.Length > 0)
-                    volumeCoverage.Add(volume, new(rows.GetInt32(3), rows.IsDBNull(4) ? null : rows.GetInt64(4), rows.GetBoolean(5), rows.GetBoolean(6)));
-            }
-        }
-        var chapterSummary = ReadChapterCountSummary(command, published, metadata?.TotalChapters) with
-        {
-            ReportedChapterSource = metadata?.TotalChapters is not null ? metadata.FieldOrigins?.GetValueOrDefault("chapters")?.Source : null,
-        };
         var catalogRead = chapterSummary.ReadChapterCount + chapterSummary.ApproximateReadChapterCount;
         command.CommandText = "SELECT volume, title FROM series_release_metadata WHERE series_id = $work AND chapter = '' AND title IS NOT NULL;";
         var volumeTitles = new Dictionary<string, string>();
@@ -292,10 +262,87 @@ internal sealed partial class LibraryStore
             MetadataProviderCapabilities.CanRefreshPublication(link.Provider)) == true;
         return new(metadata, chapterSummary.OwnedChapterCount, chapterSummary.OwnedReadChapterCount, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
-            ReadSeriesReading(command, root, owner, published, chapterSummary.ReadChapterCount > 0 || volumeStatus.Values.Any(completed => completed)),
+            reading,
             indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
             published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null, workId,
             providerLinks, canRefreshProgress, chapterSummary);
+    }
+
+    private (List<LibraryChapter> Chapters, Dictionary<string, VolumeCoverage> Coverage, Dictionary<string, bool> Status,
+        ChapterCountSummary Summary, SeriesReading? Reading) ReadSeriesChapterStructure(
+        SqliteCommand command, Guid root, Guid owner, bool published, int? reported)
+    {
+        // Reuse the scoped catalog for the overview, counts and resume. Read resume rows last,
+        // so we can return the first match after the summary and all volume statuses are available.
+        command.CommandText = VolumeStatusCatalog(published) + FileCompletionStatus + $$"""
+            SELECT 0 AS section, volume, chapter, completed, readable_count, content_id, preferred, canonical_id,
+                NULL, NULL, NULL, NULL, NULL AS last_read, NULL AS file_path
+            FROM catalog WHERE NOT missing AND NOT EXISTS (
+                SELECT 1 FROM catalog alias WHERE alias.canonical_id = catalog.canonical_id AND alias.chapter = catalog.chapter
+                    AND alias.volume <> '' AND catalog.volume = '')
+            UNION ALL
+            SELECT 1, status.volume, status.completed, c.chapter_count, c.page_count, c.owned, c.completed,
+                NULL, NULL, NULL, NULL, NULL, NULL, NULL
+            FROM volume_status status LEFT JOIN chapter_status c USING(volume)
+            UNION ALL
+            SELECT 2, {{ChapterCountSummaryFields}}, NULL, NULL FROM catalog_logical
+            UNION ALL
+            SELECT 3, f.content_id, f.relative_path, f.series_title, {{ReaderDisplayPageIndex("f.content_id", "p.page_index", "visibility")}},
+                COALESCE(visibility.visible_count, p.page_count),
+                COALESCE(p.completed, 0) OR COALESCE(c.completed, v.completed, 0), c.next_chapter, v.content_id IS NOT NULL,
+                COALESCE(p.resume_at_ending AND p.completed, 0), f.id, f.series_key, p.updated_at, f.relative_path
+            FROM library_file f JOIN readable_files r ON r.content_id = f.content_id AND r.relative_path = f.relative_path
+            LEFT JOIN file_chapters c ON c.content_id = f.content_id
+            LEFT JOIN file_volumes v ON v.content_id = f.content_id
+            LEFT JOIN active_reader_review_projection visibility ON visibility.content_id = f.content_id
+            LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = f.content_id
+                AND {{ReadingActivity("p")}}
+            WHERE f.root_id = $root
+            ORDER BY section, last_read DESC, file_path;
+            """;
+        var chapters = new List<LibraryChapter>();
+        var coverage = new Dictionary<string, VolumeCoverage>();
+        var status = new Dictionary<string, bool>();
+        ChapterCountSummary? summary = null;
+        SeriesReading? reading = null;
+
+        using (var rows = command.ExecuteReader())
+        {
+            while (rows.Read())
+            {
+                var section = rows.GetInt32(0);
+                switch (section)
+                {
+                    case 0:
+                        var volume = rows.GetString(1);
+                        var count = rows.GetInt32(4);
+                        chapters.Add(new(volume.Length == 0 ? null : volume, rows.GetString(2), count == 1 ? rows.GetString(5) : null,
+                            count, rows.GetBoolean(3), ReadText(rows, 6), ChapterId: ReadText(rows, 7)));
+                        break;
+                    case 1:
+                        var number = rows.GetString(1);
+                        if (number.Length == 0) break;
+                        status.Add(number, rows.GetBoolean(2));
+                        if (!rows.IsDBNull(3))
+                            coverage.Add(number, new(rows.GetInt32(3), rows.IsDBNull(4) ? null : rows.GetInt64(4),
+                                rows.GetBoolean(5), rows.GetBoolean(6)));
+                        break;
+                    case 2:
+                        summary = ReadChapterCountSummaryRow(rows, 1, reported);
+                        break;
+                    case 3:
+                        reading = ReadSeriesReading(rows, root, owner, published,
+                            summary!.ReadChapterCount > 0 || status.Values.Any(completed => completed));
+                        break;
+                }
+                if (section == 3) break;
+            }
+        }
+        // The aggregate supplies a row even for an empty catalog.
+        var result = summary!;
+        if (published && reported is > 0)
+            result = result with { ApproximateReadChapterCount = ReadEstimatedChapterProgress(command, reported.Value) };
+        return (chapters, coverage, status, result, reading);
     }
 
     private static ProviderIdentity[] ReadDetailsProviderLinks(SqliteCommand command)
@@ -371,46 +418,34 @@ internal sealed partial class LibraryStore
             )
             """;
 
-    private SeriesReading? ReadSeriesReading(SqliteCommand command, Guid root, Guid owner, bool published, bool finishedFile)
+    private SeriesReading? ReadSeriesReading(SqliteDataReader rows, Guid root, Guid owner, bool published, bool finishedFile)
     {
-        command.CommandText = VolumeStatusCatalog(published, progressOnly: true) + FileCompletionStatus + $$"""
-            SELECT f.content_id, f.relative_path, f.series_title, p.page_index, p.page_count,
-                COALESCE(p.completed, 0) OR COALESCE(c.completed, v.completed, 0), c.next_chapter, v.content_id IS NOT NULL,
-                COALESCE(p.resume_at_ending AND p.completed, 0), f.id, f.series_key
-            FROM library_file f JOIN readable_files r ON r.content_id = f.content_id AND r.relative_path = f.relative_path
-            LEFT JOIN file_chapters c ON c.content_id = f.content_id
-            LEFT JOIN file_volumes v ON v.content_id = f.content_id
-            LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = f.content_id
-                AND {{ReadingActivity("p")}}
-            WHERE f.root_id = $root
-            ORDER BY p.updated_at DESC, f.relative_path;
-            """;
-        using var rows = command.ExecuteReader();
         SeriesReading? first = null;
         CoverOrder firstOrder = default;
         var latest = true;
-        while (rows.Read())
+        do
         {
-            var checkHandoff = latest && published && rows.GetBoolean(8);
+            var checkHandoff = latest && published && rows.GetBoolean(9);
             latest = false;
-            if (checkHandoff && ReadResumeHandoff(root, rows.GetString(10), rows.GetString(9), rows.GetString(0), owner) is { } handoff)
+            if (checkHandoff && ReadResumeHandoff(root, rows.GetString(11), rows.GetString(10), rows.GetString(1), owner) is { } handoff)
                 return new(handoff.ContentId, handoff.RelativePath, handoff.PageIndex, handoff.PageCount, true,
                     handoff.FileId, handoff.SeriesKey, handoff.AtEnding);
-            if (rows.GetBoolean(5))
+            if (rows.GetBoolean(6))
             {
                 finishedFile = true;
                 continue;
             }
-            var path = rows.GetString(1);
-            if (!rows.IsDBNull(3)) return new(rows.GetString(0), path, rows.GetInt32(3), rows.GetInt32(4), finishedFile);
-            var nextChapter = ReadText(rows, 6);
-            var order = nextChapter is null ? CoverOrder.ForFile(path, ReadText(rows, 2))
+            var path = rows.GetString(2);
+            if (!rows.IsDBNull(4)) return new(rows.GetString(1), path, rows.GetInt32(4), rows.GetInt32(5), finishedFile);
+            var nextChapter = ReadText(rows, 7);
+            var order = nextChapter is null ? CoverOrder.ForFile(path, ReadText(rows, 3))
                 : new CoverOrder(CoverOrder.ParseChapter(nextChapter) ?? decimal.MaxValue,
-                    rows.GetBoolean(7) ? 0 : -1, BookNumbers.SortKey(nextChapter));
+                    rows.GetBoolean(8) ? 0 : -1, BookNumbers.SortKey(nextChapter));
             if (first is not null && order.CompareTo(firstOrder) >= 0) continue;
             firstOrder = order;
-            first = new(rows.GetString(0), path, null, null, false);
+            first = new(rows.GetString(1), path, null, null, false);
         }
+        while (rows.Read());
 
         return first is null ? null : first with { HasFinishedFile = finishedFile };
     }

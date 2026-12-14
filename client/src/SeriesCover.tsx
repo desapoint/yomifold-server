@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { ROOTS_URL } from './library';
 import { Modal } from './ui';
 
-type CoverProps = { rootId: string; revision: string; className?: string };
+type CoverProps = { rootId: string; revision: string; className?: string; priority?: boolean };
 type SeriesCoverProps = CoverProps & {
   seriesKey: string; available: boolean; localOnly?: boolean; highResolution?: boolean; candidateId?: string; gridThumbnail?: boolean;
 };
@@ -83,14 +83,14 @@ export function CoverPreview({ src, largeSrc, title, className, source }: {
   </>;
 }
 
-function Cover({ rootId, path, available, revision, className, title, highResolution, localOnly, candidatePath, gridThumbnail }: CoverProps & {
+function Cover({ rootId, path, available, revision, className, title, highResolution, localOnly, candidatePath, gridThumbnail, priority }: CoverProps & {
   path?: string; available: boolean; title?: string; highResolution?: boolean; localOnly?: boolean; candidatePath?: string; gridThumbnail?: boolean;
 }) {
   const src = available ? `${ROOTS_URL}/${rootId}/${path}/cover?revision=${encodeURIComponent(revision)}${localOnly ? '&localOnly=true' : ''}` : undefined;
   if (candidatePath) return <CoverImage src={`${ROOTS_URL}/${rootId}/${candidatePath}?revision=${encodeURIComponent(revision)}`}
     fallbackSrc={src} className={className} title={title} />;
-  return <CoverImage src={highResolution && src ? src + '&highResolution=true' : src}
-    fallbackSrc={highResolution ? src : undefined} className={className} title={title} gridThumbnail={gridThumbnail} />;
+  return <CoverImage src={src && (highResolution ? src + '&highResolution=true' : gridThumbnail ? src + '&thumbnail=true' : src)}
+    fallbackSrc={highResolution ? src : undefined} className={className} title={title} gridThumbnail={gridThumbnail} priority={priority} />;
 }
 
 function providerPreviewUrl(src?: string, explicitAction = false) {
@@ -99,14 +99,15 @@ function providerPreviewUrl(src?: string, explicitAction = false) {
     : src;
 }
 
-export function CoverImage({ src, fallbackSrc, className, title, gridThumbnail = false, explicitAction = false }: {
-  src?: string; fallbackSrc?: string; className?: string; title?: string; gridThumbnail?: boolean; explicitAction?: boolean;
+export function CoverImage({ src, fallbackSrc, className, title, gridThumbnail = false, explicitAction = false, priority = false }: {
+  src?: string; fallbackSrc?: string; className?: string; title?: string; gridThumbnail?: boolean; explicitAction?: boolean; priority?: boolean;
 }) {
   const [failed, setFailed] = useState<string[]>([]);
   const image = [src, fallbackSrc].map(url => providerPreviewUrl(url, explicitAction)).find(url => url && !failed.includes(url));
   return (
     <span title={title} className={`${gridThumbnail ? 'relative ' : ''}grid place-items-center overflow-hidden bg-nav-active text-nav-icon ${className ?? ''}`}>
-      {image ? <img src={image} alt="" loading={explicitAction ? 'eager' : 'lazy'} decoding={gridThumbnail ? 'sync' : 'async'} referrerPolicy="no-referrer"
+      {image ? <img src={image} alt="" loading={explicitAction || priority ? 'eager' : 'lazy'} decoding="async"
+        fetchPriority={priority ? 'high' : undefined} referrerPolicy="no-referrer"
         onError={() => setFailed(urls => [...urls, image])}
         className={gridThumbnail ? 'absolute inset-0 h-full w-full object-cover' :
           'h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.025] motion-reduce:transform-none'} /> :

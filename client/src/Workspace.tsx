@@ -1,18 +1,19 @@
 import { ChevronDown, Ellipsis, Folders, Inbox, LayoutGrid, Library, LogOut, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { lazy, useEffect, useId, useRef, useState } from 'react';
 import type { Appearance } from './appearance';
 import { Catalog } from './Catalog';
 import type { CatalogView } from './Catalog';
 import { PageSizeSetting } from './PageSize';
-import { Reader } from './Reader';
 import { ReaderProfilesSetting } from './ReaderPreferences';
 import { ReaderAccessSettings } from './ReaderAccessSettings';
 import { MetadataProviderSettings } from './MetadataProviderSettings';
 import { intakeSeriesHref, readerLocation, seriesHref, seriesLocation, toolsLocation } from './library';
 import { toolsNavigation } from './toolsNavigation';
-import { Brand, Button, SectionHeader, SegmentedControl } from './ui';
+import { Brand, Button, SectionHeader, SegmentedControl, WorkspacePanel } from './ui';
 import { webPath, WebLink } from './navigation';
+
+const Reader = lazy(() => import('./Reader').then(module => ({ default: module.Reader })));
 
 type Destination = { id: CatalogView; href: string; label: string; title: string; section: string; icon: LucideIcon };
 
@@ -201,7 +202,7 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
     const doNotTrack = intake || query.get('doNotTrack') === 'true';
     const back = intake ? scoped ? intakeSeriesHref(rootId, seriesKey) : '/intake'
       : scoped ? seriesHref(rootId, seriesKey) : '/library';
-    return <Reader key={location} contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
+    return <WorkspacePanel key={location} loading="Opening reader…"><Reader contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
       fileId={file && /^[a-f0-9]{32}$/i.test(file) ? file : undefined}
       intake={intake} doNotTrack={doNotTrack} resumeEnding={!doNotTrack && query.get('atEnding') === 'true'}
       releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume'), release: query.get('release'),
@@ -210,7 +211,7 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
         startRelease: query.get('startRelease') === 'true' }}
       switchFrom={query.get('fromContent') ?? undefined} switchPage={query.get('fromPage') ?? undefined}
       switchManifest={query.get('fromManifest') ?? undefined}
-      back={back} backLabel={intake ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} />;
+      back={back} backLabel={intake ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} /></WorkspacePanel>;
   }
 
   return (

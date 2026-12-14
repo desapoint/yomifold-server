@@ -16,7 +16,7 @@ internal sealed record ReaderWindowRequest(string? Chapter, string? Volume, stri
 internal sealed record ReaderWindowPage(string? Occurrence, PhysicalReleasePage Physical);
 internal sealed record ReaderWindow(string Id, string Revision, ReaderSource Source, string Anchor, ReaderWindowRequest Route,
     string Label, int First, ReaderWindowPage[] Pages, string? Canonical, ReleaseSequenceKey? Sequence, string? Segment,
-    int? ReviewedLast = null)
+    int? ReviewedLast = null, ReaderContinuation? Following = null)
 {
     internal int FindPosition(ReaderWindowPage position)
     {
@@ -73,25 +73,53 @@ internal sealed partial class BookReader
             if (review is null) return null;
             var visible = review.VisiblePages(0, anchor.Pages.Count);
             if (visible.Length == 0) return null;
-            return new(WindowHash($"archive:{content}")[..32], WindowHash(review.VisibilityRevision), source, content,
+            return new(WindowHash($"archive:{content}")[..32], WindowHash(review.Revision), source, content,
                 request, anchor.Title, 0, PhysicalPages(visible, anchor, content), null, null, null);
         }
 
         var requested = BookNumbers.ChapterLabel(request.Chapter!);
         var volume = request.Volume is null ? null : BookNumbers.Canonical(request.Volume);
+        var mapping = ReadSimpleChapterMapping(source.RootId, source.SeriesKey);
+        var join = mapping.Joins.FirstOrDefault(item => item.Start.File == source.FileId &&
+            item.Start.Manifest == anchor.Manifest.Fingerprint && item.Start.Chapter == requested &&
+            (volume is null || item.Start.Volume == volume));
+        if (join is not null && VerifySimpleJoin(source.RootId, source.SeriesKey, join))
+        {
+            var start = join.Start;
+            var next = join.Next;
+            var joinedPages = ReadSimpleWindowPages(join);
+            var following = new ReaderContinuation(next.Content, next.File, source.RootId, source.SeriesKey,
+                next.Volume, next.Chapter, false, Label: $"Chapter {next.Absolute}");
+            var id = start.Canonical is { } canonical ? $"chapter:{content}:{canonical}" : $"simple-chapter:{content}:{start.Index}";
+            return new(WindowHash(id)[..32], join.Revision, source, content, new(start.Chapter, start.Volume, null, null),
+                $"Chapter {start.Absolute}", start.Index, joinedPages, start.Canonical, null, null, Following: following);
+        }
         var spans = ReadLayoutSourceSpans(anchor, content, cancellationToken).Where(span =>
             span.Chapter == requested && (volume is null || span.Volume == volume)).ToArray();
+        if (spans.Length == 0 && mapping.Starts.FirstOrDefault(start => start.File == source.FileId &&
+            start.Manifest == anchor.Manifest.Fingerprint && start.Chapter == requested &&
+            (volume is null || start.Volume == volume) && start.End >= start.Index && start.End < anchor.Pages.Count) is { } known)
+        {
+            var knownCount = known.End!.Value - known.Index + 1;
+            var visible = review?.VisiblePages(known.Index, knownCount) ?? Enumerable.Range(known.Index, knownCount).ToArray();
+            if (visible.Length == 0) return null;
+            var id = known.Canonical is { } canonical ? $"chapter:{content}:{canonical}" : $"simple-chapter:{content}:{known.Index}";
+            return new(WindowHash(id)[..32], WindowHash($"{id}:{known.Manifest}:{known.End}:{review?.Revision}"), source, content,
+                new(known.Chapter, known.Volume, null, null), $"Chapter {known.Absolute}", known.Index,
+                PhysicalPages(visible, anchor, content), known.Canonical, null, null);
+        }
         if (spans is not [var span] || span.FirstPage < 0 || span.LastPage < span.FirstPage || span.LastPage >= anchor.Pages.Count)
             return null;
         var count = span.LastPage - span.FirstPage + 1;
         var visiblePages = review is null ? Enumerable.Range(span.FirstPage, count).ToArray() : review.VisiblePages(span.FirstPage, count);
         if (visiblePages.Length == 0) return null;
         var pages = PhysicalPages(visiblePages, anchor, content);
-        var visibility = review is not null ? ":" + review.VisibilityRevision : "";
+        var visibility = review is not null ? ":" + review.Revision : "";
         return new(WindowHash($"chapter:{content}:{span.ChapterId}")[..32],
             WindowHash($"{anchor.Manifest.Fingerprint}:{span.ChapterId}:{span.FirstPage}:{span.LastPage}{visibility}"),
             source, content, new(span.Chapter, span.Volume.Length == 0 ? null : span.Volume, null, null),
-            $"Chapter {span.Chapter}", span.FirstPage, pages, span.ChapterId, null, null,
+            $"Chapter {mapping.Starts.FirstOrDefault(start => start.File == source.FileId && start.Index == span.FirstPage)?.Absolute ?? span.Chapter}",
+            span.FirstPage, pages, span.ChapterId, null, null,
             ReviewedLast: review is not null ? span.LastPage : null);
     }
 

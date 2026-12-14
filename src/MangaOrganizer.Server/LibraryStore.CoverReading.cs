@@ -166,21 +166,31 @@ internal sealed partial class LibraryStore
         var view = ReadDefaultInventoryView(command, totalChapters, totalVolumes);
         string? unit = view == "files" ? null : view;
         BindCoverChapterCatalog(command, totalChapters);
-        var summary = ReadChapterCountSummary(command, true, totalChapters > 0 ? totalChapters : null);
-        (long Read, long Total) chapters = (summary.ReadChapterCount, summary.IdentifiedChapterCount);
+        if (!started)
+        {
+            // Cold listings can contain many untouched works. They only need their own
+            // progress denominator and never need a local completion check.
+            if (view == "volumes")
+            {
+                var (read, total) = totalVolumes > 0 ? (0L, (long)totalVolumes) : ReadVolumeProgress(command, totalChapters, totalVolumes);
+                return new("unstarted", unit, read, total);
+            }
+            if (view != "chapters") return new("unstarted", unit, 0, 0);
+            var unread = ReadCoverChapterProgress(command, checkUnresolved: false);
+            return new("unstarted", unit, unread.Read, unread.Total);
+        }
+        var chapters = ReadCoverChapterProgress(command, checkUnresolved: true);
         (long Read, long Total) counts = view switch
         {
-            "chapters" => chapters,
-            "volumes" when !started && totalVolumes > 0 => (0, totalVolumes),
+            "chapters" => (chapters.Read, chapters.Total),
             "volumes" => ReadVolumeProgress(command, totalChapters, totalVolumes),
-            _ when started => ReadFileProgress(command),
-            _ => (0, 0),
+            _ => ReadFileProgress(command),
         };
-        if (started && view != "chapters" && chapters.Total > 0 &&
+        if (view != "chapters" && chapters.Total > 0 &&
             (totalChapters > 0 && chapters.Total == totalChapters && chapters.Read == chapters.Total || counts.Read == 0 && chapters.Read > 0))
         {
             unit = "chapters";
-            counts = chapters;
+            counts = (chapters.Read, chapters.Total);
         }
 
         var continuing = publicationStatus?.Trim().Replace(' ', '_').ToUpperInvariant()
@@ -190,14 +200,25 @@ internal sealed partial class LibraryStore
         // a smaller report never clips observed reading records.
         var knownRead = chapters.Total == 0 || chapters.Read == chapters.Total;
         var possibleShortfall = chapters.Total > 0 && totalChapters > chapters.Total;
-        var localRead = unit == "chapters" && chapters.Total > 0
-            || ReadLocalReleasesComplete(command, totalChapters);
         var readAll = counts.Total > 0 && counts.Read == counts.Total && knownRead && !possibleShortfall
-            && summary.UnresolvedChapterCount == 0 && localRead;
-        var status = !started ? "unstarted" : readAll
+            && !chapters.HasUnresolved && (unit == "chapters" && chapters.Total > 0
+                || ReadLocalReleasesComplete(command, totalChapters));
+        var status = readAll
             ? continuing ? "waiting" : "completed"
             : "reading";
         return new(status, unit, counts.Read, counts.Total);
+    }
+
+    private static (long Read, long Total, bool HasUnresolved) ReadCoverChapterProgress(SqliteCommand command, bool checkUnresolved)
+    {
+        command.CommandText = ChapterCatalog(true, progressOnly: true) + $$"""
+            SELECT COUNT(*) FILTER (WHERE resolved AND completed), COUNT(*) FILTER (WHERE resolved),
+                {{(checkUnresolved ? ChapterUnresolvedCount : "0")}}
+            FROM catalog_logical;
+            """;
+        using var rows = command.ExecuteReader();
+        rows.Read();
+        return (rows.GetInt64(0), rows.GetInt64(1), rows.GetInt64(2) != 0);
     }
 
     private static void BindCoverChapterCatalog(SqliteCommand command, int released)

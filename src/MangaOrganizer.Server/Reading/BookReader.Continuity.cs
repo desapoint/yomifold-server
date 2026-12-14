@@ -151,17 +151,18 @@ internal sealed partial class BookReader
     }
 
     internal ChapterSpan[] ReadLayoutSourceSpans(ReaderBook book, string content, CancellationToken cancellationToken,
-        IReadOnlyList<ContinuityAsset>? indexedAssets = null)
+        IReadOnlyList<ContinuityAsset>? indexedAssets = null, bool includeSkippedStart = false)
     {
         var assets = indexedAssets ?? store.ReadContinuityAssets(book.Source, Guid.Empty);
         var expected = assets.Where(asset => asset.ContentId == content).ToArray();
         if (expected.Length == 0) return [];
-        var reviewed = store.ReadReviewedChapterPages(content, book.Manifest.Fingerprint);
-        if (expected is [var chapter] && chapter.WholeChapter && reviewed.Length == 0)
+        var reviewed = store.ReadReviewedChapterPages(content, book.Manifest.Fingerprint, out var skippedStart);
+        if (includeSkippedStart) skippedStart = false;
+        if (expected is [var chapter] && chapter.WholeChapter && reviewed.Length == 0 && !skippedStart)
             return [new(chapter.ChapterId, chapter.Chapter, chapter.Volume, 0, book.Pages.Count - 1)];
 
         var starts = expected.Length > 1 ? store.ReadManualChapterStarts(content, book.Manifest) : [];
-        if (reviewed.Length == 0 && expected.Length > 1 && expected.All(asset => starts.TryGetValue(asset.ChapterId, out var page) &&
+        if (reviewed.Length == 0 && !skippedStart && expected.Length > 1 && expected.All(asset => starts.TryGetValue(asset.ChapterId, out var page) &&
             page >= 0 && page < book.Pages.Count) && expected.Select(asset => starts[asset.ChapterId]).Distinct().Count() == expected.Length)
         {
             var ordered = expected.OrderBy(asset => starts[asset.ChapterId]).ToArray();
@@ -192,12 +193,12 @@ internal sealed partial class BookReader
                 spans.Add(new(asset.ChapterId, asset.Chapter, asset.Volume, mark.First, last));
             }
         }
-        return spans.OrderBy(span => span.FirstPage).ToArray();
+        return spans.Where(span => !skippedStart || span.FirstPage != 0).OrderBy(span => span.FirstPage).ToArray();
     }
 
     internal ArchivePageSpan? ReviewedChapterEntry(ReaderBook book, string content, string chapter, string? volume)
     {
-        var matches = store.ReadReviewedChapterPages(content, book.Manifest.Fingerprint).Where(mark =>
+        var matches = store.ReadReviewedChapterPages(content, book.Manifest.Fingerprint, out _).Where(mark =>
             mark.Chapter == chapter && (volume is null || mark.Volume.Length == 0 || mark.Volume == volume)).ToArray();
         return matches is [var entry] ? new(entry.First, entry.Last ?? entry.First) : null;
     }

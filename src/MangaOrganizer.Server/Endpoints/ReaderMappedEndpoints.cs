@@ -51,6 +51,8 @@ internal static class ReaderMappedEndpoints
             }
             if (window.Sequence is not null)
                 return Results.Ok(new ReaderEnding(books.NextLayoutWindow(window), false, [], [], false));
+            if (window.Following is { } following)
+                return Results.Ok(store.ReadBoundedChapterEnding(window, following, owner));
             var next = books.ReadLayoutSourceSpans(book, query.ContentId, cancellation)
                 .FirstOrDefault(span => span.FirstPage > window.Pages[^1].Physical.Index);
             if (next is not null)

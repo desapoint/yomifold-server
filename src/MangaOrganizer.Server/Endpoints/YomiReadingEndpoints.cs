@@ -158,6 +158,9 @@ internal static class YomiReadingEndpoints
             {
                 if (chapter is null) return ReaderEndpoints.Unavailable();
                 var span = chapter.Span;
+                if (span.Sequence is not null)
+                    return books.ReadYomiSimpleJoin(root, chapter) is { } joined
+                        ? Results.Ok(new { PageCount = joined.VisibleCount, PageRevision = chapter.Revision }) : ReaderEndpoints.Unavailable();
                 var source = books.Open(span.Content, cancellation, root: root, series: chapter.Series, publishedRoot: root);
                 if (source?.Manifest.Fingerprint != span.Manifest || span.First > source.Pages.Count - span.Count) return ReaderEndpoints.Unavailable();
                 return VisibleManifest(store.ReadCurrentPageVisibility(span.Content), span.First, span.Count, chapter.Revision);
@@ -186,13 +189,18 @@ internal static class YomiReadingEndpoints
                 if (visibility is null)
                     return int.TryParse(revision, out var obsolete) && obsolete >= 1_000_000_000
                         ? Results.Conflict() : ReaderEndpoints.ReadPage(context, books, store, content, index, revision, cancellation, publishedRoot: root);
-                var manifest = books.ReadIndexedDeliveryManifest(content);
-                if (manifest?.Fingerprint != visibility.Manifest) return ReaderEndpoints.Unavailable();
-                return VisiblePage(context, books, store, root, content, manifest.Fingerprint, visibility, 0, manifest.Pages.Count,
+                return VisiblePage(context, books, store, root, content, visibility.Manifest, visibility, 0, visibility.PhysicalCount,
                     BookReader.PageRevision, index, revision, cancellation);
             }
             if (chapter is null) return ReaderEndpoints.Unavailable();
             var span = chapter.Span;
+            if (span.Sequence is not null)
+            {
+                if (!chapter.Accepts(revision)) return Results.Conflict();
+                if (books.ReadYomiSimpleJoin(root, chapter) is not { } joined) return ReaderEndpoints.Unavailable();
+                return joined.Page(index) is { } page ? ReaderEndpoints.ReadPage(context, books, store, page.ContentId,
+                    page.Index, null, cancellation, publishedRoot: root, virtualManifest: page.Manifest) : Results.NotFound();
+            }
             var review = store.ReadCurrentPageVisibility(span.Content);
             if (review is not null)
                 return VisiblePage(context, books, store, root, span.Content, span.Manifest, review, span.First, span.Count,
@@ -204,29 +212,28 @@ internal static class YomiReadingEndpoints
         });
     }
 
-    private static int VisibleRevision(ArchivePageReview review, int revision)
+    private static int VisibleRevision(ReaderPageVisibility review, int revision)
     {
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{review.VisibilityRevision}:{revision}"));
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{review.Revision}:{revision}"));
         return 1_000_000_000 + (int)(System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(hash) % 1_000_000_000);
     }
 
-    private static IResult VisibleManifest(ArchivePageReview? review, int first, int count, int revision)
+    private static IResult VisibleManifest(ReaderPageVisibility? review, int first, int count, int revision)
     {
         if (review is null) return Results.Ok(new { PageCount = count, PageRevision = revision });
-        var visible = review.VisiblePages(first, count);
-        return visible.Length == 0 ? ReaderEndpoints.Unavailable()
-            : Results.Ok(new { PageCount = visible.Length, PageRevision = VisibleRevision(review, revision) });
+        var visible = review.Count(first, count);
+        return visible == 0 ? ReaderEndpoints.Unavailable()
+            : Results.Ok(new { PageCount = visible, PageRevision = VisibleRevision(review, revision) });
     }
 
     private static IResult VisiblePage(HttpContext context, BookReader books, LibraryStore store, Guid root, string content,
-        string manifest, ArchivePageReview review, int first, int count, int revision, int index, string? requestedRevision,
+        string manifest, ReaderPageVisibility review, int first, int count, int revision, int index, string? requestedRevision,
         CancellationToken cancellation)
     {
         if (review.Manifest != manifest || requestedRevision != VisibleRevision(review, revision).ToString(System.Globalization.CultureInfo.InvariantCulture))
             return Results.Conflict();
-        var visible = review.VisiblePages(first, count);
-        if (index >= visible.Length) return Results.NotFound();
-        return ReaderEndpoints.ReadPage(context, books, store, content, visible[index], null, cancellation,
+        if (review.PhysicalPage(first, count, index) is not { } physical) return Results.NotFound();
+        return ReaderEndpoints.ReadPage(context, books, store, content, physical, null, cancellation,
             publishedRoot: root, virtualManifest: manifest);
     }
 

@@ -1,5 +1,5 @@
-import { Search, X } from 'lucide-react';
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
+import { LoaderCircle, Search, X } from 'lucide-react';
+import { Component, Suspense, createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps, CSSProperties, MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -14,6 +14,29 @@ const buttonVariants = {
 };
 
 type ActionStyle = { variant?: keyof typeof buttonVariants; icon?: LucideIcon };
+
+export function WorkspaceLoading({ children }: { children: ReactNode }) {
+  return <div className="grid min-h-40 place-items-center p-4">
+    <div role="status" className="surface flex items-center gap-3 rounded-xl px-5 py-3 text-sm text-ink">
+      <LoaderCircle aria-hidden="true" className="size-5 shrink-0 text-accent-readable motion-safe:animate-spin" />
+      {children}
+    </div>
+  </div>;
+}
+
+export class WorkspacePanel extends Component<{ loading: string; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() { return { failed: true }; }
+
+  render() {
+    if (this.state.failed) return <div className="surface action-row p-4">
+      <p role="alert" className="m-0">Could not open this view.</p>
+      <Button variant="secondary" onClick={() => window.location.reload()}>Reload page</Button>
+    </div>;
+    return <Suspense fallback={<WorkspaceLoading>{this.props.loading}</WorkspaceLoading>}>{this.props.children}</Suspense>;
+  }
+}
 
 const actionClass = 'inline-flex items-center gap-2 rounded-lg border text-sm leading-tight font-semibold no-underline transition-colors motion-reduce:transition-none';
 const buttonSizes = {

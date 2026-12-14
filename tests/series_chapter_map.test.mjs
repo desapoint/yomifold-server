@@ -2,12 +2,39 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chapterCoverage, volumeCoverage } from '../client/src/duplicateCoverage.ts';
 import { comparePublicationLabels } from '../client/src/publicationLabelOrder.ts';
+import { planPageRenumbering } from '../client/src/pageReviewNumbering.ts';
 import { buildSeriesStructure } from '../client/src/seriesStructure.ts';
 import { canPreviewChapters, chapterRange } from '../client/src/provisionalChapters.ts';
 
 const structure = (options = {}) => buildSeriesStructure({ reviewed: [], editions: [], files: [], indexedVolumes: [], totalVolumes: null, ...options });
 const file = (id, chapters, volume = null, multipleVolumes = false) => ({
   id, contentId: id, relativePath: id + '.cbz', pageCount: 100, coverage: { volume, chapters, multipleVolumes },
+});
+
+const starts = (file, labels) => labels.map((chapter, index) => ({ file, index, chapter }));
+const renamed = result => result.changes.map(({ chapter, label }) => [chapter, label]);
+
+test('renaming a prologue shifts later reviewed chapters and decimal suffixes across files', () => {
+  const chapters = [...starts('a', ['0', '0.05', '1']), ...starts('b', ['1.5', '2', '4'])];
+  assert.match(planPageRenumbering(chapters, 0, '1', false).error, /already exists/);
+  assert.deepEqual(renamed(planPageRenumbering(chapters, 0, '1', true)),
+    [['0', '1'], ['0.05', '1.05'], ['1', '2'], ['1.5', '2.5'], ['2', '3'], ['4', '5']]);
+});
+
+test('renaming to a decimal can shift whole numbers down while keeping intervening decimals ordered', () => {
+  const chapters = starts('a', ['6', '7', '7.25', '7.5', '8', '8.5', '9']);
+  assert.deepEqual(renamed(planPageRenumbering(chapters, 1, '6.5', false)), [['7', '6.5']]);
+  assert.deepEqual(renamed(planPageRenumbering(chapters, 1, '6.5', true)),
+    [['7', '6.5'], ['7.25', '6.625'], ['7.5', '6.75'], ['8', '7'], ['8.5', '7.5'], ['9', '8']]);
+});
+
+test('renumbering stops at a file that restarts numbering and rejects unrepresentable numbers', () => {
+  const chapters = [...starts('a', ['0', '1']), ...starts('b', ['2', '3']), ...starts('c', ['1', '2'])];
+  const plan = planPageRenumbering(chapters, 0, '1', true);
+  assert.equal(plan.restart, true);
+  assert.deepEqual(renamed(plan), [['0', '1'], ['1', '2'], ['2', '3'], ['3', '4']]);
+  assert.match(planPageRenumbering(starts('a', ['0', '1']), 0, '999999', true).error, /do not fit/);
+  assert.match(planPageRenumbering(starts('a', ['6', '7', '7.5', '8']), 1, '6.999999', true).error, /do not fit/);
 });
 
 test('reported volumes appear even without files, without inventing chapter labels', () => {

@@ -90,7 +90,8 @@ export type Details = {
   volumeCoverage: Record<string, { chapterCount: number; pageCount?: number; owned: boolean; completed: boolean }>;
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
     preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; pagesRead?: number;
-    fromVolumeArchive?: boolean; volumeLinked?: boolean; chapterId?: string; provisional?: boolean; provisionalSlot?: number }[];
+    fromVolumeArchive?: boolean; volumeLinked?: boolean; chapterId?: string; provisional?: boolean; provisionalSlot?: number;
+    absoluteChapter?: string; volumeChapter?: string }[];
   reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean;
     fileId?: string; seriesKey?: string; atEnding?: boolean } | null;
 };
@@ -813,6 +814,7 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const request = new AbortController();
     setLoading(true);
@@ -831,9 +833,9 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
       .catch(() => { if (!request.signal.aborted) setError('Could not load series details.'); })
       .finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => request.abort();
-  }, [url, version, onSignedOut, published]);
+  }, [url, version, onSignedOut, published, attempt]);
 
-  return { details, error, loading };
+  return { details, error, loading, retry: () => setAttempt(value => value + 1) };
 }
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & IntakeDraftProps & {

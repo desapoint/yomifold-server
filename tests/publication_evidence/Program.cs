@@ -16,7 +16,7 @@ try
     {
         drop.CommandText = """
             SELECT name FROM sqlite_schema WHERE type = 'trigger'
-                AND (name GLOB 'published_cover_*' OR name GLOB 'yomi_catalog_epoch_*');
+                AND (name GLOB 'published_cover_*' OR name GLOB 'yomi_catalog_epoch_*' OR name GLOB 'simple_chapter_mapping_*');
             """;
         var triggers = new List<string>();
         using (var rows = drop.ExecuteReader())
@@ -25,7 +25,14 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
-        DROP VIEW reader_review_excluded_ranges;
+        DROP TABLE simple_chapter_mapping;
+        DROP VIEW active_reader_review_chapters;
+        DROP VIEW active_reader_review_projection;
+        DROP TABLE reader_review_chapter_count;
+        DROP TABLE reader_review_hidden_range;
+        DROP TABLE reader_review_projection;
+        ALTER TABLE series_cover_preference DROP COLUMN thumbnail_etag;
+        ALTER TABLE series_cover_preference DROP COLUMN thumbnail_data;
         DROP VIEW reader_review_chapter_ranges;
         DROP VIEW active_reader_page_review;
         DROP TABLE reader_page_review;

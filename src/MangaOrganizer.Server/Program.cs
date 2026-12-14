@@ -118,6 +118,7 @@ builder.Services.AddHostedService(services => services.GetRequiredService<Librar
 builder.Services.AddHostedService<MetadataSuggestionWorker>();
 builder.Services.AddHostedService(services => services.GetRequiredService<LibraryMetadataRefresh>());
 builder.Services.AddHostedService<ReaderProfileDetectionWorker>();
+builder.Services.AddHostedService<SimpleChapterMappingWorker>();
 
 builder.Services.AddDataProtection()
     .SetApplicationName($"MangaOrganizer/{identity.InstanceId:D}")

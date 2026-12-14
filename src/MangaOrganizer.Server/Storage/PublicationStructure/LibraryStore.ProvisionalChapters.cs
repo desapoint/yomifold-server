@@ -29,10 +29,10 @@ internal sealed partial class LibraryStore
 
     private const string IdentifiedProvisionalSlotsSql = """
         , identified_slots(slot) AS MATERIALIZED (
-            SELECT DISTINCT CAST(chapter AS INTEGER) - span.shift FROM labels JOIN number_spans span
+            SELECT DISTINCT CAST(chapter AS INTEGER) - span.shift FROM absolute_labels JOIN number_spans span
             WHERE chapter = CAST(CAST(chapter AS INTEGER) AS TEXT)
                 AND CAST(chapter AS INTEGER) BETWEEN span.slot + (span.label IS NOT NULL) + span.shift AND span.last_slot + span.shift
-            UNION SELECT edit.slot FROM numbering_edits edit JOIN labels ON labels.chapter = edit.label
+            UNION SELECT edit.slot FROM numbering_edits edit JOIN absolute_labels labels ON labels.chapter = edit.label
         )
         """;
 
@@ -226,7 +226,7 @@ internal sealed partial class LibraryStore
             """;
         if ((long)command.ExecuteScalar()! == 0) return 0;
 
-        command.CommandText = ChapterCatalog(true, includeManualCompletion: true) + ProvisionalNumberingSql + """
+        command.CommandText = ChapterCatalog(true, progressOnly: true, includeManualCompletion: true) + ProvisionalNumberingSql + """
             SELECT COUNT(*) FROM estimated_read estimate
             WHERE NOT EXISTS(SELECT 1 FROM catalog exact WHERE exact.chapter = estimate.chapter
                 AND exact.canonical_id IS NOT NULL AND (exact.completed OR exact.manual_completed = 0));

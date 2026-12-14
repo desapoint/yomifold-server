@@ -7,8 +7,7 @@ type Structure = ReturnType<typeof buildSeriesStructure>;
 
 type Props = {
   structure: Structure; details?: Details | null; files: MapFile[] | null;
-  onFiles: () => void; onEditions: (volume: string) => void; onAssignments: () => void;
-  onMapping?: (volume?: string) => void;
+  onFiles: () => void; onEditions: (volume: string) => void; onBrowseChapters?: (volume?: string) => void;
 };
 
 function ChapterRows({ chapters }: { chapters: StructureChapter[] }) {
@@ -29,7 +28,7 @@ function ChapterRows({ chapters }: { chapters: StructureChapter[] }) {
   </ul>;
 }
 
-export function SeriesStructureOverview({ structure, details, files, onFiles, onEditions, onAssignments, onMapping }: Props) {
+export function SeriesStructureOverview({ structure, details, files, onFiles, onEditions, onBrowseChapters }: Props) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const perPage = 40;
@@ -60,8 +59,7 @@ export function SeriesStructureOverview({ structure, details, files, onFiles, on
     {details?.chapterSummary && <p className="m-0 text-sm text-muted">{details.chapterSummary.knownMissingChapterCount} known missing · {details.chapterSummary.unavailableChapterCount} unavailable · {details.chapterSummary.unresolvedChapterCount} unresolved · {details.chapterSummary.declaredChapterCount} user-declared · {details.chapterSummary.historicalReadCount} historical reads outside the identified catalog.</p>}
     <p className="m-0 text-sm text-muted">Known labels come from local coverage, user declarations, reviewed assignments and editions. Existing inferred coverage is retained, not proof of physical boundaries. Decimal chapters, chapter zero and named extras count separately. Reported chapter totals do not establish a final chapter number. No publication-structure provider is configured; volume slots suggested by a total are not individually verified.</p>
     <div className="action-row">
-      {onMapping && <Button variant="secondary" onClick={() => onMapping()}>Publication mapping</Button>}
-      <Button variant="secondary" onClick={onAssignments}>Manage chapter assignments</Button>
+      {onBrowseChapters && <Button variant="secondary" onClick={() => onBrowseChapters()}>View chapters</Button>}
       <Button variant="secondary" onClick={onFiles}>Open file associations</Button>
     </div>
     {structure.volumes.length > 0 && <label className="grid max-w-sm gap-1 text-sm">Find volume or chapter
@@ -118,9 +116,8 @@ export function SeriesStructureOverview({ structure, details, files, onFiles, on
               </ul> : <p className="m-0 text-sm text-muted">No indexed file locations for this volume.</p>}
               <div className="action-row">
                 <Button variant="secondary" size="compact" onClick={onFiles}>Review file associations</Button>
-                <Button variant="secondary" size="compact" onClick={onAssignments}>Edit chapter assignments</Button>
+                {onBrowseChapters && <Button variant="secondary" size="compact" onClick={() => onBrowseChapters(item.volume)}>View chapters</Button>}
                 <Button variant="secondary" size="compact" onClick={() => onEditions(item.volume)}>Manage editions</Button>
-                {onMapping && <Button variant="secondary" size="compact" onClick={() => onMapping(item.volume)}>Map volume pages</Button>}
               </div>
             </div>
           </div>

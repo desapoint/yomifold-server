@@ -35,7 +35,7 @@ internal sealed partial class LibraryStore
     // time rather than on every query. The numerator remains independent of the
     // reported chapter count. Use the same published files and IndexedChapterRows
     // as the previous grouped filter implementation.
-    private static string AvailabilityProjectionSql => ChapterCatalog(true) + $$"""
+    private static string AvailabilityProjectionSql => ChapterCatalog(true, progressOnly: true) + $$"""
         , filter_files AS MATERIALIZED (
             SELECT f.id, f.root_id, f.series_key, f.content_id, f.volume_hint, f.chapter_hint
             FROM library_file_numbered f

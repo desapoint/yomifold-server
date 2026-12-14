@@ -8,6 +8,9 @@ namespace MangaOrganizer.Server;
 internal sealed record ProviderCoverDownload(byte[] Encoded, byte[] SourceSha256, string Url)
 {
     public string ETag { get; } = CoverCache.EntityTag(Encoded);
+    private CachedCoverImage? thumbnail;
+
+    public CachedCoverImage Thumbnail() => LazyInitializer.EnsureInitialized(ref thumbnail, () => CoverCache.MakeCoverThumbnail(Encoded, ETag));
 }
 internal sealed record ProviderArtworkResult(ProviderCoverDownload? Image, MetadataLookupException? Failure = null);
 

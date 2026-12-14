@@ -99,8 +99,32 @@ class Browser:
             time.sleep(0.25)
 
 
+def drop_simple_chapter_mapping_schema(database):
+    triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND "
+                                "(name GLOB 'simple_chapter_mapping_*' OR name GLOB 'yomi_catalog_epoch_release_layout_*')").fetchall()
+    for (trigger,) in triggers:
+        database.execute(f'DROP TRIGGER "{trigger}"')
+    database.execute("DROP TABLE IF EXISTS simple_chapter_mapping")
+    for table, column in (("reader_page_review", "skipped_start"), ("yomi_virtual_chapter", "sequence_revision")):
+        if column in {row[1] for row in database.execute(f"PRAGMA table_info({table})")}:
+            database.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+
+
+def drop_reader_visibility_schema(database):
+    drop_simple_chapter_mapping_schema(database)
+    database.execute("DROP VIEW IF EXISTS active_reader_review_chapters")
+    database.execute("DROP VIEW IF EXISTS active_reader_review_projection")
+    database.execute("DROP TABLE IF EXISTS reader_review_chapter_count")
+    database.execute("DROP TABLE IF EXISTS reader_review_hidden_range")
+    database.execute("DROP TABLE IF EXISTS reader_review_projection")
+    columns = {row[1] for row in database.execute("PRAGMA table_info(series_cover_preference)")}
+    for column in {"thumbnail_data", "thumbnail_etag"}.intersection(columns):
+        database.execute(f"ALTER TABLE series_cover_preference DROP COLUMN {column}")
+
+
 def drop_yomi_registry_schema(database):
     # Synthetic downgrades through version 99 also remove the later release tables.
+    drop_reader_visibility_schema(database)
     database.execute("DROP VIEW IF EXISTS reader_review_excluded_ranges")
     database.execute("DROP VIEW IF EXISTS reader_review_chapter_ranges")
     database.execute("DROP VIEW IF EXISTS active_reader_page_review")
@@ -3922,6 +3946,10 @@ def verify_series_inventory_defaults(owner, root, path):
     assert details("Maple Shelf", 10, 2)["defaultInventoryView"] == "files"
     reading = owner.series(root, "?view=library&includeReading=true&search=Birch+Shelf")["items"][0]["readingProgress"]
     assert reading == {"status": "unstarted", "unit": "volumes", "read": 0, "total": 2, "scope": "volume-progress"}
+    reading = owner.series(root, "?view=library&includeReading=true&search=Cedar+Shelf")["items"][0]["readingProgress"]
+    assert reading == {"status": "unstarted", "unit": "chapters", "read": 0, "total": 2, "scope": "identified-chapters"}
+    reading = owner.series(root, "?view=library&includeReading=true&search=Maple+Shelf")["items"][0]["readingProgress"]
+    assert reading == {"status": "unstarted", "unit": None, "read": 0, "total": 0, "scope": "local-files"}
 
     poplar = details("Poplar Shelf", 3, 1, "FINISHED")
     assert poplar["availableChapters"] == 0 and poplar["defaultInventoryView"] == "volumes"

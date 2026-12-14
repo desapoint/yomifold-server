@@ -19,6 +19,12 @@
   --color-danger: var(--palette-danger);
   --color-warning: var(--palette-warning);
   --color-positive: var(--palette-positive);
+  --color-chapter-turquoise: light-dark(#137e77, #3bbdb3);
+  --color-chapter-amber: light-dark(#93630e, #d3aa54);
+  --color-chapter-blue: light-dark(#456ca7, #7c9ce1);
+  --color-chapter-rose: light-dark(#a5476e, #da82a7);
+  --color-chapter-green: light-dark(#42814a, #78ae79);
+  --color-chapter-violet: light-dark(#7956a8, #b68ed4);
   --color-nav-hover: var(--palette-elevated);
   --color-nav-active: var(--palette-nav-active);
   --color-nav-line: var(--palette-nav-line);
