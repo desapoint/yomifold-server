@@ -85,7 +85,8 @@ export type Details = {
   volumeStatus: Record<string, boolean>;
   readableVolumes: string[];
   ownedVolumes: string[];
-  volumeReading: { volume: string; contentId: string; releaseCount: number; pageCount?: number; pagesRead?: number; completed?: boolean }[];
+  volumeReading: { volume: string; contentId: string; releaseCount: number; pageCount?: number; pagesRead?: number; completed?: boolean;
+    openWholeFile?: boolean }[];
   volumeCoverage: Record<string, { chapterCount: number; pageCount?: number; owned: boolean; completed: boolean }>;
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
     preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; pagesRead?: number;

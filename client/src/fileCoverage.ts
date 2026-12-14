@@ -9,7 +9,7 @@ export type CoverageFile = {
 };
 export type CoverageFields = { volume: string; chapters: string };
 export type CoverageTarget = { fileId: string; contentId: string; seriesKey: string; revision: string };
-export type CoverageChange = CoverageTarget & { volume: string; chapters: string[] };
+export type CoverageChange = CoverageTarget & { volume: string; chapters: string[]; assignWholeVolume?: boolean; makePreferred?: boolean };
 
 export function coverageLabels(numbers: CoverageNumbers): CoverageFields {
   return { volume: numbers.volume ?? '', chapters: numbers.chapters.join(', ') };

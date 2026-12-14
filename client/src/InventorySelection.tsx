@@ -1,6 +1,6 @@
 import { Check, ListChecks, ListX, Minus } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { ChangeEvent, ReactNode } from 'react';
+import type { ChangeEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { Button } from './ui';
 
 export function useInventorySelection(scope: string, eligibleIds: string[], persistent = false, retainOffPage = false) {
@@ -46,6 +46,26 @@ export function selectionBetween<T>(rows: readonly T[], anchor: string | undefin
   return first < 0 || last < 0 ? undefined : rows.slice(Math.min(first, last), Math.max(first, last) + 1);
 }
 
+export function preventShiftTextSelection(event: ReactMouseEvent) {
+  if (event.shiftKey && event.button === 0) event.preventDefault();
+}
+
+export function selectionRangeRow(onRangeSelect: (() => void) | undefined) {
+  if (!onRangeSelect) return {};
+  function selectsRange(event: ReactMouseEvent) {
+    return event.shiftKey && event.button === 0 && event.target instanceof Element &&
+      !event.target.closest('a, button, input, label, select, textarea, [contenteditable]');
+  }
+  return {
+    onMouseDown: (event: ReactMouseEvent) => { if (selectsRange(event)) event.preventDefault(); },
+    onClick: (event: ReactMouseEvent) => {
+      if (!selectsRange(event)) return;
+      event.currentTarget.querySelector<HTMLInputElement>('input[type="checkbox"]')?.focus({ preventScroll: true });
+      onRangeSelect();
+    },
+  };
+}
+
 export function SelectionCheckbox({ label, checked, onChange, disabled = false, showLabel = false,
   children, className, indicatorClassName, onRangeSelect }: {
   label: string; checked: boolean | 'mixed'; onChange: (event: ChangeEvent<HTMLInputElement>) => void; disabled?: boolean; showLabel?: boolean;
@@ -60,6 +80,7 @@ export function SelectionCheckbox({ label, checked, onChange, disabled = false, 
 
   // Keep the visually hidden input inside its own row's scroll container.
   return <label className={`relative shrink-0 has-enabled:cursor-pointer ${className ?? (showLabel ? 'flex min-h-11 w-fit items-center gap-2' : 'grid size-11 place-items-center')}`}
+    onMouseDown={onRangeSelect ? preventShiftTextSelection : undefined}
     onClick={onRangeSelect && !disabled ? event => {
       if (!event.shiftKey || event.target === input.current) return;
       event.preventDefault();

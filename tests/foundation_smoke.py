@@ -101,6 +101,7 @@ class Browser:
 
 def drop_yomi_registry_schema(database):
     # Synthetic downgrades through version 99 also remove the later release tables.
+    database.execute("DROP TABLE IF EXISTS volume_file_preference")
     database.execute("DROP TABLE IF EXISTS provisional_chapter_read")
     database.execute("DROP INDEX IF EXISTS library_file_mobile_source")
     database.execute("DROP TABLE IF EXISTS provisional_chapter_number")

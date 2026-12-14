@@ -147,7 +147,40 @@ def verify(executable, fixture):
         assert get(volume_sequence + query)["pageCount"] == 5
         assert owner.request(volume_sequence + "/0" + query, 200) == synthetic_png(50, 30, 40)
         assert owner.request(volume_sequence + "/4" + query, 200) == synthetic_png(54, 30, 40)
-    print("T18 Auto-map, conflict review, release tag history, and exact saved chapter and volume pages passed.")
+
+        # Assign whole archives through the Library entry point without rewriting the saved layouts.
+        series_url = endpoint.removesuffix("/release-layouts")
+        def assign(file, preferred=False):
+            inventory = owner.files(root, "?view=library&includeCoverage=true")["items"]
+            indexed = next(item for item in inventory if item["id"] == file["id"])
+            change = {"fileId": indexed["id"], "contentId": indexed["contentId"], "seriesKey": indexed["seriesKey"],
+                      "revision": indexed["coverage"]["revision"], "volume": "3", "chapters": [],
+                      "assignWholeVolume": True, "makePreferred": preferred}
+            owner.request(f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true", 204, method="PUT", token=owner.csrf(),
+                          body={"changes": [change]})
+            return change
+
+        assign(volume)
+        assert {row["chapter"] for row in read_source(volume)["spans"]} == {"13", "13.5", "14"}
+        old = assign(chapter)
+        options = series_url + "/volume-releases?published=true&volume=3"
+        alternates = get(options)
+        assert [entry["contentId"] for entry in alternates] == [volume["contentId"], chapter["contentId"]], alternates
+        assert alternates[0]["preferred"] and all(entry["openWholeFile"] for entry in alternates), alternates
+        assert read_source(chapter)["spans"] == []
+        assert get(named_release + "?revision=1")["layout"] == saved_layout
+        owner.request(f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true", 409, method="PUT", token=owner.csrf(),
+                      body={"changes": [old]})
+        assign(chapter, preferred=True)
+        assert get(options)[0]["contentId"] == chapter["contentId"]
+        reading = next(row for row in get(series_url + "/details?published=true")["volumeReading"] if row["volume"] == "3")
+        assert reading["contentId"] == chapter["contentId"] and reading["openWholeFile"] and reading["releaseCount"] == 2, reading
+        reader = f"/api/reader/{chapter['contentId']}"
+        context = f"?root={root}&series={series}&file={chapter['id']}"
+        assert get(reader + context)["pageCount"] == 2
+        assert owner.request(reader + "/pages/0" + context, 200) == synthetic_png(56, 30, 40)
+        assert owner.request(reader + "/pages/1" + context, 200) == synthetic_png(57, 30, 40)
+    print("T18 passed layout mapping, tag history, whole-volume assignment, alternate preference, and full archive reading.")
 
 
 if __name__ == "__main__":
