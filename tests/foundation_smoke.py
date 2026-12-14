@@ -3922,6 +3922,10 @@ def verify_series_inventory_defaults(owner, root, path):
     assert details("Maple Shelf", 10, 2)["defaultInventoryView"] == "files"
     reading = owner.series(root, "?view=library&includeReading=true&search=Birch+Shelf")["items"][0]["readingProgress"]
     assert reading == {"status": "unstarted", "unit": "volumes", "read": 0, "total": 2, "scope": "volume-progress"}
+    reading = owner.series(root, "?view=library&includeReading=true&search=Cedar+Shelf")["items"][0]["readingProgress"]
+    assert reading == {"status": "unstarted", "unit": "chapters", "read": 0, "total": 2, "scope": "identified-chapters"}
+    reading = owner.series(root, "?view=library&includeReading=true&search=Maple+Shelf")["items"][0]["readingProgress"]
+    assert reading == {"status": "unstarted", "unit": None, "read": 0, "total": 0, "scope": "local-files"}
 
     poplar = details("Poplar Shelf", 3, 1, "FINISHED")
     assert poplar["availableChapters"] == 0 and poplar["defaultInventoryView"] == "volumes"

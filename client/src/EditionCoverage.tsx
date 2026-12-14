@@ -87,10 +87,9 @@ function pageProgressLabel(total: number, read?: number) {
 }
 
 function useSeriesList<T>(url: string, version: string, onSignedOut: () => void) {
-  const [items, setItems] = useState<T[] | null>(null);
+  const [stored, setStored] = useState<{ url: string; items: T[] }>();
   const [error, setError] = useState(false);
   useEffect(() => {
-    setItems(null);
     setError(false);
     if (!url) return;
     const request = new AbortController();
@@ -99,11 +98,11 @@ function useSeriesList<T>(url: string, version: string, onSignedOut: () => void)
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const items = await response.json() as T[];
-      if (!request.signal.aborted) setItems(items);
+      if (!request.signal.aborted) setStored({ url, items });
     })().catch(() => { if (!request.signal.aborted) setError(true); });
     return () => request.abort();
   }, [url, version, onSignedOut]);
-  return { items, error };
+  return { items: stored?.url === url ? stored.items : null, error };
 }
 
 async function saveSeries(url: string, data: object, onSignedOut: () => void) {
@@ -341,7 +340,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
               href={seriesReaderHref(reading.contentId, rootId, seriesKey, tools.published === false, { volume, whole: reading.openWholeFile })}>
               {reading.openWholeFile && 'Read volume'}
             </ActionLink>}
-            {tools.published && <Button variant="secondary" size="compact" onClick={() => setAttachVolume(volume)}
+            {tools.published && !reading && <Button variant="secondary" size="compact" onClick={() => setAttachVolume(volume)}
               aria-label={`Attach file to Volume ${volume}`}>Attach file</Button>}
             {tools.published && <Button variant="ghost" icon={completed ? undefined : Check} disabled={marking}
               onClick={() => void mark([volume], !completed)}>{completed ? 'Mark unread' : 'Mark read'}</Button>}
@@ -351,7 +350,8 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
               ...(reading && reading.releaseCount > 1 ? [{
                 label: `Choose release (${reading.releaseCount})`, icon: Layers, onSelect: () => setReleaseVolume(volume),
               }] : []),
-              { label: 'Link chapters', icon: Link2, onSelect: () => onManageVolume(volume) },
+              ...(tools.published && reading ? [{ label: 'Add alternate file', icon: Files, onSelect: () => setAttachVolume(volume) }] : []),
+              { label: 'Verified editions', icon: Layers, onSelect: () => onManageVolume(volume) },
               ...(onMapPages ? [{ label: 'Refine mapping', icon: ListOrdered, onSelect: () => onMapPages(volume) }] : []),
               ...(onAssignRange ? [{ label: 'Assign chapter range', icon: ListOrdered, onSelect: () => onAssignRange(volume) }] : []),
               { label: 'View chapters', icon: ListOrdered, onSelect: () => onBrowse('chapters', volume) },
@@ -422,7 +422,6 @@ function ReleasePicker({ chapter, rootId, seriesKey, url, version, onSignedOut, 
 export function AssignVolumeEditor({ chapters, batch, reportedTotal, targetVolume, volumes, url, onSignedOut, onChange, onClose, onApplied }:
   Pick<SeriesTools, 'url' | 'onSignedOut' | 'onChange'> & ChapterVolumeSelection & { volumes: string[]; onClose: () => void }) {
   const chapter = batch ? undefined : chapters[0];
-  const form = useId();
   const [selection, select] = useState(targetVolume ?? chapter?.volume ?? (volumes.length ? 'choose' : 'new'));
   const [draft, setDraft] = useState('');
   const [first, setFirst] = useState('1');
@@ -459,9 +458,8 @@ export function AssignVolumeEditor({ chapters, batch, reportedTotal, targetVolum
   const title = reportedTotal ? 'Assign a chapter range to a volume' : chapter
     ? chapter.volumeLinked ? `Change volume for chapter ${chapter.chapter}` : `Assign ${releaseLabel(chapter)} to a volume`
     : `Assign ${chapters.length} selected ${chapters.length === 1 ? 'chapter' : 'chapters'} to a volume`;
-  return <section className="rounded-lg border border-line grid gap-3 p-3" aria-label={title}>
-    <h3 className="m-0 text-base font-semibold">{title}</h3>
-    <form id={form} onSubmit={assign}>
+  return <Modal title={title} onClose={() => { if (!busy) onClose(); }}>
+    <form onSubmit={assign}>
       {reportedTotal && <div className="grid gap-2 pb-3">
         <div className="grid grid-cols-2 gap-2">
           <label className="grid gap-1">First chapter position <input type="number" min={1} max={reportedTotal} value={first}
@@ -481,10 +479,10 @@ export function AssignVolumeEditor({ chapters, batch, reportedTotal, targetVolum
         <input value={draft} inputMode="decimal" maxLength={13} required disabled={busy} onChange={event => setDraft(event.target.value)} />
       </label>}
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-      <div className="action-row justify-end"><Button type="submit" form={form} disabled={!valid || busy}>{busy ? 'Assigning…' : 'Assign to volume'}</Button>
+      <div className="action-row justify-end"><Button type="submit" disabled={!valid || busy}>{busy ? 'Assigning…' : 'Assign to volume'}</Button>
         <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button></div>
     </form>
-  </section>;
+  </Modal>;
 }
 
 type DeclarationPreview = { revision: string; workId: string | null; volume: string | null; chapter: string;
@@ -601,10 +599,10 @@ function ProvisionalNumberEditor({ chapter, url, onSignedOut, onChange, onClose 
 }
 
 export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onSignedOut, onChange, published, canEditDetails, allowDeletion,
-  onAssignChapters, onBrowseFiles, managementOnly = false, reportedTotal }: SeriesTools & {
+  onAssignChapters, onBrowseFiles, reportedTotal, onReady }: SeriesTools & {
   volume: string | null; rootId: string; seriesKey: string; canEditDetails: boolean;
   onAssignChapters: (assignment: ChapterVolumeSelection) => void; onBrowseFiles?: () => void;
-  managementOnly?: boolean; reportedTotal?: number | null;
+  reportedTotal?: number | null; onReady?: () => void;
 }) {
   const [chosen, setChosen] = useState<Chapter | null>(null);
   const [declaring, setDeclaring] = useState(false);
@@ -621,6 +619,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
   if (filters.availability !== 'all') params.set('availability', filters.availability);
   if (filters.reading !== 'all') params.set('reading', filters.reading);
   const query = useInventoryPage<Chapter>(url + '/chapters', version, onSignedOut, params);
+  const ready = query.page !== null || query.error;
+  useEffect(() => { if (ready) onReady?.(); }, [ready, onReady]);
 
   const pageItems = query.page?.items ?? [];
   const pageIds = pageItems.map(chapterSelectionId);
@@ -675,11 +675,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
     </p>}
     {declaring && <ChapterDeclarationEditor url={url} initialVolume={volume} onSignedOut={onSignedOut}
       onChange={onChange} onClose={() => setDeclaring(false)} />}
-    {published && managementOnly && pageIds.length > 0 && <StickyActionBar label="Chapter assignment actions"
-      trailing={<InventorySelectionControls selection={selection} pageIds={pageIds} disabled={busy} />}>
-      <Button variant="secondary" icon={Link2} disabled={!selectedChapters.length || busy} onClick={assignSelected}>Assign to volume</Button>
-    </StickyActionBar>}
-    {published && !managementOnly && pageIds.length > 0 && <ReadingSelectionBar kind="chapters" selection={selection} pageIds={pageIds}
+    {published && pageIds.length > 0 && <ReadingSelectionBar kind="chapters" selection={selection} pageIds={pageIds}
       rootId={rootId} seriesKey={seriesKey} onChange={onChange} onSignedOut={onSignedOut}
       allowDeletion={allowDeletion} busy={busy} provisionalSelected={provisionalSelected}
       mixedChapterSelection={provisionalSelected && selectedChapters.some(chapter => !chapter.provisional)}
@@ -711,7 +707,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
           </div>
         </div>
         <div className="action-row">
-          {!managementOnly && !chapter.provisional && <>
+          {!chapter.provisional && <>
           {chapter.preferredContentId && chapter.readableFiles > 1 && <ActionLink icon={BookOpen} variant="secondary"
             href={seriesReaderHref(chapter.preferredContentId, rootId, seriesKey, published === false, chapter)}>Read preferred</ActionLink>}
           {chapter.mapped || chapter.readableFiles > 1 ? <Button variant="secondary" onClick={() => setChosen(chapter)}>
@@ -720,8 +716,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
             chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey, published === false, chapter)}>
               {published === false ? 'Read file' : 'Read chapter'}</ActionLink>}
           </>}
-          {!managementOnly && <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
-            onClick={() => void mark([chapter], !chapter.completed)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>}
+          <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
+            onClick={() => void mark([chapter], !chapter.completed)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>
           {chapter.provisional && <Button variant="ghost" icon={Pencil} disabled={busy}
             aria-label={'Renumber ' + releaseLabel(chapter)} title="Renumber chapter" onClick={() => setRenaming(chapter)} />}
           {published && canAssignChapterVolume(chapter) && <Button variant="ghost" icon={Link2}
@@ -820,11 +816,13 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
   </section>;
 }
 
-export function EditionCoverage({ url, version, onSignedOut, onChange, onBrowse, volume, editable = true, published, onEditStateChange }: SeriesTools & {
-  onBrowse?: (number: string) => void; volume?: string; editable?: boolean; onEditStateChange?: (editing: boolean) => void;
+export function EditionCoverage({ url, version, onSignedOut, onChange, onBrowse, volume, editable = true, published, onEditStateChange, onReady }: SeriesTools & {
+  onBrowse?: (number: string) => void; volume?: string; editable?: boolean; onEditStateChange?: (editing: boolean) => void; onReady?: () => void;
 }) {
   const endpoint = url + '/edition-volumes';
   const { items, error } = useSeriesList<EditionVolume>(endpoint + (published ? '?published=true' : ''), version, onSignedOut);
+  const ready = items !== null || error;
+  useEffect(() => { if (ready) onReady?.(); }, [ready, onReady]);
   const [selectedId, setSelectedId] = useState('');
   const [editing, setEditing] = useState<'new' | EditionVolume | null>(null);
   const [removing, setRemoving] = useState<EditionVolume | null>(null);

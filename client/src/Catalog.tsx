@@ -1,20 +1,21 @@
 import { FolderCog, Pause, Play, ScanSearch, Square } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { IntakeTransfer } from './BatchOrganizer';
 import { CatalogInventory, SeriesPage } from './CatalogInventory';
-import { Collections } from './Collections';
 import { availableIntakeDestinations, hasPendingScanLookups, organizeToolsHref, ROOTS_URL, scanIsActive } from './library';
 import type { FolderRole, LibraryRoot, SeriesLocation, toolsLocation } from './library';
-import { LibrarySettings } from './LibrarySettings';
 import { Overview } from './Overview';
 import { ScanFolderInfo, ScanStatus } from './ScanStatus';
 import { Select } from './Select';
-import { ToolsHub } from './ToolsHub';
 import { usePersistentToast, useToast } from './Toast';
-import { ActionLink, Button, PageHeader, SectionHeader } from './ui';
+import { ActionLink, Button, PageHeader, SectionHeader, WorkspaceLoading, WorkspacePanel } from './ui';
 import { navigate } from './navigation';
+
+const Collections = lazy(() => import('./Collections').then(module => ({ default: module.Collections })));
+const LibrarySettings = lazy(() => import('./LibrarySettings').then(module => ({ default: module.LibrarySettings })));
+const ToolsHub = lazy(() => import('./ToolsHub').then(module => ({ default: module.ToolsHub })));
 
 export type CatalogView = FolderRole | 'settings' | 'overview' | 'collections' | 'tools';
 
@@ -71,7 +72,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
         if (!response.ok) throw new Error();
         const available = await response.json() as LibraryRoot[];
         if (request.signal.aborted) return;
-        setRoots(available);
+        setRoots(previous => previous && JSON.stringify(previous) === JSON.stringify(available) ? previous : available);
         setRootsStatus('ready');
         timer = window.setTimeout(loadRoots, available.some(scanIsActive) ? 500 : available.some(hasPendingScanLookups) ? 1500 : 4500);
       } catch {
@@ -113,18 +114,19 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
     if (linkedKey && linkedResult?.key !== linkedKey) return <p role="status">Opening series in Library…</p>;
     if (linkedKey && linkedResult?.error) return <div className="action-row"><p role="alert">Could not find this series in Library.</p>
       <Button onClick={() => { setLinkedResult(null); setRefresh(value => value + 1); }}>Retry</Button></div>;
+    if (!roots && !rootsStatus && !serverUnavailable) return <WorkspaceLoading>Loading series details…</WorkspaceLoading>;
     const location = (linkedKey && linkedResult?.series) || series;
     const seriesRoot = roots?.find(root => root.id === location.rootId);
     const intakePreview = linkedKey ? !linkedResult?.series : seriesRoot?.kind === 'import';
+    const seriesVersion = `${seriesRoot?.lastScannedAt ?? ''}:${refresh}`;
     return <SeriesPage key={`${location.rootId}/${location.seriesKey}:${intakePreview}:${!!linkedKey}`} {...location} onSignedOut={onSignedOut}
-      intakePreview={intakePreview} openFiles={!!linkedKey}
-      version={`${inventoryVersion}:${refresh}`} coverVersion={`${seriesRoot?.lastScannedAt ?? ''}:${refresh}`}
+      intakePreview={intakePreview} openFiles={!!linkedKey} version={seriesVersion} coverVersion={seriesVersion}
       rootPath={seriesRoot?.path} allowDeletion={seriesRoot?.allowDeletion}
       onInventoryChanged={() => setRefresh(value => value + 1)} />;
   }
 
-  if (tools) return <ToolsHub route={tools} roots={roots} version={`${inventoryVersion}:${refresh}`} onSignedOut={onSignedOut}
-    onChanged={() => setRefresh(value => value + 1)} />;
+  if (tools) return <WorkspacePanel loading="Loading Tools…"><ToolsHub route={tools} roots={roots}
+    version={`${inventoryVersion}:${refresh}`} onSignedOut={onSignedOut} onChanged={() => setRefresh(value => value + 1)} /></WorkspacePanel>;
 
   const folderTitle = view === 'import' ? 'Import folder' : 'Library folder';
   const paused = selected?.state === 'paused';
@@ -138,12 +140,14 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
         <p className="m-0">This Import folder is unavailable.</p><ActionLink variant="secondary" href="/intake">Back to Import</ActionLink>
       </div>}
       {view === 'overview' && roots && <Overview roots={roots} onSignedOut={onSignedOut} />}
-      {view === 'collections' && <Collections version={inventoryVersion ?? ''} onSignedOut={onSignedOut} />}
+      {view === 'collections' && <WorkspacePanel key="collections" loading="Loading collections…">
+        <Collections version={inventoryVersion ?? ''} onSignedOut={onSignedOut} />
+      </WorkspacePanel>}
       {view === 'settings' && roots && (
-        <>
+        <WorkspacePanel key="settings" loading="Loading settings…">
           <LibrarySettings folders={roots} onSignedOut={onSignedOut} onChange={() => setRefresh(value => value + 1)} />
           {children}
-        </>
+        </WorkspacePanel>
       )}
       {visibleRoots?.length === 0 && catalogView && (
         <div className="surface catalog-surface">
@@ -185,7 +189,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
             <ActionLink variant="secondary" href={organizeToolsHref(selected.id)} className="justify-self-start">Organize intake in Tools</ActionLink>
           </>}
           <CatalogInventory key={`${view}:${selected.id}:${intakeSeries?.seriesKey ?? ''}:${selected.importRevision ?? 0}`} rootId={selected.id} importRevision={selected.importRevision}
-            focusSeriesKey={intakeSeries?.seriesKey} version={`${inventoryVersion}:${refresh}`}
+            focusSeriesKey={intakeSeries?.seriesKey} version={`${selected.lastScannedAt ?? ''}:${refresh}`}
             onSignedOut={onSignedOut} scanComplete={selected.lastScannedAt !== null} intake={view === 'import'} rootPath={selected.path}
             hasCovers={selected.hasCovers} coverVersion={`${selected.lastScannedAt ?? ''}:${refresh}`} allowDeletion={selected.allowDeletion}
             managedFolders={selected.managed && view === 'import' ? [selected] : []}

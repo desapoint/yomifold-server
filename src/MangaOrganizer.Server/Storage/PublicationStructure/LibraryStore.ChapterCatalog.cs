@@ -108,12 +108,7 @@ internal sealed partial class LibraryStore
         )
         """;
 
-    private const string ChapterAvailabilityFields = """
-            COUNT(*) FILTER (WHERE resolved),
-                COUNT(*) FILTER (WHERE resolved AND NOT missing),
-                COUNT(*) FILTER (WHERE resolved AND readable_count > 0),
-                COUNT(*) FILTER (WHERE resolved AND missing),
-                COUNT(*) FILTER (WHERE resolved AND NOT missing AND readable_count = 0),
+    private const string ChapterUnresolvedCount = """
                 -- Edition claims without a resolved active identity are distinct
                 -- review candidates, even if a different edition already owns
                 -- the same (volume, label) tuple. Count them once by canonical
@@ -130,7 +125,15 @@ internal sealed partial class LibraryStore
                         AND json_array(unresolved.volume, unresolved.chapter) = catalog_logical.identity))
             """;
 
-    private static string ChapterCountSummarySql(bool published) => ChapterCatalog(published) + " SELECT " + ChapterAvailabilityFields + """
+    private const string ChapterAvailabilityFields = """
+            COUNT(*) FILTER (WHERE resolved),
+                COUNT(*) FILTER (WHERE resolved AND NOT missing),
+                COUNT(*) FILTER (WHERE resolved AND readable_count > 0),
+                COUNT(*) FILTER (WHERE resolved AND missing),
+                COUNT(*) FILTER (WHERE resolved AND NOT missing AND readable_count = 0),
+            """ + " " + ChapterUnresolvedCount;
+
+    private const string ChapterCountSummaryFields = ChapterAvailabilityFields + """
                 , COUNT(*) FILTER (WHERE resolved AND completed),
                 COUNT(*) FILTER (WHERE resolved AND completed AND NOT missing),
                 (SELECT COUNT(*) FROM chapter_state state WHERE state.completed
@@ -142,26 +145,12 @@ internal sealed partial class LibraryStore
                 (SELECT anchor.label FROM catalog_logical current JOIN canonical_chapter anchor ON anchor.id = current.identity
                     WHERE anchor.kind = 'chapter' AND anchor.source = '' AND anchor.volume = ''
                     ORDER BY chapter_sort(anchor.label) DESC, anchor.label DESC LIMIT 1)
-            FROM catalog_logical;
             """;
 
-    private static ChapterCountSummary ReadChapterCountSummary(SqliteCommand command, bool published, int? reported)
-    {
-        command.CommandText = ChapterCountSummarySql(published);
-        var summary = ExecuteChapterCountSummary(command, reported);
-        return published && reported is > 0
-            ? summary with { ApproximateReadChapterCount = ReadEstimatedChapterProgress(command, reported.Value) }
-            : summary;
-    }
-
-    private static ChapterCountSummary ExecuteChapterCountSummary(SqliteCommand command, int? reported)
-    {
-        using var rows = command.ExecuteReader();
-        rows.Read();
-        return new(rows.GetInt32(0), rows.GetInt32(1), rows.GetInt32(2), rows.GetInt32(3), rows.GetInt32(4),
-            rows.GetInt32(5), rows.GetInt32(6), rows.GetInt32(7), rows.GetInt32(8), rows.GetInt32(9), reported,
-            ReadText(rows, 10));
-    }
+    private static ChapterCountSummary ReadChapterCountSummaryRow(SqliteDataReader rows, int start, int? reported) =>
+        new(rows.GetInt32(start), rows.GetInt32(start + 1), rows.GetInt32(start + 2), rows.GetInt32(start + 3), rows.GetInt32(start + 4),
+            rows.GetInt32(start + 5), rows.GetInt32(start + 6), rows.GetInt32(start + 7), rows.GetInt32(start + 8),
+            rows.GetInt32(start + 9), reported, ReadText(rows, start + 10));
 
     private static string ListedChapterCatalog(bool published, bool includeEstimates = false) =>
         ChapterCatalog(published, includeManualCompletion: includeEstimates) + (includeEstimates ? ProvisionalNumberingSql : "") + $$"""

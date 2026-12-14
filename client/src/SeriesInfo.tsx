@@ -813,6 +813,7 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const request = new AbortController();
     setLoading(true);
@@ -831,9 +832,9 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
       .catch(() => { if (!request.signal.aborted) setError('Could not load series details.'); })
       .finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => request.abort();
-  }, [url, version, onSignedOut, published]);
+  }, [url, version, onSignedOut, published, attempt]);
 
-  return { details, error, loading };
+  return { details, error, loading, retry: () => setAttempt(value => value + 1) };
 }
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & IntakeDraftProps & {

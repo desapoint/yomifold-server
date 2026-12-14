@@ -3,7 +3,7 @@ import {
   ChevronRight, ChevronsLeft, ChevronsRight, Copy, FileCheck, FilePenLine, FolderInput, Group, ImagePlus, Info, Library, Link2, ListMinus,
   ListChecks, ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Settings2, Split, Trash2, X,
 } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { BatchOrganizer } from './BatchOrganizer';
@@ -50,7 +50,7 @@ import { duplicateCoverageHref, duplicateToolsHref, formatSize, linkedSeriesActi
 import { Select } from './Select';
 import { MoreOptions } from './MoreOptions';
 import { canAssignWholeVolume, WholeVolumeAssignment } from './WholeVolumeAssignment';
-import { ActionLink, Button, Modal, ModalFooter, PageHeader, ProgressBar, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, PageHeader, ProgressBar, SearchField, SectionHeader, SegmentedControl, StickyActionBar, WorkspaceLoading } from './ui';
 import { navigate, WebLink } from './navigation';
 
 type CatalogEntry = {
@@ -146,6 +146,7 @@ export function useInventoryPage<T>(url: string, version: string, onSignedOut: (
   const [stored, setStored] = useState<{ url: string; page: Page<T> } | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState<{ url: string; version: string; attempt: number }>();
   const params = new URLSearchParams(query);
   params.set('offset', String(offset));
   params.set('limit', String(pageSize));
@@ -171,12 +172,15 @@ export function useInventoryPage<T>(url: string, version: string, onSignedOut: (
 
     void load().catch(() => {
       if (!request.signal.aborted) setError(true);
+    }).finally(() => {
+      if (!request.signal.aborted) setSettled({ url: pageUrl, version, attempt });
     });
     return () => request.abort();
   }, [pageUrl, version, offset, pageSize, setOffset, attempt, onSignedOut]);
 
   const page = stored?.url === pageUrl ? stored.page : null;
-  return { page, error, offset, setOffset, pageSize, retry: () => setAttempt(value => value + 1) };
+  const loading = !!pageUrl && (settled?.url !== pageUrl || settled.version !== version || settled.attempt !== attempt);
+  return { page, error, loading, offset, setOffset, pageSize, retry: () => setAttempt(value => value + 1) };
 }
 
 export function PageControls({ label, offset, count, total, onChange }: {
@@ -498,6 +502,7 @@ function useReleaseFolders(url: string, version: string, onSignedOut: () => void
 const selectionIconClass = 'size-11 px-0 py-0';
 
 export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut, management, onInspect, search = '', catalogView = 'all',
+  onReady,
   onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading, rootPath, previewReading = false, knownVolumes = [], onMapFile }: InventoryProps & {
   seriesKey?: string; volume?: string; management?: FileManagement; onInspect?: Inspect; search?: string; catalogView?: CatalogView;
   onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
@@ -505,6 +510,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   sort?: FileSort | IntakeFileSort;
   filters?: CatalogFilterValues;
   reading?: ReadingStatus; rootPath?: string; previewReading?: boolean; knownVolumes?: string[]; onMapFile?: (file: CatalogEntry) => void;
+  onReady?: () => void;
 }) {
   const bulkCoverage = useBulkFileCoverage(rootId, catalogView === 'library', onSignedOut, () => {
     selection.stop();
@@ -546,6 +552,9 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
     view: catalogView, ...(volume ? { volume } : {}),
   })}` : '';
   const folderResult = useReleaseFolders(foldersUrl, version, onSignedOut);
+  useEffect(() => {
+    if (error || page && (!foldersUrl || folderResult)) onReady?.();
+  }, [page, error, foldersUrl, folderResult, onReady]);
   const folders = folderResult?.folders;
   const showFolders = !!folders?.length;
   const pageIds = page?.items.flatMap(file => file.contentId ? [file.id] : []) ?? [];
@@ -821,6 +830,11 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   }
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
+  const [inventoryReady, setInventoryReady] = useState(false);
+  const [editionsReady, setEditionsReady] = useState(false);
+  const [presented, setPresented] = useState(false);
+  const readyInventory = useCallback(() => setInventoryReady(true), []);
+  const readyEditions = useCallback(() => setEditionsReady(true), []);
   const catalog = { ...inventory, version: `${inventory.version}:${revision}` };
   const onDataChanged = () => {
     setRevision(value => value + 1);
@@ -834,7 +848,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const series = page?.items[0];
   const readingStatus = series?.readingProgress?.status;
   const coverDescription = readingStatus && readingStatus !== 'unstarted' ? readingBadges[readingStatus].label : undefined;
-  const { details, error: detailsError, loading: detailsLoading } = useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published });
+  const { details, error: detailsError, loading: detailsLoading, retry: retryDetails } = useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published });
   const metadata = details?.metadata ?? null;
   const reading = details?.reading;
   const title = metadata?.title ?? series?.title ?? 'Series';
@@ -845,6 +859,9 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged };
   const reportedChapters = details?.chapterSummary?.reportedChapterCount ?? metadata?.totalChapters;
   const view = selectedView ?? details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files');
+  const layoutReady = !!page && (!series || !detailsLoading && editionsReady && (view === 'volumes' || inventoryReady));
+  useEffect(() => { if (layoutReady) setPresented(true); }, [layoutReady]);
+  const layoutVisible = presented || layoutReady || !!error;
 
   async function refreshProgress() {
     setRefreshingProgress(true);
@@ -872,15 +889,17 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   }
 
   return (
-    <section className="workspace-page" aria-labelledby="series-heading">
+    <section className="workspace-page" aria-label="Series details">
       <ActionLink href="/library" variant="ghost" icon={ArrowLeft} className="justify-self-start">Back to library</ActionLink>
+      {!layoutVisible && <WorkspaceLoading>Loading series details…</WorkspaceLoading>}
+      <div className={layoutVisible ? 'contents' : 'hidden'}>
       {intakePreview && <div className="action-row surface p-3"><p className="m-0 text-sm">These files are still in Import.</p>
         <ActionLink href={intakeSeriesHref(rootId, seriesKey)} variant="secondary">Review in Import</ActionLink></div>}
       <div className="surface grid min-w-0 gap-4 bg-linear-to-br from-nav-active/45 to-panel p-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-6 sm:p-6">
         {series?.hasCover && <Button variant="ghost" className="w-24 justify-self-start p-0 sm:w-37" aria-label="Enlarge cover"
           aria-description={coverDescription} onClick={() => setDialog('cover')}>
           <span className="relative block w-full">
-            <SeriesCover rootId={rootId} seriesKey={series.coverSeriesKey ?? seriesKey} available revision={series.coverRevision ?? coverVersion} className="aspect-[2/3] w-full rounded-lg" />
+            <SeriesCover rootId={rootId} seriesKey={series.coverSeriesKey ?? seriesKey} available priority revision={series.coverRevision ?? coverVersion} className="aspect-[2/3] w-full rounded-lg" />
             <CoverReadingBadge status={readingStatus} />
           </span>
         </Button>}
@@ -903,7 +922,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               ...(published && metadata ? [{ label: 'Provider links', icon: Link2, onSelect: () => setDialog('provider-links') }] : []),
               ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
               { label: 'Chapter and volume map', icon: ListTree, onSelect: () => openChapterMap() },
-              ...(published ? [{ label: 'Release layouts', icon: ListOrdered,
+              ...(published ? [{ label: 'Map pages', icon: ListOrdered,
                 onSelect: () => openChapterMap({ view: 'mapping', volume: volume ?? undefined }) }] : []),
               { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
               ...(allowDeletion ? [{ label: 'Delete series', icon: Trash2, onSelect: () => setDialog('delete') }] : []),
@@ -914,10 +933,9 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
         </div>
       </div>
       {error && <InventoryError retry={retry}>Could not load this series.</InventoryError>}
-      {!error && !page && <p role="status">Loading series…</p>}
       {page && !series && <div className="action-row"><p className="m-0">No confirmed files are published for this series in this folder.</p>
         <ActionLink variant="secondary" href={organizeToolsHref(rootId, seriesKey)}>Review files in Tools</ActionLink></div>}
-      {series && detailsError && <p role="alert" className="m-0 text-danger">{detailsError}</p>}
+      {series && detailsError && <InventoryError retry={retryDetails}>{detailsError}</InventoryError>}
       {series && details && <section aria-label="Reading and collection progress" className="surface grid min-w-0 gap-4 p-4">
         {details.chapterSummary && <ChapterCountOverview key={rootId + ':' + seriesKey} summary={details.chapterSummary}
           allowPreview={published} onViewChapters={() => { setVolume(null); setView('chapters'); }} />}
@@ -941,7 +959,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             aria-busy={refreshingProgress} onClick={() => void refreshProgress()} />}
         </div>}
       </section>}
-      {series && <EditionCoverage {...seriesTools} editable={false}
+      {series && <EditionCoverage {...seriesTools} editable={false} onReady={readyEditions}
         onBrowse={number => { setVolume(number); setView('chapters'); }} />}
       {series && view === null && <p role="status">Loading series inventory…</p>}
       {series && view !== null && <section className="grid min-w-0 gap-3" aria-label="Series inventory">
@@ -951,14 +969,14 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             <div className="action-row p-3"><ActionLink variant="ghost" href={organizeToolsHref(rootId, seriesKey)}>Organize series in Tools</ActionLink></div>
             {volume && <div className="action-row p-3"><span>Volume {volume}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all files</Button></div>}
             <FileInventory key={volume ?? 'all-files'} {...catalog} seriesKey={seriesKey} volume={volume ?? undefined} catalogView={catalogView}
-              rootPath={rootPath} onCoverageChanged={onDataChanged} previewReading={!published}
+              rootPath={rootPath} onCoverageChanged={onDataChanged} previewReading={!published} onReady={readyInventory}
               onMapFile={published ? file => openChapterMap({ view: 'mapping', file: file.id }) : undefined}
               knownVolumes={[...(details?.volumes ?? []), ...Array.from({ length: metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))]} />
           </>}
           {view === 'chapters' && <>
             {volume && <div className="action-row p-3"><span>Volume {volume}{selectedVolumePages != null && ` (${pageCountLabel(selectedVolumePages)})`}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all chapters</Button></div>}
             <SeriesChapterList key={volume ?? 'all-chapters'} {...seriesTools} rootId={rootId} seriesKey={seriesKey} volume={volume}
-              canEditDetails={!!details?.metadata} reportedTotal={reportedChapters}
+              canEditDetails={!!details?.metadata} reportedTotal={reportedChapters} onReady={readyInventory}
               onBrowseFiles={() => setView('files')}
               onAssignChapters={assignment => { setView('chapters'); openChapterMap({ view: 'structure', assignment }); }} />
           </>}
@@ -991,6 +1009,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
         onSignedOut={onSignedOut} onClose={() => setDialog(null)} onChange={() => { setRevision(value => value + 1); onDataChanged?.(); }} />}
       {dialog === 'chapter-volume-map' && <SeriesChapterMapDialog {...editor} version={version} initialContext={mapContext} details={details}
         volumes={details?.volumes ?? []}
+        onBrowseChapters={published ? number => { setVolume(number ?? null); setView('chapters'); setDialog(null); } : undefined}
         onClose={() => setDialog(null)} />}
       {dialog === 'reader-profile' && <SeriesReaderProfile seriesUrl={seriesUrl} onClose={() => setDialog(null)} onSignedOut={onSignedOut} />}
       {dialog === 'delete' && <DeleteSelectionDialog rootId={rootId} title="Delete series" onSignedOut={onSignedOut}
@@ -999,6 +1018,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
           onDataChanged();
           if (allRemoved) navigate(published ? '/library' : '/intake');
         }} />}
+      </div>
     </section>
   );
 }
@@ -1114,14 +1134,14 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   const pageScope = params.toString();
   if (coverGrid && catalogView === 'library') params.set('includeReading', 'true');
   if (focusSeriesKey) params.set('seriesKey', focusSeriesKey);
-  const { page, offset, setOffset, error, retry } = useInventoryPage<Series>(`${ROOTS_URL}/${rootId}/series`,
+  const { page, offset, setOffset, error, loading, retry } = useInventoryPage<Series>(`${ROOTS_URL}/${rootId}/series`,
     `${version}:${lookupRevision}`, onSignedOut, params, pageScope);
   const queued = Boolean(onInspect && (page?.lookupQueued || page?.items.some(item => item.lookupQueued)));
   useEffect(() => {
-    if (!queued) return;
-    const timer = window.setInterval(() => setLookupRevision(value => value + 1), 3000);
-    return () => window.clearInterval(timer);
-  }, [queued]);
+    if (!queued || loading) return;
+    const timer = window.setTimeout(() => setLookupRevision(value => value + 1), 3000);
+    return () => window.clearTimeout(timer);
+  }, [queued, loading]);
   const canSelect = !!onInspect && !focusSeriesKey;
   const pageKeys = canSelect || librarySelection ? page?.items.map(item => item.key) ?? [] : [];
   const selection = useInventorySelection(String(offset), pageKeys, canSelect);
