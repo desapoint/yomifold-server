@@ -42,17 +42,15 @@ internal sealed partial class LibraryStore
             (!confirmed.Contains("0") || confirmed.Contains(reported.ToString(CultureInfo.InvariantCulture)))) return reported;
 
         command.Parameters.AddWithValue("$reportedLimit", reported);
-        if (confirmed is null)
-        {
-            command.CommandText = "WITH labels AS (SELECT chapter FROM (" + ScopedGroupCoverage(true) + ") UNION SELECT chapter FROM ("
-                + VerifiedChapterLabels + """
-                )) SELECT EXISTS(SELECT 1 FROM labels WHERE chapter = '0')
-                    AND NOT EXISTS(SELECT 1 FROM labels WHERE chapter = CAST($reportedLimit AS TEXT));
-                """;
-            if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 0) return reported;
-        }
+        var terminal = confirmed is not null ? "" : """
+            AND NOT EXISTS(SELECT 1 FROM local WHERE chapter = CAST($reportedLimit AS TEXT))
+            AND NOT EXISTS(SELECT 1 FROM (
+            """ + VerifiedChapterLabels + ") WHERE chapter = CAST($reportedLimit AS TEXT))";
+        command.CommandText = "WITH local AS (" + ScopedGroupCoverage(true) + ") " +
+            "SELECT EXISTS(SELECT 1 FROM local WHERE chapter = '0') " + terminal;
+        if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 0) return reported;
 
-        // Count the identified zero within the reported total without shifting existing numbered slots.
+        // Local file evidence establishes the zero-based range without shifting existing numbered slots.
         // Keep the last slot if the owner already edited or marked it.
         command.CommandText = """
             SELECT EXISTS(SELECT 1 FROM provisional_chapter_number WHERE work_key = $work AND slot = $reportedLimit)

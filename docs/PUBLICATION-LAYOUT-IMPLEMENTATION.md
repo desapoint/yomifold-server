@@ -90,7 +90,7 @@ The Library shows progress against the reported total when available. Chapter ro
 
 The Library opens publication mapping directly from a series or with a file or volume selected. The source panel offers entire-series, current-file, selected-files and volume scopes. The mapped panel can focus on linked destinations and its search still reaches the full release structure. Folder drags operate on the visible results. A single source page can be enlarged on demand. File association review adds search, coverage filters and bounded pages while retaining draft edits across those views. Chapter titles can be edited from the assignment view, alongside the existing identity, volume and page-boundary editors.
 
-An identified Chapter 0 occupies one reported slot when the final provisional slot has no confirmed chapter or saved numbering or progress. Existing chapter numbers and saved slots retain their identity. The volume overview uses the chapter catalog alongside file coverage, and the metadata panel opens the same reviewed and provisional chapter list.
+A Chapter 0 backed by local file evidence occupies one reported slot when the final provisional slot has no confirmed chapter or saved numbering or progress. Existing chapter numbers and saved slots retain their identity. The volume overview uses the chapter catalog alongside file coverage, and the metadata panel opens the same reviewed and provisional chapter list.
 
 The CP01–CP03 checks cover volume-only series, precise chapter labels, bounded chapter pages and updates to the reported total. Metadata regressions check that the shown source follows the saved chapter-count field after both manual edits and provider review.
 
