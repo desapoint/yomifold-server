@@ -1,8 +1,8 @@
 import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Copy, Focus, GripVertical, Image, Maximize2, Minimize2, Pencil, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
-import { SelectionCheckbox } from './InventorySelection';
-import { itemLabel, selectionBetween, SourceTree, StructureTree } from './ReleaseMappingTrees';
+import { SelectionCheckbox, selectionBetween } from './InventorySelection';
+import { itemLabel, SourceTree, StructureTree } from './ReleaseMappingTrees';
 import { seriesReaderHref } from './library';
 import { PagePickerDialog } from './PagePickerDialog';
 import { canonicalNumericLabel, comparePublicationLabels } from './publicationLabelOrder';

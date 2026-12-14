@@ -4,17 +4,18 @@ import type { ChangeEvent, ReactNode } from 'react';
 import { Button } from './ui';
 
 export function useInventorySelection(scope: string, eligibleIds: string[], persistent = false, retainOffPage = false) {
-  const [stored, setStored] = useState<{ scope: string; ids: Set<string> } | null>(null);
+  const [stored, setStored] = useState<{ scope: string; ids: Set<string>; anchor?: string } | null>(null);
   if (stored && stored.scope !== scope) setStored(null);
   const enabled = persistent || stored?.scope === scope;
   const eligible = new Set(eligibleIds);
   const selected = new Set(stored?.scope === scope ? [...stored.ids].filter(id => retainOffPage || eligible.has(id)) : []);
 
-  function update(change: (ids: Set<string>) => void) {
+  function update(change: (ids: Set<string>) => void, anchor?: string) {
     setStored(previous => {
-      const ids = new Set(previous?.scope === scope ? previous.ids : []);
+      const current = previous?.scope === scope ? previous : undefined;
+      const ids = new Set(current?.ids);
       change(ids);
-      return { scope, ids };
+      return { scope, ids, anchor: ids.size ? anchor ?? current?.anchor : undefined };
     });
   }
 
@@ -25,11 +26,24 @@ export function useInventorySelection(scope: string, eligibleIds: string[], pers
     stop: () => setStored(null),
     select: (ids: string[]) => update(current => ids.forEach(id => current.add(id))),
     remove: (id: string) => { if (selected.has(id)) update(current => current.delete(id)); },
+    toggleRow: (id: string, extend = false) => {
+      const range = extend && stored?.scope === scope
+        ? selectionBetween(eligibleIds, stored.anchor, id, value => value) : undefined;
+      if (range) update(current => range.forEach(value => current.add(value)));
+      else update(current => { if (!current.delete(id)) current.add(id); }, id);
+    },
     toggle: (ids: string[]) => update(current => {
       if (ids.every(id => current.has(id))) ids.forEach(id => current.delete(id));
       else ids.forEach(id => current.add(id));
     }),
   };
+}
+
+export function selectionBetween<T>(rows: readonly T[], anchor: string | undefined, key: string, value: (row: T) => string) {
+  if (anchor === undefined) return undefined;
+  const first = rows.findIndex(row => value(row) === anchor);
+  const last = rows.findIndex(row => value(row) === key);
+  return first < 0 || last < 0 ? undefined : rows.slice(Math.min(first, last), Math.max(first, last) + 1);
 }
 
 export function SelectionCheckbox({ label, checked, onChange, disabled = false, showLabel = false,
@@ -53,7 +67,11 @@ export function SelectionCheckbox({ label, checked, onChange, disabled = false, 
       onRangeSelect();
     } : undefined}>
     <input ref={input} className="peer sr-only" type="checkbox" aria-label={showLabel ? undefined : label} checked={checked === true}
-      disabled={disabled} onChange={event => {
+      disabled={disabled} onKeyDown={onRangeSelect ? event => {
+        if (event.key !== ' ' || !event.shiftKey) return;
+        event.preventDefault();
+        onRangeSelect();
+      } : undefined} onChange={event => {
         if (onRangeSelect && event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey) onRangeSelect();
         else onChange(event);
       }} />

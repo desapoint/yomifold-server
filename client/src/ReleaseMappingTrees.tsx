@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button } from './ui';
 import type { LayoutItem } from './ReleaseLayoutEditor';
-import { SelectionCheckbox } from './InventorySelection';
+import { SelectionCheckbox, selectionBetween } from './InventorySelection';
 
 export type SourceEntry = { value: string; path: string; index?: number; detail?: string };
 type Folder = { path: string; folders: Map<string, Folder>; entries: SourceEntry[]; count: number };
@@ -194,13 +194,6 @@ function sourceFolders(entries: SourceEntry[]): Folder {
 
 function descendants(folder: Folder): SourceEntry[] {
   return [...folder.entries, ...[...folder.folders.values()].flatMap(descendants)];
-}
-
-export function selectionBetween<T>(rows: readonly T[], anchor: string | undefined, key: string, value: (row: T) => string) {
-  if (anchor === undefined) return undefined;
-  const first = rows.findIndex(row => value(row) === anchor);
-  const last = rows.findIndex(row => value(row) === key);
-  return first < 0 || last < 0 ? undefined : rows.slice(Math.min(first, last), Math.max(first, last) + 1);
 }
 
 export function itemLabel(item: LayoutItem) {
