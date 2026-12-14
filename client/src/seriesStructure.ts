@@ -21,9 +21,10 @@ export function localEvidence(file: MapFile): CoverageNumbers {
 
 // A reported chapter count is intentionally not an input. Only explicit labels
 // establish known chapters; non-absolute edition numbering remains separate.
-export function buildSeriesStructure({ reviewed, editions, files, indexedVolumes, totalVolumes }: {
+export function buildSeriesStructure({ reviewed, editions, files, indexedVolumes, totalVolumes, catalogChapters = [] }: {
   reviewed: ChapterVolume[]; editions: StructureEdition[]; files: MapFile[];
   indexedVolumes: string[]; totalVolumes: number | null;
+  catalogChapters?: { chapter: string; volume: string | null; contentId: string | null }[];
 }) {
   const volumes = new Map<string, StructureVolume>();
   const chapters = new Map<string, StructureChapter>();
@@ -100,6 +101,19 @@ export function buildSeriesStructure({ reviewed, editions, files, indexedVolumes
       }
     }
     if (!hasLabel && !editionFiles.has(file.id)) unassignedFiles.add(file.id);
+  }
+  for (const { chapter, volume, contentId } of catalogChapters) {
+    const existing = chapters.get(key(chapter));
+    if (existing && (volume === null || existing.localVolumes.has(volume) || existing.reviewedVolumes.has(volume) ||
+      existing.editionVolumes.has(volume))) continue;
+    const entry = chapterRecord(chapter, 'Chapter catalog');
+    const locationIds = contentId ? byContent.get(contentId) ?? [] : [];
+    for (const id of locationIds) { entry.files.add(id); unassignedFiles.delete(id); }
+    if (volume !== null) {
+      const record = volumeRecord(volume, 'Chapter catalog');
+      entry.localVolumes.add(record.volume);
+      for (const id of locationIds) record.files.add(id);
+    }
   }
   const unassignedChapters: StructureChapter[] = [];
   for (const entry of [...chapters.values()].sort((a, b) => compare(a.label, b.label))) {

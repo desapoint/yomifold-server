@@ -126,8 +126,9 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   }, [seriesUrl, published, rootId, seriesKey, onSignedOut, currentVersion, directMapping]);
 
   const structure = useMemo(() => buildSeriesStructure({ reviewed, editions, files: files ?? [],
-    indexedVolumes: details?.volumes ?? volumes, totalVolumes: details?.metadata?.totalVolumes ?? null }),
-    [reviewed, editions, files, details, volumes]);
+    indexedVolumes: details?.volumes ?? volumes, totalVolumes: details?.metadata?.totalVolumes ?? null,
+    catalogChapters: published ? details?.chapters : undefined }),
+    [reviewed, editions, files, details, volumes, published]);
   const availableVolumes = structure.volumes.map(item => item.volume);
   const keyFor = (file: MapFile) => file.contentId ?? file.id;
   const editable = (file: MapFile) => !!file.contentId && !!file.coverage;
@@ -231,7 +232,8 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
         <div className="grid gap-2 rounded-lg border border-line p-3">
           <strong>Saved series metadata</strong>
           <span className="text-sm text-muted">Reported volumes: {details?.metadata?.totalVolumes ?? 'Unknown'}</span>
-          {details?.chapterSummary && <ChapterCountOverview summary={details.chapterSummary} allowPreview={published} />}
+          {details?.chapterSummary && <ChapterCountOverview summary={details.chapterSummary} allowPreview={published}
+            onViewChapters={() => { setView('structure'); setStructureView('assignments'); }} />}
         </div>
         {(details?.providerLinks ?? details?.metadata?.providerLinks ?? []).map(link => <div key={link.provider + ':' + link.id} className="grid gap-1 rounded-lg border border-line p-3">
           <strong className="text-sm">{providerNames[link.provider] ?? link.provider}</strong>
