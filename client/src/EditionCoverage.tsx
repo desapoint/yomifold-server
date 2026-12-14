@@ -320,7 +320,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
         return <li key={volume} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
           <div className="flex min-w-0 items-center gap-3">
             {selection.enabled && <SelectionCheckbox label={`Select volume ${volume}`} checked={selection.selected.has(volume)}
-              disabled={marking} onChange={() => selection.toggle([volume])} />}
+              disabled={marking} onChange={() => selection.toggleRow(volume)} onRangeSelect={() => selection.toggleRow(volume, true)} />}
             <div className="grid min-w-0"><strong>Volume {volume}</strong>
               <span className="text-sm text-muted">
                 {[
@@ -685,7 +685,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
         <div className="flex min-w-0 items-center gap-3">
           {selection.enabled && <SelectionCheckbox label={`Select ${releaseLabel(chapter)}`}
             checked={selection.selected.has(chapterSelectionId(chapter))} disabled={busy}
-            onChange={() => selection.toggle([chapterSelectionId(chapter)])} />}
+            onChange={() => selection.toggleRow(chapterSelectionId(chapter))}
+            onRangeSelect={() => selection.toggleRow(chapterSelectionId(chapter), true)} />}
           <div className="grid min-w-0"><strong>{/^\d/.test(chapter.chapter) ? `Chapter ${chapter.chapter}` : chapter.chapter}</strong>
             {chapter.title && <span className="wrap-anywhere">{chapter.title}</span>}
             {chapter.provisional ? <span className="text-sm text-muted">Provisional · {chapter.completed ? 'Read' : 'Unread'}</span> : <span className="text-sm text-muted">

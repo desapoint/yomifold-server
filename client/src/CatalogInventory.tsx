@@ -1,6 +1,6 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
-  ChevronRight, ChevronsLeft, ChevronsRight, Copy, FileCheck, FilePenLine, FolderInput, Folders, Group, ImagePlus, Info, Library, Link2, ListMinus,
+  ChevronRight, ChevronsLeft, ChevronsRight, Copy, FileCheck, FilePenLine, FolderInput, Group, ImagePlus, Info, Library, Link2, ListMinus,
   ListChecks, ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Settings2, Split, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -45,7 +45,7 @@ import { SeriesCoverEditor } from './SeriesCoverEditor';
 import { SeriesReaderProfile } from './SeriesReaderProfile';
 import { ChooseSeriesCover, coverForMetadata, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
-import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, formatSize, linkedSeriesAction, isReadableArchive, organizeToolsHref, pageCountLabel, ROOTS_URL,
+import { duplicateCoverageHref, duplicateToolsHref, formatSize, linkedSeriesAction, isReadableArchive, organizeToolsHref, pageCountLabel, ROOTS_URL,
   intakeSeriesHref, seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
 import { MoreOptions } from './MoreOptions';
@@ -893,13 +893,9 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               ...(published && metadata ? [{ label: 'Provider links', icon: Link2, onSelect: () => setDialog('provider-links') }] : []),
               ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
               { label: 'Chapter and volume map', icon: ListTree, onSelect: () => openChapterMap() },
-              ...(published ? [
-                { label: 'Map pages', icon: ListOrdered, onSelect: () => openChapterMap({ view: 'mapping', volume: volume ?? undefined }) },
-                { label: 'Release correspondence', icon: Link2, onSelect: () => openChapterMap({ view: 'correspondence' }) },
-                { label: 'Release management', icon: Settings2, onSelect: () => openChapterMap({ view: 'management' }) },
-              ] : []),
+              ...(published ? [{ label: 'Release layouts', icon: ListOrdered,
+                onSelect: () => openChapterMap({ view: 'mapping', volume: volume ?? undefined }) }] : []),
               { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
-              { label: 'Compare folders in Tools', icon: Folders, href: duplicateFoldersHref({ rootId, seriesKey }) },
               ...(allowDeletion ? [{ label: 'Delete series', icon: Trash2, onSelect: () => setDialog('delete') }] : []),
             ]} />
           </div>}

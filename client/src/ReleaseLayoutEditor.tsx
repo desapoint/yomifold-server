@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Copy, Focus, GripVertical, Image, Maximize2, Minimize2, Pencil, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
-import { SelectionCheckbox } from './InventorySelection';
+import { SelectionCheckbox, selectionBetween } from './InventorySelection';
 import { itemLabel, SourceTree, StructureTree } from './ReleaseMappingTrees';
 import { seriesReaderHref } from './library';
 import { PagePickerDialog } from './PagePickerDialog';
@@ -81,6 +81,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [dragged, setDragged] = useState<string | null>(null);
   const [mappedSelection, setMappedSelection] = useState<ReadonlySet<string>>(new Set());
   const mappedSelectionAnchor = useRef<string>(undefined);
+  const mappedBranchAnchor = useRef<string>(undefined);
   const [editingNode, setEditingNode] = useState<string>();
   const [rolePage, setRolePage] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
@@ -109,6 +110,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [structureSearch, setStructureSearch] = useState('');
   const [destinationSearch, setDestinationSearch] = useState('');
   const [checkedFiles, setCheckedFiles] = useState<ReadonlySet<string>>(new Set());
+  const [checkedSourcePages, setCheckedSourcePages] = useState<ReadonlySet<string>>(new Set());
   const [expandedNodes, setExpandedNodes] = useState<ReadonlySet<string>>(new Set());
   const [openMappedGroups, setOpenMappedGroups] = useState<ReadonlySet<string>>(new Set());
   const [sourceDrag, setSourceDrag] = useState<SourceRange[] | null>(null);
@@ -122,7 +124,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [placement, setPlacement] = useState<{ parent: string; sources: SourceRange[] } | null>(null);
   const [first, setFirst] = useState('1');
   const [last, setLast] = useState('1');
-  const [chapterNumbers, setChapterNumbers] = useState<{ first: string; last: string }>();
+  const [chapterNumbers, setChapterNumbers] = useState<{ parentId: string | null; first: string; last: string }>();
   const [volumeNumber, setVolumeNumber] = useState<string | null>(null);
   const [history, setHistory] = useState<Revision[] | null>(null);
   const [error, setError] = useState('');
@@ -325,6 +327,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const sourceRange = { fileId: selectedFile, first: +first - 1, last: +last - 1 };
   const validRange = !!book && Number.isInteger(+first) && Number.isInteger(+last) &&
     +first >= 1 && +first <= +last && +last <= book.pageCount;
+  const checkedRanges = sourceRanges(selectedFile, [...checkedSourcePages].map(Number).sort((a, b) => a - b));
+  const placementRanges = checkedRanges.length ? checkedRanges : validRange ? [sourceRange] : [];
 
   async function request<T>(path: string, init?: RequestInit) {
     const response = await fetch(path, init);
@@ -470,6 +474,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }
 
   function chooseFile(id: string, reveal: number | null = null) {
+    if (id !== selectedFile) setCheckedSourcePages(new Set());
     setSelectedFile(id);
     setShowSourcePages(true);
     setRevealFile(reveal === null ? undefined : id);
@@ -519,6 +524,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }
 
   function selectSourceBoundary(boundary: 'first' | 'last', page: number) {
+    setCheckedSourcePages(new Set());
     if (boundary === 'first') {
       setFirst(String(page));
       if (!last || +last < page) setLast(String(page));
@@ -575,6 +581,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     setExpandedNodes(previous?.expanded ?? new Set());
     setMappedSelection(previous?.selection ?? new Set());
     mappedSelectionAnchor.current = undefined;
+    mappedBranchAnchor.current = undefined;
     setEditingNode(undefined);
     setSelected(id);
   }
@@ -645,6 +652,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }
 
   const canAddChapters = !extras && (!parent || nodesById.get(parent)?.kind === 'volume');
+  const chapterVolume = chapterNumbers?.parentId ? nodesById.get(chapterNumbers.parentId) : undefined;
   const newChapterRange = chapterNumbers && chapterRange(chapterNumbers.first, chapterNumbers.last, 999_999, 16_000);
   const layoutItems = layout?.items ?? [];
   const releaseLabels = chapterNumbers ? new Set(layoutItems.filter(item => item.kind === 'chapter')
@@ -653,32 +661,37 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     (_, index) => String(newChapterRange.first + index)).filter(label => !releaseLabels.has(label)) : [];
   const canAddChapterRange = newChapterLabels.length > 0 && layoutItems.length + newChapterLabels.length <= 16_000;
 
+  function openChapterRange(parentId: string | null) {
+    if (!parentId) {
+      setChapterNumbers({ parentId, first: '1', last: reportedTotal?.toString() ?? '' });
+      return;
+    }
+    const used = new Set(nodes.filter(item => item.kind === 'chapter').map(item => canonicalNumericLabel(item.label ?? null)));
+    let first = 1;
+    while (used.has(String(first))) first++;
+    setChapterNumbers({ parentId, first: String(first), last: String(first) });
+  }
+
   function addChapterRange() {
-    if (!layout || !canAddChapters || !canAddChapterRange) return;
-    const additions: LayoutItem[] = newChapterLabels.map(label => ({ id: releaseId(), kind: 'chapter', parentId: parent, label }));
+    if (!layout || !chapterNumbers || !canAddChapterRange || (chapterNumbers.parentId && chapterVolume?.kind !== 'volume')) return;
+    const parentId = chapterNumbers.parentId;
+    const additions: LayoutItem[] = newChapterLabels.map(label => ({ id: releaseId(), kind: 'chapter', parentId, label }));
     const next: LayoutItem[] = [];
     let index = 0;
     for (const item of layout.items) {
-      if (item.kind === 'chapter' && item.parentId === parent && item.label) {
+      if (item.kind === 'chapter' && item.parentId === parentId && item.label) {
         while (index < additions.length && comparePublicationLabels(newChapterLabels[index]!, item.label) < 0)
           next.push(additions[index++]!);
       }
       next.push(item);
     }
     update({ ...layout, items: [...next, ...additions.slice(index)] });
+    if (parentId) chooseDestination(parentId);
     setChapterNumbers(undefined);
   }
 
-  function toggleFiles(fileIds: string[]) {
-    setCheckedFiles(current => {
-      const selected = new Set(current);
-      const uncheck = fileIds.every(id => selected.has(id));
-      for (const id of fileIds) {
-        if (uncheck) selected.delete(id);
-        else selected.add(id);
-      }
-      return selected;
-    });
+  function toggleFiles(fileIds: string[], extend = false) {
+    setCheckedFiles(current => updateSelection(current, fileIds, extend));
   }
 
   function wholeFiles(fileIds: Iterable<string>): SourceRange[] {
@@ -701,7 +714,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     position?: { id: string; after: boolean }, replace = false) {
     if (!layout || mapping) return;
     setError('');
-    setMappingNotice(sources.length > 1 ? `Assigning ${sources.length} files…` : 'Assigning pages…');
+    const sourceCount = new Set(sources.map(source => source.fileId)).size;
+    setMappingNotice(sourceCount > 1 ? `Assigning ${sourceCount} files…` : 'Assigning pages…');
     setMapping(true);
     try {
       const transfer = assignmentMode === 'move' && moveFrom && moveFrom !== selected ? moveFrom : '';
@@ -884,23 +898,21 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     setMappedSelection(current => new Set([...current].filter(id => !ids.has(id))));
   }
 
-  function toggleMappedPages(ids: string[]) {
-    setMappedSelection(current => {
-      const next = new Set(current);
-      const remove = ids.every(id => next.has(id));
-      for (const id of ids) {
-        if (remove) next.delete(id);
-        else next.add(id);
-      }
-      return next;
-    });
+  function toggleMappedPages(ids: string[], extend = false) {
+    setMappedSelection(current => updateSelection(current, ids, extend));
   }
 
-  function mappedBranchCheckbox(key: string, label: string) {
+  function mappedBranchCheckbox(key: string, label: string, branches: string[]) {
     const ids = branchPageIds.get(key) ?? [];
     const any = ids.some(id => selectedIds.has(id));
+    function selectBranch(extend: boolean) {
+      const range = selectedIds.size && extend ? selectionBetween(branches, mappedBranchAnchor.current, key, branch => branch) : undefined;
+      if (!range) mappedBranchAnchor.current = key;
+      toggleMappedPages(range ? [...new Set(range.flatMap(branch => branchPageIds.get(branch) ?? []))] : ids, !!range);
+    }
     return <SelectionCheckbox label={`Select all pages in ${label}`} disabled={!ids.length}
-      checked={any && (ids.every(id => selectedIds.has(id)) || 'mixed')} onChange={() => toggleMappedPages(ids)} />;
+      checked={any && (ids.every(id => selectedIds.has(id)) || 'mixed')}
+      onChange={() => selectBranch(false)} onRangeSelect={() => selectBranch(true)} />;
   }
 
   function editItem(item: LayoutItem, changes: Partial<LayoutItem>) {
@@ -1005,6 +1017,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     const siblings = open ? layout?.items.filter(entry => sameDestination(entry, item.parentId, false)) ?? [] : [];
     const index = siblings.indexOf(item);
     return <>
+      {item.kind === 'volume' && <Button icon={Plus} variant="ghost" size="compact" aria-label={`Add chapters to ${label}`}
+        onClick={() => openChapterRange(item.id)}>Add chapters</Button>}
       <Button icon={Pencil} variant="ghost" size="compact" aria-label={`Edit ${label}`} title={`Edit ${label}`}
         aria-expanded={open} onClick={() => setEditingNode(open ? undefined : item.id)} />
       {open && <div className="grid min-w-0 basis-full gap-1 p-1">
@@ -1050,6 +1064,12 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             const lastSelected = selectedPage ? selectedHere.at(-1)! : item;
             const before = positions.get(firstSelected.id)! - 1;
             const after = positions.get(lastSelected.id)! + 1;
+            function selectPage(extend: boolean) {
+              const range = selectedIds.size && extend
+                ? selectionBetween(mappedPages, mappedSelectionAnchor.current, item.id, entry => entry.id) : undefined;
+              if (!range) mappedSelectionAnchor.current = item.id;
+              toggleMappedPages(range ? range.map(entry => entry.id) : [item.id], !!range);
+            }
             return <li key={item.id} draggable id={'mapped-' + item.id} tabIndex={-1}
               onDragStart={event => {
                 setDragged(item.id);
@@ -1073,14 +1093,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
                 <span draggable aria-hidden="true" title="Drag page" className="hidden shrink-0 cursor-grab p-1 active:cursor-grabbing lg:block">
                   <GripVertical className="size-4 text-muted" />
                 </span>
-                <SelectionCheckbox label={`Select ${label.toLowerCase()}`} checked={selectedPage} onChange={event => {
-                  const anchor = mappedPages.findIndex(entry => entry.id === mappedSelectionAnchor.current);
-                  const index = number - 1;
-                  const extend = event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey;
-                  toggleMappedPages(extend && anchor >= 0
-                    ? mappedPages.slice(Math.min(anchor, index), Math.max(anchor, index) + 1).map(entry => entry.id) : [item.id]);
-                  mappedSelectionAnchor.current = item.id;
-                }} />
+                <SelectionCheckbox label={`Select ${label.toLowerCase()}`} checked={selectedPage}
+                  onChange={() => selectPage(false)} onRangeSelect={() => selectPage(true)} />
                 <span className="min-w-0 text-sm wrap-anywhere">{label} · Source page {page.index + 1} · {filesByContent.get(page.contentId) ?? 'Unavailable source'}
                   {item.role && <span className="text-muted"> · {pageRoles.find(role => role.value === item.role)?.label}</span>}</span>
               </div>
@@ -1212,14 +1226,16 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
                 {book ? <>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="grid min-w-0 gap-1 text-sm">First page<input type="number" min="1" max={book.pageCount}
-                      value={first} onChange={event => setFirst(event.target.value)} /></label>
+                      value={first} onChange={event => { setFirst(event.target.value); setCheckedSourcePages(new Set()); }} /></label>
                     <label className="grid min-w-0 gap-1 text-sm">Last page<input type="number" min={first || '1'} max={book.pageCount}
-                      value={last} onChange={event => setLast(event.target.value)} /></label>
+                      value={last} onChange={event => { setLast(event.target.value); setCheckedSourcePages(new Set()); }} /></label>
                   </div>
                   <div className="action-row">
                     <Button variant="secondary" size="compact" icon={Image} onClick={() => setPickSource('first')}>Pick first page</Button>
                     <Button variant="secondary" size="compact" onClick={() => setPickSource('last')}>Pick last page</Button>
-                    <Button variant="ghost" size="compact" onClick={() => { setFirst('1'); setLast(String(book.pageCount)); }}>Whole file</Button>
+                    <Button variant="ghost" size="compact" onClick={() => {
+                      setFirst('1'); setLast(String(book.pageCount)); setCheckedSourcePages(new Set());
+                    }}>Whole file</Button>
                   </div>
                 </> : <p role="status" className="m-0 text-sm text-muted">Checking source pages…</p>}
               </> : <p className="m-0 text-sm text-muted">Check files to assign them together, or open a file to pick pages.
@@ -1249,10 +1265,15 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             </div>
           </div>
           {batchSize === 0 && showSourceDetails && book && <div className="action-row justify-between border-t border-line pt-2">
-            <p role="status" className="m-0 text-xs text-muted">{validRange
-              ? first === last ? `Page ${first} selected` : `Pages ${first}–${last} selected (${+last - +first + 1})`
-              : `Choose an ordered range from 1 to ${book.pageCount}.`}</p>
-            <Button disabled={!validRange || !hasDestination} onClick={() => placePages(parent, extras, [sourceRange])}>
+            <div className="action-row">
+              <p role="status" className="m-0 text-xs text-muted">{checkedSourcePages.size
+                ? `${checkedSourcePages.size} ${checkedSourcePages.size === 1 ? 'page' : 'pages'} checked` : validRange
+                  ? first === last ? `Page ${first} selected` : `Pages ${first}–${last} selected (${+last - +first + 1})`
+                  : `Choose an ordered range from 1 to ${book.pageCount}.`}</p>
+              {checkedSourcePages.size > 0 && <Button variant="ghost" size="compact" onClick={() => setCheckedSourcePages(new Set())}>
+                Clear checked pages</Button>}
+            </div>
+            <Button disabled={!placementRanges.length || !hasDestination} onClick={() => placePages(parent, extras, placementRanges)}>
               {assignmentMode === 'add' ? 'Add' : 'Move'} pages to {hasDestination ? destinationLabel(parent, extras) : 'destination'}</Button>
           </div>}
           {batchSize > 0 && <div className="action-row justify-between border-t border-line pt-2">
@@ -1316,11 +1337,11 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
           </div>
           <SourceTree label="Source files tree" entries={sourceEntries} active={batchSize === 0 ? selectedFile : undefined} reveal={revealFile}
             focusReveal={revealSource === null}
-            checked={checkedFiles} onCheck={entry => toggleFiles([entry.value])}
+            checked={checkedFiles} onCheck={(entries, extend) => toggleFiles(entries.map(entry => entry.value), extend)}
             onSelect={entry => { if (batchSize > 0) toggleFiles([entry.value]); else chooseFile(entry.value); }}
-            onFolderSelect={entries => toggleFiles(entries.map(entry => entry.value))}
             onDrag={entry => setSourceDrag(wholeFiles(checkedFiles.has(entry.value) ? checkedFiles : [entry.value]))}
-            onFolderDrag={entries => setSourceDrag(wholeFiles(entries.map(entry => entry.value)))}
+            onFolderDrag={entries => setSourceDrag(wholeFiles(entries.every(entry => checkedFiles.has(entry.value))
+              ? checkedFiles : entries.map(entry => entry.value)))}
             detailsEntry={selectedFile} showEntryContents={batchSize === 0 && showSourcePages}
             onEntryToggle={entry => {
               if (batchSize > 0) setCheckedFiles(new Set());
@@ -1338,11 +1359,13 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             {filter === 'unassigned' && <SelectionCheckbox label="Include pages mapped in other releases" showLabel checked={includeOther}
               onChange={() => setIncludeOther(value => !value)} />}
             <SourceTree key={selectedFile} label="Archive pages" entries={sourcePages}
-              activeRange={validRange ? sourceRange : undefined}
+              activeRange={!checkedSourcePages.size && validRange ? sourceRange : undefined} checked={checkedSourcePages}
+              onCheck={(entries, extend) => setCheckedSourcePages(current => updateSelection(current, entries.map(entry => entry.value), extend))}
               reveal={revealSource === null ? undefined : String(revealSource)}
               onEntryLabel={entry => `Page ${entry.index! + 1} · ${entry.path.split('/').at(-1)}`}
               onSelect={(entry, range) => {
                 setRevealSource(null);
+                setCheckedSourcePages(new Set());
                 if (!range || !validRange) { setFirst(String(entry.index! + 1)); setLast(String(entry.index! + 1)); }
                 else { setFirst(String(Math.min(+first, entry.index! + 1))); setLast(String(Math.max(+first, entry.index! + 1))); }
               }}
@@ -1350,10 +1373,11 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
               onFolderLocate={entries => showLocations(entries.map(entry => entry.index!))}
               onFolderDrag={entries => {
                 const indices = entries.flatMap(entry => entry.index === undefined ? [] : [entry.index]).sort((a, b) => a - b);
-                setSourceDrag(sourceRanges(selectedFile, indices));
+                setSourceDrag(entries.every(entry => checkedSourcePages.has(entry.value)) ? checkedRanges : sourceRanges(selectedFile, indices));
               }}
-              onDrag={entry => setSourceDrag([validRange && entry.index! >= sourceRange.first && entry.index! <= sourceRange.last
-                ? sourceRange : { fileId: selectedFile, first: entry.index, last: entry.index }])}
+              onDrag={entry => setSourceDrag(checkedSourcePages.has(entry.value) ? checkedRanges : [
+                !checkedSourcePages.size && validRange && entry.index! >= sourceRange.first && entry.index! <= sourceRange.last
+                  ? sourceRange : { fileId: selectedFile, first: entry.index, last: entry.index }])}
               preview={entry => contentId ? `/api/reader/${contentId}/pages/${entry.index}` : undefined} />
             <div className="action-row">
               <Button variant="ghost" icon={Focus} onClick={() => showLocations()}>Locate this file in mapping</Button>
@@ -1370,8 +1394,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
             </section>}
             <Button variant="ghost" disabled={extras}
               onClick={() => void autoMap({ sources: [{ fileId: selectedFile }], destination: parent })}>Auto-map verified chapters</Button>
-            <Button variant="ghost" disabled={!validRange} onClick={() => {
-              if (contentId) update({ ...layout, cover: { contentId, manifest: book.manifestFingerprint, index: sourceRange.first } });
+            <Button variant="ghost" disabled={!placementRanges.length} onClick={() => {
+              const index = placementRanges[0]?.first;
+              if (contentId && index !== undefined) update({ ...layout, cover: { contentId, manifest: book.manifestFingerprint, index } });
             }}>Use first selected page as release cover</Button>
             </> : <p role="status" className="m-0 text-sm text-muted">Checking source pages…</p>} />
           {coverUrl && <div className="grid justify-items-start gap-2">
@@ -1394,8 +1419,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
               <h3 className="m-0 text-sm">Release layout</h3>
               <div className="action-row">
                 <Button variant="secondary" size="compact" disabled={!canAddChapters} onClick={addChapter}>Add chapter</Button>
-                <Button variant="ghost" size="compact" disabled={!canAddChapters} onClick={() => setChapterNumbers({ first: '1',
-                  last: reportedTotal?.toString() ?? '' })}>Add chapter range</Button>
+                <Button variant="ghost" size="compact" disabled={!canAddChapters} onClick={() => openChapterRange(parent)}>Add chapter range</Button>
               </div>
             </div>
             {selectedPages.length > 0 && <div role="group" className="action-row rounded-md border border-line bg-inset p-2" aria-label="Selected page actions">
@@ -1414,7 +1438,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
                 const open = openMappedGroups.has(value);
                 return <div key={value} className="grid min-w-0 gap-1">
                   <div className="action-row">
-                    {mappedBranchCheckbox(value, extra ? 'Series Extras' : 'Series pages')}
+                    {mappedBranchCheckbox(value, extra ? 'Series Extras' : 'Series pages', ['', ':extra'])}
                     <Button variant="secondary" size="compact" className="justify-self-start"
                       icon={open ? ChevronDown : ChevronRight} aria-expanded={open} aria-pressed={destination === value}
                       onClick={() => toggleMappedEntries(value)}
@@ -1520,13 +1544,18 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
         <Button type="submit" form={volumeForm} disabled={canonicalNumericLabel(volumeNumber) === null}>Use volume</Button>
       </ModalFooter>
     </Modal>}
-    {chapterNumbers && <Modal title="Add chapter range" onClose={() => setChapterNumbers(undefined)}>
+    {chapterNumbers && <Modal title={chapterVolume ? `Add chapters to ${itemLabel(chapterVolume)}` : 'Add chapter range'}
+      onClose={() => setChapterNumbers(undefined)}>
       <div className="grid gap-3">
-        <p className="m-0 text-sm text-muted">{reportedTotal ? 'Starts with the reported numbering. ' : ''}
-          Edit the range to add empty chapters to this layout draft. Existing chapters keep their pages and order.</p>
+        <p className="m-0 text-sm text-muted">{chapterVolume ? 'Use the same number in both fields to add one chapter. ' :
+          reportedTotal ? 'Starts with the reported numbering. ' : ''}Existing chapters keep their pages and order.</p>
         <div className="grid grid-cols-2 gap-2">
           <label className="grid gap-1">First chapter <input type="number" min={1} value={chapterNumbers.first}
-            onChange={event => setChapterNumbers({ ...chapterNumbers, first: event.target.value })} /></label>
+            onChange={event => {
+              const first = event.target.value;
+              setChapterNumbers({ ...chapterNumbers, first,
+                last: chapterVolume && chapterNumbers.first === chapterNumbers.last ? first : chapterNumbers.last });
+            }} /></label>
           <label className="grid gap-1">Last chapter <input type="number" min={1} value={chapterNumbers.last}
             onChange={event => setChapterNumbers({ ...chapterNumbers, last: event.target.value })} /></label>
         </div>
@@ -1569,6 +1598,16 @@ function toggle(current: ReadonlySet<string>, id: string) {
   const next = new Set(current);
   if (next.has(id)) next.delete(id);
   else next.add(id);
+  return next;
+}
+
+function updateSelection(current: ReadonlySet<string>, ids: string[], extend: boolean) {
+  const next = new Set(current);
+  const remove = !extend && ids.every(id => next.has(id));
+  for (const id of ids) {
+    if (remove) next.delete(id);
+    else next.add(id);
+  }
   return next;
 }
 
