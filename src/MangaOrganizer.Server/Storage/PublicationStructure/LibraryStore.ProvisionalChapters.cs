@@ -226,7 +226,7 @@ internal sealed partial class LibraryStore
             """;
         if ((long)command.ExecuteScalar()! == 0) return 0;
 
-        command.CommandText = ChapterCatalog(true, includeManualCompletion: true) + ProvisionalNumberingSql + """
+        command.CommandText = ChapterCatalog(true, progressOnly: true, includeManualCompletion: true) + ProvisionalNumberingSql + """
             SELECT COUNT(*) FROM estimated_read estimate
             WHERE NOT EXISTS(SELECT 1 FROM catalog exact WHERE exact.chapter = estimate.chapter
                 AND exact.canonical_id IS NOT NULL AND (exact.completed OR exact.manual_completed = 0));

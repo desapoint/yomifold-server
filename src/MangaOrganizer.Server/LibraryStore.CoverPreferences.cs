@@ -7,23 +7,24 @@ internal sealed record SeriesCoverChoices(long Total, IReadOnlyList<SeriesCoverC
     string? PreferredCandidateId, bool HasLocalCover, bool HasMetadata,
     SeriesCoverCandidate? GuessedCover, SeriesCoverCandidate? ReleaseCover);
 internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null, byte[]? SourceSha256 = null,
-    string? Provider = null, string? ETag = null);
+    string? Provider = null, string? ETag = null, bool NeedsThumbnail = false);
 internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPicture? Picture, MetadataFieldOrigin? Origin = null);
 
 internal sealed partial class LibraryStore
 {
-    private static SeriesCoverPicture? ReadPreferredCover(SqliteCommand command, string? metadataId = null, string[]? knownTags = null)
+    private static SeriesCoverPicture? ReadPreferredCover(SqliteCommand command, string? metadataId = null, string[]? knownTags = null,
+        bool thumbnail = false)
     {
-        command.CommandText = $"SELECT {CoverCache.SelectPayload(command, "pref", knownTags)}, pref.provider_url, pref.label, pref.etag " +
+        command.CommandText = $"SELECT {CoverCache.SelectRendition(command, "pref", knownTags, thumbnail)}, pref.provider_url, pref.label, pref.thumbnail_etag IS NULL " +
             "FROM series_cover_preference pref WHERE pref.series_id = " + (metadataId ?? MetadataIdForGroup);
         using var rows = command.ExecuteReader();
         if (!rows.Read()) return null;
 
         var data = rows.IsDBNull(0) ? null : rows.GetFieldValue<byte[]>(0);
-        var artwork = ProviderArtworkUrls.Resolve(ReadText(rows, 1));
-        var etag = ReadText(rows, 3);
+        var artwork = ProviderArtworkUrls.Resolve(ReadText(rows, 2));
+        var etag = ReadText(rows, 1);
         return data is null && artwork is null && etag is null ? null :
-            new(data, artwork?.Url, rows.GetString(2), Provider: artwork?.Provider, ETag: etag);
+            new(data, artwork?.Url, rows.GetString(3), Provider: artwork?.Provider, ETag: etag, NeedsThumbnail: thumbnail && rows.GetBoolean(4));
     }
 
     private static string CoverCandidates(bool published) => "WITH linked_files AS MATERIALIZED (" + """
@@ -209,7 +210,9 @@ internal sealed partial class LibraryStore
                 VALUES ($coverSeries, $label, $data, $url, lower(hex(randomblob(16))), $sourceSha256, $etag)
                 ON CONFLICT(series_id) DO UPDATE
                     SET label = excluded.label, data = excluded.data, provider_url = excluded.provider_url, revision = excluded.revision,
-                        source_sha256 = excluded.source_sha256, etag = excluded.etag;
+                        source_sha256 = excluded.source_sha256, etag = excluded.etag,
+                        thumbnail_data = CASE WHEN series_cover_preference.etag = excluded.etag THEN series_cover_preference.thumbnail_data END,
+                        thumbnail_etag = CASE WHEN series_cover_preference.etag = excluded.etag THEN series_cover_preference.thumbnail_etag END;
                 """;
             command.Parameters.AddWithValue("$label", picture.Label!);
             command.Parameters.AddWithValue("$data", (object?)picture.Data ?? DBNull.Value);

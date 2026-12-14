@@ -214,14 +214,15 @@ internal sealed partial class LibraryStore
                     SELECT 1 FROM edition_volume_release release JOIN edition_volume_manifest edition ON edition.id = release.manifest_id
                     WHERE release.content_id = ranked.content_id AND edition.volume = ranked.volume
                         AND edition.work_key IN ({{GroupWorkKeys}})
-                ) THEN COALESCE(progress.page_count, content.archive_page_count) -
-                    {{ReaderExcludedPageCount("ranked.content_id", "0", "COALESCE(progress.page_count, content.archive_page_count) - 1")}} END,
-                progress.page_index - {{ReaderExcludedPageCount("ranked.content_id", "0", "progress.page_index")}}, COALESCE(progress.completed, 0),
+                ) THEN COALESCE(visibility.visible_count, progress.page_count, content.archive_page_count) END,
+                CASE WHEN visibility.visibility_revision IS NULL THEN progress.page_index ELSE
+                    progress.page_index - {{ReaderExcludedPageCount("ranked.content_id", "0", "progress.page_index")}} END, COALESCE(progress.completed, 0),
                 ranked.release_count = 1 AND ranked.single_volume AND NOT EXISTS (
                     SELECT 1 FROM covered c WHERE c.content_id = ranked.content_id AND c.volume <> ranked.volume
                 ) AS direct_archive, ranked.completed_volume,
                 COALESCE(content.manual_volume = ranked.volume, 0)
             FROM ranked JOIN library_content content ON content.id = ranked.content_id
+            LEFT JOIN active_reader_review_projection visibility ON visibility.content_id = ranked.content_id
             LEFT JOIN reading_progress progress ON progress.content_id = ranked.content_id AND progress.owner_id = $owner
                 AND {{ReadingActivity("progress")}}
             WHERE priority = 1;
@@ -284,12 +285,14 @@ internal sealed partial class LibraryStore
             UNION ALL
             SELECT 2, {{ChapterCountSummaryFields}}, NULL, NULL FROM catalog_logical
             UNION ALL
-            SELECT 3, f.content_id, f.relative_path, f.series_title, p.page_index, p.page_count,
+            SELECT 3, f.content_id, f.relative_path, f.series_title, {{ReaderDisplayPageIndex("f.content_id", "p.page_index", "visibility")}},
+                COALESCE(visibility.visible_count, p.page_count),
                 COALESCE(p.completed, 0) OR COALESCE(c.completed, v.completed, 0), c.next_chapter, v.content_id IS NOT NULL,
                 COALESCE(p.resume_at_ending AND p.completed, 0), f.id, f.series_key, p.updated_at, f.relative_path
             FROM library_file f JOIN readable_files r ON r.content_id = f.content_id AND r.relative_path = f.relative_path
             LEFT JOIN file_chapters c ON c.content_id = f.content_id
             LEFT JOIN file_volumes v ON v.content_id = f.content_id
+            LEFT JOIN active_reader_review_projection visibility ON visibility.content_id = f.content_id
             LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = f.content_id
                 AND {{ReadingActivity("p")}}
             WHERE f.root_id = $root

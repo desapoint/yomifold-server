@@ -36,6 +36,41 @@ internal sealed partial class LibraryStore
         CASE WHEN state.completion_conflict THEN 0 ELSE COALESCE(state.completed, volume_mark.completed) END
         """;
 
+    private static string ReviewedChapterPages => $$"""
+        reviewed_ranges AS MATERIALIZED (
+            SELECT mark.content_id, mark.chapter, COALESCE(link.volume, mark.volume) AS volume,
+                mark.visible_count AS confirmed_count
+            FROM active_reader_review_chapters mark JOIN readable USING(content_id)
+            LEFT JOIN ({{VolumeLinks}}) link ON mark.volume = '' AND link.chapter = mark.chapter
+        ),
+        """;
+
+    private static string ChapterPageFields => $$"""
+        MAX(CASE WHEN readable.content_id = state.preference THEN readable.content_id END) AS preferred,
+        CASE WHEN chapter_title.chapter_id IS NOT NULL THEN chapter_title.title
+            WHEN metadata.title_source IS NULL THEN metadata.title END AS title,
+        EXISTS(SELECT 1 FROM chapter_refs ref WHERE ref.canonical_id = tuple.canonical_id AND (
+            ref.id <> ref.canonical_id AND ref.resolution <> 'legacy alias')) AS mapped,
+        CASE WHEN COUNT(readable.content_id) = 1 THEN MAX(
+            CASE WHEN review.content_id IS NOT NULL THEN NULLIF(review.confirmed_count, 0)
+                 WHEN volume_archives.content_id IS NULL THEN COALESCE(visibility.visible_count, p.page_count, content.archive_page_count)
+            END) END AS page_count,
+        COUNT(readable.content_id) = 1 AND MAX(volume_archives.content_id IS NOT NULL OR review.content_id IS NOT NULL) AS from_volume_archive,
+        MAX(CASE WHEN visibility.visibility_revision IS NULL THEN p.page_index ELSE
+            p.page_index - {{ReaderExcludedPageCount("p.content_id", "0", "p.page_index")}} END) AS page_index,
+        """;
+
+    private const string ChapterPageJoins = """
+        LEFT JOIN canonical_chapter_title chapter_title ON chapter_title.chapter_id = tuple.canonical_id
+        LEFT JOIN library_content content ON content.id = readable.content_id
+        LEFT JOIN active_reader_review_projection visibility ON visibility.content_id = readable.content_id
+        LEFT JOIN volume_archives ON volume_archives.content_id = readable.content_id
+        LEFT JOIN reviewed_ranges review ON review.content_id = readable.content_id AND review.volume = label.volume
+            AND review.chapter = label.chapter
+        LEFT JOIN series_release_metadata metadata ON metadata.series_id = $work
+            AND metadata.volume = label.volume AND metadata.chapter = label.chapter
+        """;
+
     private static string ChapterCatalog(bool published, bool progressOnly = false, bool includeManualCompletion = false) =>
         "WITH RECURSIVE coverage AS MATERIALIZED (" + ScopedGroupCoverage(published)
         + "), readable_files AS (" + ReadableGroupFiles + SeriesVisibility(published) + $$"""
@@ -46,7 +81,9 @@ internal sealed partial class LibraryStore
                 {{GroupVolumeArchives}}
             )
             UNION SELECT content_id FROM coverage GROUP BY content_id HAVING COUNT(*) > 1
-        ), verified AS (
+        ),
+        {{(progressOnly ? "" : ReviewedChapterPages)}}
+        verified AS (
             {{VerifiedChapterLabels}}
         ), {{ChapterStateQueries}}, {{ChapterAssets}},
         identified AS MATERIALIZED (
@@ -63,42 +100,21 @@ internal sealed partial class LibraryStore
             UNION
             SELECT c.volume, c.chapter, c.content_id FROM coverage c
             WHERE NOT EXISTS (SELECT 1 FROM chapter_tuples tuple WHERE tuple.volume = c.volume AND tuple.label = c.chapter)
-        ), reviewed_ranges AS MATERIALIZED (
-            SELECT mark.content_id, mark.chapter, COALESCE(link.volume, mark.volume) AS volume,
-                CASE WHEN mark.last_page IS NOT NULL THEN mark.last_page - mark.page_index + 1 -
-                     {{ReaderExcludedPageCount("mark.content_id", "mark.page_index", "mark.last_page")}} END AS confirmed_count
-            FROM reader_review_chapter_ranges mark JOIN readable USING(content_id)
-            LEFT JOIN ({{VolumeLinks}}) link ON mark.volume = '' AND link.chapter = mark.chapter
         ), catalog AS (
             SELECT label.volume, label.chapter, COUNT(readable.content_id) AS readable_count, MIN(readable.content_id) AS content_id,
                 COUNT(asset.content_id) = 0 AS missing,
                 COALESCE({{ChapterCompletionOverride}}, MAX(COALESCE(p.completed, 0))) AS completed,
                 {{(includeManualCompletion ? ChapterCompletionOverride + " AS manual_completed," : "")}}
-                MAX(CASE WHEN readable.content_id = state.preference THEN readable.content_id END) AS preferred,
-                CASE WHEN chapter_title.chapter_id IS NOT NULL THEN chapter_title.title
-                    WHEN metadata.title_source IS NULL THEN metadata.title END AS title,
-                EXISTS(SELECT 1 FROM chapter_refs ref WHERE ref.canonical_id = tuple.canonical_id AND (
-                    ref.id <> ref.canonical_id AND ref.resolution <> 'legacy alias')) AS mapped,
-                CASE WHEN COUNT(readable.content_id) = 1 THEN MAX(
-                    CASE WHEN review.content_id IS NOT NULL THEN NULLIF(review.confirmed_count, 0)
-                         WHEN volume_archives.content_id IS NULL THEN COALESCE(p.page_count, content.archive_page_count)
-                    END) END AS page_count,
-                COUNT(readable.content_id) = 1 AND MAX(volume_archives.content_id IS NOT NULL OR review.content_id IS NOT NULL) AS from_volume_archive,
-                MAX(p.page_index) AS page_index, tuple.canonical_id
+                {{(progressOnly ? "" : ChapterPageFields)}}
+                tuple.canonical_id
             FROM labels label
             LEFT JOIN chapter_tuples tuple ON tuple.volume = label.volume AND tuple.label = label.chapter
-            LEFT JOIN canonical_chapter_title chapter_title ON chapter_title.chapter_id = tuple.canonical_id
             LEFT JOIN chapter_state state ON state.canonical_id = tuple.canonical_id
             LEFT JOIN matching_assets asset ON asset.volume = label.volume AND asset.chapter = label.chapter
             LEFT JOIN volume_marks volume_mark ON volume_mark.volume = label.volume
             LEFT JOIN readable ON readable.content_id = asset.content_id
-            LEFT JOIN library_content content ON content.id = readable.content_id
-            LEFT JOIN volume_archives ON volume_archives.content_id = readable.content_id
-            LEFT JOIN reviewed_ranges review ON review.content_id = readable.content_id AND review.volume = label.volume
-                AND review.chapter = label.chapter
             LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = asset.content_id
-            LEFT JOIN series_release_metadata metadata ON metadata.series_id = $work
-                AND metadata.volume = label.volume AND metadata.chapter = label.chapter
+            {{(progressOnly ? "" : ChapterPageJoins)}}
             GROUP BY label.volume, label.chapter
         ), catalog_logical AS MATERIALIZED (
             SELECT COALESCE(canonical_id, json_array(volume, chapter)) AS identity,

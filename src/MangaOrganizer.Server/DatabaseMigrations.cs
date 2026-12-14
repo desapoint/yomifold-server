@@ -118,6 +118,7 @@ internal static class DatabaseMigrations
         new("0104-retire-unavailable-mobile-chapters"),
         new("0105-volume-file-preference"),
         new("0106-page-review"),
+        new("0107-reader-visible-page-counts", (database, command, _) => LibraryStore.BackfillPageReviewProjections(database, command.Transaction!)),
     ];
 
     public static int Apply(string dataDirectory)

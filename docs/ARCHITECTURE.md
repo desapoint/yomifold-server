@@ -34,6 +34,10 @@ Cover responses reuse an ETag calculated from the encoded bytes when the image i
 
 Published Library cards use each cover's revision in its URL. Unchanged artwork retains its URL across scans, and a matching conditional request can return the saved ETag without loading the encoded image. The Library uses one filtered series result for the total and current page. Within a scan, loose-image folders reuse page digests during verification when the filesystem can prove the page has stayed unchanged.
 
+The Library cover grid requests a smaller rendition with its own ETag. The server generates it from stored artwork on the first request and caches it alongside the source. Full-size previews use the normal cover endpoint.
+
+Page review saves visible-page counts and merged excluded ranges for the active archive manifest. A confirmed chapter range has a saved visible count. A chapter start without a known ending can be used for navigation and has an unknown count. Reader views and the catalog use the saved evidence, while file inventory shows the physical archive count. Upgrades rebuild these counts from saved manifests and review marks without changing physical reading positions.
+
 ## Provider source organization
 
 Provider modules and shared service clients live at the root of `src/MangaOrganizer.Server/Providers/`, while capability-specific adapters live under the corresponding capability directory. `ProviderModules` registers each service once, the registry reports its implemented typed contracts, and endpoints are grouped under `/api/providers/{capability}`. Library-owned metadata workflows and persistence are grouped under `Library/Metadata/`, and shared embedded XML parsing under `Media/Formats/ComicInfo/`. Generic metadata workflows use the registered capabilities; the authenticated WebUI receives module-owned presentation rather than duplicating provider lists. Future capabilities require their own approved implementation. See [Provider source organization](METADATA-PROVIDERS.md).

@@ -89,7 +89,7 @@ function Cover({ rootId, path, available, revision, className, title, highResolu
   const src = available ? `${ROOTS_URL}/${rootId}/${path}/cover?revision=${encodeURIComponent(revision)}${localOnly ? '&localOnly=true' : ''}` : undefined;
   if (candidatePath) return <CoverImage src={`${ROOTS_URL}/${rootId}/${candidatePath}?revision=${encodeURIComponent(revision)}`}
     fallbackSrc={src} className={className} title={title} />;
-  return <CoverImage src={highResolution && src ? src + '&highResolution=true' : src}
+  return <CoverImage src={src && (highResolution ? src + '&highResolution=true' : gridThumbnail ? src + '&thumbnail=true' : src)}
     fallbackSrc={highResolution ? src : undefined} className={className} title={title} gridThumbnail={gridThumbnail} priority={priority} />;
 }
 

@@ -3,11 +3,14 @@
 
 import argparse
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, start_app, synthetic_png, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, drop_reader_visibility_schema, start_app, synthetic_png, wait_for_server, webp_dimensions
+from migrations_smoke import run_migrations, verified_snapshot
 from t08_reader_offsets import write_archive
 
 
@@ -328,6 +331,100 @@ def verify_page_review(executable, fixture):
     print("Page review passed partial starts, explicit folder ranges, chapter gaps, hidden pages, physical progress, and shared reader delivery.")
 
 
+def verify_visible_counts_upgrade(executable, fixture):
+    primary = fixture / "media" / "primary"
+    folder = primary / "Counted Chapter"
+    folder.mkdir(parents=True)
+    write_archive(folder / "Counted Chapter Ch.01.cbz", [
+        ("00-cover.png", 80), ("01.png", 81), ("02-bonus/01.png", 82),
+        ("02-bonus/02.png", 83), ("03.png", 84), ("04.png", 85),
+    ])
+    (folder / "cover.png").write_bytes(synthetic_png(20, 50, 90, 900, 1350))
+    data = fixture / "data"
+    password = uuid4().hex
+
+    def get(browser, path):
+        return json.loads(browser.request(path, 200))
+
+    def put(browser, path, payload):
+        return json.loads(browser.request(path, 200, method="PUT", token=browser.csrf(), body=payload))
+
+    def check_counts(browser):
+        item, = browser.files(root, "?view=library")["items"]
+        chapter, = get(browser, f"{base}/chapters?published=true")["items"]
+        web_reader = get(browser, web_url)
+        mobile = get(browser, mobile_url)
+        assert item["pageCount"] == 6 and chapter["pageCount"] == web_reader["pageCount"] == mobile["pageCount"] == 3
+        assert web_reader["progress"]["pageIndex"] == 1
+        assert get(browser, f"{base}/details?published=true")["reading"]["pageCount"] == 3
+        assert browser.request(mobile_url + f"/pages/1?revision={mobile['pageRevision']}", 200) == synthetic_png(84, 30, 40)
+        return mobile["pageRevision"]
+
+    with start_app(executable, data, primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        file, = owner.files(root, "?view=all")["items"]
+        content, series = file["contentId"], file["seriesKey"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{series}"
+        cover_url = base + "/cover"
+        thumbnail_url = cover_url + "?thumbnail=true"
+        review_url = f"{base}/release-layouts/page-review/{content}?file={file['id']}"
+        web_url = f"/api/reader/{content}?root={root}&series={series}&file={file['id']}"
+        mobile_url = f"/api/yomi/v1/chapters/{root}/{content}"
+        put(owner, base + "/metadata", {"title": "Counted Chapter", "kind": "manga"})
+        original = owner.request(cover_url, 200)
+        original_tag = owner.headers["ETag"]
+        thumbnail = owner.request(thumbnail_url, 200)
+        thumbnail_tag = owner.headers["ETag"]
+        assert webp_dimensions(thumbnail) == (341, 512) and len(thumbnail) < len(original)
+        assert thumbnail_tag != original_tag
+        assert not owner.request(thumbnail_url, 304, headers={"If-None-Match": thumbnail_tag})
+        assert owner.request(cover_url, 200, headers={"If-None-Match": thumbnail_tag}) == original
+        with closing(sqlite3.connect(data / "cover-cache.sqlite")) as cache:
+            assert cache.execute("SELECT length(thumbnail_data) FROM image WHERE thumbnail_etag = ?", (thumbnail_tag.strip('"'),)).fetchone() == (len(thumbnail),)
+
+        review = get(owner, review_url)["review"]
+        saved = put(owner, review_url, {"manifest": review["manifest"], "revision": review["revision"], "marks": [
+            {"index": 1, "hidden": True}, {"index": 2, "extrasEnd": 3}, {"index": 3, "hidden": True},
+        ]})
+        put(owner, f"/api/reader/{content}/progress", {"pageIndex": 4, "baseRevision": 0, "updateId": str(uuid4())})
+        mobile_revision = check_counts(owner)
+        owner.request(base + "/cover-upload?published=true", 204, method="PUT", token=owner.csrf(),
+                      body=synthetic_png(240, 160, 80, 900, 1350))
+        new_thumbnail = owner.request(thumbnail_url, 200, headers={"If-None-Match": thumbnail_tag})
+        new_tag = owner.headers["ETag"]
+        assert new_thumbnail != thumbnail and webp_dimensions(new_thumbnail) == (341, 512)
+
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
+        physical = database.execute("SELECT page_index, page_count, revision FROM reading_progress").fetchall()
+        drop_reader_visibility_schema(database)
+        database.execute("DELETE FROM schema_migration WHERE version = 107")
+    with closing(sqlite3.connect(data / "cover-cache.sqlite")) as cache, cache:
+        cache.execute("ALTER TABLE image DROP COLUMN thumbnail_data")
+        cache.execute("ALTER TABLE image DROP COLUMN thumbnail_etag")
+
+    run_migrations(executable, data)
+    verified_snapshot(data, 106, 107)
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        assert database.execute("SELECT page_index, page_count, revision FROM reading_progress").fetchall() == physical
+        assert database.execute("SELECT physical_count, visible_count FROM reader_review_projection").fetchall() == [(6, 3)]
+        assert database.execute("SELECT first_page, last_page FROM reader_review_hidden_range").fetchall() == [(1, 3)]
+    with start_app(executable, data, primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        assert check_counts(owner) == mobile_revision
+        assert get(owner, review_url)["review"] == saved
+        assert owner.request(thumbnail_url, 200) == new_thumbnail and owner.headers["ETag"] == new_tag
+        put(owner, review_url, {"manifest": saved["manifest"], "revision": saved["revision"], "marks": []})
+        assert get(owner, f"{base}/chapters?published=true")["items"][0]["pageCount"] == 6
+        assert get(owner, web_url)["progress"]["pageIndex"] == 4
+    print("Visibility backfill retained saved reading positions and mobile revision. Cover renditions survived upgrades and revalidated independently.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
@@ -335,3 +432,4 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="yomi-t18-") as directory:
         verify(str(args.app.resolve()), Path(directory) / "layout")
         verify_page_review(str(args.app.resolve()), Path(directory) / "page-review")
+        verify_visible_counts_upgrade(str(args.app.resolve()), Path(directory) / "visible-counts")

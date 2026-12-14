@@ -121,12 +121,14 @@ internal sealed partial class LibraryStore
         command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + "), volume_archive AS (" + GroupVolumeArchives
             + "), readable AS (" + ReadableGroupFiles + SeriesVisibility(published) + $$"""
             )
-            SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, COALESCE(p.page_count, content.archive_page_count),
+            SELECT f.content_id, MIN(f.relative_path), f.extension, {{ReaderDisplayPageIndex("f.content_id", "p.page_index", "visibility")}},
+                COALESCE(visibility.visible_count, p.page_count, content.archive_page_count),
                 NOT EXISTS(SELECT 1 FROM covered c WHERE c.content_id = f.content_id AND c.volume = $volume),
                 COALESCE(preference.content_id = f.content_id, 0),
                 COALESCE(content.manual_volume = $volume, 0)
             FROM volume_archive a JOIN readable f ON f.content_id = a.content_id
             JOIN library_content content ON content.id = f.content_id
+            LEFT JOIN active_reader_review_projection visibility ON visibility.content_id = f.content_id
             LEFT JOIN reading_progress p ON p.content_id = f.content_id AND p.owner_id = $owner
                 AND {{ReadingActivity("p")}}
             LEFT JOIN volume_file_preference preference ON preference.owner_id = $owner AND preference.root_id = $root

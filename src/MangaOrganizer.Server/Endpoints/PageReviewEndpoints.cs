@@ -44,7 +44,7 @@ internal static class PageReviewEndpoints
             if (marks.Select(mark => mark.Index).Distinct().Count() != marks.Length ||
                 marks.Where(mark => mark.Chapter is not null).GroupBy(mark => mark.Chapter).Any(group => group.Count() > 1))
                 return Results.BadRequest(new { message = "Use each chapter number once in this file." });
-            if (ArchivePageReview.Create(change.Manifest, marks).VisiblePages(0, book.Pages.Count).Length == 0)
+            if (ArchivePageReview.Create(change.Manifest, marks).BuildVisibility(book.Pages.Count)?.VisibleCount == 0)
                 return Results.BadRequest(new { message = "Keep at least one page visible in this file." });
             var saved = store.SavePageReview(root, seriesKey.ToLowerInvariant(), book, contentId, change.Revision, marks);
             return saved is not null ? Results.Ok(saved) : Changed();

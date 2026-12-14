@@ -23,8 +23,10 @@ internal sealed partial class LibraryStore
             GROUP BY a.volume
         ), chapter_status AS (
             SELECT volume, SUM(completed) AS read_count, COUNT(*) AS chapter_count,
-                CASE WHEN COUNT(*) = COUNT(CASE WHEN NOT from_volume_archive AND NOT mapped THEN page_count END)
-                    THEN SUM(page_count) END AS page_count,
+                {{(progressOnly ? "NULL" : """
+                    CASE WHEN COUNT(*) = COUNT(CASE WHEN NOT from_volume_archive AND NOT mapped THEN page_count END)
+                        THEN SUM(page_count) END
+                    """)}} AS page_count,
                 MAX(NOT missing) AS owned, MIN(completed) AS completed
             FROM catalog GROUP BY volume
         ), volume_numbers AS (

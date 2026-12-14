@@ -281,12 +281,14 @@ internal sealed partial class LibraryStore
         command.CommandText = $$"""
             WITH reading_locations AS (
                 SELECT p.content_id, COALESCE(m.title, f.series_title, f.relative_path) AS title, f.root_id, f.series_key,
-                    r.last_scanned_at, p.page_index, p.page_count, p.updated_at, f.id, p.completed, p.resume_at_ending, cm.metadata_id,
+                    r.last_scanned_at, {{ReaderDisplayPageIndex("p.content_id", "p.page_index", "visibility")}} AS page_index,
+                    COALESCE(visibility.visible_count, p.page_count) AS page_count, p.updated_at, f.id, p.completed, p.resume_at_ending, cm.metadata_id,
                     ROW_NUMBER() OVER (PARTITION BY p.content_id ORDER BY r.state = 'complete' DESC, f.relative_path, f.root_id) AS location,
                     NULL AS window_id, NULL AS chapter, NULL AS volume, NULL AS release_id, NULL AS node
                 FROM reading_progress p JOIN library_file f ON f.content_id = p.content_id
                 JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
                 LEFT JOIN content_metadata cm ON cm.content_id = f.content_id LEFT JOIN series_metadata m ON m.id = cm.metadata_id
+                LEFT JOIN active_reader_review_projection visibility ON visibility.content_id = p.content_id
                 WHERE p.owner_id = $owner AND {{ReadingActivity("p")}}
                     AND f.extension IN ('cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'images') AND r.state <> 'unavailable'
                     {{SeriesVisibility(true)}}

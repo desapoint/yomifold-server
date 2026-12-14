@@ -8,20 +8,25 @@ internal sealed record ReviewedPage(int Index, string? Chapter = null, int? Chap
 internal sealed record ReviewedChapterPage(string Volume, string Chapter, int First, int? Last);
 internal sealed record ArchivePageReview(string Manifest, string Revision, ReviewedPage[] Marks)
 {
-    internal string VisibilityRevision => Create(Manifest, Marks.Where(mark => mark.Hidden || mark.ExtrasEnd.HasValue)
-        .Select(mark => new ReviewedPage(mark.Index, ExtrasEnd: mark.ExtrasEnd, Hidden: mark.Hidden)).ToArray()).Revision;
-
-    public int[] VisiblePages(int first, int count)
+    public ReaderPageVisibility? BuildVisibility(int count)
     {
-        var excluded = new HashSet<int>();
-        foreach (var mark in Marks)
+        var exclusions = Marks.Where(mark => mark.Hidden || mark.ExtrasEnd.HasValue)
+            .OrderBy(mark => mark.Index).Select(mark => new ReviewedPage(mark.Index, ExtrasEnd: mark.ExtrasEnd, Hidden: mark.Hidden)).ToArray();
+        if (exclusions.Length == 0) return null;
+
+        var ranges = new List<HiddenPageRange>();
+        foreach (var mark in exclusions)
         {
-            if (mark.Hidden) excluded.Add(mark.Index);
-            if (mark.ExtrasEnd is { } end)
-                for (var page = Math.Max(first, mark.Index); page <= Math.Min(end, first + count - 1); page++)
-                    excluded.Add(page);
+            var last = Math.Min(mark.ExtrasEnd ?? mark.Index, count - 1);
+            if (mark.Index > last) continue;
+            if (ranges.Count > 0 && mark.Index <= ranges[^1].Last + 1)
+                ranges[^1] = ranges[^1] with { Last = Math.Max(last, ranges[^1].Last) };
+            else
+                ranges.Add(new(mark.Index, last));
         }
-        return Enumerable.Range(first, count).Where(page => !excluded.Contains(page)).ToArray();
+        if (ranges.Count == 0) return null;
+        return new(Manifest, Create(Manifest, exclusions).Revision, count,
+            count - ranges.Sum(range => range.Last - range.First + 1), [.. ranges]);
     }
 
     internal static ArchivePageReview Create(string manifest, ReviewedPage[] marks) =>
@@ -30,27 +35,6 @@ internal sealed record ArchivePageReview(string Manifest, string Revision, Revie
 
 internal sealed partial class LibraryStore
 {
-    private static string ReaderExcludedPageCount(string content, string first, string last) => $"""
-        COALESCE((SELECT SUM(MIN(hidden.last_page, {last}) - MAX(hidden.first_page, {first}) + 1)
-            FROM reader_review_excluded_ranges hidden
-            WHERE hidden.content_id = {content} AND hidden.first_page <= {last} AND hidden.last_page >= {first}), 0)
-        """;
-
-    public ArchivePageReview? ReadCurrentPageVisibility(string content)
-    {
-        using var database = OpenDatabase();
-        using var command = database.CreateCommand();
-        command.Parameters.AddWithValue("$content", content);
-        command.Parameters.AddWithValue("$policy", BookReader.PageRevision);
-        command.CommandText = """
-            SELECT manifest.fingerprint FROM reader_page_manifest manifest
-            WHERE manifest.content_id = $content AND manifest.page_revision = $policy
-                AND EXISTS (SELECT 1 FROM reader_page_review mark WHERE mark.content_id = $content
-                    AND mark.manifest = manifest.fingerprint AND (mark.hidden OR mark.extras_end IS NOT NULL));
-            """;
-        return command.ExecuteScalar() is string hash ? ReadPageReview(command, content, hash) : null;
-    }
-
     public ArchivePageReview ReadPageReview(string content, string manifest)
     {
         using var database = OpenDatabase();
@@ -101,7 +85,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT volume, chapter, page_index, last_page FROM reader_review_chapter_ranges
+            SELECT volume, chapter, page_index, last_page FROM active_reader_review_chapters
             WHERE content_id = $content AND manifest = $manifest ORDER BY page_index;
             """;
         command.Parameters.AddWithValue("$content", content);
@@ -159,9 +143,11 @@ internal sealed partial class LibraryStore
             SELECT $work, '', volume, chapter, 'chapter' FROM reader_page_review WHERE content_id = $content AND chapter IS NOT NULL;
             """;
         command.ExecuteNonQuery();
+        var review = ArchivePageReview.Create(book.Manifest.Fingerprint, ordered);
+        WritePageReviewProjection(database, transaction, content, book.Pages.Count, review);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
-        return ArchivePageReview.Create(book.Manifest.Fingerprint, ordered);
+        return review;
     }
 
     private static void MoveReviewedPageChaptersToVolume(SqliteCommand command)

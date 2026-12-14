@@ -153,8 +153,6 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
     internal ReaderManifest? CachedManifest(string contentId) =>
         manifests.TryGetValue<ReaderManifest>(contentId, out var manifest) ? manifest : null;
 
-    internal ReaderManifest? ReadIndexedDeliveryManifest(string contentId) => IndexedManifest(contentId);
-
     private ReaderManifest? IndexedManifest(string contentId)
     {
         var cached = CachedManifest(contentId);

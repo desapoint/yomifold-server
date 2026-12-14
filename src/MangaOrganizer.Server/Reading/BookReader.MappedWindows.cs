@@ -73,7 +73,7 @@ internal sealed partial class BookReader
             if (review is null) return null;
             var visible = review.VisiblePages(0, anchor.Pages.Count);
             if (visible.Length == 0) return null;
-            return new(WindowHash($"archive:{content}")[..32], WindowHash(review.VisibilityRevision), source, content,
+            return new(WindowHash($"archive:{content}")[..32], WindowHash(review.Revision), source, content,
                 request, anchor.Title, 0, PhysicalPages(visible, anchor, content), null, null, null);
         }
 
@@ -87,7 +87,7 @@ internal sealed partial class BookReader
         var visiblePages = review is null ? Enumerable.Range(span.FirstPage, count).ToArray() : review.VisiblePages(span.FirstPage, count);
         if (visiblePages.Length == 0) return null;
         var pages = PhysicalPages(visiblePages, anchor, content);
-        var visibility = review is not null ? ":" + review.VisibilityRevision : "";
+        var visibility = review is not null ? ":" + review.Revision : "";
         return new(WindowHash($"chapter:{content}:{span.ChapterId}")[..32],
             WindowHash($"{anchor.Manifest.Fingerprint}:{span.ChapterId}:{span.FirstPage}:{span.LastPage}{visibility}"),
             source, content, new(span.Chapter, span.Volume.Length == 0 ? null : span.Volume, null, null),

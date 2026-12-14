@@ -99,8 +99,20 @@ class Browser:
             time.sleep(0.25)
 
 
+def drop_reader_visibility_schema(database):
+    database.execute("DROP VIEW IF EXISTS active_reader_review_chapters")
+    database.execute("DROP VIEW IF EXISTS active_reader_review_projection")
+    database.execute("DROP TABLE IF EXISTS reader_review_chapter_count")
+    database.execute("DROP TABLE IF EXISTS reader_review_hidden_range")
+    database.execute("DROP TABLE IF EXISTS reader_review_projection")
+    columns = {row[1] for row in database.execute("PRAGMA table_info(series_cover_preference)")}
+    for column in {"thumbnail_data", "thumbnail_etag"}.intersection(columns):
+        database.execute(f"ALTER TABLE series_cover_preference DROP COLUMN {column}")
+
+
 def drop_yomi_registry_schema(database):
     # Synthetic downgrades through version 99 also remove the later release tables.
+    drop_reader_visibility_schema(database)
     database.execute("DROP VIEW IF EXISTS reader_review_excluded_ranges")
     database.execute("DROP VIEW IF EXISTS reader_review_chapter_ranges")
     database.execute("DROP VIEW IF EXISTS active_reader_page_review")
