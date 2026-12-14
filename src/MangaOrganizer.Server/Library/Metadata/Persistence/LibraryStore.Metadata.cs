@@ -47,7 +47,9 @@ internal sealed record LibraryChapter(string? Volume, string Chapter, string? Co
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool VolumeLinked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChapterId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Provisional = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ProvisionalSlot = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ProvisionalSlot = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AbsoluteChapter = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VolumeChapter = null);
 internal sealed record SeriesReading(string ContentId, string RelativePath, int? PageIndex, int? PageCount, bool HasFinishedFile,
     string? FileId = null, string? SeriesKey = null, bool AtEnding = false);
 internal sealed record VolumeReading(string Volume, string ContentId, int ReleaseCount,

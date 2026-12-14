@@ -68,7 +68,7 @@ internal sealed partial class LibraryStore
         foreach (var (content, manifest, count) in sources)
         {
             command.Parameters.Clear();
-            var review = ReadPageReview(command, content, manifest);
+            var review = ReadPageReview(command, content, manifest, includeSkippedStart: false);
             WritePageReviewProjection(database, transaction, content, count, review);
         }
     }

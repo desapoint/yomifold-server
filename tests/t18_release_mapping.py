@@ -401,13 +401,13 @@ def verify_visible_counts_upgrade(executable, fixture):
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
         physical = database.execute("SELECT page_index, page_count, revision FROM reading_progress").fetchall()
         drop_reader_visibility_schema(database)
-        database.execute("DELETE FROM schema_migration WHERE version = 107")
+        database.execute("DELETE FROM schema_migration WHERE version > 106")
     with closing(sqlite3.connect(data / "cover-cache.sqlite")) as cache, cache:
         cache.execute("ALTER TABLE image DROP COLUMN thumbnail_data")
         cache.execute("ALTER TABLE image DROP COLUMN thumbnail_etag")
 
     run_migrations(executable, data)
-    verified_snapshot(data, 106, 107)
+    verified_snapshot(data, 106, 108)
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
         assert database.execute("SELECT page_index, page_count, revision FROM reading_progress").fetchall() == physical
         assert database.execute("SELECT physical_count, visible_count FROM reader_review_projection").fetchall() == [(6, 3)]
@@ -507,6 +507,97 @@ def verify_atomic_review_renumber(executable, fixture):
     print("Simple mapping renumbered reviewed chapters atomically across files and rejected stale or duplicate changes.")
 
 
+def verify_simple_continuation(executable, fixture):
+    primary = fixture / "media" / "primary"
+    folder = primary / "Continuous Story"
+    folder.mkdir(parents=True)
+    for volume in (1, 2):
+        write_archive(folder / f"Continuous Story Vol.0{volume}.cbz", [(f"{page:02}.png", volume * 10 + page) for page in range(5)])
+    password = uuid4().hex
+    data = fixture / "data"
+
+    def get(path, token=None):
+        return json.loads(owner.request(path, 200, bearer=token))
+
+    def save(file, marks):
+        path = f"{reviews}/{file['contentId']}?file={file['id']}"
+        previous = get(path)["review"]
+        return json.loads(owner.request(path, 200, method="PUT", token=owner.csrf(), body={
+            "manifest": previous["manifest"], "revision": previous["revision"], "marks": marks,
+        }))
+
+    def web_reader():
+        return get(f"/api/reader/{first['contentId']}?root={root}&series={series}&file={first['id']}&bounded=true&chapter=3&volume=1")
+
+    def verify_bytes(window, route, expected):
+        for index, value in enumerate(expected):
+            assert owner.request(route(index), 200) == synthetic_png(value, 30, 40), window
+
+    with start_app(executable, data, primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        first, second = sorted(owner.files(root, "?view=all")["items"], key=lambda file: file["relativePath"])
+        series = first["seriesKey"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{series}"
+        reviews = base + "/release-layouts/page-review"
+        owner.request(base + "/metadata", 200, method="PUT", token=owner.csrf(), body={"title": "Continuous Story", "kind": "manga"})
+        save(first, [{"index": 0, "chapter": "2"}, {"index": 3, "chapter": "3"}])
+        assert get(reviews + "/mapping")["joins"] == []
+        save(second, [{"index": 0, "chapter": "4"}, {"index": 2, "chapter": "5", "chapterEnd": 4}])
+        assert web_reader()["pageCount"] == 2
+
+        third_path = folder / "Continuous Story Vol.03.cbz"
+        write_archive(third_path, [("Ch.1/01.png", 31), ("Ch.1/02.png", 32), ("Ch.2/01.png", 33), ("Ch.2/02.png", 34)])
+        owner.scan(root)
+        third = next(file for file in owner.files(root, "?view=all")["items"] if Path(file["relativePath"]).name == third_path.name)
+        owner.request(base + "/association", 204, method="POST", token=owner.csrf(),
+                      body={"fileId": third["id"], "contentId": third["contentId"]})
+
+        second_marks = [{"index": 0, "skippedStart": True}, {"index": 1, "hidden": True},
+                        {"index": 2, "chapter": "4", "chapterEnd": 4}]
+        assert save(second, second_marks)["marks"][0]["skippedStart"]
+        mapping = get(reviews + "/mapping")
+        join, = mapping["joins"]
+        assert (join["start"]["chapter"], join["next"]["chapter"], join["visibleCount"], join["files"]) == (
+            "3", "4", 3, [first["id"], second["id"]]), mapping
+        assert [(start["chapter"], start["absolute"], start["relative"]) for start in mapping["starts"]
+                if start["file"] == third["id"]] == [("1", "5", "1"), ("2", "6", "2")], mapping
+        counts = get(base + "/chapters?published=true")["items"]
+        assert next(chapter for chapter in counts if chapter["chapter"] == "3")["pageCount"] == 3, counts
+        web = web_reader()
+        assert web["pageCount"] == 3 and web["mapping"]["chapter"] == "3", web
+        verify_bytes(web, lambda index: web["mapping"]["endpoint"] + f"/pages/{index}" + web["mapping"]["query"], [13, 14, 20])
+        next_route = get(web["mapping"]["endpoint"] + "/ending" + web["mapping"]["query"])["next"]
+        assert next_route["contentId"] == second["contentId"] and next_route["chapter"] == "4", next_route
+
+        token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        catalog = f"/api/yomi/v1/series/{root}/{series}"
+        item = next(chapter for chapter in get(catalog, token)["chapters"] if chapter["chapter"] == "3")
+        mobile = f"/api/yomi/v1/chapters/{root}/{item['contentId']}"
+        manifest = get(mobile, token)
+        assert manifest["pageCount"] == 3
+        for index, value in enumerate((13, 14, 20)):
+            assert owner.request(mobile + f"/pages/{index}?revision={manifest['pageRevision']}", 200, bearer=token) == synthetic_png(value, 30, 40)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT dirty, json_array_length(plan, '$.joins') FROM simple_chapter_mapping WHERE series_key = ?",
+                                    (series,)).fetchone() == (0, 1)
+
+    with start_app(executable, data, primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        assert get(reviews + "/mapping") == mapping
+        assert get(mobile, token) == manifest
+        save(first, [{"index": 0, "chapter": "2"}, {"index": 3, "chapter": "3", "chapterEnd": 4}])
+        assert get(reviews + "/mapping")["joins"] == []
+        assert web_reader()["pageCount"] == 2
+        owner.request(mobile + f"/pages/2?revision={manifest['pageRevision']}", 409, bearer=token)
+    print("Simple mapping persisted a cross-volume chapter, honored a removed start and ending, and shared exact pages with Web and Yomi.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
@@ -516,3 +607,4 @@ if __name__ == "__main__":
         verify_page_review(str(args.app.resolve()), Path(directory) / "page-review")
         verify_visible_counts_upgrade(str(args.app.resolve()), Path(directory) / "visible-counts")
         verify_atomic_review_renumber(str(args.app.resolve()), Path(directory) / "chapter-rename")
+        verify_simple_continuation(str(args.app.resolve()), Path(directory) / "chapter-continuation")

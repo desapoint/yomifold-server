@@ -18,8 +18,17 @@ internal static class PageReviewEndpoints
             return revisions == true ? Results.Ok(store.ReadSeriesPageReviewSnapshots(root, series)) : Results.Ok(store.ReadSeriesPageReviews(root, series));
         });
 
+        review.MapGet("/mapping", (Guid root, string seriesKey, BookReader books) =>
+        {
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
+            var mapping = books.ReadSimpleChapterMapping(root, seriesKey.ToLowerInvariant());
+            return Results.Ok(new { mapping.Files, mapping.Starts, Joins = mapping.Joins.Select(join =>
+                new { join.Start, join.Next, join.VisibleCount, Files = join.Runs.Select(run => run.File),
+                    Ranges = join.Runs.Select(run => new { run.File, run.Manifest, run.First, run.Count }) }) });
+        });
+
         review.MapPut("/chapter-numbers", async (Guid root, string seriesKey, PageChapterRename?[] changes,
-            HttpContext context, IAntiforgery antiforgery, LibraryStore store) =>
+            HttpContext context, IAntiforgery antiforgery, LibraryStore store, BookReader books, CancellationToken cancellationToken) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
             if (!await antiforgery.IsRequestValidAsync(context) || changes.Length is < 1 or > ReleaseLayout.MaxItems ||
@@ -36,6 +45,7 @@ internal static class PageReviewEndpoints
                 Chapters = change!.Chapters.Select(chapter => chapter with { Label = BookNumbers.ChapterLabel(chapter.Label) }).ToArray(),
             }).ToArray();
             var result = store.RenameReviewedChapters(root, seriesKey.ToLowerInvariant(), normalized);
+            if (result.Reviews is not null) books.RebuildSimpleChapterMapping(root, seriesKey.ToLowerInvariant(), cancellationToken);
             return result.Reviews is { } saved ? Results.Ok(saved) : result.Error is { } error
                 ? Results.BadRequest(new { message = error }) : Changed();
         }).WithMetadata(new RequestSizeLimitAttribute(2 * 1024 * 1024));
@@ -74,6 +84,7 @@ internal static class PageReviewEndpoints
             if (ArchivePageReview.Create(change.Manifest, marks).BuildVisibility(book.Pages.Count)?.VisibleCount == 0)
                 return Results.BadRequest(new { message = "Keep at least one page visible in this file." });
             var saved = store.SavePageReview(root, seriesKey.ToLowerInvariant(), book, contentId, change.Revision, marks);
+            if (saved is not null) books.RebuildSimpleChapterMapping(root, seriesKey.ToLowerInvariant(), cancellation);
             return saved is not null ? Results.Ok(saved) : Changed();
 
             bool SavedEnding(int index, int? ending)
@@ -116,7 +127,8 @@ internal static class PageReviewEndpoints
     private static bool ValidMark(ReviewedPage? mark, ReaderBook book, Func<int, int?, bool> savedEnding)
     {
         if (mark is null || mark.Index < 0 || mark.Index >= book.Pages.Count ||
-            mark.Chapter is null && (mark.ChapterEnd.HasValue || !mark.Hidden && !mark.ExtrasEnd.HasValue) ||
+            mark.SkippedStart && (mark.Index != 0 || mark.Chapter is not null) ||
+            mark.Chapter is null && (mark.ChapterEnd.HasValue || !mark.Hidden && !mark.ExtrasEnd.HasValue && !mark.SkippedStart) ||
             mark.Chapter is { } chapter && !BookNumbers.IsNumber(chapter)) return false;
         return (mark.ChapterEnd == book.Pages.Count - 1 || FolderEnd(mark.ChapterEnd) || savedEnding(mark.Index, mark.ChapterEnd))
             && FolderEnd(mark.ExtrasEnd);

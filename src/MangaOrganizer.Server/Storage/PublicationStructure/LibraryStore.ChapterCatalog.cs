@@ -37,11 +37,18 @@ internal sealed partial class LibraryStore
         """;
 
     private static string ReviewedChapterPages => $$"""
-        reviewed_ranges AS MATERIALIZED (
+        joined_ranges AS MATERIALIZED (
+            SELECT joined.value ->> '$.start.content' AS content_id, joined.value ->> '$.start.manifest' AS manifest,
+                joined.value ->> '$.start.index' AS page_index, joined.value ->> 'visibleCount' AS visible_count
+            FROM simple_chapter_mapping mapping, json_each(mapping.plan, '$.joins') joined
+            WHERE mapping.root_id = $root AND mapping.series_key = $series AND NOT mapping.dirty
+        ), reviewed_ranges AS MATERIALIZED (
             SELECT mark.content_id, mark.chapter, COALESCE(link.volume, mark.volume) AS volume,
-                mark.visible_count AS confirmed_count
+                COALESCE(joined.visible_count, mark.visible_count) AS confirmed_count
             FROM active_reader_review_chapters mark JOIN readable USING(content_id)
             LEFT JOIN ({{VolumeLinks}}) link ON mark.volume = '' AND link.chapter = mark.chapter
+            LEFT JOIN joined_ranges joined ON joined.content_id = mark.content_id AND joined.manifest = mark.manifest
+                AND joined.page_index = mark.page_index
         ),
         """;
 
@@ -171,8 +178,19 @@ internal sealed partial class LibraryStore
     private static string ListedChapterCatalog(bool published, bool includeEstimates = false) =>
         ChapterCatalog(published, includeManualCompletion: includeEstimates) + (includeEstimates ? ProvisionalNumberingSql : "") + $$"""
         , volume_links AS ({{VolumeLinks}}),
+        simple_numbers AS MATERIALIZED (
+            SELECT COALESCE(start.value ->> 'volume', '') AS volume, start.value ->> 'chapter' AS chapter,
+                MIN(start.value ->> 'absolute') AS absolute_chapter, MIN(start.value ->> 'relative') AS relative_chapter
+            FROM simple_chapter_mapping mapping, json_each(mapping.plan, '$.starts') start
+            WHERE mapping.root_id = $root AND mapping.series_key = $series AND NOT mapping.dirty AND {{(published ? "1" : "0")}}
+            GROUP BY volume, chapter HAVING COUNT(DISTINCT start.value ->> 'absolute') = 1
+        ), absolute_labels AS (
+            SELECT COALESCE(numbers.absolute_chapter, labels.chapter) AS chapter FROM labels
+            LEFT JOIN simple_numbers numbers USING(volume, chapter)
+        ),
         ranked AS (
             SELECT catalog.*, volume_links.chapter IS NOT NULL AS volume_linked,
+                NULLIF(simple_numbers.absolute_chapter, catalog.chapter) AS absolute_chapter, simple_numbers.relative_chapter,
                 {{(includeEstimates ? "logical.completed OR (catalog.manual_completed IS NULL AND EXISTS(SELECT 1 FROM estimated_read e WHERE e.chapter = catalog.chapter))" : "logical.completed")}} AS logical_completed,
                 ROW_NUMBER() OVER (
                     PARTITION BY COALESCE(catalog.canonical_id, json_array(catalog.volume, catalog.chapter))
@@ -180,10 +198,12 @@ internal sealed partial class LibraryStore
                         chapter_sort(catalog.chapter), chapter_sort(catalog.volume), catalog.chapter, catalog.volume
                 ) AS representative
             FROM catalog LEFT JOIN volume_links USING(volume, chapter)
+            LEFT JOIN simple_numbers ON simple_numbers.volume = catalog.volume AND simple_numbers.chapter = catalog.chapter
             JOIN catalog_logical logical ON logical.identity = COALESCE(catalog.canonical_id, json_array(catalog.volume, catalog.chapter))
             LEFT JOIN canonical_chapter anchor ON anchor.id = catalog.canonical_id
             WHERE ($filterVolume IS NULL OR catalog.volume = $filterVolume)
-                AND ($search = '' OR instr(catalog.chapter, $search) > 0 OR instr(catalog.volume, $search) > 0
+                AND ($search = '' OR instr(catalog.chapter, $search) > 0 OR instr(simple_numbers.absolute_chapter, $search) > 0
+                    OR instr(catalog.volume, $search) > 0
                     OR title_contains(COALESCE(catalog.title, ''), $search))
         ), listed AS (
             SELECT * FROM ranked WHERE representative = 1
@@ -192,9 +212,9 @@ internal sealed partial class LibraryStore
 
     private const string ChapterPageColumns = """
         volume, chapter, readable_count, content_id, missing, logical_completed, preferred, title,
-        mapped, page_count, from_volume_archive, page_index, volume_linked, canonical_id
+        mapped, page_count, from_volume_archive, page_index, volume_linked, canonical_id, absolute_chapter, relative_chapter
         """;
-    private const string ChapterPageOrder = " ORDER BY chapter_sort(chapter), chapter_sort(volume), chapter, volume LIMIT $limit OFFSET $offset;";
+    private const string ChapterPageOrder = " ORDER BY chapter_sort(COALESCE(absolute_chapter, chapter)), chapter_sort(volume), chapter, volume LIMIT $limit OFFSET $offset;";
 
     public CatalogPage<LibraryChapter>? ReadChapterCatalog(Guid root, string series, Guid owner, bool published, string? volume,
         string search, int offset, int limit, string? availability = null, string? reading = null, bool includeProvisional = false)
@@ -251,7 +271,8 @@ internal sealed partial class LibraryStore
             var pagesRead = readableCount == 1 && !mapped && !fromVolumeArchive ? ReadPages(pageCount, ReadInt(rows, 11), completed) : null;
             items.Add(new(label.Length == 0 ? null : label, rows.GetString(1), readableCount == 1 && !rows.IsDBNull(3) ? rows.GetString(3) : null,
                 readableCount, completed, ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), mapped, pageCount, fromVolumeArchive,
-                pagesRead, rows.GetBoolean(12), ReadText(rows, 13), !rows.IsDBNull(14), rows.IsDBNull(14) ? null : rows.GetInt64(14)));
+                pagesRead, rows.GetBoolean(12), ReadText(rows, 13), !rows.IsDBNull(16), rows.IsDBNull(16) ? null : rows.GetInt64(16),
+                ReadText(rows, 14), ReadText(rows, 15)));
         }
         return new(total, items);
     }
@@ -320,7 +341,7 @@ internal sealed partial class LibraryStore
             ), displayed AS (
                 SELECT {{ChapterPageColumns}}, NULL AS estimate_slot FROM listed {{filter}}
                 UNION ALL
-                SELECT '', chapter, 0, NULL, 0, completed, NULL, NULL, 0, NULL, 0, NULL, 0, NULL, slot
+                SELECT '', chapter, 0, NULL, 0, completed, NULL, NULL, 0, NULL, 0, NULL, 0, NULL, NULL, NULL, slot
                 FROM estimates
             )
             SELECT {{ChapterPageColumns}}, estimate_slot FROM displayed

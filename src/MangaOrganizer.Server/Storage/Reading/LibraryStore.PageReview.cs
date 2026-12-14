@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record ReviewedPage(int Index, string? Chapter = null, int? ChapterEnd = null, int? ExtrasEnd = null, bool Hidden = false);
+internal sealed record ReviewedPage(int Index, string? Chapter = null, int? ChapterEnd = null, int? ExtrasEnd = null, bool Hidden = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SkippedStart = false);
 internal sealed record ReviewedChapterPage(string Volume, string Chapter, int First, int? Last);
 internal sealed record PageChapterNumber(int Index, string Label, bool AddStart = false);
 internal sealed record PageChapterRename(string File, string Content, string Manifest, string Revision, PageChapterNumber[] Chapters);
@@ -46,18 +48,19 @@ internal sealed partial class LibraryStore
         return ReadPageReview(command, content, manifest);
     }
 
-    private static ArchivePageReview ReadPageReview(SqliteCommand command, string content, string manifest)
+    private static ArchivePageReview ReadPageReview(SqliteCommand command, string content, string manifest, bool includeSkippedStart = true)
     {
         if (!command.Parameters.Contains("$content")) command.Parameters.AddWithValue("$content", content);
         if (!command.Parameters.Contains("$manifest")) command.Parameters.AddWithValue("$manifest", manifest);
-        command.CommandText = """
-            SELECT page_index, chapter, chapter_end, extras_end, hidden FROM reader_page_review
+        var skipped = includeSkippedStart ? "skipped_start" : "0";
+        command.CommandText = $"""
+            SELECT page_index, chapter, chapter_end, extras_end, hidden, {skipped} FROM reader_page_review
             WHERE content_id = $content AND manifest = $manifest ORDER BY page_index;
             """;
         var marks = new List<ReviewedPage>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
-            marks.Add(new(rows.GetInt32(0), ReadText(rows, 1), ReadInt(rows, 2), ReadInt(rows, 3), rows.GetBoolean(4)));
+            marks.Add(new(rows.GetInt32(0), ReadText(rows, 1), ReadInt(rows, 2), ReadInt(rows, 3), rows.GetBoolean(4), rows.GetBoolean(5)));
         return ArchivePageReview.Create(manifest, [.. marks]);
     }
 
@@ -74,7 +77,7 @@ internal sealed partial class LibraryStore
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, series, published: true);
         command.CommandText = $$"""
-            SELECT content_id, page_index, chapter, chapter_end, extras_end, hidden, manifest
+            SELECT content_id, page_index, chapter, chapter_end, extras_end, hidden, manifest, skipped_start
             FROM active_reader_page_review review
             WHERE EXISTS (SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.content_id = review.content_id
                 AND {{GroupSeriesKeys}}{{SeriesVisibility(true)}})
@@ -86,7 +89,7 @@ internal sealed partial class LibraryStore
         {
             var content = rows.GetString(0);
             if (!marks.TryGetValue(content, out var review)) marks.Add(content, review = (rows.GetString(6), []));
-            review.Marks.Add(new(rows.GetInt32(1), ReadText(rows, 2), ReadInt(rows, 3), ReadInt(rows, 4), rows.GetBoolean(5)));
+            review.Marks.Add(new(rows.GetInt32(1), ReadText(rows, 2), ReadInt(rows, 3), ReadInt(rows, 4), rows.GetBoolean(5), rows.GetBoolean(7)));
         }
         return marks;
     }
@@ -128,7 +131,7 @@ internal sealed partial class LibraryStore
             var review = ReadPageReview(command, change.Content, change.Manifest);
             if (review.Revision != change.Revision) return new(null);
             if (starting is not null && (starting.Index != 0 || count == 0 || review.Marks.Any(mark =>
-                mark.Chapter is not null || mark.Index == 0 && (mark.Hidden || mark.ExtrasEnd is not null)))) return new(null);
+                mark.Chapter is not null || mark.Index == 0 && (mark.Hidden || mark.ExtrasEnd is not null || mark.SkippedStart)))) return new(null);
             var labels = change.Chapters.ToDictionary(chapter => chapter.Index, chapter => chapter.Label);
             if (change.Chapters.Where(chapter => !chapter.AddStart).Select(chapter => chapter.Index)
                 .Except(review.Marks.Where(mark => mark.Chapter is not null).Select(mark => mark.Index)).Any())
@@ -165,6 +168,7 @@ internal sealed partial class LibraryStore
             WritePageReviewProjection(database, transaction, change.Content, physicalCount, review);
             command.CommandText = RecordReviewedChapterLabels;
             command.ExecuteNonQuery();
+            MarkSimpleChapterMappingDirty(command);
         }
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
@@ -200,19 +204,26 @@ internal sealed partial class LibraryStore
         SELECT $work, '', volume, chapter, 'chapter' FROM reader_page_review WHERE content_id = $content AND chapter IS NOT NULL;
         """;
 
-    public ReviewedChapterPage[] ReadReviewedChapterPages(string content, string manifest)
+    public ReviewedChapterPage[] ReadReviewedChapterPages(string content, string manifest, out bool skippedStart)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
             SELECT volume, chapter, page_index, last_page FROM active_reader_review_chapters
-            WHERE content_id = $content AND manifest = $manifest ORDER BY page_index;
+            WHERE content_id = $content AND manifest = $manifest
+            UNION ALL SELECT volume, NULL, 0, NULL FROM active_reader_page_review
+            WHERE content_id = $content AND manifest = $manifest AND skipped_start ORDER BY page_index;
             """;
         command.Parameters.AddWithValue("$content", content);
         command.Parameters.AddWithValue("$manifest", manifest);
         var result = new List<ReviewedChapterPage>();
+        skippedStart = false;
         using var rows = command.ExecuteReader();
-        while (rows.Read()) result.Add(new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2), ReadInt(rows, 3)));
+        while (rows.Read())
+        {
+            if (rows.IsDBNull(1)) skippedStart = true;
+            else result.Add(new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2), ReadInt(rows, 3)));
+        }
         return [.. result];
     }
 
@@ -242,9 +253,10 @@ internal sealed partial class LibraryStore
         var end = command.Parameters.Add("$end", SqliteType.Integer);
         var extras = command.Parameters.Add("$extras", SqliteType.Integer);
         var hidden = command.Parameters.Add("$hidden", SqliteType.Integer);
+        var skipped = command.Parameters.Add("$skipped", SqliteType.Integer);
         command.CommandText = """
-            INSERT INTO reader_page_review(content_id, manifest, page_index, volume, chapter, chapter_end, extras_end, hidden)
-            VALUES ($content, $manifest, $index, $volume, $chapter, $end, $extras, $hidden);
+            INSERT INTO reader_page_review(content_id, manifest, page_index, volume, chapter, chapter_end, extras_end, hidden, skipped_start)
+            VALUES ($content, $manifest, $index, $volume, $chapter, $end, $extras, $hidden, $skipped);
             """;
         var ordered = marks.OrderBy(mark => mark.Index).ToArray();
         foreach (var mark in ordered)
@@ -254,6 +266,7 @@ internal sealed partial class LibraryStore
             end.Value = (object?)mark.ChapterEnd ?? DBNull.Value;
             extras.Value = (object?)mark.ExtrasEnd ?? DBNull.Value;
             hidden.Value = mark.Hidden;
+            skipped.Value = mark.SkippedStart;
             command.ExecuteNonQuery();
         }
 
@@ -262,6 +275,7 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
         var review = ArchivePageReview.Create(book.Manifest.Fingerprint, ordered);
         WritePageReviewProjection(database, transaction, content, book.Pages.Count, review);
+        MarkSimpleChapterMappingDirty(command);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
         return review;

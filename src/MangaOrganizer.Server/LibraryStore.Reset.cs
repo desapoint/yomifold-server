@@ -55,6 +55,7 @@ internal sealed partial class LibraryStore
         new("structure_path_snapshot", "Indexed structure path history", SelectedRoot, "root_id, location_id, revision"),
         new("structure_folder_context", "Indexed structure folder context", SelectedRoot, "root_id, relative_path"),
         new("yomi_catalog_projection", "Cached mobile chapter lists", SelectedRoot, "root_id, series_key"),
+        new("simple_chapter_mapping", "Resolved chapter page mappings", SelectedRoot, "root_id, series_key"),
         new("yomi_virtual_chapter", "Active mobile chapter links", SelectedRoot + " AND active", "root_id, id", "active = 0"),
         new("library_file", "Indexed files", SelectedRoot, "root_id, relative_path"),
         new("library_root", "Folder scan records", SelectedState, "id", ClearScanState),

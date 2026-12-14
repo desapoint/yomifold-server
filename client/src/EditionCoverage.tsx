@@ -609,6 +609,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
   const [editing, setEditing] = useState<ReleaseLabel | null>(null);
   const [renaming, setRenaming] = useState<Chapter | null>(null);
   const [filter, setFilter] = useState('');
+  const [relative, setRelative] = useState(false);
   const [filters, setFilters] = useState(defaultCoverageFilters);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -666,6 +667,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
           placeholder="Title, chapter or volume number" />
       </label>
       {published && <CoverageFilterControls filters={filters} onChange={next => { setFilters(next); query.setOffset(0); }} />}
+      {volume && (relative || pageItems.some(chapter => chapter.volumeChapter != null)) &&
+        <Button variant="secondary" aria-pressed={relative} onClick={() => setRelative(value => !value)}>Relative to volume</Button>}
       {hasReportedNumbers && <Button variant="secondary" icon={Link2}
         onClick={() => onAssignChapters({ chapters: [], batch: true, reportedTotal, targetVolume: volume ?? undefined })}>Assign chapter range</Button>}
       {published && <Button variant="secondary" icon={Plus} onClick={() => setDeclaring(true)}>Declare chapter</Button>}
@@ -693,7 +696,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
             checked={selection.selected.has(chapterSelectionId(chapter))} disabled={busy}
             onChange={() => selection.toggleRow(chapterSelectionId(chapter))}
             onRangeSelect={() => selection.toggleRow(chapterSelectionId(chapter), true)} />}
-          <div className="grid min-w-0"><strong>{/^\d/.test(chapter.chapter) ? `Chapter ${chapter.chapter}` : chapter.chapter}</strong>
+          <div className="grid min-w-0"><strong>{/^\d/.test(chapter.chapter)
+            ? `Chapter ${(relative ? chapter.volumeChapter : null) ?? chapter.absoluteChapter ?? chapter.chapter}` : chapter.chapter}</strong>
             {chapter.title && <span className="wrap-anywhere">{chapter.title}</span>}
             {chapter.provisional ? <span className="text-sm text-muted">Provisional · {chapter.completed ? 'Read' : 'Unread'}</span> : <span className="text-sm text-muted">
               {chapter.volume || chapter.fromVolumeArchive ? <>

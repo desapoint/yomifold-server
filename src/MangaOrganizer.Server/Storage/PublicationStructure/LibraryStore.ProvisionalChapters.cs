@@ -29,10 +29,10 @@ internal sealed partial class LibraryStore
 
     private const string IdentifiedProvisionalSlotsSql = """
         , identified_slots(slot) AS MATERIALIZED (
-            SELECT DISTINCT CAST(chapter AS INTEGER) - span.shift FROM labels JOIN number_spans span
+            SELECT DISTINCT CAST(chapter AS INTEGER) - span.shift FROM absolute_labels JOIN number_spans span
             WHERE chapter = CAST(CAST(chapter AS INTEGER) AS TEXT)
                 AND CAST(chapter AS INTEGER) BETWEEN span.slot + (span.label IS NOT NULL) + span.shift AND span.last_slot + span.shift
-            UNION SELECT edit.slot FROM numbering_edits edit JOIN labels ON labels.chapter = edit.label
+            UNION SELECT edit.slot FROM numbering_edits edit JOIN absolute_labels labels ON labels.chapter = edit.label
         )
         """;
 

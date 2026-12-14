@@ -99,7 +99,19 @@ class Browser:
             time.sleep(0.25)
 
 
+def drop_simple_chapter_mapping_schema(database):
+    triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND "
+                                "(name GLOB 'simple_chapter_mapping_*' OR name GLOB 'yomi_catalog_epoch_release_layout_*')").fetchall()
+    for (trigger,) in triggers:
+        database.execute(f'DROP TRIGGER "{trigger}"')
+    database.execute("DROP TABLE IF EXISTS simple_chapter_mapping")
+    for table, column in (("reader_page_review", "skipped_start"), ("yomi_virtual_chapter", "sequence_revision")):
+        if column in {row[1] for row in database.execute(f"PRAGMA table_info({table})")}:
+            database.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+
+
 def drop_reader_visibility_schema(database):
+    drop_simple_chapter_mapping_schema(database)
     database.execute("DROP VIEW IF EXISTS active_reader_review_chapters")
     database.execute("DROP VIEW IF EXISTS active_reader_review_projection")
     database.execute("DROP TABLE IF EXISTS reader_review_chapter_count")

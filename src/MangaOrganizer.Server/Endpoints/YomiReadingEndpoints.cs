@@ -158,6 +158,9 @@ internal static class YomiReadingEndpoints
             {
                 if (chapter is null) return ReaderEndpoints.Unavailable();
                 var span = chapter.Span;
+                if (span.Sequence is not null)
+                    return books.ReadYomiSimpleJoin(root, chapter) is { } joined
+                        ? Results.Ok(new { PageCount = joined.VisibleCount, PageRevision = chapter.Revision }) : ReaderEndpoints.Unavailable();
                 var source = books.Open(span.Content, cancellation, root: root, series: chapter.Series, publishedRoot: root);
                 if (source?.Manifest.Fingerprint != span.Manifest || span.First > source.Pages.Count - span.Count) return ReaderEndpoints.Unavailable();
                 return VisibleManifest(store.ReadCurrentPageVisibility(span.Content), span.First, span.Count, chapter.Revision);
@@ -191,6 +194,13 @@ internal static class YomiReadingEndpoints
             }
             if (chapter is null) return ReaderEndpoints.Unavailable();
             var span = chapter.Span;
+            if (span.Sequence is not null)
+            {
+                if (!chapter.Accepts(revision)) return Results.Conflict();
+                if (books.ReadYomiSimpleJoin(root, chapter) is not { } joined) return ReaderEndpoints.Unavailable();
+                return joined.Page(index) is { } page ? ReaderEndpoints.ReadPage(context, books, store, page.ContentId,
+                    page.Index, null, cancellation, publishedRoot: root, virtualManifest: page.Manifest) : Results.NotFound();
+            }
             var review = store.ReadCurrentPageVisibility(span.Content);
             if (review is not null)
                 return VisiblePage(context, books, store, root, span.Content, span.Manifest, review, span.First, span.Count,

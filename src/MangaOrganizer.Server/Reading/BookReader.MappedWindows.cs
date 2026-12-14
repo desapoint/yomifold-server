@@ -16,7 +16,7 @@ internal sealed record ReaderWindowRequest(string? Chapter, string? Volume, stri
 internal sealed record ReaderWindowPage(string? Occurrence, PhysicalReleasePage Physical);
 internal sealed record ReaderWindow(string Id, string Revision, ReaderSource Source, string Anchor, ReaderWindowRequest Route,
     string Label, int First, ReaderWindowPage[] Pages, string? Canonical, ReleaseSequenceKey? Sequence, string? Segment,
-    int? ReviewedLast = null)
+    int? ReviewedLast = null, ReaderContinuation? Following = null)
 {
     internal int FindPosition(ReaderWindowPage position)
     {
@@ -79,6 +79,21 @@ internal sealed partial class BookReader
 
         var requested = BookNumbers.ChapterLabel(request.Chapter!);
         var volume = request.Volume is null ? null : BookNumbers.Canonical(request.Volume);
+        var mapping = ReadSimpleChapterMapping(source.RootId, source.SeriesKey);
+        var join = mapping.Joins.FirstOrDefault(item => item.Start.File == source.FileId &&
+            item.Start.Manifest == anchor.Manifest.Fingerprint && item.Start.Chapter == requested &&
+            (volume is null || item.Start.Volume == volume));
+        if (join is not null && VerifySimpleJoin(source.RootId, source.SeriesKey, join))
+        {
+            var start = join.Start;
+            var next = join.Next;
+            var joinedPages = ReadSimpleWindowPages(join);
+            var following = new ReaderContinuation(next.Content, next.File, source.RootId, source.SeriesKey,
+                next.Volume, next.Chapter, false, Label: $"Chapter {next.Absolute}");
+            var id = start.Canonical is { } canonical ? $"chapter:{content}:{canonical}" : $"simple-chapter:{content}:{start.Index}";
+            return new(WindowHash(id)[..32], join.Revision, source, content, new(start.Chapter, start.Volume, null, null),
+                $"Chapter {start.Absolute}", start.Index, joinedPages, start.Canonical, null, null, Following: following);
+        }
         var spans = ReadLayoutSourceSpans(anchor, content, cancellationToken).Where(span =>
             span.Chapter == requested && (volume is null || span.Volume == volume)).ToArray();
         if (spans is not [var span] || span.FirstPage < 0 || span.LastPage < span.FirstPage || span.LastPage >= anchor.Pages.Count)
@@ -91,7 +106,8 @@ internal sealed partial class BookReader
         return new(WindowHash($"chapter:{content}:{span.ChapterId}")[..32],
             WindowHash($"{anchor.Manifest.Fingerprint}:{span.ChapterId}:{span.FirstPage}:{span.LastPage}{visibility}"),
             source, content, new(span.Chapter, span.Volume.Length == 0 ? null : span.Volume, null, null),
-            $"Chapter {span.Chapter}", span.FirstPage, pages, span.ChapterId, null, null,
+            $"Chapter {mapping.Starts.FirstOrDefault(start => start.File == source.FileId && start.Index == span.FirstPage)?.Absolute ?? span.Chapter}",
+            span.FirstPage, pages, span.ChapterId, null, null,
             ReviewedLast: review is not null ? span.LastPage : null);
     }
 
