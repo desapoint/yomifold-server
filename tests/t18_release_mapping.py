@@ -183,9 +183,122 @@ def verify(executable, fixture):
     print("T18 passed layout mapping, tag history, whole-volume assignment, alternate preference, and full archive reading.")
 
 
+def verify_page_review(executable, fixture):
+    primary = fixture / "media" / "primary"
+    folder = primary / "Page Review"
+    folder.mkdir(parents=True)
+    write_archive(folder / "Page Review Vol.01.cbz", [
+        ("00-cover.png", 61), ("10/01.png", 62), ("10/02.png", 63), ("20/01.png", 64),
+        ("20/02.png", 65), ("30/BONUS/01.png", 66), ("40/01.png", 67),
+    ])
+    password = uuid4().hex
+    with start_app(executable, fixture / "data", primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        file, = owner.files(root, "?view=all")["items"]
+        content, series = file["contentId"], file["seriesKey"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{series}"
+        source_url = f"{base}/release-layouts/page-review/{content}?file={file['id']}"
+        web_url = f"/api/reader/{content}?root={root}&series={series}&file={file['id']}"
+        mobile_url = f"/api/yomi/v1/chapters/{root}/{content}"
+
+        def get(path):
+            return json.loads(owner.request(path, 200))
+
+        def put(path, body, status=200):
+            result = owner.request(path, status, method="PUT", token=owner.csrf(), body=body)
+            return json.loads(result)
+
+        def chapter(label):
+            matches = [item for item in get(base + "/chapters?published=true")["items"] if item["chapter"] == label]
+            assert len(matches) == 1 and matches[0]["contentId"] == content, matches
+            return matches[0]
+
+        def save(review, marks, status=200):
+            return put(source_url, {"manifest": review["manifest"], "revision": review["revision"], "marks": marks}, status)
+
+        def mapped(book, resource):
+            return book["mapping"]["endpoint"] + "/" + resource + book["mapping"]["query"]
+
+        put(base + "/metadata", {"title": "Page Review", "kind": "manga", "totalChapters": 22})
+        source = get(source_url)
+        assert source["paths"] == ["00-cover.png", "10/01.png", "10/02.png", "20/01.png", "20/02.png", "30/BONUS/01.png", "40/01.png"]
+        old = source["review"]
+        first = save(old, [{"index": 1, "chapter": "1"}])
+        assert chapter("1").get("pageCount") is None, chapter("1")
+        open_first = get(web_url + "&bounded=true&chapter=1&volume=1")
+        assert open_first["progress"]["pageIndex"] == 1 and not open_first["mapping"], open_first
+        save(old, [{"index": 1, "chapter": "1"}], 409)
+        save(first, [{"index": 1, "chapter": "1", "chapterEnd": 5}], 400)
+
+        gap_marks = [{"index": 1, "chapter": "1"}, {"index": 3, "chapter": "7"}, {"index": 5, "extrasEnd": 5}]
+        gap = save(first, gap_marks)
+        assert chapter("1").get("pageCount") is None and chapter("7").get("pageCount") is None
+        both = save(gap, [
+            {"index": 1, "chapter": "1"}, {"index": 2, "hidden": True},
+            {"index": 3, "chapter": "2", "chapterEnd": 4}, {"index": 5, "extrasEnd": 5},
+            {"index": 6, "chapter": "8"},
+        ])
+        assert chapter("1")["pageCount"] == 1 and chapter("2")["pageCount"] == 2
+        assert chapter("8").get("pageCount") is None
+        assert not any(item["chapter"] == "7" for item in get(base + "/chapters?published=true")["items"])
+        assert get(source_url)["review"] == both
+        raw_page = f"{base}/release-layouts/page-review/{content}/pages/2?file={file['id']}&manifest={both['manifest']}"
+        assert owner.request(raw_page, 200) == synthetic_png(63, 30, 40)
+        thumbnail = owner.request(raw_page + "&thumbnail=true", 200)
+        assert thumbnail[:4] == b"RIFF" and owner.headers["Content-Type"] == "image/webp"
+        owner.request(raw_page + "&thumbnail=true", 304, headers={"If-None-Match": owner.headers["ETag"]})
+        assert next(row for row in get(base + "/details?published=true")["volumeReading"] if row["volume"] == "1")["pageCount"] == 5
+
+        # Progress remains physical even while the reader uses a filtered projection.
+        put(f"/api/reader/{content}/progress", {"pageIndex": 2, "baseRevision": 0, "updateId": str(uuid4())})
+        web = get(web_url)
+        assert web["mapping"]["reviewedWhole"] and web["pageCount"] == 5 and web["progress"]["pageIndex"] == 2, web
+        for index, red in enumerate((61, 62, 64, 65, 67)):
+            assert owner.request(mapped(web, f"pages/{index}"), 200) == synthetic_png(red, 30, 40)
+        saved = put(mapped(web, "progress"), {"pageIndex": 3, "baseRevision": 1, "updateId": str(uuid4())})
+        assert saved["pageIndex"] == 3
+        second = get(web_url + "&bounded=true&continuity=true&chapter=2&volume=1")
+        assert second["mapping"]["chapter"] == "2" and second["pageCount"] == 2, second
+        assert owner.request(mapped(second, "pages/0"), 200) == synthetic_png(64, 30, 40)
+
+        put(mapped(second, "progress"), {"pageIndex": 0, "baseRevision": 0, "updateId": str(uuid4()), "scrollOffset": 17})
+        changed_marks = [dict(mark, hidden=True) if mark["index"] == 3 else mark for mark in both["marks"]]
+        masked = save(both, changed_marks)
+        masked_second = get(web_url + "&bounded=true&continuity=true&chapter=2&volume=1")
+        assert masked_second["mapping"]["chapter"] == "2" and masked_second["pageCount"] == 1, masked_second
+        assert masked_second["progress"].get("scrollOffset") is None, masked_second
+        assert owner.request(mapped(masked_second, "pages/0"), 200) == synthetic_png(65, 30, 40)
+        put(mapped(masked_second, "progress"), {"pageIndex": 0, "baseRevision": 1, "updateId": str(uuid4())})
+        both = save(masked, both["marks"])
+
+        mobile = get(mobile_url)
+        assert mobile["pageCount"] == 5
+        assert owner.request(mobile_url + f"/pages/2?revision={mobile['pageRevision']}", 200) == synthetic_png(64, 30, 40)
+        catalog = get(f"/api/yomi/v1/series/{root}/{series}")["chapters"]
+        mobile_chapter = next(item for item in catalog if "Chapter 2 ·" in item["title"])
+        assert get(f"/api/yomi/v1/chapters/{root}/{mobile_chapter['contentId']}")["pageCount"] == 2
+        current_file, = owner.files(root, "?view=library&includeCoverage=true")["items"]
+        owner.request(f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true", 204, method="PUT", token=owner.csrf(),
+                      body={"changes": [{"fileId": file["id"], "contentId": content, "seriesKey": series,
+                                         "revision": current_file["coverage"]["revision"], "volume": "3", "chapters": [],
+                                         "assignWholeVolume": True}]})
+        assert chapter("2")["volume"] == "3" and chapter("2")["pageCount"] == 2
+        assert get(base + "/volume-releases?volume=3&published=true")[0]["contentId"] == content
+        save(both, [])
+        owner.request(mobile_url + f"/pages/2?revision={mobile['pageRevision']}", 409)
+        restored = get(web_url)
+        assert restored["pageCount"] == 7 and restored["progress"]["pageIndex"] == 4 and not restored["mapping"], restored
+    print("Page review passed partial starts, explicit folder ranges, chapter gaps, hidden pages, physical progress, and shared reader delivery.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="yomi-t18-") as directory:
-        verify(str(args.app.resolve()), Path(directory))
+        verify(str(args.app.resolve()), Path(directory) / "layout")
+        verify_page_review(str(args.app.resolve()), Path(directory) / "page-review")

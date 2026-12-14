@@ -25,7 +25,7 @@ import { currentWebLocation, navigate, replaceReaderLocation } from './navigatio
 type ReadingPosition = { pageIndex: number; scrollOffset?: number };
 type Progress = ReadingPosition & { revision: number; completed: boolean };
 type Mapping = { id: string; revision: string; label: string; endpoint: string; query: string; chapter?: string | null;
-  volume?: string | null; release?: string | null; node?: string | null; canFinishFromResume?: boolean };
+  volume?: string | null; release?: string | null; node?: string | null; canFinishFromResume?: boolean; reviewedWhole?: boolean };
 type Book = { title: string; pageCount: number; pageRevision: number; progress: Progress;
   mapping?: Mapping | null; mappingFallback?: boolean; preferredReleaseUnavailable?: boolean;
   fallbackRelease?: string | null; fallbackReturnRelease?: string | null;
@@ -51,7 +51,7 @@ function readerRelease(contentId: string, book: Book, query: URLSearchParams, co
   const mapping = book.mapping;
   return {
     id: mapping?.id ?? contentId, contentId, book, query: query.toString(), href,
-    context: mapping ? { chapter: mapping.chapter ?? undefined, volume: mapping.volume, release: mapping.release, node: mapping.node,
+    context: mapping?.reviewedWhole ? { ...context, whole: true } : mapping ? { chapter: mapping.chapter ?? undefined, volume: mapping.volume, release: mapping.release, node: mapping.node,
       returnRelease: context.returnRelease ?? book.fallbackReturnRelease ?? undefined, ignoreReleasePolicy: context.ignoreReleasePolicy }
       : book.mappingFallback ? { whole: true } : context,
     ending: null, endingFailed: false, followingFailed: false,
@@ -62,7 +62,7 @@ function readerRelease(contentId: string, book: Book, query: URLSearchParams, co
 
 function releaseHeading(book: Book) {
   const { series } = book;
-  if (book.mapping) return [series?.title, book.mapping.label].filter(Boolean).join(' · ');
+  if (book.mapping && !book.mapping.reviewedWhole) return [series?.title, book.mapping.label].filter(Boolean).join(' · ');
   const title = series?.releaseTitle ?? series?.title ?? book.title;
   const chapters = series && chapterLabel(series.chapters);
   return [title, series?.volume && `Vol. ${series.volume}`, chapters && `Ch. ${chapters}`].filter(Boolean).join(' · ');
@@ -687,7 +687,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     const ending = current.ending;
     const next = ending?.next;
     return <ReaderFinishTile ending={ending} failed={current.endingFailed || current.followingFailed}
-      kind={book.mapping ? book.mapping.chapter ? 'Chapter' : 'Section' : book.series?.volumeArchive ? 'Volume' : book.series?.chapters.length ? 'Chapter' : 'File'}
+      kind={book.mapping && !book.mapping.reviewedWhole ? book.mapping.chapter ? 'Chapter' : 'Section' : book.series?.volumeArchive ? 'Volume' : book.series?.chapters.length ? 'Chapter' : 'File'}
       releaseName={releaseHeading(book)} nextName={following?.book.mapping?.label ?? next?.label ?? following?.book.series?.releaseTitle ?? undefined}
       tracked={!doNotTrack} completed={current.progress.completed}
       blocked={current.finishing || current.saving || !!current.conflict || !!current.retry} rtl={forwardOnLeft}
@@ -723,7 +723,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
           {doNotTrack && <p className="m-0 text-xs text-muted">{intake ? 'Import preview' : 'Progress tracking off'}</p>}
           <h1 className="m-0 line-clamp-2 text-lg leading-tight font-semibold wrap-anywhere" title={heading}>{heading}</h1>
           {book && <p className="m-0 truncate text-sm text-muted" title={book.title}>{book.title}
-            {book.mapping && release && <> · <ActionLink variant="ghost" size="compact" href={fullFileHref(release)}>Open full file</ActionLink></>}
+            {book.mapping && !book.mapping.reviewedWhole && release && <> · <ActionLink variant="ghost" size="compact" href={fullFileHref(release)}>Open full file</ActionLink></>}
           </p>}
         </div>
         {book && <div className="ms-auto flex gap-0.5 justify-self-end">

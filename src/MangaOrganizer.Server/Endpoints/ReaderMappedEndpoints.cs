@@ -4,9 +4,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace MangaOrganizer.Server;
 
 internal sealed record ReaderMappedQuery(string ContentId, string MappingRevision, Guid Root, string Series, string File,
-    string? Chapter, string? Volume, string? Release, string? Node)
+    string? Chapter, string? Volume, string? Release, string? Node, bool? ReviewedWhole)
 {
-    public ReaderWindowRequest Scope() => new(Chapter, Volume, Release, Node);
+    public ReaderWindowRequest Scope() => new(Chapter, Volume, Release, Node, ReviewedWhole == true);
 }
 
 internal sealed record ReaderMappedOpening(ReaderWindow? Window, ArchivePage[]? Pages, ReadingProgress Progress, bool Fallback,
@@ -81,6 +81,15 @@ internal static class ReaderMappedEndpoints
                 store.ReadReleasePosition(sequence, window.First + change.PageIndex)?.Page != page) return Changed();
             if (books.Page(page.ContentId, page.Index, cancellation, out _, out _, window.Source.RootId, page.Manifest) is null)
                 return ReaderEndpoints.Unavailable();
+            if (window.Route.ReviewedWhole)
+            {
+                var chapters = books.ReadLayoutSourceSpans(book, window.Anchor, cancellation);
+                var translated = change with { PageIndex = page.Index };
+                var physical = store.SaveProgress(owner, window.Anchor, translated, book.Pages.Count, book.Manifest.Fingerprint,
+                    book.Source, chapters);
+                var visible = ProjectPosition(window, physical.Progress);
+                return physical.Conflict ? Results.Conflict(visible) : Results.Ok(visible);
+            }
             var completed = change.Completed == true;
             if (completed && books.ReadWindowPages(window, cancellation) is null) return ReaderEndpoints.Unavailable();
             var canonical = completed ? books.WindowCompletions(window, cancellation) : [];
@@ -97,11 +106,15 @@ internal static class ReaderMappedEndpoints
             books.ReadWindowPages(window, cancellation) is { } pages)
         {
             var saved = store.ReadMappedReading(owner, window.Id);
-            var index = saved is null ? -1 : Find(window, saved.Page);
+            var index = saved is null ? -1 : window.FindPosition(saved.Page);
             if (saved is null || index >= 0)
             {
                 var progress = saved is not null ? saved.Progress with
-                    { PageIndex = index, Completed = saved.Progress.Completed && saved.MappingRevision == window.Revision }
+                    {
+                        PageIndex = index,
+                        Completed = saved.Progress.Completed && saved.MappingRevision == window.Revision,
+                        ScrollOffset = window.Pages[index].Physical == saved.Page.Physical ? saved.Progress.ScrollOffset : null,
+                    }
                     : LegacyWindowProgress(store, owner, window, book);
                 var synced = switchPosition is not null ? Array.FindIndex(window.Pages, page => page.Physical == switchPosition) : -1;
                 if (synced < 0 && request.Release is null && continuity is { VerifiedSwitch: true, Resume: { } aligned } && switchPosition is not null)
@@ -118,9 +131,35 @@ internal static class ReaderMappedEndpoints
             last.Page.Physical is var physical && physical.ContentId == content && physical.Manifest == book.Manifest.Fingerprint &&
             physical.Index < book.Pages.Count)
             legacy = legacy with { PageIndex = physical.Index, ScrollOffset = last.Progress.ScrollOffset };
-        else if (request is { Release: null } && continuity?.ChapterEntryPage is { } entry && entry >= 0 && entry < book.Pages.Count)
-            legacy = legacy with { PageIndex = entry, ScrollOffset = null };
+        else if (request is { Release: null, Chapter: { } chapter })
+        {
+            var entry = continuity?.ChapterEntryPage ?? books.ReviewedChapterEntry(book, content,
+                BookNumbers.ChapterLabel(chapter), request.Volume is null ? null : BookNumbers.Canonical(request.Volume))?.FirstPage;
+            if (entry is >= 0 && entry < book.Pages.Count)
+                legacy = legacy with { PageIndex = entry.Value, ScrollOffset = null };
+        }
         return new(null, null, legacy, fallback);
+    }
+
+    internal static ReaderMappedOpening ApplyPageVisibility(BookReader books, ReaderBook book, string content,
+        ReaderMappedOpening opening, CancellationToken cancellation)
+    {
+        if (opening.Window is not null ||
+            books.ResolveReaderWindow(book, content, new(null, null, null, null, ReviewedWhole: true), cancellation) is not { } window)
+            return opening;
+        var pages = window.Pages.Select(page => book.Pages[page.Physical.Index]).ToArray();
+        var progress = ProjectPosition(window, opening.Progress);
+        return new(window, pages, progress, opening.Fallback, progress.Revision > 0 && progress.PageIndex == pages.Length - 1);
+    }
+
+    private static ReadingProgress ProjectPosition(ReaderWindow window, ReadingProgress position)
+    {
+        var index = window.ClosestVisiblePage(position.PageIndex);
+        return position with
+        {
+            PageIndex = index,
+            ScrollOffset = window.Pages[index].Physical.Index == position.PageIndex ? position.ScrollOffset : null,
+        };
     }
 
     private static ReadingProgress LegacyWindowProgress(LibraryStore store, Guid owner, ReaderWindow window, ReaderBook anchor)
@@ -130,12 +169,6 @@ internal static class ReaderMappedEndpoints
             page.Physical.ContentId == window.Anchor && page.Physical.Manifest == anchor.Manifest.Fingerprint &&
             page.Physical.Index == physical.PageIndex) : -1;
         return index >= 0 ? new(index, 0, false, physical.ScrollOffset) : new(0, 0, false);
-    }
-
-    private static int Find(ReaderWindow window, ReaderWindowPage page)
-    {
-        var index = Array.IndexOf(window.Pages, page);
-        return index >= 0 ? index : Array.FindIndex(window.Pages, candidate => candidate.Physical == page.Physical);
     }
 
     private static (ReaderWindow Window, ReaderBook Book)? Resolve(ReaderMappedQuery query, BookReader books, CancellationToken cancellation)

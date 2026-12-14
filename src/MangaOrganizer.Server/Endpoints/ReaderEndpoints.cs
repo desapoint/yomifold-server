@@ -124,12 +124,14 @@ internal static class ReaderEndpoints
             }
             if (startRelease == true && opening.Window?.Route.Release is not null)
                 opening = opening with { Progress = opening.Progress with { PageIndex = 0, Completed = false, ScrollOffset = null }, CanFinishFromResume = false };
+            if (preview != true && workKey is not null)
+                opening = ReaderMappedEndpoints.ApplyPageVisibility(books, book, content, opening, cancellationToken);
             var window = opening.Window;
             var physicalPages = opening.Pages ?? book.Pages;
             var mapping = window is null ? null : new
             {
                 window.Id, window.Revision, window.Label, window.Route.Chapter, window.Route.Volume,
-                window.Route.Release, window.Route.Node, CanonicalChapterId = window.Canonical,
+                window.Route.Release, window.Route.Node, window.Route.ReviewedWhole, CanonicalChapterId = window.Canonical,
                 opening.CanFinishFromResume,
                 PhysicalFirstPage = window.Sequence is null ? (int?)window.First : null,
                 Endpoint = $"/api/reader/{content}/mapped/{window.Revision}",
@@ -138,6 +140,7 @@ internal static class ReaderEndpoints
                     ["file"] = book.Source.FileId, ["root"] = book.Source.RootId.ToString(), ["series"] = book.Source.SeriesKey,
                     ["chapter"] = window.Route.Chapter, ["volume"] = window.Route.Volume, ["release"] = window.Route.Release,
                     ["node"] = window.Route.Node,
+                    ["reviewedWhole"] = window.Route.ReviewedWhole ? "true" : null,
                 }.Where(part => part.Value is not null)).Value,
             };
             return Results.Ok(new

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PageControls } from './CatalogInventory';
 import { CoverageFieldInputs, CoverageHelp, saveCoverageChanges } from './FileCoverageEditor';
 import { coverageChange, coverageLabels, coverageTarget } from './fileCoverage';
@@ -9,6 +9,7 @@ import { ChapterIdentityReview } from './ChapterMappingEditor';
 import { ChapterNumberingDialog } from './ChapterNumberingDialog';
 import { ChapterStartDialog } from './ChapterStartDialog';
 import { ReleaseLayoutEditor } from './ReleaseLayoutEditor';
+import { SimplePageMapping } from './SimplePageMapping';
 import type { ReleaseWorkspaceView } from './ReleaseLayoutEditor';
 import { ROOTS_URL } from './library';
 import { providerNames } from './MetadataSearch';
@@ -23,7 +24,7 @@ import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
 type ReviewView = 'files' | 'structure' | 'editions' | 'sources';
-export type ChapterMapContext = { view: ReviewView | ReleaseWorkspaceView; volume?: string; assignment?: ChapterVolumeSelection };
+export type ChapterMapContext = { view: ReviewView | ReleaseWorkspaceView; file?: string; volume?: string; assignment?: ChapterVolumeSelection };
 type Props = {
   rootId: string; seriesKey: string; published?: boolean; version?: string;
   onSignedOut: () => void; onChange?: () => void; onClose: () => void;
@@ -73,7 +74,14 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   const [editingEdition, setEditingEdition] = useState(false);
   const directMapping = published && !!releaseView;
   const [releaseLayouts, setReleaseLayouts] = useState<{ file?: string; volume?: string; view?: ReleaseWorkspaceView } | null>(
-    directMapping ? { volume: initialContext?.volume, view: releaseView } : null);
+    directMapping ? { file: initialContext?.file, volume: initialContext?.volume, view: releaseView } : null);
+  const [advancedMapping, setAdvancedMapping] = useState(releaseView !== undefined && releaseView !== 'mapping');
+  const mappingChanged = useRef(false);
+  function closeMapping() {
+    if (mappingChanged.current) { mappingChanged.current = false; changed(); }
+    if (directMapping) onClose();
+    else { setReleaseLayouts(null); setAdvancedMapping(false); }
+  }
   const [numberingFile, setNumberingFile] = useState<string | null>(null);
   const [chapterStartFile, setChapterStartFile] = useState<MapFile | null>(null);
   const notify = useToast();
@@ -291,10 +299,16 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
       </Button>
     </ModalFooter> : <ModalFooter><Button variant="secondary" disabled={editing} onClick={onClose}>Close</Button></ModalFooter>}
   </Modal>}
-    {releaseLayouts && files && <ReleaseLayoutEditor url={seriesUrl + '/release-layouts'} rootId={rootId} seriesKey={seriesKey} files={files}
-      initialFile={releaseLayouts.file} initialVolume={releaseLayouts.volume} initialView={releaseLayouts.view}
-      reportedTotal={details?.metadata?.totalChapters}
-      onClose={() => { if (directMapping) onClose(); else setReleaseLayouts(null); }} onInventoryChanged={changed} onSignedOut={onSignedOut} />}
+    {releaseLayouts && files && (advancedMapping ?
+      <ReleaseLayoutEditor url={seriesUrl + '/release-layouts'} rootId={rootId} seriesKey={seriesKey} files={files}
+        initialFile={releaseLayouts.file} initialVolume={releaseLayouts.volume} initialView={releaseLayouts.view}
+        reportedTotal={details?.metadata?.totalChapters}
+        onClose={closeMapping} onSimpleMode={() => setAdvancedMapping(false)} onInventoryChanged={changed} onSignedOut={onSignedOut} />
+      : <SimplePageMapping url={seriesUrl + '/release-layouts'} files={files} initialFile={releaseLayouts.file}
+        initialVolume={releaseLayouts.volume}
+        preferredContent={details?.volumeReading.find(reading => reading.volume === releaseLayouts.volume)?.contentId}
+        onClose={closeMapping} onAdvanced={() => setAdvancedMapping(true)}
+        onSaved={() => { mappingChanged.current = true; }} onSignedOut={onSignedOut} />)}
     {numberingFile && <ChapterNumberingDialog endpoint={`${seriesUrl}/chapter-numbering/${encodeURIComponent(numberingFile)}?published=${published}`}
       onClose={() => setNumberingFile(null)} onSignedOut={onSignedOut} />}
     {chapterStartFile?.contentId && <ChapterStartDialog rootId={rootId} seriesKey={chapterStartFile.seriesKey}

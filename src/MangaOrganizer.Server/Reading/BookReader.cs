@@ -27,6 +27,7 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
     private readonly MemoryCache verifiedStamps = new(new MemoryCacheOptions { SizeLimit = 256 });
     private readonly MemoryCache looseDigests = new(new MemoryCacheOptions { SizeLimit = 8192 });
     private readonly MemoryCache pageImages = new(new MemoryCacheOptions { SizeLimit = 64 * 1024 * 1024 });
+    private readonly MemoryCache pageThumbnails = new(new MemoryCacheOptions { SizeLimit = 16 * 1024 * 1024 });
 
     public ReaderBook? Open(string contentId, CancellationToken cancellationToken, string? preferredFile = null, Guid? root = null,
         string? series = null, Guid? publishedRoot = null)
@@ -76,6 +77,21 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
         return manifest is not null && (expectedManifest is null || manifest.Fingerprint == expectedManifest) &&
             index >= 0 && index < manifest.Pages.Count
             ? Page(contentId, manifest.Pages[index], cancellationToken, publishedRoot) : null;
+    }
+
+    internal byte[]? PageThumbnail(string content, string manifest, int index, Guid root, CancellationToken cancellation)
+    {
+        var key = (content, manifest, index);
+        if (pageThumbnails.TryGetValue<byte[]>(key, out var cached))
+            return VerifyArchive(content, cancellation, root) ? cached : null;
+        if (Page(content, index, cancellation, out _, out _, root, manifest) is not { } page ||
+            CoverCache.EncodePageThumbnail(page) is not { Length: > 0 and <= 512_000 } thumbnail) return null;
+        pageThumbnails.Set(key, thumbnail, new MemoryCacheEntryOptions
+        {
+            Size = thumbnail.Length,
+            SlidingExpiration = TimeSpan.FromMinutes(5),
+        });
+        return thumbnail;
     }
 
     internal bool MatchesIndexedPage(string content, string manifest, int index) =>
@@ -128,6 +144,7 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
         manifests.Dispose();
         verifiedStamps.Dispose();
         pageImages.Dispose();
+        pageThumbnails.Dispose();
         looseDigests.Dispose();
         alignmentCache.Dispose();
         readerLayouts.Dispose();
@@ -135,6 +152,8 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
 
     internal ReaderManifest? CachedManifest(string contentId) =>
         manifests.TryGetValue<ReaderManifest>(contentId, out var manifest) ? manifest : null;
+
+    internal ReaderManifest? ReadIndexedDeliveryManifest(string contentId) => IndexedManifest(contentId);
 
     private ReaderManifest? IndexedManifest(string contentId)
     {

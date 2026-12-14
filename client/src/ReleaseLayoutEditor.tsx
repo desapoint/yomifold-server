@@ -66,10 +66,10 @@ function dirty(draft: Draft) {
 }
 
 export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles, initialFile, initialVolume, initialView = 'mapping', reportedTotal,
-  onClose: closeEditor, onInventoryChanged, onSignedOut }: {
+  onClose: closeEditor, onSimpleMode, onInventoryChanged, onSignedOut }: {
   url: string; rootId: string; seriesKey: string; files: MapFile[]; initialFile?: string; initialVolume?: string;
   initialView?: ReleaseWorkspaceView; reportedTotal?: number | null;
-  onClose: () => void; onInventoryChanged: () => void; onSignedOut: () => void;
+  onClose: () => void; onSimpleMode?: () => void; onInventoryChanged: () => void; onSignedOut: () => void;
 }) {
   const volumeForm = useId();
   const [releases, setReleases] = useState<Summary[]>([]);
@@ -1131,6 +1131,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
       onDragEnd={() => { setSourceDrag(null); setDragged(null); }}>
       <div className="action-row sticky top-0 z-10 justify-between border-b border-line bg-panel pb-2">
         <SegmentedControl label="Release workspace" value={view} options={structureViews} onChange={setView} compactOnNarrowScreens />
+        {onSimpleMode && <Button variant="secondary" size="compact" disabled={changed.length > 0} onClick={onSimpleMode}>
+          Simple page mapping
+        </Button>}
         <Button icon={maximized ? Minimize2 : Maximize2} variant="ghost" size="compact"
           aria-label={maximized ? 'Restore workspace size' : 'Maximize workspace'}
           onClick={() => setMaximized(value => !value)} />

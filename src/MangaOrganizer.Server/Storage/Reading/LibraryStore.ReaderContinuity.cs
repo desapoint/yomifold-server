@@ -64,7 +64,9 @@ internal sealed partial class LibraryStore
             )
             SELECT candidate.content_id, candidate.id, candidate.series_key, label.canonical_id, label.label, label.volume,
                 NOT EXISTS (SELECT 1 FROM volume_archives archive WHERE archive.content_id = candidate.content_id)
-                    AND (SELECT COUNT(*) FROM memberships m WHERE m.content_id = candidate.content_id) = 1,
+                    AND (SELECT COUNT(*) FROM memberships m WHERE m.content_id = candidate.content_id) = 1
+                    AND NOT EXISTS(SELECT 1 FROM active_reader_page_review mark WHERE mark.content_id = candidate.content_id
+                        AND mark.chapter = label.label),
                 COALESCE(progress.page_index, 0), progress.updated_at, progress.scroll_offset, progress.page_count, progress.manifest
             FROM memberships member JOIN labels label ON label.canonical_id = member.canonical_id AND label.rank = 1
             JOIN candidates candidate ON candidate.content_id = member.content_id AND candidate.rank = 1

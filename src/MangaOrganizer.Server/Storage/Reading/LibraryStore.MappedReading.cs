@@ -91,13 +91,14 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$window", window.Id);
         var stored = ReadMappedReading(command, "window_id = $window");
         var current = stored?.Progress ?? baseline;
-        var position = stored is null ? baseline.PageIndex : Array.IndexOf(window.Pages, stored.Page);
-        if (stored is not null && position < 0)
+        var position = stored is null ? baseline.PageIndex : window.FindPosition(stored.Page);
+        if (position < 0) return new(current with { PageIndex = 0, Completed = false }, true);
+        current = current with
         {
-            position = Array.FindIndex(window.Pages, page => page.Physical == stored.Page.Physical);
-            if (position < 0) return new(current with { PageIndex = 0, Completed = false }, true);
-        }
-        current = current with { PageIndex = position, Completed = current.Completed && (stored is null || stored.MappingRevision == window.Revision) };
+            PageIndex = position,
+            Completed = current.Completed && (stored is null || stored.MappingRevision == window.Revision),
+            ScrollOffset = stored is null || window.Pages[position].Physical == stored.Page.Physical ? current.ScrollOffset : null,
+        };
 
         using var group = GroupCommand(database, transaction, window.Source.RootId, window.Source.SeriesKey, published: true);
         if (window.Sequence is { } key && ActiveReaderLayoutRevision(group, key.Root, key.Release) != key.Revision)

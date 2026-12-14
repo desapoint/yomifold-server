@@ -38,6 +38,7 @@ internal static class ReleaseLayoutEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4 * 1024 * 1024));
 
         var releases = library.MapGroup("/{root:guid}/series/{seriesKey}/release-layouts");
+        releases.MapPageReview();
         releases.MapGet("/assigned-sources", (Guid root, string seriesKey, bool? includeDefault, LibraryStore store) =>
             LibraryEndpoints.IsSeriesKey(seriesKey)
                 ? Results.Ok(store.ReadPublicationSourceAssignments(root, seriesKey.ToLowerInvariant(), includeDefault == true)) : Results.NotFound());

@@ -157,6 +157,17 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         return encoded is { Size: <= MaxCachedBytes } ? encoded.ToArray() : null;
     }
 
+    internal static byte[]? EncodePageThumbnail(RasterImage image)
+    {
+        const int edge = 420;
+        if (image.MediaType == JpegXl.MediaType) return JpegXl.ToJpeg(image, edge);
+        using var bitmap = SKBitmap.Decode(image.Bytes);
+        if (bitmap is null) return null;
+        using var smaller = Math.Max(bitmap.Width, bitmap.Height) > edge ? Resize(bitmap, edge) : null;
+        using var webp = (smaller ?? bitmap).Encode(SKEncodedImageFormat.Webp, 75);
+        return webp?.ToArray();
+    }
+
     private static SKBitmap? Resize(SKBitmap bitmap, int maxEdge)
     {
         var scale = (double)maxEdge / Math.Max(bitmap.Width, bitmap.Height);

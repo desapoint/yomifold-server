@@ -38,6 +38,7 @@ internal sealed partial class LibraryStore
         ClearTable("duplicate_review_decision", "Duplicate review decisions", "id"),
         ClearTable("reader_chapter_alignment", "Verified chapter page ranges", "chapter_id, chapter_content_id, release_content_id, page_revision"),
         ClearTable("reader_chapter_starts", "Manual chapter start pages", "content_id"),
+        ClearTable("reader_page_review", "Reviewed chapter starts and page visibility", "content_id, page_index"),
         ClearTable("yomi_chapter_slice", "Mihon chapter ranges", "root_id, id"),
         ClearTable("yomi_virtual_chapter", "Yomi virtual chapter registry", "root_id, id"),
         ClearTable("yomi_catalog_projection", "Yomi catalog projections", "root_id, series_key"),
