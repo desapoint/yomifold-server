@@ -85,7 +85,7 @@ internal static class PageReviewEndpoints
         if (mark is null || mark.Index < 0 || mark.Index >= book.Pages.Count ||
             mark.Chapter is null && (mark.ChapterEnd.HasValue || !mark.Hidden && !mark.ExtrasEnd.HasValue) ||
             mark.Chapter is { } chapter && !BookNumbers.IsNumber(chapter)) return false;
-        return FolderEnd(mark.ChapterEnd) && FolderEnd(mark.ExtrasEnd);
+        return (mark.ChapterEnd == book.Pages.Count - 1 || FolderEnd(mark.ChapterEnd)) && FolderEnd(mark.ExtrasEnd);
 
         bool FolderEnd(int? end)
         {

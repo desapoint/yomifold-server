@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { isReadableArchive } from './library';
 import { canonicalNumericLabel, comparePublicationLabels } from './publicationLabelOrder';
+import { Select } from './Select';
 import type { MapFile } from './seriesStructure';
 import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
@@ -16,6 +17,18 @@ type FolderRange = { id: string; name: string; first: number; last: number; chil
 type FileTree = { folders: Map<string, FileTree>; files: SourceFile[] };
 const batchSize = 36;
 const scopeOptions = [{ value: 'all', label: 'All files' }, { value: 'one', label: 'Selected file' }] as const;
+const previewColumnsKey = 'yomifold-page-mapping-preview-columns';
+const previewColumnOptions = [{ value: 'auto', label: 'Auto' }, ...Array.from({ length: 8 }, (_, index) => ({
+  value: String(index + 1), label: String(index + 1),
+}))];
+
+function savedPreviewColumns() {
+  try {
+    const saved = localStorage.getItem(previewColumnsKey);
+    if (saved && previewColumnOptions.some(option => option.value === saved)) return saved;
+  } catch { /* The toolbar still works when storage is unavailable. */ }
+  return 'auto';
+}
 
 const parts = (path: string) => path.split(/[\\/]/).filter(Boolean);
 const leaf = (path: string) => parts(path).at(-1) ?? path;
@@ -105,8 +118,9 @@ function ChapterNumber({ value, disabled, onSave }: { value: string; disabled: b
     aria-label={`Edit Chapter ${value}`} onClick={() => { setLabel(value); setEditing(true); }}>Chapter {value}</Button>;
 }
 
-function ArchiveGrid({ file, archive, endpoint, scope, selected, pending, disabled, onSave, onLoad, onPreview }: {
-  file: SourceFile; archive?: Archive; endpoint: string; scope: HTMLElement | null; selected?: number; pending: boolean; disabled: boolean;
+function ArchiveGrid({ file, archive, endpoint, scope, columns, selected, pending, disabled, onSave, onLoad, onPreview }: {
+  file: SourceFile; archive?: Archive; endpoint: string; scope: HTMLElement | null; columns: string;
+  selected?: number; pending: boolean; disabled: boolean;
   onSave: (index: number, change: Partial<Mark>, startChapter?: boolean) => void;
   onLoad: () => void; onPreview: (index: number) => void;
 }) {
@@ -116,6 +130,9 @@ function ArchiveGrid({ file, archive, endpoint, scope, selected, pending, disabl
   const marks = useMemo(() => new Map(archive?.review.marks.map(mark => [mark.index, mark])), [archive?.review.marks]);
   const spans = useMemo(() => new Map([...(archive?.spans ?? []), ...(archive?.starts ?? [])].map(span => [span.firstPage, span.chapter])), [archive?.spans, archive?.starts]);
   const extras = useMemo(() => [...marks.values()].filter(mark => mark.extrasEnd != null), [marks]);
+  const lastChapter = archive?.review.marks.filter(mark => mark.chapter).at(-1);
+  const gridTemplateColumns = columns === 'auto' ? undefined :
+    `repeat(auto-fill, minmax(min(100%, max(10rem, calc((100% + var(--preview-gap)) / ${columns} - var(--preview-gap) - .01px))), 1fr))`;
   const visible = Math.max(limit, selected == null ? 0 : selected + batchSize);
 
   useEffect(() => {
@@ -149,11 +166,13 @@ function ArchiveGrid({ file, archive, endpoint, scope, selected, pending, disabl
       <h3 className="m-0 text-base wrap-anywhere">{leaf(file.relativePath)}</h3>
       <p className="m-0 text-sm text-muted wrap-anywhere">{file.relativePath}</p>
     </div>
-    {archive && <div className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] items-start gap-3">
+    {archive && <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] items-start gap-(--preview-gap) [--preview-gap:0.75rem]"
+      style={{ gridTemplateColumns }}>
       {archive.paths.slice(0, visible).map((path, index) => {
         const mark = marks.get(index);
         const inExtras = extras.some(extra => extra.index <= index && extra.extrasEnd! >= index);
         const detected = spans.get(index);
+        const endsAtLastPage = mark?.chapterEnd === archive.paths.length - 1;
         return <Fragment key={index}>
           {(folders.starts.get(index) ?? []).map(folder => <header id={`map-folder-${file.id}-${folder.id}`} key={folder.id}
             className="action-row col-span-full scroll-mt-3 justify-between rounded-lg border border-line bg-page px-3 py-2">
@@ -166,15 +185,18 @@ function ArchiveGrid({ file, archive, endpoint, scope, selected, pending, disabl
             </span>
           </header>)}
           <article className="grid min-w-0 gap-2 rounded-lg border border-line bg-panel p-2" aria-label={`Page ${index + 1}`}>
-            <div className={`relative grid aspect-[3/4] place-items-center overflow-hidden rounded bg-page ${mark?.hidden || inExtras ? 'opacity-50' : ''}`}>
-              <img loading="lazy" decoding="async" src={pageUrl(endpoint, archive, file, index, true)} alt="" className="size-full object-contain"
+            <button type="button" className="group relative grid aspect-[3/4] w-full cursor-pointer place-items-center overflow-hidden rounded border-0 bg-page p-0"
+              aria-label={`Preview page ${index + 1}`} title="Preview page" onClick={() => onPreview(index)}>
+              <img loading="lazy" decoding="async" src={pageUrl(endpoint, archive, file, index, true)} alt=""
+                className={`size-full object-contain ${mark?.hidden || inExtras ? 'opacity-50' : ''}`}
                 onError={event => {
                   if (new URL(event.currentTarget.src).searchParams.has('thumbnail'))
                     event.currentTarget.src = pageUrl(endpoint, archive, file, index);
                 }} />
-              <Button variant="secondary" size="icon" icon={Eye} className="absolute top-1 right-1"
-                aria-label={`Preview page ${index + 1}`} title="Preview page" onClick={() => onPreview(index)} />
-            </div>
+              <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 grid size-9 place-items-center rounded-lg border border-control bg-panel text-ink group-hover:bg-elevated">
+                <Eye className="size-4" />
+              </span>
+            </button>
             <div className="action-row justify-between"><span className="text-sm font-medium">Page {index + 1}</span>
               <Button variant="ghost" size="icon" icon={mark?.hidden ? Eye : EyeOff}
                 aria-label={mark?.hidden ? `Restore page ${index + 1} to reader` : `Hide page ${index + 1} from reader`}
@@ -185,6 +207,12 @@ function ArchiveGrid({ file, archive, endpoint, scope, selected, pending, disabl
               <span className="text-xs text-muted">{[mark?.hidden && 'Hidden', inExtras && 'Extra',
                 detected && detected !== mark?.chapter && `Detected chapter ${detected}`, archive.roles[index] === 'front-cover' && 'Cover'].filter(Boolean).join(' · ')}</span>}
             {chapterControl(index)}
+            {lastChapter?.index === index && <Button variant="secondary" size="compact" icon={endsAtLastPage ? X : undefined}
+              disabled={disabled} title={endsAtLastPage ? 'Clear chapter end' : undefined}
+              aria-label={endsAtLastPage ? `Clear end for Chapter ${lastChapter.chapter}` : undefined}
+              onClick={() => onSave(index, { chapterEnd: endsAtLastPage ? null : archive.paths.length - 1 })}>
+              {endsAtLastPage ? `Ends at page ${archive.paths.length.toLocaleString()}` : 'End at last page'}
+            </Button>}
           </article>
         </Fragment>;
       })}
@@ -219,6 +247,7 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
     sources.find(file => initialVolume != null && volumeOf(file) === initialVolume) ?? sources[0];
   const [active, setActive] = useState(firstFile?.id);
   const [scope, setScope] = useState<'all' | 'one'>(initialFile || initialVolume ? 'one' : 'all');
+  const [columns, setColumns] = useState(savedPreviewColumns);
   const [port, setPort] = useState<HTMLDivElement | null>(null);
   const [archives, setArchives] = useState<Record<string, Archive>>({});
   const [allMarks, setAllMarks] = useState<Record<string, Mark[]> | null>(null);
@@ -383,7 +412,13 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
           <SegmentedControl label="Files to show" value={scope} options={scopeOptions} onChange={value => {
             setScope(value); if (active) setTarget({ id: active });
           }} />
-          <Button variant="secondary" size="compact" icon={Settings2} disabled={!!saving} onClick={onAdvanced}>Advanced</Button>
+          <div className="action-row items-end">
+            <Select label="Previews per row" value={columns} options={previewColumnOptions} onChange={value => {
+              setColumns(value);
+              try { localStorage.setItem(previewColumnsKey, value); } catch { /* Keep the change for this dialog. */ }
+            }} />
+            <Button variant="secondary" size="compact" icon={Settings2} disabled={!!saving} onClick={onAdvanced}>Advanced</Button>
+          </div>
           {(errors.series || errors.save) && <p role="alert" className="m-0 basis-full text-sm text-danger">{errors.series || errors.save}</p>}
         </div>
         <div className="grid min-h-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[minmax(12rem,17rem)_minmax(0,1fr)] md:grid-rows-1">
@@ -397,7 +432,7 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
             <div className="grid gap-6">
               {!sources.length && <p className="text-muted">There are no readable files for this series.</p>}
               {(scope === 'all' ? sources : sources.filter(file => file.id === active)).map(file => <div key={file.id} className="min-w-0">
-                <ArchiveGrid file={file} archive={archives[file.id]} endpoint={endpoint} scope={port} pending={loading.has(file.id)}
+                <ArchiveGrid file={file} archive={archives[file.id]} endpoint={endpoint} scope={port} columns={columns} pending={loading.has(file.id)}
                   selected={target?.id === file.id ? target.folder?.first : undefined} disabled={!!saving || allMarks === null}
                   onLoad={() => load(file)} onSave={(index, change, start) => void save(file, index, change, start)}
                   onPreview={index => setPreview({ file, index })} />

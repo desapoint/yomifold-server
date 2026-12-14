@@ -215,17 +215,18 @@ internal sealed partial class LibraryStore
                     OR $availability = 'missing' AND missing AND canonical_id IS NOT NULL OR $availability = 'multiple' AND readable_count > 1)
                 AND ($reading IS NULL OR logical_completed = ($reading = 'read'))
             """;
-        var reportedTotal = metadata?.TotalChapters ?? 0;
-        var estimates = published && includeProvisional && volume is null && availability is null && reportedTotal > 0;
+        var provisionalTotal = published && includeProvisional && volume is null && availability is null
+            ? ProvisionalChapterLimit(command, metadata?.TotalChapters ?? 0) : 0;
+        var estimates = provisionalTotal > 0;
         var catalog = ListedChapterCatalog(published, estimates);
-        if (estimates) command.Parameters.AddWithValue("$provisionalTotal", reportedTotal);
+        if (estimates) command.Parameters.AddWithValue("$provisionalTotal", provisionalTotal);
         command.CommandText = catalog + " SELECT COUNT(*) FROM listed" + filter;
         var total = (long)command.ExecuteScalar()!;
         (long First, long Last)? range = null;
         if (estimates)
         {
-            if (search.Length == 0) range = (1, reportedTotal);
-            else if (ProvisionalSlot(ReadNumberingEdits(command), reportedTotal, search) is { } slot)
+            if (search.Length == 0) range = (1, provisionalTotal);
+            else if (ProvisionalSlot(ReadNumberingEdits(command), provisionalTotal, search) is { } slot)
                 range = (slot, slot);
         }
         if (range is { } slots)
@@ -336,10 +337,11 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
         command.Parameters.AddWithValue("$includeProvisional", includeProvisional);
-        command.Parameters.AddWithValue("$provisionalTotal", includeProvisional ? metadata?.TotalChapters ?? 0 : 0);
+        var provisionalTotal = includeProvisional ? ProvisionalChapterLimit(command, metadata?.TotalChapters ?? 0) : 0;
+        command.Parameters.AddWithValue("$provisionalTotal", provisionalTotal);
         if (positions is { } range)
         {
-            if (range.Last > (metadata?.TotalChapters ?? 0)) return stale;
+            if (range.Last > provisionalTotal) return stale;
             var edits = ReadNumberingEdits(command);
             chapters = Enumerable.Range(range.First, range.Last - range.First + 1)
                 .Select(slot => new SeriesChapter("", ProvisionalLabel(edits, slot))).ToArray();

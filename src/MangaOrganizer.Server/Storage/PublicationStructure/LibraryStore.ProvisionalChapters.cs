@@ -36,6 +36,29 @@ internal sealed partial class LibraryStore
         )
         """;
 
+    private static int ProvisionalChapterLimit(SqliteCommand command, int reported, IReadOnlySet<string>? confirmed = null)
+    {
+        if (reported <= 0 || confirmed is not null &&
+            (!confirmed.Contains("0") || confirmed.Contains(reported.ToString(CultureInfo.InvariantCulture)))) return reported;
+
+        command.Parameters.AddWithValue("$reportedLimit", reported);
+        var terminal = confirmed is not null ? "" : """
+            AND NOT EXISTS(SELECT 1 FROM local WHERE chapter = CAST($reportedLimit AS TEXT))
+            AND NOT EXISTS(SELECT 1 FROM (
+            """ + VerifiedChapterLabels + ") WHERE chapter = CAST($reportedLimit AS TEXT))";
+        command.CommandText = "WITH local AS (" + ScopedGroupCoverage(true) + ") " +
+            "SELECT EXISTS(SELECT 1 FROM local WHERE chapter = '0') " + terminal;
+        if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 0) return reported;
+
+        // Local file evidence establishes the zero-based range without shifting existing numbered slots.
+        // Keep the last slot if the owner already edited or marked it.
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM provisional_chapter_number WHERE work_key = $work AND slot = $reportedLimit)
+                OR EXISTS(SELECT 1 FROM provisional_chapter_read WHERE work_key = $work AND slot = $reportedLimit);
+            """;
+        return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 0 ? reported - 1 : reported;
+    }
+
     private static SortedDictionary<long, NumberingEdit> ReadNumberingEdits(SqliteCommand command)
     {
         command.CommandText = "SELECT slot, shift, label FROM provisional_chapter_number WHERE work_key = $work ORDER BY slot;";
@@ -118,11 +141,12 @@ internal sealed partial class LibraryStore
         using var command = GroupCommand(database, transaction, root, series, published: true);
         if ((!GroupExists(command, published: true) && !HasStoredSeriesMetadata(command)) || GroupHasActiveDeletion(command))
             return "This series changed. Refresh and try again.";
-        var total = ReadMetadata(command)?.TotalChapters ?? 0;
-        if (target.Slot < 1 || target.Slot > total) return "This chapter is outside the reported count.";
+        var reported = ReadMetadata(command)?.TotalChapters ?? 0;
         AddWorkKey(command, root);
         command.Parameters.AddWithValue("$owner", owner);
         var confirmed = ReadNumberedChapterLabels(command);
+        var total = ProvisionalChapterLimit(command, reported, confirmed);
+        if (target.Slot < 1 || target.Slot > total) return "This chapter is outside the reported count.";
         var edits = ReadNumberingEdits(command);
         var previous = ProvisionalLabel(edits, target.Slot);
         if (previous != target.Chapter || confirmed.Contains(previous))
@@ -171,11 +195,12 @@ internal sealed partial class LibraryStore
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published: true);
         if ((!GroupExists(command, published: true) && !HasStoredSeriesMetadata(command)) || GroupHasActiveDeletion(command)) return false;
-        var total = ReadMetadata(command)?.TotalChapters ?? 0;
+        var reported = ReadMetadata(command)?.TotalChapters ?? 0;
         AddWorkKey(command, root);
         command.Parameters.AddWithValue("$owner", owner);
         var edits = ReadNumberingEdits(command);
         var confirmed = ReadNumberedChapterLabels(command);
+        var total = ProvisionalChapterLimit(command, reported, confirmed);
         if (chapters.Any(chapter => chapter.Slot < 1 || chapter.Slot > total ||
             chapter.Chapter is null || chapter.Chapter != ProvisionalLabel(edits, chapter.Slot) || confirmed.Contains(chapter.Chapter))) return false;
 

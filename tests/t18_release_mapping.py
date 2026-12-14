@@ -237,6 +237,18 @@ def verify_page_review(executable, fixture):
         gap_marks = [{"index": 1, "chapter": "1"}, {"index": 3, "chapter": "7"}, {"index": 5, "extrasEnd": 5}]
         gap = save(first, gap_marks)
         assert chapter("1").get("pageCount") is None and chapter("7").get("pageCount") is None
+        save(gap, [gap_marks[0], dict(gap_marks[1], chapterEnd=7), gap_marks[2]], 400)
+        save(gap, [gap_marks[0], dict(gap_marks[1], extrasEnd=6)], 400)
+        end_marks = [gap_marks[0], dict(gap_marks[1], chapterEnd=6), gap_marks[2]]
+        through_end = save(gap, end_marks)
+        assert chapter("7")["pageCount"] == 3
+        final_chapter = get(web_url + "&bounded=true&chapter=7&volume=1")
+        assert final_chapter["mapping"]["chapter"] == "7" and final_chapter["pageCount"] == 3, final_chapter
+        assert owner.request(mapped(final_chapter, "pages/2"), 200) == synthetic_png(67, 30, 40)
+        later_start = save(through_end, [*end_marks, {"index": 6, "chapter": "8"}])
+        assert chapter("7")["pageCount"] == 2 and chapter("8").get("pageCount") is None
+        gap = save(later_start, gap_marks)
+        assert chapter("7").get("pageCount") is None
         both = save(gap, [
             {"index": 1, "chapter": "1"}, {"index": 2, "hidden": True},
             {"index": 3, "chapter": "2", "chapterEnd": 4}, {"index": 5, "extrasEnd": 5},
@@ -292,6 +304,27 @@ def verify_page_review(executable, fixture):
         owner.request(mobile_url + f"/pages/2?revision={mobile['pageRevision']}", 409)
         restored = get(web_url)
         assert restored["pageCount"] == 7 and restored["progress"]["pageIndex"] == 4 and not restored["mapping"], restored
+
+        # A reviewed prologue occupies one reported slot without moving existing reading marks.
+        put(base + "/metadata", {"title": "Page Review", "kind": "manga", "totalChapters": 199})
+        chapters = base + "/chapters?published=true&includeProvisional=true"
+        provisional_progress = base + "/provisional-chapters/progress"
+        assert [row["chapter"] for row in get(chapters + "&offset=197&limit=3")["items"]] == ["198", "199"]
+        owner.request(provisional_progress, 204, method="PUT", token=owner.csrf(), body={"completed": True,
+            "chapters": [{"slot": 12, "chapter": "12"}, {"slot": 199, "chapter": "199"}]})
+        zero = save(get(source_url)["review"], [{"index": 0, "chapter": "0"}])
+        assert chapter("0")["volume"] == "3"
+        assert [row["chapter"] for row in get(chapters + "&volume=3")["items"]] == ["0"]
+        assert get(chapters + "&search=199")["items"][0]["completed"]
+        owner.request(provisional_progress, 204, method="PUT", token=owner.csrf(), body={"completed": False,
+            "chapters": [{"slot": 199, "chapter": "199"}]})
+        first_page = get(chapters + "&limit=2")
+        assert first_page["total"] == 199 and [row["chapter"] for row in first_page["items"]] == ["0", "1"]
+        assert [row["chapter"] for row in get(chapters + "&offset=197&limit=3")["items"]] == ["197", "198"]
+        assert get(chapters + "&search=199")["total"] == 0
+        assert [(row["chapter"], row["provisionalSlot"]) for row in get(chapters + "&reading=read")["items"]] == [("12", 12)]
+        save(zero, [{"index": 0, "chapter": "0"}, {"index": 6, "chapter": "199"}])
+        assert chapter("199")["volume"] == "3"
     print("Page review passed partial starts, explicit folder ranges, chapter gaps, hidden pages, physical progress, and shared reader delivery.")
 
 
