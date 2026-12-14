@@ -5,7 +5,7 @@ import { getCsrfToken } from './api';
 import { comparePublicationLabels } from './publicationLabelOrder.ts';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { DeleteSelectionAction } from './DeleteSelection';
-import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
+import { InventorySelectionControls, SelectionCheckbox, selectionRangeRow, useInventorySelection } from './InventorySelection';
 import { pageCountLabel, seriesReaderHref } from './library';
 import { MoreOptions } from './MoreOptions';
 import { usePageOffset } from './PageSize';
@@ -317,7 +317,8 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
       {pageItems.map(({ volume, reading, coverage, owned, completed }) => {
         const chapterCount = coverage?.chapterCount;
         const pages = reading?.pageCount ?? coverage?.pageCount;
-        return <li key={volume} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+        return <li key={volume} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+          {...selectionRangeRow(selection.enabled && !marking ? () => selection.toggleRow(volume, true) : undefined)}>
           <div className="flex min-w-0 items-center gap-3">
             {selection.enabled && <SelectionCheckbox label={`Select volume ${volume}`} checked={selection.selected.has(volume)}
               disabled={marking} onChange={() => selection.toggleRow(volume)} onRangeSelect={() => selection.toggleRow(volume, true)} />}
@@ -681,7 +682,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
     {!query.page && !query.error && <p role="status" className="p-4">Loading chapters…</p>}
     {query.page?.items.length ? <ul aria-label="Series chapters" role="list" className="m-0 list-none divide-y divide-line p-0">
       {pageItems.map(chapter => <li key={chapterSelectionId(chapter)}
-        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+        {...selectionRangeRow(selection.enabled && !busy ? () => selection.toggleRow(chapterSelectionId(chapter), true) : undefined)}>
         <div className="flex min-w-0 items-center gap-3">
           {selection.enabled && <SelectionCheckbox label={`Select ${releaseLabel(chapter)}`}
             checked={selection.selected.has(chapterSelectionId(chapter))} disabled={busy}

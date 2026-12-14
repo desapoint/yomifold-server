@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button } from './ui';
 import type { LayoutItem } from './ReleaseLayoutEditor';
-import { SelectionCheckbox, selectionBetween } from './InventorySelection';
+import { preventShiftTextSelection, SelectionCheckbox, selectionBetween } from './InventorySelection';
 
 export type SourceEntry = { value: string; path: string; index?: number; detail?: string };
 type Folder = { path: string; folders: Map<string, Folder>; entries: SourceEntry[]; count: number };
@@ -149,6 +149,7 @@ export function SourceTree({ label, entries, active, activeRange, checked, onSel
             <button className="flex min-w-0 grow cursor-pointer items-center gap-1 rounded border-0 bg-transparent
               p-2 text-left text-sm text-ink hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent" type="button"
               id={reveal === entry.value ? targetId : undefined} aria-pressed={selected}
+              onMouseDown={preventShiftTextSelection}
               title={entry.path} onClick={event => onSelect(entry, event.shiftKey)}>
               {onDrag && <GripVertical className="hidden size-4 shrink-0 text-muted lg:block" aria-hidden="true" />}
               <span className="min-w-0 wrap-anywhere">
