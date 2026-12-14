@@ -339,11 +339,11 @@ function fileCoverageLabel(file: CatalogEntry, compact: boolean) {
 }
 
 function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSignedOut, selection, onAssociationChanged, importGroupSize, onCoverageChanged,
-  onReleaseTagsChanged, showNumbering, publishedCoverage, previewReading, knownVolumes }:
+  onReleaseTagsChanged, showNumbering, publishedCoverage, previewReading, knownVolumes, onMapFile }:
   Pick<InventoryProps, 'rootId' | 'version'> & {
   file: CatalogEntry; seriesKey?: string; onInspect?: Inspect; onSignedOut: () => void; management?: FileManagement;
   selection: ReturnType<typeof useInventorySelection>; onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
-  onReleaseTagsChanged?: () => void; showNumbering: boolean; publishedCoverage: boolean; previewReading: boolean; knownVolumes: string[];
+  onReleaseTagsChanged?: () => void; showNumbering: boolean; publishedCoverage: boolean; previewReading: boolean; knownVolumes: string[]; onMapFile?: (file: CatalogEntry) => void;
 }) {
   const [showCoverage, setShowCoverage] = useState(false);
   const [showVolumeAssignment, setShowVolumeAssignment] = useState(false);
@@ -396,7 +396,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
     {showFileMenu ? <MoreOptions label={`File actions for ${name}`} options={[
       ...(canAssignWholeVolume(file) ? [{ label: 'Assign to volume', icon: ListOrdered, onSelect: () => setShowVolumeAssignment(true) }] : []),
       { label: 'Edit file coverage', icon: Pencil, onSelect: () => setShowCoverage(true) },
-      ...((file.coverage?.chapters.length ?? 0) > 1 ? [{ label: 'Set chapter starts', icon: ListOrdered, onSelect: () => setShowChapterStarts(true) }] : []),
+      ...(onMapFile && readerHref ? [{ label: 'Refine mapping', icon: ListOrdered, onSelect: () => onMapFile(file) }] : []),
     ]} /> : !intake && canEditFileCoverage && <Button variant="ghost" onClick={() => setShowCoverage(true)}>{coverageLabel}</Button>}
     {intake && file.associationConfirmed && !staysInPlace && !destination &&
       <ActionLink variant="ghost" size="icon" icon={Settings2} href="/settings" aria-label={destinationLabel} title={destinationLabel} />}
@@ -498,13 +498,13 @@ function useReleaseFolders(url: string, version: string, onSignedOut: () => void
 const selectionIconClass = 'size-11 px-0 py-0';
 
 export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut, management, onInspect, search = '', catalogView = 'all',
-  onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading, rootPath, previewReading = false, knownVolumes = [] }: InventoryProps & {
+  onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading, rootPath, previewReading = false, knownVolumes = [], onMapFile }: InventoryProps & {
   seriesKey?: string; volume?: string; management?: FileManagement; onInspect?: Inspect; search?: string; catalogView?: CatalogView;
   onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
   seriesToolbar?: (actions: ReactNode) => ReactNode;
   sort?: FileSort | IntakeFileSort;
   filters?: CatalogFilterValues;
-  reading?: ReadingStatus; rootPath?: string; previewReading?: boolean; knownVolumes?: string[];
+  reading?: ReadingStatus; rootPath?: string; previewReading?: boolean; knownVolumes?: string[]; onMapFile?: (file: CatalogEntry) => void;
 }) {
   const bulkCoverage = useBulkFileCoverage(rootId, catalogView === 'library', onSignedOut, () => {
     selection.stop();
@@ -647,7 +647,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
                 ...entries.map(file => <FileRow key={file.id} file={file} rootId={rootId} seriesKey={seriesKey} version={version}
                   onInspect={onInspect} onSignedOut={onSignedOut} management={management} selection={selection} showNumbering={showNumbering}
                   onReleaseTagsChanged={onReleaseTagsChanged}
-                  publishedCoverage={catalogView === 'library'} previewReading={previewReading} knownVolumes={knownVolumes}
+                  publishedCoverage={catalogView === 'library'} previewReading={previewReading} knownVolumes={knownVolumes} onMapFile={onMapFile}
                   onAssociationChanged={onAssociationChanged} importGroupSize={importGroupSize} onCoverageChanged={onCoverageChanged} />),
               ];
             })}
@@ -952,6 +952,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             {volume && <div className="action-row p-3"><span>Volume {volume}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all files</Button></div>}
             <FileInventory key={volume ?? 'all-files'} {...catalog} seriesKey={seriesKey} volume={volume ?? undefined} catalogView={catalogView}
               rootPath={rootPath} onCoverageChanged={onDataChanged} previewReading={!published}
+              onMapFile={published ? file => openChapterMap({ view: 'mapping', file: file.id }) : undefined}
               knownVolumes={[...(details?.volumes ?? []), ...Array.from({ length: metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))]} />
           </>}
           {view === 'chapters' && <>

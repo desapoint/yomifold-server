@@ -222,13 +222,21 @@ internal sealed partial class LibraryStore
             + GroupVolumeArchives + "), " + ChapterAssets + ", readable AS ("
             + ReadableGroupFiles + SeriesVisibility(published) + $$"""
             )
-            SELECT file.content_id, MIN(file.relative_path), file.extension, progress.page_index,
-                COALESCE(progress.page_count, content.archive_page_count), 0,
+            SELECT file.content_id, MIN(file.relative_path), file.extension,
+                CASE WHEN review.content_id IS NULL AND NOT EXISTS(SELECT 1 FROM volume_archives WHERE content_id = file.content_id)
+                    THEN progress.page_index END,
+                CASE WHEN review.content_id IS NOT NULL THEN CASE WHEN review.last_page IS NOT NULL THEN
+                    NULLIF(review.last_page - review.page_index + 1 -
+                        {{ReaderExcludedPageCount("file.content_id", "review.page_index", "review.last_page")}}, 0) END
+                    WHEN NOT EXISTS(SELECT 1 FROM volume_archives WHERE content_id = file.content_id)
+                        THEN COALESCE(progress.page_count, content.archive_page_count) END, 0,
                 COALESCE(state.preference = file.content_id, 0) AS preferred
             FROM chapter_refs ref JOIN chapter_assets asset ON asset.canonical_id = ref.canonical_id
             JOIN readable file USING (content_id)
             JOIN library_content content ON content.id = file.content_id
             LEFT JOIN chapter_state state ON state.canonical_id = ref.canonical_id
+            LEFT JOIN reader_review_chapter_ranges review ON review.content_id = file.content_id
+                AND review.chapter = ref.label AND (review.volume = ref.volume OR review.volume = '')
             LEFT JOIN reading_progress progress ON progress.content_id = file.content_id AND progress.owner_id = $owner
                 AND {{ReadingActivity("progress")}}
             WHERE ref.id = $canonical

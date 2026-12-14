@@ -25,6 +25,10 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP VIEW reader_review_excluded_ranges;
+        DROP VIEW reader_review_chapter_ranges;
+        DROP VIEW active_reader_page_review;
+        DROP TABLE reader_page_review;
         DROP TABLE volume_file_preference;
         DROP TABLE provisional_chapter_read;
         DROP TABLE provisional_chapter_number;

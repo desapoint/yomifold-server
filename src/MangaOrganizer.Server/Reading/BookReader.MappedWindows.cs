@@ -4,9 +4,10 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record ReaderWindowRequest(string? Chapter, string? Volume, string? Release, string? Node)
+internal sealed record ReaderWindowRequest(string? Chapter, string? Volume, string? Release, string? Node, bool ReviewedWhole = false)
 {
-    public bool IsValid() => (Chapter is null || BookNumbers.IsChapter(Chapter)) &&
+    public bool IsValid() => ReviewedWhole ? Chapter is null && Volume is null && Release is null && Node is null
+        : (Chapter is null || BookNumbers.IsChapter(Chapter)) &&
         (Volume is null || BookNumbers.IsNumber(Volume)) &&
         (Release is null ? Node is null && Chapter is not null :
             ReleaseLayout.IsId(Release, 32) && (Node is null || ReleaseLayout.IsId(Node, 32)));
@@ -14,7 +15,27 @@ internal sealed record ReaderWindowRequest(string? Chapter, string? Volume, stri
 
 internal sealed record ReaderWindowPage(string? Occurrence, PhysicalReleasePage Physical);
 internal sealed record ReaderWindow(string Id, string Revision, ReaderSource Source, string Anchor, ReaderWindowRequest Route,
-    string Label, int First, ReaderWindowPage[] Pages, string? Canonical, ReleaseSequenceKey? Sequence, string? Segment);
+    string Label, int First, ReaderWindowPage[] Pages, string? Canonical, ReleaseSequenceKey? Sequence, string? Segment,
+    int? ReviewedLast = null)
+{
+    internal int FindPosition(ReaderWindowPage position)
+    {
+        var exact = Array.IndexOf(Pages, position);
+        if (exact >= 0) return exact;
+        exact = Array.FindIndex(Pages, page => page.Physical == position.Physical);
+        if (exact >= 0) return exact;
+        return ReviewedLast is { } last && position.Physical.Index >= First && position.Physical.Index <= last &&
+            position.Physical.Manifest == Pages[0].Physical.Manifest && position.Physical.ContentId == Anchor
+            ? ClosestVisiblePage(position.Physical.Index) : -1;
+    }
+
+    internal int ClosestVisiblePage(int position)
+    {
+        var index = Array.FindIndex(Pages, page => page.Physical.Index >= position);
+        if (index < 0) return Pages.Length - 1;
+        return index > 0 && position - Pages[index - 1].Physical.Index < Pages[index].Physical.Index - position ? index - 1 : index;
+    }
+}
 internal sealed record ReaderWindowSegment(string Id, string Label, string? Chapter, string? Volume, int First, int Count);
 internal sealed record ReaderLayoutPlan(ReleaseLayoutEdition Edition, ReaderWindowPage[] Pages, ReaderWindowSegment[] Segments);
 internal sealed record MappedReading(ReadingProgress Progress, ReaderWindowPage Page, string MappingRevision);
@@ -45,19 +66,37 @@ internal sealed partial class BookReader
                 new(segment.Chapter, segment.Volume, release, segment.Id), segment.Label, segment.First, pageRange, null, key, segment.Id);
         }
 
+        var storedReview = store.ReadCurrentPageVisibility(content);
+        var review = storedReview?.Manifest == anchor.Manifest.Fingerprint ? storedReview : null;
+        if (request.ReviewedWhole)
+        {
+            if (review is null) return null;
+            var visible = review.VisiblePages(0, anchor.Pages.Count);
+            if (visible.Length == 0) return null;
+            return new(WindowHash($"archive:{content}")[..32], WindowHash(review.VisibilityRevision), source, content,
+                request, anchor.Title, 0, PhysicalPages(visible, anchor, content), null, null, null);
+        }
+
         var requested = BookNumbers.ChapterLabel(request.Chapter!);
         var volume = request.Volume is null ? null : BookNumbers.Canonical(request.Volume);
         var spans = ReadLayoutSourceSpans(anchor, content, cancellationToken).Where(span =>
             span.Chapter == requested && (volume is null || span.Volume == volume)).ToArray();
         if (spans is not [var span] || span.FirstPage < 0 || span.LastPage < span.FirstPage || span.LastPage >= anchor.Pages.Count)
             return null;
-        var pages = Enumerable.Range(span.FirstPage, span.LastPage - span.FirstPage + 1)
-            .Select(index => new ReaderWindowPage(null, new(content, anchor.Manifest.Fingerprint, index))).ToArray();
+        var count = span.LastPage - span.FirstPage + 1;
+        var visiblePages = review is null ? Enumerable.Range(span.FirstPage, count).ToArray() : review.VisiblePages(span.FirstPage, count);
+        if (visiblePages.Length == 0) return null;
+        var pages = PhysicalPages(visiblePages, anchor, content);
+        var visibility = review is not null ? ":" + review.VisibilityRevision : "";
         return new(WindowHash($"chapter:{content}:{span.ChapterId}")[..32],
-            WindowHash($"{anchor.Manifest.Fingerprint}:{span.ChapterId}:{span.FirstPage}:{span.LastPage}"),
+            WindowHash($"{anchor.Manifest.Fingerprint}:{span.ChapterId}:{span.FirstPage}:{span.LastPage}{visibility}"),
             source, content, new(span.Chapter, span.Volume.Length == 0 ? null : span.Volume, null, null),
-            $"Chapter {span.Chapter}", span.FirstPage, pages, span.ChapterId, null, null);
+            $"Chapter {span.Chapter}", span.FirstPage, pages, span.ChapterId, null, null,
+            ReviewedLast: review is not null ? span.LastPage : null);
     }
+
+    private static ReaderWindowPage[] PhysicalPages(IEnumerable<int> pages, ReaderBook book, string content) =>
+        pages.Select(index => new ReaderWindowPage(null, new(content, book.Manifest.Fingerprint, index))).ToArray();
 
     internal ReaderBook? ReadMappedAnchor(Guid root, string series, string content, string file)
     {

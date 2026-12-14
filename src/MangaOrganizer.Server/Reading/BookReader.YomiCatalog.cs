@@ -41,6 +41,8 @@ internal sealed partial class BookReader
         var rows = new Dictionary<string, YomiCatalogRow>(StringComparer.Ordinal);
         var volumes = new List<(CatalogEntry File, string? Volume)>();
         var standalone = new HashSet<string>(StringComparer.Ordinal);
+        var reviewedSources = store.ReadSeriesPageReviews(root, series).Where(entry => entry.Value.Any(mark => mark.Chapter is not null))
+            .Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
         for (var offset = 0; ; offset += batchSize)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -56,7 +58,7 @@ internal sealed partial class BookReader
                     : chapters is [var chapter] ? volume is null ? $"Chapter {chapter}" : $"Vol. {volume}, Chapter {chapter}"
                     : volume is not null ? $"Volume {volume}"
                     : chapters.Length != 0 ? $"Chapters {string.Join(", ", chapters)}" : name;
-                if (file.Coverage?.MultipleVolumes != true && (chapters.Length > 1 || file.Coverage?.WholeVolume == true))
+                if (file.Coverage?.MultipleVolumes != true && (chapters.Length > 1 || file.Coverage?.WholeVolume == true || reviewedSources.Contains(content)))
                     volumes.Add((file, volume));
                 else if (chapters.Length == 1 && file.Coverage?.MultipleVolumes != true)
                     standalone.Add(content);
@@ -74,11 +76,11 @@ internal sealed partial class BookReader
             cancellationToken.ThrowIfCancellationRequested();
             var content = file.ContentId!;
             var alignments = store.ReadChapterAlignments(content);
-            if (file.Coverage?.Chapters.Length is not > 0 && !alignments.Any(item => item.ReleaseContentId == content)) continue;
+            if (!reviewedSources.Contains(content) && file.Coverage?.Chapters.Length is not > 0 && !alignments.Any(item => item.ReleaseContentId == content)) continue;
             // An older database may need to index this archive once. Routine projections use the persisted manifest.
             var book = ReadIndexedBook(content, file.Id, root) ?? Open(content, cancellationToken, file.Id, root, file.SeriesKey, root);
             if (book?.Source.FileId != file.Id) continue;
-            var automatic = volume is not null && store.ReadManualChapterStarts(content, book.Manifest).Count == 0
+            var automatic = volume is not null && !reviewedSources.Contains(content) && store.ReadManualChapterStarts(content, book.Manifest).Count == 0
                 ? WholeVolumeChapters(book, content, volume, alignments, standalone, cancellationToken) : [];
             var spans = automatic.Count > 0 ? automatic.Select(item => item.Span).ToArray()
                 : ReadLayoutSourceSpans(book, content, cancellationToken);
@@ -86,8 +88,11 @@ internal sealed partial class BookReader
             var name = Path.GetFileNameWithoutExtension(file.RelativePath);
 
             var covered = spans.Length >= (file.Coverage?.Chapters.Length ?? 0) && CoversYomiArchive(book, spans);
-            if (covered) rows.Remove(content);
-            else rows[content] = rows[content] with { Title = $"Full archive / additional pages · {name}", Chapter = null, FirstChapter = null };
+            if (!reviewedSources.Contains(content))
+            {
+                if (covered) rows.Remove(content);
+                else rows[content] = rows[content] with { Title = $"Full archive / additional pages · {name}", Chapter = null, FirstChapter = null };
+            }
             foreach (var span in spans)
             {
                 var proof = automatic.FirstOrDefault(item => item.Span == span).StandaloneId;

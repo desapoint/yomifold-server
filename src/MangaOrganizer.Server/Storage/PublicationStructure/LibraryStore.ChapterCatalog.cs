@@ -63,6 +63,12 @@ internal sealed partial class LibraryStore
             UNION
             SELECT c.volume, c.chapter, c.content_id FROM coverage c
             WHERE NOT EXISTS (SELECT 1 FROM chapter_tuples tuple WHERE tuple.volume = c.volume AND tuple.label = c.chapter)
+        ), reviewed_ranges AS MATERIALIZED (
+            SELECT mark.content_id, mark.chapter, COALESCE(link.volume, mark.volume) AS volume,
+                CASE WHEN mark.last_page IS NOT NULL THEN mark.last_page - mark.page_index + 1 -
+                     {{ReaderExcludedPageCount("mark.content_id", "mark.page_index", "mark.last_page")}} END AS confirmed_count
+            FROM reader_review_chapter_ranges mark JOIN readable USING(content_id)
+            LEFT JOIN ({{VolumeLinks}}) link ON mark.volume = '' AND link.chapter = mark.chapter
         ), catalog AS (
             SELECT label.volume, label.chapter, COUNT(readable.content_id) AS readable_count, MIN(readable.content_id) AS content_id,
                 COUNT(asset.content_id) = 0 AS missing,
@@ -73,8 +79,11 @@ internal sealed partial class LibraryStore
                     WHEN metadata.title_source IS NULL THEN metadata.title END AS title,
                 EXISTS(SELECT 1 FROM chapter_refs ref WHERE ref.canonical_id = tuple.canonical_id AND (
                     ref.id <> ref.canonical_id AND ref.resolution <> 'legacy alias')) AS mapped,
-                CASE WHEN COUNT(readable.content_id) = 1 THEN MAX(COALESCE(p.page_count, content.archive_page_count)) END AS page_count,
-                COUNT(readable.content_id) = 1 AND MAX(volume_archives.content_id IS NOT NULL) AS from_volume_archive,
+                CASE WHEN COUNT(readable.content_id) = 1 THEN MAX(
+                    CASE WHEN review.content_id IS NOT NULL THEN NULLIF(review.confirmed_count, 0)
+                         WHEN volume_archives.content_id IS NULL THEN COALESCE(p.page_count, content.archive_page_count)
+                    END) END AS page_count,
+                COUNT(readable.content_id) = 1 AND MAX(volume_archives.content_id IS NOT NULL OR review.content_id IS NOT NULL) AS from_volume_archive,
                 MAX(p.page_index) AS page_index, tuple.canonical_id
             FROM labels label
             LEFT JOIN chapter_tuples tuple ON tuple.volume = label.volume AND tuple.label = label.chapter
@@ -85,6 +94,8 @@ internal sealed partial class LibraryStore
             LEFT JOIN readable ON readable.content_id = asset.content_id
             LEFT JOIN library_content content ON content.id = readable.content_id
             LEFT JOIN volume_archives ON volume_archives.content_id = readable.content_id
+            LEFT JOIN reviewed_ranges review ON review.content_id = readable.content_id AND review.volume = label.volume
+                AND review.chapter = label.chapter
             LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = asset.content_id
             LEFT JOIN series_release_metadata metadata ON metadata.series_id = $work
                 AND metadata.volume = label.volume AND metadata.chapter = label.chapter

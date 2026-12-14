@@ -104,6 +104,10 @@ internal sealed partial class LibraryStore
         SELECT {{columns}}, c.volume, c.chapter FROM {{source}} f JOIN content_chapter c ON c.content_id = f.content_id
         WHERE {{scope}}
         UNION
+        SELECT {{columns}}, mark.volume, mark.chapter FROM {{source}} f
+        JOIN active_reader_page_review mark ON mark.content_id = f.content_id AND mark.chapter IS NOT NULL
+        WHERE {{scope}}
+        UNION
         SELECT {{columns}}, inferred.volume, chapter.value
         FROM {{source}} f JOIN active_inferred_volume_chapters inferred ON inferred.content_id = f.content_id, json_each(inferred.chapters) chapter
         WHERE {{scope}}
@@ -212,8 +216,17 @@ internal sealed partial class LibraryStore
                 LEFT JOIN volume_file_preference preference ON preference.owner_id = $owner AND preference.root_id = $root
                     AND preference.work_id = $workId AND preference.volume = v.volume AND preference.content_id = v.content_id
             )
-            SELECT ranked.volume, ranked.content_id, ranked.release_count, COALESCE(progress.page_count, content.archive_page_count),
-                progress.page_index, COALESCE(progress.completed, 0),
+            SELECT ranked.volume, ranked.content_id, ranked.release_count,
+                CASE WHEN EXISTS (
+                    SELECT 1 FROM library_file_numbered f WHERE f.root_id = $root AND {{GroupSeriesKeys}}
+                        AND f.content_id = ranked.content_id AND f.volume_hint = ranked.volume AND f.chapter_hint IS NULL
+                ) OR EXISTS (
+                    SELECT 1 FROM edition_volume_release release JOIN edition_volume_manifest edition ON edition.id = release.manifest_id
+                    WHERE release.content_id = ranked.content_id AND edition.volume = ranked.volume
+                        AND edition.work_key IN ({{GroupWorkKeys}})
+                ) THEN COALESCE(progress.page_count, content.archive_page_count) -
+                    {{ReaderExcludedPageCount("ranked.content_id", "0", "COALESCE(progress.page_count, content.archive_page_count) - 1")}} END,
+                progress.page_index - {{ReaderExcludedPageCount("ranked.content_id", "0", "progress.page_index")}}, COALESCE(progress.completed, 0),
                 ranked.release_count = 1 AND ranked.single_volume AND NOT EXISTS (
                     SELECT 1 FROM covered c WHERE c.content_id = ranked.content_id AND c.volume <> ranked.volume
                 ) AS direct_archive, ranked.completed_volume,
@@ -721,6 +734,7 @@ internal sealed partial class LibraryStore
             UPDATE library_content SET manual_volume = $wholeVolume WHERE id = $content;
             """;
         command.ExecuteNonQuery();
+        if (wholeVolume) MoveReviewedPageChaptersToVolume(command);
         command.CommandText = "INSERT INTO content_chapter(content_id, volume, chapter) VALUES ($content, $volume, $chapter);";
         var volumeParameter = command.Parameters.Add("$volume", SqliteType.Text);
         var chapterParameter = command.Parameters.Add("$chapter", SqliteType.Text);
