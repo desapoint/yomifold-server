@@ -565,6 +565,12 @@ def verify_simple_continuation(executable, fixture):
             "3", "4", 3, [first["id"], second["id"]]), mapping
         assert [(start["chapter"], start["absolute"], start["relative"]) for start in mapping["starts"]
                 if start["file"] == third["id"]] == [("1", "5", "1"), ("2", "6", "2")], mapping
+        save(third, [{"index": 0, "chapter": "5", "chapterEnd": 1}])
+        mapping = get(reviews + "/mapping")
+        assert [(start["chapter"], start["absolute"], start["relative"]) for start in mapping["starts"]
+                if start["file"] == third["id"]] == [("5", "5", "1"), ("2", "6", "2")], mapping
+        third_chapter = get(f"/api/reader/{third['contentId']}?root={root}&series={series}&file={third['id']}&bounded=true&chapter=2&volume=3")
+        assert third_chapter["pageCount"] == 2 and third_chapter["mapping"]["chapter"] == "2", third_chapter
         counts = get(base + "/chapters?published=true")["items"]
         assert next(chapter for chapter in counts if chapter["chapter"] == "3")["pageCount"] == 3, counts
         web = web_reader()
@@ -575,7 +581,9 @@ def verify_simple_continuation(executable, fixture):
 
         token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
         catalog = f"/api/yomi/v1/series/{root}/{series}"
-        item = next(chapter for chapter in get(catalog, token)["chapters"] if chapter["chapter"] == "3")
+        mobile_chapters = get(catalog, token)["chapters"]
+        assert any(chapter["chapter"] == "6" for chapter in mobile_chapters), mobile_chapters
+        item = next(chapter for chapter in mobile_chapters if chapter["chapter"] == "3")
         mobile = f"/api/yomi/v1/chapters/{root}/{item['contentId']}"
         manifest = get(mobile, token)
         assert manifest["pageCount"] == 3

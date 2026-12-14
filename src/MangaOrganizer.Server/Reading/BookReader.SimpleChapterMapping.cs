@@ -143,7 +143,19 @@ internal sealed partial class BookReader
             var marks = reviews.TryGetValue(content, out var review) && review.Manifest == book.Manifest.Fingerprint ? review.Marks : [];
             var hidden = review?.Manifest == book.Manifest.Fingerprint ? review.BuildVisibility(book.Pages.Count)?.Hidden ?? [] : [];
             var verified = ReadLayoutSourceSpans(book, content, cancellationToken, indexed, includeSkippedStart: true);
-            var starts = ReadSimpleStarts(source, marks, verified, indexed, lastAbsolute, open is not null);
+            var resetPage = verified.FirstOrDefault() is { Chapter: "1" } reset ? reset.FirstPage : (int?)null;
+            if (source.Volume is { } scopedVolume && marks.Any(mark => mark.Chapter is not null))
+            {
+                var folders = VolumeChapterDetection.ReadFolders(book.Pages.Select(page => page.Name), scopedVolume, cancellationToken)
+                    .Select(range => new ChapterSpan(WindowHash($"simple-folder:{content}:{range.FirstPage}")[..32], range.Chapter,
+                        scopedVolume, range.FirstPage, range.LastPage)).ToArray();
+                if (folders.FirstOrDefault() is { Chapter: "1" } firstFolder) resetPage ??= firstFolder.FirstPage;
+                verified = verified.Concat(folders.Where(folder => !verified.Any(span => span.FirstPage <= folder.LastPage &&
+                        folder.FirstPage <= span.LastPage) && !marks.Any(mark => mark.Chapter is not null &&
+                            mark.Index >= folder.FirstPage && mark.Index <= folder.LastPage)))
+                    .OrderBy(span => span.FirstPage).ToArray();
+            }
+            var starts = ReadSimpleStarts(source, marks, verified, indexed, resetPage, lastAbsolute, open is not null);
             allStarts.AddRange(starts);
 
             var first = starts.FirstOrDefault();
@@ -162,12 +174,14 @@ internal sealed partial class BookReader
 
             if (starts.LastOrDefault() is { } lastStart)
             {
-                if (decimal.TryParse(lastStart.Absolute, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number))
+                if ((lastStart.Reviewed || source.Volume == "1" || lastAbsolute is not null) &&
+                    decimal.TryParse(lastStart.Absolute, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number))
                     lastAbsolute = number;
                 open = lastStart is { Reviewed: true, End: null } ? lastStart : null;
                 if (open is not null) AddRun(lastStart.Index, book.Pages.Count);
             }
             else if (open is not null) AddRun(0, book.Pages.Count);
+            else lastAbsolute = null;
             previous = source;
 
             void AddRun(int firstPage, int end)
@@ -183,15 +197,16 @@ internal sealed partial class BookReader
     }
 
     private static SimpleChapterStart[] ReadSimpleStarts(SimpleSource source, ReviewedPage[] marks, ChapterSpan[] verified,
-        IReadOnlyList<ContinuityAsset> indexed, decimal? lastAbsolute, bool prefixContinues)
+        IReadOnlyList<ContinuityAsset> indexed, int? resetPage, decimal? lastAbsolute, bool prefixContinues)
     {
         var content = source.File.ContentId!;
         var manifest = source.Book!.Manifest.Fingerprint;
         var skipped = marks.Where(mark => mark.SkippedStart).Select(mark => mark.Index).ToHashSet();
+        var knownChapters = indexed.Where(asset => asset.ContentId == content).Select(asset => asset.ChapterId).ToHashSet(StringComparer.Ordinal);
         var boundaries = new SortedDictionary<int, SimpleChapterStart>();
         foreach (var span in verified.Where(span => !skipped.Contains(span.FirstPage)))
             boundaries.TryAdd(span.FirstPage, new(source.File.Id, content, manifest, source.Volume, span.FirstPage,
-                span.Chapter, span.Chapter, span.ChapterId, false, span.LastPage));
+                span.Chapter, span.Chapter, knownChapters.Contains(span.ChapterId) ? span.ChapterId : null, false, span.LastPage));
         foreach (var mark in marks.Where(mark => mark.Chapter is not null))
         {
             var chapter = mark.Chapter!;
@@ -204,10 +219,13 @@ internal sealed partial class BookReader
 
         // A reset is evidence about source labels. Keep raw identities and derive the displayed absolute label.
         var first = boundaries.Values.FirstOrDefault();
-        var reset = verified.FirstOrDefault()?.Chapter == "1";
-        var offset = source.Volume is not null && first is { Reviewed: false } && reset && lastAbsolute is { } prior &&
-            decimal.TryParse(first.Chapter, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var firstNumber)
-            ? decimal.Floor(prior) + 1 - decimal.Floor(firstNumber) : 0;
+        var offset = 0m;
+        if (source.Volume is not (null or "1") && resetPage is not null && first is not null &&
+            decimal.TryParse(first.Chapter, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var firstNumber))
+        {
+            if (first.Reviewed && first.Index == resetPage) offset = decimal.Floor(firstNumber) - 1;
+            else if (!first.Reviewed && lastAbsolute is { } prior) offset = decimal.Floor(prior) + 1 - decimal.Floor(firstNumber);
+        }
         var knownVolumeStart = source.Volume is not null && (prefixContinues || first?.Index == 0 ||
             first?.Index == 1 && CoverArt.IsNamedCover(Path.GetFileName(source.Book.Pages[0].Name)));
         var volumeNumbers = new Dictionary<decimal, int>();

@@ -43,6 +43,7 @@ internal sealed partial class BookReader
         var standalone = new HashSet<string>(StringComparer.Ordinal);
         var mapping = ReadSimpleChapterMapping(root, series);
         var labels = mapping.Starts.ToLookup(start => (start.Content, start.Index));
+        var mappedByContent = mapping.Starts.ToLookup(start => start.Content);
         var continuedSources = mapping.Joins.SelectMany(join => join.Runs.Skip(1)).Where(run => run.First == 0)
             .Select(run => run.Content).ToHashSet(StringComparer.Ordinal);
         var reviewedSources = store.ReadSeriesPageReviews(root, series).Where(entry => entry.Value.Any(mark => mark.Chapter is not null))
@@ -89,6 +90,11 @@ internal sealed partial class BookReader
                 ? WholeVolumeChapters(book, content, volume, alignments, standalone, cancellationToken) : [];
             var spans = automatic.Count > 0 ? automatic.Select(item => item.Span).ToArray()
                 : ReadLayoutSourceSpans(book, content, cancellationToken);
+            var extra = mappedByContent[content].Where(start => start.Manifest == book.Manifest.Fingerprint && start.End >= start.Index &&
+                start.End < book.Pages.Count && !spans.Any(span => span.FirstPage <= start.End && start.Index <= span.LastPage))
+                .Select(start => new ChapterSpan(start.Canonical ?? WindowHash($"simple-chapter:{content}:{start.Index}")[..32],
+                    start.Chapter, start.Volume ?? "", start.Index, start.End!.Value)).ToArray();
+            if (extra.Length > 0) spans = [.. spans.Concat(extra).OrderBy(span => span.FirstPage)];
             if (spans.Length == 0) continue;
             var name = Path.GetFileNameWithoutExtension(file.RelativePath);
 

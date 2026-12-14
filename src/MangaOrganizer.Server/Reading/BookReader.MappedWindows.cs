@@ -96,6 +96,18 @@ internal sealed partial class BookReader
         }
         var spans = ReadLayoutSourceSpans(anchor, content, cancellationToken).Where(span =>
             span.Chapter == requested && (volume is null || span.Volume == volume)).ToArray();
+        if (spans.Length == 0 && mapping.Starts.FirstOrDefault(start => start.File == source.FileId &&
+            start.Manifest == anchor.Manifest.Fingerprint && start.Chapter == requested &&
+            (volume is null || start.Volume == volume) && start.End >= start.Index && start.End < anchor.Pages.Count) is { } known)
+        {
+            var knownCount = known.End!.Value - known.Index + 1;
+            var visible = review?.VisiblePages(known.Index, knownCount) ?? Enumerable.Range(known.Index, knownCount).ToArray();
+            if (visible.Length == 0) return null;
+            var id = known.Canonical is { } canonical ? $"chapter:{content}:{canonical}" : $"simple-chapter:{content}:{known.Index}";
+            return new(WindowHash(id)[..32], WindowHash($"{id}:{known.Manifest}:{known.End}:{review?.Revision}"), source, content,
+                new(known.Chapter, known.Volume, null, null), $"Chapter {known.Absolute}", known.Index,
+                PhysicalPages(visible, anchor, content), known.Canonical, null, null);
+        }
         if (spans is not [var span] || span.FirstPage < 0 || span.LastPage < span.FirstPage || span.LastPage >= anchor.Pages.Count)
             return null;
         var count = span.LastPage - span.FirstPage + 1;
