@@ -80,3 +80,23 @@ export function planPageRenumbering(starts: ChapterStart[], index: number, label
   }
   return { changes, restart };
 }
+
+
+export function planPageInsertion(starts: ChapterStart[], index: number, label: string, shift: boolean):
+  ReturnType<typeof planPageRenumbering> {
+  const next = canonicalNumericLabel(label);
+  if (next === null) return { changes: [], restart: false, error: 'Enter a chapter number.' };
+  const before = canonicalNumericLabel(starts[index - 1]?.chapter ?? null);
+  const after = canonicalNumericLabel(starts[index]?.chapter ?? null);
+  const destination = units(next);
+  if (after === null || before !== null && units(after) <= units(before) || destination < units(after))
+    return { changes: [], restart: false };
+
+  const first = units(after);
+  if (!shift) return { changes: [], restart: false,
+    error: `Enter a number before Chapter ${after} or shift the following chapters.` };
+  const moved = first + (Math.floor((destination - first) / scale) + 1) * scale;
+  if (moved >= limit) return { changes: [], restart: false,
+    error: 'The following numbers do not fit. Try a different chapter number.' };
+  return planPageRenumbering(starts, index, labelFor(moved), true);
+}

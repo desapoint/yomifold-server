@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { isReadableArchive } from './library';
-import { planPageRenumbering } from './pageReviewNumbering';
+import { planPageInsertion, planPageRenumbering } from './pageReviewNumbering';
 import { canonicalNumericLabel, comparePublicationLabels } from './publicationLabelOrder';
 import { Select } from './Select';
 import type { MapFile } from './seriesStructure';
@@ -18,7 +18,7 @@ type Archive = { review: Review; paths: string[]; spans: Span[]; starts?: Span[]
 type FolderRange = { id: string; name: string; first: number; last: number; children: FolderRange[] };
 type FileTree = { folders: Map<string, FileTree>; files: SourceFile[] };
 type RenameMode = 'single' | 'shift';
-type MappingStart = { node: string; file: string; index: number; manifest: string; chapter: string; absolute: string; relative?: string; end?: number | null };
+type MappingStart = { node: string; position: number; file: string; index: number; manifest: string; chapter: string; absolute: string; relative?: string; end?: number | null };
 type MappingRange = { file: string; manifest: string; first: number; count: number };
 type MappingJoin = { start: MappingStart; next: MappingStart; visibleCount: number; files: string[]; ranges: MappingRange[] };
 type ChapterOutline = MappingRange & { color: string };
@@ -30,6 +30,9 @@ type ChapterRename = {
   file: SourceFile; controlId: string; original: string; label: string; mode: RenameMode;
   single: ReturnType<typeof planPageRenumbering>; shift: ReturnType<typeof planPageRenumbering>;
   hasFollowing: boolean; error?: string;
+};
+type ChapterInsertion = {
+  file: SourceFile; index: number; last?: number; controlId: string; label: string; mode: RenameMode; error?: string;
 };
 const batchSize = 36;
 const scopeOptions = [{ value: 'all', label: 'All files' }, { value: 'one', label: 'Selected file' }] as const;
@@ -66,11 +69,16 @@ function mapRelease(layout: Layout, files: SourceFile[]) {
   const joins: MappingJoin[] = [];
   const marks = new Map<string, Map<number, Mark>>();
   const mapped = new Set<string>();
+  const pagePositions = new Map<string, Map<number, number>>();
+  let position = 0;
   function walk(parent: string | null, volume?: Map<number, number>) {
     for (const item of children.get(parent) ?? []) {
       if (item.page) {
         const file = byContent.get(item.page.contentId);
         if (file) {
+          const pages = pagePositions.get(item.page.contentId) ?? new Map<number, number>();
+          pages.set(item.page.index, position);
+          pagePositions.set(item.page.contentId, pages);
           filesInOrder.add(file.id);
           mapped.add(item.page.contentId);
           if (item.extra) {
@@ -79,6 +87,7 @@ function mapRelease(layout: Layout, files: SourceFile[]) {
             marks.set(item.page.contentId, entries);
           }
         }
+        position++;
       } else if (item.kind === 'volume') walk(item.id, new Map());
       else {
         const pages = (children.get(item.id) ?? []).flatMap(page => page.page && byContent.has(page.page.contentId) ? [page] : []);
@@ -99,7 +108,7 @@ function mapRelease(layout: Layout, files: SourceFile[]) {
             else ranges.push({ file: source.id, manifest: physical.manifest, first: physical.index, count: 1 });
           }
           const last = pages.at(-1)!.page!;
-          const start = { node: item.id, file: file.id, manifest: first.manifest, index: first.index,
+          const start = { node: item.id, position, file: file.id, manifest: first.manifest, index: first.index,
             chapter: item.label, absolute: item.label, relative, end: !item.open && ranges.length === 1 ? last.index : null };
           starts.push(start);
           const entries = marks.get(first.contentId) ?? new Map<number, Mark>();
@@ -114,7 +123,7 @@ function mapRelease(layout: Layout, files: SourceFile[]) {
     }
   }
   walk(null);
-  return { files: [...filesInOrder], starts, joins, marks, mapped };
+  return { files: [...filesInOrder], starts, joins, marks, mapped, pagePositions };
 }
 
 function folderRanges(paths: string[]) {
@@ -232,12 +241,13 @@ function PageVisibilityButton({ index, hidden, disabled, labeled = false, onTogg
 }
 
 function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selected, pending, disabled,
-  chapterLabels, joinedStarts, outlines, continuation, onAttach, onSave, onRename, onLoad, onPreview }: {
+  chapterLabels, joinedStarts, outlines, continuation, onAttach, onSave, onStart, onRename, onLoad, onPreview }: {
   file: SourceFile; archive?: Archive; folders: ReturnType<typeof folderRanges>; endpoint: string; scope: HTMLElement | null; columns: string;
   selected?: number; pending: boolean; disabled: boolean;
   chapterLabels: Map<number, string>; joinedStarts: Map<number, MappingJoin>; outlines?: ChapterOutline[]; continuation?: string;
   onAttach?: () => void;
-  onSave: (index: number, change: Partial<Mark>, startChapter?: boolean) => void;
+  onSave: (index: number, change: Partial<Mark>) => void;
+  onStart: (index: number, last: number | undefined, controlId: string) => void;
   onRename: (index: number, label: string, controlId: string) => void;
   onLoad: () => void; onPreview: (index: number) => void;
 }) {
@@ -282,7 +292,7 @@ function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selecte
   function chapterControl(index: number, folder?: FolderRange) {
     const id = folder ? `${chapterControlId(file.id, index)}-folder-${folder.id}` : chapterControlId(file.id, index);
     return <PageChapterControl id={id} chapter={marks.get(index)?.chapter} disabled={disabled}
-      onStart={() => onSave(index, { chapterEnd: folder?.last ?? detectedFolderEnd(archive, index, folders.starts.get(index)) ?? null }, true)}
+      onStart={() => onStart(index, folder?.last ?? detectedFolderEnd(archive, index, folders.starts.get(index)), id)}
       onChange={value => {
         if (value === null) onSave(index, { chapter: null, chapterEnd: null });
         else onRename(index, value, id);
@@ -409,6 +419,7 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [rename, setRename] = useState<ChapterRename | null>(null);
+  const [insertion, setInsertion] = useState<ChapterInsertion | null>(null);
   const [previewTarget, setPreview] = useState<{ file: SourceFile; index: number } | null>(null);
   const [target, setTarget] = useState<{ id: string; folder?: FolderRange; page?: number }>();
   const requests = useRef(new Map<string, AbortController>());
@@ -498,46 +509,71 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
     load(file);
   }
 
-  function chapterAfter(file: SourceFile, index: number, archive: Archive) {
-    const order = sources.findIndex(source => source.id === file.id);
-    const before = mapping.starts.filter(start => start.file === file.id
-      ? start.index < index : sources.findIndex(source => source.id === start.file) < order).at(-1);
-    const assigned = new Set(mapping.starts.filter(start => start.file === file.id).map(start => start.chapter));
-    let next = before && canonicalNumericLabel(before.chapter) !== null ? Math.floor(Number(before.chapter)) + 1 : 1;
-    while (assigned.has(String(next))) next++;
-    const detected = archive.spans.find(span => span.firstPage === index)?.chapter;
-    return detected && canonicalNumericLabel(detected) !== null && Number(detected) >= next && !assigned.has(detected)
-      ? detected : String(next);
+  function insertionIndex(file: SourceFile, index: number) {
+    const position = mapping.pagePositions.get(file.contentId!)?.get(index);
+    const next = position === undefined ? -1 : mapping.starts.findIndex(start => start.position >= position);
+    return next < 0 ? mapping.starts.length : next;
   }
 
-  async function edit(file: SourceFile, index: number, action: string, last?: number, label?: string) {
+  function startChapter(file: SourceFile, index: number, last: number | undefined, controlId: string) {
     const archive = archives[file.id];
     if (!archive || saving || busy) return;
+    const nextIndex = insertionIndex(file, index);
+    const before = canonicalNumericLabel(mapping.starts[nextIndex - 1]?.chapter ?? null);
+    const next = before === null ? 1 : Math.floor(Number(before)) + 1;
+    const detected = canonicalNumericLabel(archive.spans.find(span => span.firstPage === index)?.chapter ?? null);
+    const label = detected !== null && Number(detected) >= next ? detected : String(next);
+    const request: ChapterInsertion = { file, index, last, controlId, label, mode: 'single' };
+    const plan = planPageInsertion(mapping.starts, nextIndex, label, false);
+    if (plan.error) {
+      setErrors(prior => ({ ...prior, save: '' }));
+      setInsertion(request);
+      return;
+    }
+    void edit(file, index, 'start', last, label, layout, (message, code) => {
+      if (code === 'chapter-number-conflict') setInsertion({ ...request, error: message });
+      else setErrors(prior => ({ ...prior, save: message }));
+    });
+  }
+
+  async function edit(file: SourceFile, index: number, action: string, last?: number, label?: string,
+    draft = layout, onFailure = (message: string, _code?: string) => setErrors(prior => ({ ...prior, save: message }))) {
+    const archive = archives[file.id];
+    if (!archive || saving || busy) return false;
     setSaving(file.id);
     setErrors(prior => ({ ...prior, save: '' }));
     try {
       const response = await fetch(`${url}/${release}/simple-edit`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await getCsrfToken() },
-        body: JSON.stringify({ layout, file: file.id, content: file.contentId, manifest: archive.review.manifest,
+        body: JSON.stringify({ layout: draft, file: file.id, content: file.contentId, manifest: archive.review.manifest,
           index, action, last, label, volume: volumeOf(file) }),
       });
-      if (response.status === 401) return onSignedOut();
+      if (response.status === 401) { onSignedOut(); return false; }
       const result = await response.json();
-      if (!response.ok) throw Error(result.message ?? 'Could not update the release draft.');
+      if (!response.ok) { onFailure(result.message ?? 'Could not update the release draft.', result.code); return false; }
       onChange(result as Layout);
+      return true;
     } catch (error) {
-      setErrors(prior => ({ ...prior, save: error instanceof Error ? error.message : 'Could not update the release draft.' }));
+      onFailure(error instanceof Error ? error.message : 'Could not update the release draft.');
+      return false;
     } finally { setSaving(null); }
   }
 
-  function save(file: SourceFile, index: number, change: Partial<Mark>, startChapter?: boolean) {
-    const archive = archives[file.id];
-    if (!archive) return;
-    if (startChapter) return edit(file, index, 'start', change.chapterEnd ?? undefined, chapterAfter(file, index, archive));
+  function save(file: SourceFile, index: number, change: Partial<Mark>) {
     if (change.chapter === null) return edit(file, index, 'remove');
     if (change.hidden !== undefined) return edit(file, index, change.hidden ? 'hide' : 'show');
     if (change.extrasEnd !== undefined) return edit(file, index, change.restoreExtras ? 'restore-folder' : 'extras', change.extrasEnd ?? undefined);
     if (change.chapterEnd !== undefined) return edit(file, index, change.chapterEnd === null ? 'clear-end' : 'end', change.chapterEnd ?? undefined);
+  }
+
+  function renumberDraft(changes: ReturnType<typeof planPageRenumbering>['changes']) {
+    const labels = new Map(changes.map(change =>
+      [mapping.starts.find(start => start.file === change.file && start.index === change.index)?.node, change.label]));
+    const items = layout.items.map(item => labels.has(item.id) ? { ...item, label: labels.get(item.id) } : item);
+    const chapters = items.filter(item => item.kind === 'chapter');
+    if (chapters.some(chapter => labels.has(chapter.id) && chapters.some(other => other.id !== chapter.id &&
+      other.parentId === chapter.parentId && comparePublicationLabels(other.label ?? '', chapter.label ?? '') === 0))) return null;
+    return { ...layout, items };
   }
 
   function reviewRename(file: SourceFile, page: number, label: string, controlId: string) {
@@ -555,22 +591,40 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
     if (!rename || saving || busy) return;
     const plan = rename[rename.mode];
     if (plan.error) return;
-    const labels = new Map(plan.changes.map(change =>
-      [mapping.starts.find(start => start.file === change.file && start.index === change.index)?.node, change.label]));
-    const items = layout.items.map(item => labels.has(item.id) ? { ...item, label: labels.get(item.id) } : item);
-    const chapters = items.filter(item => item.kind === 'chapter');
-    if (chapters.some(chapter => labels.has(chapter.id) && chapters.some(other => other.id !== chapter.id &&
-      other.parentId === chapter.parentId && comparePublicationLabels(other.label ?? '', chapter.label ?? '') === 0))) {
+    const draft = renumberDraft(plan.changes);
+    if (!draft) {
       setRename({ ...rename, error: 'That chapter number is already used in this volume.' });
       return;
     }
-    onChange({ ...layout, items });
+    onChange(draft);
     closeRename(rename);
   }
 
   function closeRename(request: ChapterRename) {
     setRename(null);
     window.requestAnimationFrame(() => document.getElementById(request.controlId)?.focus());
+  }
+
+  const insertionPoint = insertion ? insertionIndex(insertion.file, insertion.index) : -1;
+  const insertionPlan = insertion ? planPageInsertion(mapping.starts, insertionPoint, insertion.label, insertion.mode === 'shift') : null;
+
+  function closeInsertion(request: ChapterInsertion) {
+    setInsertion(null);
+    window.requestAnimationFrame(() => document.getElementById(request.controlId)?.focus());
+  }
+
+  async function confirmInsertion() {
+    if (!insertion || !insertionPlan || insertionPlan.error || saving || busy) return;
+    const label = canonicalNumericLabel(insertion.label);
+    if (label === null) return;
+    const draft = renumberDraft(insertionPlan.changes);
+    if (!draft) {
+      setInsertion({ ...insertion, error: 'A shifted chapter would use a number already assigned in its volume.' });
+      return;
+    }
+    const { file, index, last } = insertion;
+    if (await edit(file, index, 'start', last, label, draft, message => setInsertion({ ...insertion, error: message })))
+      closeInsertion(insertion);
   }
 
   const previewArchive = previewTarget && archives[previewTarget.file.id];
@@ -599,7 +653,7 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
     setPreview({ file, index: amount < 0 ? -1 : 0 });
   }, [previewIndex, previewPageCount, previousPreviewFile, nextPreviewFile, load]);
   useEffect(() => {
-    if (!previewFileId || rename) return;
+    if (!previewFileId || rename || insertion) return;
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || (event.target instanceof HTMLElement &&
         (event.target.closest('input, textarea, select') || event.target.isContentEditable))) return;
@@ -609,7 +663,7 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [previewFileId, rename, movePreview]);
+  }, [previewFileId, rename, insertion, movePreview]);
   function closePreview() {
     if (saving || !preview) return;
     setActive(preview.file.id);
@@ -670,7 +724,8 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
                   joinedStarts={new Map(mapping.joins.filter(join => join.start.file === file.id).map(join => [join.start.index, join]))}
                   outlines={outlinesByFile.get(file.id)}
                   continuation={mapping.joins.find(join => join.start.file !== file.id && join.files.includes(file.id))?.start.absolute}
-                  onLoad={() => load(file)} onSave={(index, change, start) => void save(file, index, change, start)}
+                  onLoad={() => load(file)} onSave={(index, change) => void save(file, index, change)}
+                  onStart={(index, last, controlId) => startChapter(file, index, last, controlId)}
                   onRename={(index, label, controlId) => reviewRename(file, index, label, controlId)}
                   onPreview={index => setPreview({ file, index })} />
                 {errors[file.id] && <div className="action-row"><p role="alert" className="text-sm text-danger">{errors[file.id]}</p>
@@ -712,9 +767,9 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
           </div>
           {previewArchive && previewPageCount > 0 && <div className="action-row" key={previewControlId}>
             <PageChapterControl id={previewControlId} chapter={previewMark?.chapter} disabled={editsDisabled || !mapping.mapped.has(preview.file.contentId!)} labeled
-              onStart={() => void save(preview.file, preview.index, {
-                chapterEnd: detectedFolderEnd(previewArchive, preview.index, folderTrees[preview.file.id]?.starts.get(preview.index)) ?? null,
-              }, true)} onChange={value => {
+              onStart={() => startChapter(preview.file, preview.index,
+                detectedFolderEnd(previewArchive, preview.index, folderTrees[preview.file.id]?.starts.get(preview.index)), previewControlId)}
+              onChange={value => {
                 if (value === null) void save(preview.file, preview.index, { chapter: null, chapterEnd: null });
                 else reviewRename(preview.file, preview.index, value, previewControlId);
               }} />
@@ -725,6 +780,31 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
         </div>
       </ModalFooter>
     </Modal>}
+    {insertion && insertionPlan && <Modal title={`Start chapter at page ${insertion.index + 1}`} onClose={() => {
+      if (!saving) closeInsertion(insertion);
+    }}>
+      <form id="simple-chapter-insertion" className="grid min-w-0 gap-3" onSubmit={event => {
+        event.preventDefault();
+        void confirmInsertion();
+      }}>
+        <p className="m-0 text-sm text-muted wrap-anywhere">{insertion.file.relativePath}</p>
+        <label className="grid gap-1 text-sm">Chapter number
+          <input className="max-w-40" inputMode="decimal" maxLength={13} autoFocus value={insertion.label} disabled={editsDisabled}
+            onChange={event => setInsertion({ ...insertion, label: event.target.value, error: undefined })} />
+        </label>
+        {insertionPoint < mapping.starts.length && <SegmentedControl label="Chapter numbering" value={insertion.mode} disabled={editsDisabled}
+          options={[{ value: 'single', label: 'Only this chapter' }, { value: 'shift', label: 'Shift following chapters' }]}
+          onChange={mode => setInsertion({ ...insertion, mode, error: undefined })} />}
+        {(insertion.error || insertionPlan.error) && <p className="m-0 text-sm text-danger" role="alert">
+          {insertion.error ?? insertionPlan.error}</p>}
+        {insertionPlan.restart && <p className="m-0 text-sm text-muted">The shift stops where chapter numbering restarts.</p>}
+        <ChapterNumberChanges changes={insertionPlan.changes} sourceById={sourceById} />
+      </form>
+      <ModalFooter>
+        <Button variant="secondary" disabled={!!saving} onClick={() => closeInsertion(insertion)}>Cancel</Button>
+        <Button type="submit" form="simple-chapter-insertion" disabled={editsDisabled || !!insertionPlan.error}>Add chapter</Button>
+      </ModalFooter>
+    </Modal>}
     {rename && <Modal title={`Rename Chapter ${rename.original} to ${rename.label}`} onClose={() => { if (!saving) closeRename(rename); }}>
       <div className="grid min-w-0 gap-3">
         {rename.hasFollowing && <SegmentedControl label="Chapter numbering" value={rename.mode} disabled={editsDisabled}
@@ -733,13 +813,7 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
         {rename[rename.mode].restart && <p className="m-0 text-sm text-muted">The shift stops where chapter numbering restarts.</p>}
         {(rename.error || rename[rename.mode].error) && <p className="m-0 text-sm text-danger" role="alert">
           {rename.error ?? rename[rename.mode].error}</p>}
-        {rename[rename.mode].changes.length > 0 && <ul aria-label="Chapter number changes" className="m-0 grid list-none divide-y divide-line rounded-lg border border-line p-0">
-          {rename[rename.mode].changes.slice(0, 50).map(change => <li key={`${change.file}:${change.index}`} className="grid gap-1 px-3 py-2 text-sm">
-            <strong>Chapter {change.chapter} → {change.label}</strong>
-            <span className="text-xs text-muted wrap-anywhere">{sourceById.get(change.file)?.relativePath} · Page {change.index + 1}</span>
-          </li>)}
-          {rename[rename.mode].changes.length > 50 && <li className="px-3 py-2 text-sm text-muted">{rename[rename.mode].changes.length - 50} additional changes</li>}
-        </ul>}
+        <ChapterNumberChanges changes={rename[rename.mode].changes} sourceById={sourceById} />
       </div>
       <ModalFooter>
         <Button variant="secondary" disabled={!!saving} onClick={() => closeRename(rename)}>Cancel</Button>
@@ -749,4 +823,18 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
       </ModalFooter>
     </Modal>}
   </>;
+}
+
+
+function ChapterNumberChanges({ changes, sourceById }: {
+  changes: ReturnType<typeof planPageRenumbering>['changes']; sourceById: ReadonlyMap<string, SourceFile>;
+}) {
+  if (!changes.length) return null;
+  return <ul aria-label="Chapter number changes" className="m-0 grid list-none divide-y divide-line rounded-lg border border-line p-0">
+    {changes.slice(0, 50).map(change => <li key={`${change.file}:${change.index}`} className="grid gap-1 px-3 py-2 text-sm">
+      <strong>Chapter {change.chapter} → {change.label}</strong>
+      <span className="text-xs text-muted wrap-anywhere">{sourceById.get(change.file)?.relativePath} · Page {change.index + 1}</span>
+    </li>)}
+    {changes.length > 50 && <li className="px-3 py-2 text-sm text-muted">{changes.length - 50} additional changes</li>}
+  </ul>;
 }
