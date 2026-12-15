@@ -128,9 +128,9 @@ internal sealed partial class LibraryStore
 
     public CatalogPage<CatalogEntry> ReadFiles(Guid id, int offset, int limit, string? seriesKey, string search, string? volume, string? view,
         bool includeCoverage = false, bool suggestCoverage = false, string[]? fileIds = null, string? sort = null, SeriesFilters? relatedSeries = null,
-        LibraryFilters? advanced = null, Guid? owner = null)
+        LibraryFilters? advanced = null, Guid? owner = null, bool includeCoverageReview = false)
     {
-        includeCoverage |= suggestCoverage;
+        includeCoverage |= suggestCoverage || includeCoverageReview;
         using var database = OpenCoverDatabase();
         RegisterTitleSearch(database);
         var readingCache = relatedSeries is not null && advanced?.Reading is not null && owner is { } reader
@@ -296,7 +296,7 @@ internal sealed partial class LibraryStore
                         : null,
                 };
             }
-            if (!suggestCoverage && coverage is { Reviewed: true }) coverage = coverage with { Reviewed = false };
+            if (!suggestCoverage && !includeCoverageReview && coverage is { Reviewed: true }) coverage = coverage with { Reviewed = false };
             if (coverage is not null && effectiveVolumes is not null) coverage = InheritFileVolumes(coverage, effectiveVolumes);
             string? intakePath = null;
             if (namingBlocks is not null && confirmed && !rows.GetBoolean(17))

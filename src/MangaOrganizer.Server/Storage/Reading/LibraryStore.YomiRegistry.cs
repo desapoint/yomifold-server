@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
-    private const int YomiCatalogVersion = 2;
+    private const int YomiCatalogVersion = 3;
 
     internal static void CreateYomiCatalogTriggers(SqliteCommand command)
     {

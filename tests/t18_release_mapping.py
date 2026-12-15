@@ -294,7 +294,7 @@ def verify_page_review(executable, fixture):
         assert mobile["pageCount"] == 5
         assert owner.request(mobile_url + f"/pages/2?revision={mobile['pageRevision']}", 200) == synthetic_png(64, 30, 40)
         catalog = get(f"/api/yomi/v1/series/{root}/{series}")["chapters"]
-        assert [(item["title"], item["contentId"]) for item in catalog] == [("Volume 1", content)], catalog
+        assert [(item["title"], item["contentId"]) for item in catalog] == [("Volume 1 · Chapters 1–2, 8", content)], catalog
         current_file, = owner.files(root, "?view=library&includeCoverage=true")["items"]
         owner.request(f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true", 204, method="PUT", token=owner.csrf(),
                       body={"changes": [{"fileId": file["id"], "contentId": content, "seriesKey": series,
@@ -802,11 +802,21 @@ def verify_mobile_volume_catalog(executable, fixture):
         original = entries(["Volume 10", "Volume 2", "Volume 1"])
         full_count, original_route = reader(original[-1])
         assert full_count == 4
+        original_last = reader(original[0])
+        owner.request(base + "/edition-volumes?published=true", 204, method="PUT", token=owner.csrf(),
+                      body={"edition": "Digital", "volume": "10", "chapters": ["6-8", "8", "9.5", "11"],
+                            "contentIds": [last["contentId"]], "fullVolumeContentId": last["contentId"], "absoluteNumbering": True})
+        last_title = "Volume 10 · Chapters 6–8, 9.5, 11"
+        with_coverage = entries([last_title, "Volume 2", "Volume 1"])
+        assert with_coverage[0]["chapter"] is None and reader(with_coverage[0]) == original_last
         starts = [{"index": 0, "chapter": "1"}, {"index": 2, "chapter": "2"}]
         review(first, starts)
-        entries(["Volume 10", "Volume 2", "Volume 1"])
+        partial = entries([last_title, "Volume 2", "Volume 1 · Chapters 1–2"])
+        assert partial[-1]["chapter"] is None and reader(partial[-1]) == (full_count, original_route)
         review(first, [starts[0], {**starts[1], "chapterEnd": 3}])
-        complete = entries(["Volume 10", "Volume 2", "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"])
+        first_titles = ["Volume 1 · Chapter 2", "Volume 1 · Chapter 1"]
+        complete_titles = [last_title, "Volume 2", *first_titles]
+        complete = entries(complete_titles)
         count, old_chapter_route = reader(complete[-1])
         assert count == 2
         assert mobile.request(original_route, 200, bearer=token) == synthetic_png(10, 30, 40)
@@ -814,8 +824,8 @@ def verify_mobile_volume_catalog(executable, fixture):
         # Rebuilding a stored old projection keeps both the archive and verified slice IDs.
         with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
             with database:
-                database.execute("UPDATE yomi_catalog_projection SET catalog_version = 1, chapters = '[]'")
-        assert entries(["Volume 10", "Volume 2", "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"]) == complete
+                database.execute("UPDATE yomi_catalog_projection SET catalog_version = 2, chapters = '[]'")
+        assert entries(complete_titles) == complete
         assert mobile.request(old_chapter_route, 200, bearer=token) == synthetic_png(10, 30, 40)
 
         # A draft saved by the Simple editor uses the same persisted layout as Advanced.
@@ -826,10 +836,13 @@ def verify_mobile_volume_catalog(executable, fixture):
         command = {"file": middle["id"], "content": middle["contentId"], "manifest": middle_manifest, "action": "start"}
         draft = write(route + "/simple-edit", {**command, "layout": draft, "index": 0, "label": "2.5"}, method="POST")
         draft = write(route, {"layout": draft, "revision": 0})["layout"]
-        entries(["Volume 10", "Volume 2", "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"])
+        partial = entries([last_title, "Volume 2 · Chapter 2.5", *first_titles])
+        assert partial[1]["chapter"] is None and reader(partial[1]) == reader(original[1])
         draft = write(route + "/simple-edit", {**command, "layout": draft, "index": 2, "label": "3", "last": 3}, method="POST")
+        next(item for item in draft["items"] if item["kind"] == "chapter" and item["label"] == "3")["title"] = "A New Start"
         write(route, {"layout": draft, "revision": 1})
-        updated = entries(["Volume 10", "Vol. 2 · Chapter 3", "Vol. 2 · Chapter 2.5", "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"])
+        updated_titles = [last_title, "Volume 2 · Chapter 3 — A New Start", "Volume 2 · Chapter 2.5", *first_titles]
+        updated = entries(updated_titles)
         assert [entry["chapter"] for entry in updated] == [None, "3", "2.5", "2", "1"]
         assert updated[-2:] == complete[-2:]
         count, chapter_route = reader(updated[1])
@@ -844,8 +857,7 @@ def verify_mobile_volume_catalog(executable, fixture):
         standalone = next(file for file in owner.files(root, "?view=all")["items"] if file["relativePath"] == standalone_path.name)
         owner.request(base + "/association", 204, method="POST", token=owner.csrf(),
                       body={"fileId": standalone["id"], "contentId": standalone["contentId"]})
-        entries(["Chapter 26", "Volume 10", "Vol. 2 · Chapter 3", "Vol. 2 · Chapter 2.5",
-                 "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"])
+        entries(["Chapter 26", *updated_titles])
     print("Both mobile catalogs verified volume fallback, complete chapter layouts, numeric ordering, cache refresh and old reading URLs.")
 
 
