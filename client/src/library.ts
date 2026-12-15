@@ -64,6 +64,8 @@ export type LibraryRoot = {
   importRevision?: number;
 };
 
+export type LibraryRootScanStatus = Pick<LibraryRoot, 'id' | 'state' | 'lastScannedAt' | 'scanProgress'>;
+
 export function intakeTargetFor(source: LibraryRoot, folders: LibraryRoot[]) {
   return folders.find(folder => folder.id === source.intakeTargetId && folder.kind !== 'import');
 }

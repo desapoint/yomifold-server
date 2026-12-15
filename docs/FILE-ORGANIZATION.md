@@ -16,7 +16,7 @@ Rescan a folder after upgrading to assign content IDs to its existing entries. R
 
 Scans run one at a time. The server skips symbolic links and Windows reparse points, and publishes a successful full inventory as one database transaction. An unavailable root, failed scan or interrupted scan preserves the prior inventory. If an inventory with files suddenly scans empty, the WebUI reports it for review and keeps the prior entries. The next successful scan with files replaces those entries. Mounted media can remain read-only in Docker. See the [configuration instructions](../README.md#configure-the-read-only-library).
 
-During a scan, the WebUI shows files discovered, bytes read while verifying hashes, groups checked for covers and the publishing stage. Both views of a dual-purpose folder observe the same progress. The last published inventory remains available until the new scan completes.
+During a scan, the WebUI shows files discovered, bytes read while verifying hashes, groups checked for covers and the publishing stage. Both views of a dual-purpose folder observe the same progress. Live counters use a lightweight status request. The WebUI refreshes folder details when a scan changes state or publishes an inventory and checks for other folder and metadata changes at its usual slower intervals. The last published inventory remains available until the new scan completes.
 
 Wait for scans of the affected folders to finish before moving, transferring or deleting media. A future workflow could accept reviewed file operations during scans and revalidate the source bytes, destination and permissions after publication before touching disk.
 

@@ -1304,6 +1304,12 @@ def verify_cover_art(owner, root_id, path):
 
 
 def verify_live_scan(owner, root_id, path):
+    status_url = f"{LIBRARY_ROOTS}/scan-status"
+    status_fields = ("id", "state", "lastScannedAt", "scanProgress")
+    before = owner.roots()
+    assert json.loads(owner.request(status_url, 200)) == [
+        {field: root[field] for field in status_fields} for root in before
+    ]
     probe = path / "Scan progress fixture.pdf"
     with probe.open("wb") as stream:
         stream.truncate(32 * 1024 * 1024)
@@ -1313,13 +1319,18 @@ def verify_live_scan(owner, root_id, path):
     snapshots = [accepted]
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        root = next(root for root in owner.roots() if root["id"] == root_id)
+        statuses = json.loads(owner.request(status_url, 200))
+        root = next(root for root in statuses if root["id"] == root_id)
         if root["state"] not in {"queued", "scanning"}:
             break
         if root["scanProgress"] is not None:
             snapshots.append(root["scanProgress"])
         time.sleep(0.01)
     assert root["state"] == "complete" and root["scanProgress"] is None
+    published = next(folder for folder in owner.roots() if folder["id"] == root_id)
+    assert root == {field: published[field] for field in status_fields}
+    assert published["lastScannedAt"] != next(folder["lastScannedAt"] for folder in before if folder["id"] == root_id)
+    assert published["fileCount"] == next(folder["fileCount"] for folder in before if folder["id"] == root_id) + 1
     for snapshot in snapshots:
         assert 0 <= snapshot["verifiedFiles"] <= snapshot["processedFiles"] <= snapshot["discoveredFiles"]
         assert snapshot["hashedFiles"] + snapshot["reusedFiles"] == snapshot["verifiedFiles"]
@@ -5478,6 +5489,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         first.request(appearance_url, 401, method="PUT", body={"theme": "ink"})
         first.request("/api/updates", 401)
         first.request(LIBRARY_ROOTS, 401)
+        first.request(f"{LIBRARY_ROOTS}/scan-status", 401)
         first.request(f"{LIBRARY_ROOTS}/{uuid4()}/series", 401)
         first.request("/api/library/folders", 401)
         first.request("/api/maintenance/artwork-cache/clear", 401, method="POST")
