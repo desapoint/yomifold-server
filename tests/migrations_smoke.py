@@ -549,7 +549,7 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
         db.execute("""
             INSERT INTO provider_metadata_cache(series_id, provider, field, external_id, fetched_at, value)
             VALUES ('mangabaka', 'mangabaka', 'Listing', '1', 1, '{}'), ('anilist', 'anilist', 'Listing', '2', 1, '{}'),
-                   ('manual', 'anilist', 'Listing', '2', 2, '{"newest":true}');
+                   ('manual', 'anilist', 'Listing', '2', 2, '{"newest":true,"Metadata":{"Kind":""}}');
             """)
         db.execute("""
             INSERT INTO series_release_metadata(series_id, volume, chapter, title, summary)
@@ -573,7 +573,7 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
             FROM series_metadata ORDER BY id;
             """).fetchall() == [("anilist", 7, "anilist", None), ("mangabaka", None, None, "7"), ("manual", 7, "manual", None)]
         assert db.execute("SELECT provider, external_id, fetched_at, value FROM provider_listing_cache").fetchall() == [
-            ("anilist", "2", 2, '{"newest":true}'),
+            ("anilist", "2", 2, '{"newest":true,"Metadata":{"Kind":"manga"}}'),
         ]
         assert db.execute("SELECT count(*) FROM provider_metadata_cache").fetchone() == (0,)
         assert db.execute("SELECT title, summary, title_source FROM series_release_metadata WHERE series_id = 'manual'").fetchall() == [

@@ -15,5 +15,9 @@ SELECT provider, external_id, fetched_at, value FROM (
 ON CONFLICT(provider, external_id) DO UPDATE SET fetched_at = excluded.fetched_at, value = excluded.value
     WHERE provider_listing_cache.fetched_at < excluded.fetched_at;
 
+-- Older AniList refreshes blanked the kind when the listing had no tags.
+UPDATE provider_listing_cache SET value = json_set(value, '$.Metadata.Kind', 'manga')
+    WHERE provider = 'anilist' AND json_extract(value, '$.Metadata.Kind') = '';
+
 DELETE FROM provider_metadata_cache WHERE field = 'Listing';
 DROP INDEX IF EXISTS provider_metadata_cache_age;

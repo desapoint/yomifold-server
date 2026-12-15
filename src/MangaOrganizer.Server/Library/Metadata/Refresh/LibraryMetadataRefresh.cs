@@ -18,7 +18,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
     private sealed record SaveChoice(string Key, Dictionary<string, string> Fields, bool Link);
 
     private sealed class Batch(Guid owner, Guid root, string mode, string[] keys, ILibraryMetadataSource[] selected,
-        bool includeArtwork, bool unattended, string? lead, bool publicationOnly = false, bool published = true)
+        bool includeArtwork, bool unattended, string? lead, bool refreshProviders = false, bool publicationOnly = false, bool published = true)
     {
         public readonly bool PublicationOnly = publicationOnly;
         public readonly bool Published = published;
@@ -30,6 +30,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         public readonly ILibraryMetadataSource[] Sources = selected;
         public readonly bool IncludeArtwork = includeArtwork;
         public readonly bool Unattended = unattended;
+        public readonly bool RefreshProviders = refreshProviders;
         public readonly string? Lead = lead;
         public readonly Dictionary<string, MetadataRefreshRow> Rows = [];
         public readonly Dictionary<string, Proposal> Proposals = [];
@@ -61,12 +62,12 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
     }
 
     public MetadataRefreshStatus? Start(Guid owner, Guid root, string mode, string[] keys, string[] sourceIds,
-        bool includeArtwork, bool unattended, string? lead)
+        bool includeArtwork, bool unattended, string? lead, bool refreshProviders)
     {
         lock (gate)
         {
             if (batches.GetValueOrDefault(root) is { State: "checking" or "applying" }) return null;
-            var batch = new Batch(owner, root, mode, keys, sourceIds.Select(id => registry[id]).ToArray(), includeArtwork, unattended, lead);
+            var batch = new Batch(owner, root, mode, keys, sourceIds.Select(id => registry[id]).ToArray(), includeArtwork, unattended, lead, refreshProviders);
             batches[root] = batch;
             pending.Writer.TryWrite(batch);
             return Snapshot(batch);
@@ -221,7 +222,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                     if (source.Info.Id == "combined" && CompareCombined(batch)) continue;
                     try
                     {
-                        if (await ReadSource(source, original, cancellationToken, refresh: batch.Mode == "all", lead: batch.Lead,
+                        if (await ReadSource(source, original, cancellationToken, refresh: batch.RefreshProviders, lead: batch.Lead,
                             priority: Priority(batch)) is { } reading) readings[source.Info.Id] = reading;
                     }
                     catch (MetadataLookupException error) { errors.Add(error.Message); }
