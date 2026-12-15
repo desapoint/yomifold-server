@@ -126,22 +126,43 @@ internal sealed partial class LibraryStore
         return result;
     }
 
-    public MihonLayoutIdentity? ReadMihonLayoutIdentity(Guid root, string content)
+    public MihonLayoutIdentity? ReadMihonLayoutIdentity(Guid root, string content, bool includeExport)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.Parameters.AddWithValue("$root", root);
         command.Parameters.AddWithValue("$entry", content);
+        if (includeExport)
+        {
+            command.CommandText = """
+                SELECT release.id, entry.node, export.series_key, release.revision
+                FROM mihon_release_entry entry JOIN publication_release release ON release.id = entry.release_id
+                JOIN mihon_release_export export ON export.release_id = release.id
+                WHERE export.root_id = $root AND entry.id = $entry AND NOT release.retired;
+                """;
+            using var explicitRows = command.ExecuteReader();
+            if (explicitRows.Read()) return new(explicitRows.GetString(0), explicitRows.GetString(1), explicitRows.GetString(2), explicitRows.GetInt64(3));
+        }
+
         command.CommandText = """
-            SELECT release.id, entry.node, export.series_key, release.revision
+            SELECT DISTINCT release.id, entry.node, f.series_key, release.revision
             FROM mihon_release_entry entry JOIN publication_release release ON release.id = entry.release_id
-            JOIN mihon_release_export export ON export.release_id = release.id
-            WHERE export.root_id = $root AND entry.id = $entry AND NOT release.retired;
-            """;
-        using var rows = command.ExecuteReader();
-        return rows.Read() ? new(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetInt64(3)) : null;
+            JOIN publication_release_page page ON page.release_id = entry.release_id AND page.node = entry.node AND NOT page.extra
+            JOIN library_file f ON f.root_id = $root AND f.content_id = page.content_id
+            WHERE entry.id = $entry AND release.id = release.work_id AND NOT release.retired AND f.series_key IS NOT NULL
+            """ + LibraryVisibility + " ORDER BY f.series_key;";
+        var candidates = new List<MihonLayoutIdentity>();
+        using (var rows = command.ExecuteReader())
+            while (rows.Read()) candidates.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetInt64(3)));
+        using var transaction = database.BeginTransaction(deferred: true);
+        foreach (var candidate in candidates)
+        {
+            using var scope = GroupCommand(database, transaction, root, candidate.SeriesKey, published: true);
+            if (ReleaseLayoutWork(scope, root) == candidate.ReleaseId) return candidate;
+        }
+        return null;
     }
 
-    private static string MihonLayoutId(string release, string node) =>
+    internal static string MihonLayoutId(string release, string node) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"yomi-layout:{release}:{node}")).AsSpan(0, 16));
 }

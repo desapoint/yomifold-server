@@ -42,10 +42,9 @@ internal sealed partial class BookReader
         var volumes = new List<(CatalogEntry File, string? Volume)>();
         var standalone = new HashSet<string>(StringComparer.Ordinal);
         var mapping = ReadSimpleChapterMapping(root, series);
+        var continued = mapping.Joins.SelectMany(join => join.Runs).Select(run => run.Content).ToHashSet(StringComparer.Ordinal);
         var labels = mapping.Starts.ToLookup(start => (start.Content, start.Index));
         var mappedByContent = mapping.Starts.ToLookup(start => start.Content);
-        var continuedSources = mapping.Joins.SelectMany(join => join.Runs.Skip(1)).Where(run => run.First == 0)
-            .Select(run => run.Content).ToHashSet(StringComparer.Ordinal);
         var reviewedSources = store.ReadSeriesPageReviews(root, series).Where(entry => entry.Value.Any(mark => mark.Chapter is not null))
             .Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
         for (var offset = 0; ; offset += batchSize)
@@ -58,34 +57,38 @@ internal sealed partial class BookReader
                 var chapters = file.Coverage?.Chapters ?? [];
                 var volume = file.Coverage?.Volume ?? file.Volume;
                 var name = Path.GetFileNameWithoutExtension(file.RelativePath);
-                var suppressed = continuedSources.Contains(content);
                 var title = file.Coverage?.MultipleVolumes == true ? name
                     : file.Coverage?.WholeVolume == true && volume is not null ? $"Volume {volume}"
-                    : chapters is [var chapter] ? volume is null ? $"Chapter {chapter}" : $"Vol. {volume}, Chapter {chapter}"
+                    : chapters is [var chapter] ? ChapterHeading(volume, chapter)
                     : volume is not null ? $"Volume {volume}"
                     : chapters.Length != 0 ? $"Chapters {string.Join(", ", chapters)}" : name;
                 if (file.Coverage?.MultipleVolumes != true && (chapters.Length > 1 || file.Coverage?.WholeVolume == true || reviewedSources.Contains(content)))
                     volumes.Add((file, volume));
                 else if (chapters.Length == 1 && file.Coverage?.MultipleVolumes != true)
                     standalone.Add(content);
-                rows.TryAdd(content, new(content, title == name ? name : $"{title} · {name}", volume,
-                    !suppressed && volume is null && file.Coverage?.MultipleVolumes != true && chapters is [var single] ? single : null,
-                    suppressed ? null : chapters.OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).FirstOrDefault()));
+                rows.TryAdd(content, new(content, title, volume,
+                    volume is null && file.Coverage?.MultipleVolumes != true && chapters is [var single] ? single : null,
+                    chapters.OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).FirstOrDefault(), ArchiveName: name));
             }
             if (page.Items.Count < batchSize || offset + page.Items.Count >= page.Total) break;
         }
 
         var slices = new List<YomiCatalogRow>();
         var equivalent = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (file, volume) in volumes.DistinctBy(item => item.File.ContentId))
+        var archives = volumes.DistinctBy(item => item.File.ContentId).ToDictionary(item => item.File.ContentId!, StringComparer.Ordinal);
+        var indexed = new Dictionary<string, ReaderBook>(StringComparer.Ordinal);
+        foreach (var (file, volume) in archives.Values)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var content = file.ContentId!;
             var alignments = store.ReadChapterAlignments(content);
-            if (!reviewedSources.Contains(content) && file.Coverage?.Chapters.Length is not > 0 && !alignments.Any(item => item.ReleaseContentId == content)) continue;
+            if (!reviewedSources.Contains(content) && file.Coverage?.Chapters.Length is not > 0 &&
+                !continued.Contains(content) &&
+                !alignments.Any(item => item.ReleaseContentId == content)) continue;
             // An older database may need to index this archive once. Routine projections use the persisted manifest.
             var book = ReadIndexedBook(content, file.Id, root) ?? Open(content, cancellationToken, file.Id, root, file.SeriesKey, root);
             if (book?.Source.FileId != file.Id) continue;
+            indexed[content] = book;
             var automatic = volume is not null && !reviewedSources.Contains(content) && store.ReadManualChapterStarts(content, book.Manifest).Count == 0
                 ? WholeVolumeChapters(book, content, volume, alignments, standalone, cancellationToken) : [];
             var spans = automatic.Count > 0 ? automatic.Select(item => item.Span).ToArray()
@@ -96,14 +99,6 @@ internal sealed partial class BookReader
                     start.Chapter, start.Volume ?? "", start.Index, start.End!.Value)).ToArray();
             if (extra.Length > 0) spans = [.. spans.Concat(extra).OrderBy(span => span.FirstPage)];
             if (spans.Length == 0) continue;
-            var name = Path.GetFileNameWithoutExtension(file.RelativePath);
-
-            var covered = spans.Length >= (file.Coverage?.Chapters.Length ?? 0) && CoversYomiArchive(book, spans);
-            if (!reviewedSources.Contains(content))
-            {
-                if (covered) rows.Remove(content);
-                else rows[content] = rows[content] with { Title = $"Full archive / additional pages · {name}", Chapter = null, FirstChapter = null };
-            }
             foreach (var span in spans)
             {
                 var proof = automatic.FirstOrDefault(item => item.Span == span).StandaloneId;
@@ -114,20 +109,47 @@ internal sealed partial class BookReader
                 if (exactStandalone) equivalent.Add(proof!);
                 var source = new YomiSpan(content, span.ChapterId, book.Manifest.Fingerprint, span.FirstPage, span.LastPage - span.FirstPage + 1);
                 var absolute = labels[(content, span.FirstPage)].FirstOrDefault(start => start.Manifest == book.Manifest.Fingerprint)?.Absolute ?? span.Chapter;
-                var label = string.IsNullOrEmpty(span.Volume) ? $"Chapter {absolute}" : $"Vol. {span.Volume}, Chapter {absolute}";
-                slices.Add(new(content, $"{label} · {name}", string.IsNullOrEmpty(span.Volume) ? null : span.Volume, null,
-                    absolute, source, Listed: !exactStandalone));
+                var chapterVolume = string.IsNullOrEmpty(span.Volume) ? volume : span.Volume;
+                slices.Add(new(content, ChapterHeading(chapterVolume, absolute), chapterVolume, null,
+                    absolute, source, Listed: !exactStandalone, ArchiveName: rows[content].ArchiveName));
             }
         }
+        var joins = new Dictionary<string, SimpleChapterJoin>(StringComparer.Ordinal);
         foreach (var join in mapping.Joins)
         {
             if (!rows.ContainsKey(join.Start.Content) || !VerifySimpleJoin(root, series, join)) continue;
+            joins[join.Revision] = join;
             var start = join.Start;
             var span = new YomiSpan(start.Content, start.Canonical ?? WindowHash($"simple-chapter:{start.Content}:{start.Index}")[..32],
                 start.Manifest, start.Index, join.Runs[0].Count, join.Revision);
             slices.RemoveAll(row => row.Span is { } old && old.Content == start.Content && old.First == start.Index);
-            slices.Add(new(start.Content, $"Chapter {start.Absolute}", start.Volume, start.Absolute, start.Absolute, span));
+            slices.Add(new(start.Content, ChapterHeading(start.Volume, start.Absolute), start.Volume, start.Absolute, start.Absolute,
+                span, ArchiveName: rows[start.Content].ArchiveName));
         }
+
+        var ranges = slices.SelectMany(row =>
+        {
+            var span = row.Span!;
+            return span.Sequence is { } sequence
+                ? joins[sequence].Runs.Select(run => (run.Content, run.First, run.Count))
+                : [(span.Content, span.First, span.Count)];
+        }).ToLookup(range => range.Content, StringComparer.Ordinal);
+        var complete = indexed.Where(pair => CoversYomiArchive(pair.Value,
+            ranges[pair.Key].Select(range => (range.First, range.Count)), store.ReadCurrentPageVisibility(pair.Key)))
+            .Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
+        RestrictCompleteArchives(complete, joins.Values.Select(join => join.Runs.Select(run => run.Content).Distinct(StringComparer.Ordinal).ToArray()));
+        foreach (var (content, archive) in archives)
+        {
+            var row = rows[content];
+            var title = archive.Volume is { } volume ? $"Volume {volume}" : $"Full archive · {Path.GetFileNameWithoutExtension(archive.File.RelativePath)}";
+            rows[content] = row with { Title = title, Chapter = null, FirstChapter = null, Listed = !complete.Contains(content) };
+        }
+        for (var index = 0; index < slices.Count; index++)
+        {
+            var slice = slices[index];
+            if (slice.Listed && !complete.Contains(slice.ContentId)) slices[index] = slice with { Listed = false };
+        }
+        ApplyDefaultYomiLayout(root, series, rows, archives.Keys.ToHashSet(StringComparer.Ordinal), slices, joins.Values, cancellationToken);
         return rows.Values.Select(row => equivalent.Contains(row.ContentId) ? row with { Chapter = row.FirstChapter } : row)
             .Concat(slices).ToList();
     }
@@ -141,16 +163,26 @@ internal sealed partial class BookReader
         return join is not null && VerifySimpleJoin(root, chapter.Series, join) ? join : null;
     }
 
-    private static bool CoversYomiArchive(ReaderBook book, ChapterSpan[] spans)
+    private static string ChapterHeading(string? volume, string chapter) =>
+        volume is null ? $"Chapter {chapter}" : $"Vol. {volume} · Chapter {chapter}";
+
+    private static bool CoversYomiArchive(ReaderBook book, IEnumerable<(int First, int Count)> ranges, ReaderPageVisibility? visibility)
     {
-        var next = spans[0].FirstPage == 1 && CoverArt.IsNamedCover(Path.GetFileName(book.Pages[0].Name)) ? 1 : 0;
-        foreach (var span in spans)
+        var covered = 0;
+        var next = 0;
+        if (visibility?.Manifest != book.Manifest.Fingerprint) visibility = null;
+        int Visible(int first, int count) => visibility?.Count(first, count) ?? count;
+        foreach (var (first, count) in ranges.OrderBy(range => range.First))
         {
-            if (span.FirstPage != next) return false;
-            next = span.LastPage + 1;
+            if (first == 1 && next == 0 && CoverArt.IsNamedCover(Path.GetFileName(book.Pages[0].Name))) next = 1;
+            if (first < next && Visible(first, Math.Min(count, next - first)) != 0 ||
+                first > next && Visible(next, first - next) != 0) return false;
+            covered += Visible(first, count);
+            next = Math.Max(next, first + count);
         }
-        return next == book.Pages.Count;
+        return covered > 0 && Visible(next, book.Pages.Count - next) == 0;
     }
+
 }
 
 internal static class YomiCatalogOrder
@@ -162,17 +194,21 @@ internal static class YomiCatalogOrder
             .GroupBy(row => row.FirstChapter, StringComparer.Ordinal)
             .Where(group => group.Select(row => row.Volume).Distinct().Count() > 1)
             .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
-        var volumeOrder = listed.All(row => row.Volume is not null);
-        return listed.OrderByDescending(row => volumeOrder && row.Volume is { } volume ? BookNumbers.SortKey(volume) : "", StringComparer.Ordinal)
+        var alternateTitles = listed.GroupBy(row => row.Title, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return listed.OrderByDescending(row => row.Volume is null)
+            .ThenByDescending(row => row.Volume is { } volume ? BookNumbers.SortKey(volume) : "", StringComparer.Ordinal)
             .ThenByDescending(row => row.FirstChapter is not null)
             .ThenByDescending(row => (row.FirstChapter ?? row.Volume) is { } label ? BookNumbers.SortKey(label) : "", StringComparer.Ordinal)
             .ThenByDescending(row => row.Title, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(row => row.Span is { } span ? assigned[span].Id : row.ContentId, StringComparer.Ordinal)
-            .Select(row => new MihonReleaseEntry(row.Span is { } span ? assigned[span].Id : row.ContentId, row.Title,
-                Number(row, repeated))).ToArray();
+            .ThenBy(row => row.ArchiveName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(row => row.Span is { } span ? assigned[span].Id : row.LayoutEntryId ?? row.ContentId, StringComparer.Ordinal)
+            .Select(row => new MihonReleaseEntry(row.Span is { } span ? assigned[span].Id : row.LayoutEntryId ?? row.ContentId,
+                row.ArchiveName is { } archive && archive != row.Title && alternateTitles.Contains(row.Title)
+                    ? $"{row.Title} · {archive}" : row.Title, Number(row, repeated))).ToArray();
     }
 
     private static string? Number(YomiCatalogRow row, HashSet<string?> repeated) =>
-        (row.Span is not null || row.Volume is not null) && repeated.Contains(row.FirstChapter)
-            ? null : row.Span is not null ? row.FirstChapter : row.Chapter;
+        (row.Span is not null || row.Volume is not null || row.LayoutEntryId is not null) && repeated.Contains(row.FirstChapter)
+            ? null : row.Span is not null || row.LayoutEntryId is not null ? row.FirstChapter : row.Chapter;
 }

@@ -112,6 +112,8 @@ def drop_simple_chapter_mapping_schema(database):
 
 def drop_reader_visibility_schema(database):
     drop_simple_chapter_mapping_schema(database)
+    if any(row[1] == "catalog_version" for row in database.execute("PRAGMA table_info(yomi_catalog_projection)")):
+        database.execute("ALTER TABLE yomi_catalog_projection DROP COLUMN catalog_version")
     database.execute("DROP VIEW IF EXISTS active_reader_review_chapters")
     database.execute("DROP VIEW IF EXISTS active_reader_review_projection")
     database.execute("DROP TABLE IF EXISTS reader_review_chapter_count")
@@ -6655,8 +6657,8 @@ def verify_import_evidence_reset(executable, fixture):
         reader = f"/api/yomi/v1/series/{root}/{blue['key']}"
         chapters = json.loads(owner.request(reader, 200))["chapters"]
         assert [entry["chapter"] for entry in chapters] == ["26", None, None, None], chapters
-        assert sorted(entry["title"].split(" · ")[0] for entry in chapters) == [
-            "Chapter 26", "Vol. 2, Chapter 1", "Vol. 3, Chapter 1", "Volume 1"], chapters
+        assert [entry["title"] for entry in chapters] == [
+            "Chapter 26", "Vol. 3 · Chapter 1", "Vol. 2 · Chapter 1", "Volume 1"], chapters
 
         # The reset clears even a settled proposal.
         def legacy_proposal():
@@ -8044,12 +8046,9 @@ def verify_archive_chapter_folders(executable, fixture):
         owner.request(f"{LIBRARY_ROOTS}/{root}/series/{invalid['seriesKey']}/metadata", 200, method="PUT",
                       token=owner.csrf(), body={"title": "Incomplete Layout", "kind": "manga"})
         fallback = json.loads(owner.request(f"/api/yomi/v1/series/{root}/{invalid['seriesKey']}", 200))["chapters"]
-        assert [entry["chapter"] for entry in fallback] == ["1", None], fallback
-        assert fallback[1]["contentId"] == invalid["contentId"] and "Full archive" in fallback[1]["title"]
-        partial = f"/api/yomi/v1/chapters/{root}/{fallback[0]['contentId']}"
-        manifest = json.loads(owner.request(partial, 200))
-        assert manifest["pageCount"] == 1
-        assert owner.request(partial + f"/pages/0?revision={manifest['pageRevision']}", 200) == synthetic_png(38, 30, 40)
+        assert fallback == [{"contentId": invalid["contentId"], "title": f"Volume {invalid['volume']}", "chapter": None}], fallback
+        full = f"/api/yomi/v1/chapters/{root}/{invalid['contentId']}"
+        assert json.loads(owner.request(full, 200))["pageCount"] > 1
 
 
 def verify_existing_intake_match(executable, fixture):

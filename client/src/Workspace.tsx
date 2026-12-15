@@ -1,6 +1,7 @@
 import { ChevronDown, Ellipsis, Folders, Inbox, LayoutGrid, Library, LogOut, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { lazy, useEffect, useId, useRef, useState } from 'react';
+import { lazy, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Appearance } from './appearance';
 import { Catalog } from './Catalog';
 import type { CatalogView } from './Catalog';
@@ -11,7 +12,7 @@ import { MetadataProviderSettings } from './MetadataProviderSettings';
 import { intakeSeriesHref, readerLocation, seriesHref, seriesLocation, toolsLocation } from './library';
 import { toolsNavigation } from './toolsNavigation';
 import { Brand, Button, SectionHeader, SegmentedControl, WorkspacePanel } from './ui';
-import { webPath, WebLink } from './navigation';
+import { navigate, readerOrigin, webPath, WebLink } from './navigation';
 
 const Reader = lazy(() => import('./Reader').then(module => ({ default: module.Reader })));
 
@@ -172,6 +173,24 @@ function SettingsDetails({ appearance, appearanceSaving, onAppearanceChange, ser
   );
 }
 
+function ReaderOverlay({ origin, children }: { origin?: string; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const overlay = dialog.current;
+    if (!overlay) return;
+    const previous = document.activeElement;
+    const { scrollX, scrollY } = window;
+    overlay.showModal();
+    return () => {
+      overlay.close();
+      window.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' });
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+  return origin ? <dialog ref={dialog} aria-label="Reader" className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden border-0 bg-reader-canvas p-0"
+    onCancel={event => { event.preventDefault(); navigate(origin); }}>{children}</dialog> : children;
+}
+
 export function Workspace({ location, serverId, signingOut, serverUnavailable, onSignOut, onSignedOut, appearance, appearanceSaving, onAppearanceChange }: {
   location: string;
   serverId: string;
@@ -185,24 +204,30 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
 }) {
   const [compact, setCompact] = useState(false);
   const queryStart = location.indexOf('?');
-  const path = webPath(queryStart < 0 ? location : location.slice(0, queryStart));
+  const reader = readerLocation(webPath(queryStart < 0 ? location : location.slice(0, queryStart)));
+  const origin = reader ? readerOrigin() : undefined;
+  const workspaceLocation = origin ?? location;
+  const path = webPath(workspaceLocation.split('?', 1)[0]!);
   const view = currentDestination(path);
   const series = seriesLocation(path);
   const intakeSeries = seriesLocation(path, 'intake');
   const tools = toolsLocation(path);
 
-  useEffect(() => { window.scrollTo(0, 0); }, [location]);
+  useEffect(() => { window.scrollTo(0, 0); }, [workspaceLocation]);
 
-  const reader = readerLocation(path);
+  let readerPanel: ReactNode;
   if (reader) {
     const { contentId, intake, rootId, seriesKey } = reader;
     const scoped = !!(rootId && seriesKey);
     const query = new URLSearchParams(queryStart < 0 ? '' : location.slice(queryStart));
     const file = query.get('file');
     const doNotTrack = intake || query.get('doNotTrack') === 'true';
-    const back = intake ? scoped ? intakeSeriesHref(rootId, seriesKey) : '/intake'
-      : scoped ? seriesHref(rootId, seriesKey) : '/library';
-    return <WorkspacePanel key={location} loading="Opening reader…"><Reader contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
+    const back = origin ?? (intake ? scoped ? intakeSeriesHref(rootId, seriesKey) : '/intake'
+      : scoped ? seriesHref(rootId, seriesKey) : '/library');
+    const backLabel = origin ? intakeSeries || series ? 'Back to series' : `Back to ${view.title.toLowerCase()}`
+      : intake ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library';
+    readerPanel = <ReaderOverlay origin={origin}><WorkspacePanel key={location} loading="Opening reader…"><Reader
+      contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
       fileId={file && /^[a-f0-9]{32}$/i.test(file) ? file : undefined}
       intake={intake} doNotTrack={doNotTrack} resumeEnding={!doNotTrack && query.get('atEnding') === 'true'}
       releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume'), release: query.get('release'),
@@ -211,11 +236,11 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
         startRelease: query.get('startRelease') === 'true' }}
       switchFrom={query.get('fromContent') ?? undefined} switchPage={query.get('fromPage') ?? undefined}
       switchManifest={query.get('fromManifest') ?? undefined}
-      back={back} backLabel={intake ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} /></WorkspacePanel>;
+      back={back} backLabel={backLabel} /></WorkspacePanel></ReaderOverlay>;
   }
 
-  return (
-    <div className={`min-h-svh desktop:grid ${compact ? 'desktop:grid-cols-[4.5rem_minmax(0,1fr)]' : 'desktop:grid-cols-[14.5rem_minmax(0,1fr)]'}`}>
+  return <>
+    {(!reader || origin) && <div className={`min-h-svh desktop:grid ${compact ? 'desktop:grid-cols-[4.5rem_minmax(0,1fr)]' : 'desktop:grid-cols-[14.5rem_minmax(0,1fr)]'}`}>
       <header className="border-b border-line bg-sidebar px-4 pt-[max(.75rem,env(safe-area-inset-top))] pb-3 desktop:hidden">
         <WebLink href="/" className="inline-flex rounded-xl no-underline"><Brand /></WebLink>
       </header>
@@ -252,7 +277,8 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
             onAppearanceChange={onAppearanceChange} serverId={serverId} onSignedOut={onSignedOut} />}
         </Catalog>
       </main>
-      <MobileNavigation location={location} view={view.id} tools={tools?.module} signingOut={signingOut} onSignOut={onSignOut} />
-    </div>
-  );
+      <MobileNavigation location={workspaceLocation} view={view.id} tools={tools?.module} signingOut={signingOut} onSignOut={onSignOut} />
+    </div>}
+    {readerPanel}
+  </>;
 }

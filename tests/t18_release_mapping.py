@@ -294,8 +294,7 @@ def verify_page_review(executable, fixture):
         assert mobile["pageCount"] == 5
         assert owner.request(mobile_url + f"/pages/2?revision={mobile['pageRevision']}", 200) == synthetic_png(64, 30, 40)
         catalog = get(f"/api/yomi/v1/series/{root}/{series}")["chapters"]
-        mobile_chapter = next(item for item in catalog if "Chapter 2 ·" in item["title"])
-        assert get(f"/api/yomi/v1/chapters/{root}/{mobile_chapter['contentId']}")["pageCount"] == 2
+        assert [(item["title"], item["contentId"]) for item in catalog] == [("Volume 1", content)], catalog
         current_file, = owner.files(root, "?view=library&includeCoverage=true")["items"]
         owner.request(f"{LIBRARY_ROOTS}/{root}/file-coverage?published=true", 204, method="PUT", token=owner.csrf(),
                       body={"changes": [{"fileId": file["id"], "contentId": content, "seriesKey": series,
@@ -407,7 +406,7 @@ def verify_visible_counts_upgrade(executable, fixture):
         cache.execute("ALTER TABLE image DROP COLUMN thumbnail_etag")
 
     run_migrations(executable, data)
-    verified_snapshot(data, 106, 109)
+    verified_snapshot(data, 106, 110)
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
         assert database.execute("SELECT page_index, page_count, revision FROM reading_progress").fetchall() == physical
         assert database.execute("SELECT physical_count, visible_count FROM reader_review_projection").fetchall() == [(6, 3)]
@@ -759,6 +758,97 @@ def verify_shared_release_editor(executable, fixture):
     print("Shared release edits preserve legacy physical progress and block automatic joins across editions.")
 
 
+def verify_mobile_volume_catalog(executable, fixture):
+    primary = fixture / "media" / "primary"
+    primary.mkdir(parents=True)
+    for volume in (1, 2, 10):
+        write_archive(primary / f"Mobile Order Vol.{volume:02}.cbz", [(f"{page:02}.png", volume * 10 + page) for page in range(4)])
+    password = uuid4().hex
+    data = fixture / "data"
+    with start_app(executable, data, primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        first, middle, last = sorted(owner.files(root, "?view=all")["items"], key=lambda file: file["relativePath"])
+        series = first["seriesKey"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{series}"
+        catalog = f"/api/yomi/v1/series/{root}/{series}"
+        layouts = base + "/release-layouts"
+        mobile = Browser(url)
+
+        def write(address, payload, method="PUT"):
+            return json.loads(owner.request(address, 200, method=method, token=owner.csrf(), body=payload))
+
+        def entries(titles):
+            app = json.loads(owner.request(catalog, 200))["chapters"]
+            extension = json.loads(mobile.request(catalog, 200, bearer=token))["chapters"]
+            assert app == extension and [entry["title"] for entry in app] == titles, (app, extension)
+            return app
+
+        def review(file, marks):
+            route = f"{layouts}/page-review/{file['contentId']}?file={file['id']}"
+            previous = json.loads(owner.request(route, 200))["review"]
+            return write(route, {"manifest": previous["manifest"], "revision": previous["revision"], "marks": marks})
+
+        def reader(entry):
+            route = f"/api/yomi/v1/chapters/{root}/{entry['contentId']}"
+            manifest = json.loads(mobile.request(route, 200, bearer=token))
+            return manifest["pageCount"], route + f"/pages/0?revision={manifest['pageRevision']}"
+
+        write(base + "/metadata", {"title": "Mobile Order", "kind": "manga"})
+        token = write("/api/yomi/reader-token", None, method="POST")["token"]
+        original = entries(["Volume 10", "Volume 2", "Volume 1"])
+        full_count, original_route = reader(original[-1])
+        assert full_count == 4
+        starts = [{"index": 0, "chapter": "1"}, {"index": 2, "chapter": "2"}]
+        review(first, starts)
+        entries(["Volume 10", "Volume 2", "Volume 1"])
+        review(first, [starts[0], {**starts[1], "chapterEnd": 3}])
+        complete = entries(["Volume 10", "Volume 2", "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"])
+        count, old_chapter_route = reader(complete[-1])
+        assert count == 2
+        assert mobile.request(original_route, 200, bearer=token) == synthetic_png(10, 30, 40)
+
+        # Rebuilding a stored old projection keeps both the archive and verified slice IDs.
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            with database:
+                database.execute("UPDATE yomi_catalog_projection SET catalog_version = 1, chapters = '[]'")
+        assert entries(["Volume 10", "Volume 2", "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"]) == complete
+        assert mobile.request(old_chapter_route, 200, bearer=token) == synthetic_png(10, 30, 40)
+
+        # A draft saved by the Simple editor uses the same persisted layout as Advanced.
+        release = json.loads(owner.request(layouts, 200))[0]["id"]
+        route = f"{layouts}/{release}"
+        draft = json.loads(owner.request(route, 200))["layout"]
+        middle_manifest = next(item["page"]["manifest"] for item in draft["items"] if (item.get("page") or {}).get("contentId") == middle["contentId"])
+        command = {"file": middle["id"], "content": middle["contentId"], "manifest": middle_manifest, "action": "start"}
+        draft = write(route + "/simple-edit", {**command, "layout": draft, "index": 0, "label": "2.5"}, method="POST")
+        draft = write(route, {"layout": draft, "revision": 0})["layout"]
+        entries(["Volume 10", "Volume 2", "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"])
+        draft = write(route + "/simple-edit", {**command, "layout": draft, "index": 2, "label": "3", "last": 3}, method="POST")
+        write(route, {"layout": draft, "revision": 1})
+        updated = entries(["Volume 10", "Vol. 2 · Chapter 3", "Vol. 2 · Chapter 2.5", "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"])
+        assert [entry["chapter"] for entry in updated] == [None, "3", "2.5", "2", "1"]
+        assert updated[-2:] == complete[-2:]
+        count, chapter_route = reader(updated[1])
+        assert count == 2 and mobile.request(chapter_route, 200, bearer=token) == synthetic_png(22, 30, 40)
+        assert owner.request(chapter_route, 200) == synthetic_png(22, 30, 40)
+        assert mobile.request(original_route, 200, bearer=token) == synthetic_png(10, 30, 40)
+        assert mobile.request(old_chapter_route, 200, bearer=token) == synthetic_png(10, 30, 40)
+
+        standalone_path = primary / "Mobile Order Ch.26.cbz"
+        write_archive(standalone_path, [("01.png", 26)])
+        owner.scan(root)
+        standalone = next(file for file in owner.files(root, "?view=all")["items"] if file["relativePath"] == standalone_path.name)
+        owner.request(base + "/association", 204, method="POST", token=owner.csrf(),
+                      body={"fileId": standalone["id"], "contentId": standalone["contentId"]})
+        entries(["Chapter 26", "Volume 10", "Vol. 2 · Chapter 3", "Vol. 2 · Chapter 2.5",
+                 "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"])
+    print("Both mobile catalogs verified volume fallback, complete chapter layouts, numeric ordering, cache refresh and old reading URLs.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
@@ -770,3 +860,4 @@ if __name__ == "__main__":
         verify_atomic_review_renumber(str(args.app.resolve()), Path(directory) / "chapter-rename")
         verify_simple_continuation(str(args.app.resolve()), Path(directory) / "chapter-continuation")
         verify_shared_release_editor(str(args.app.resolve()), Path(directory) / "shared-release")
+        verify_mobile_volume_catalog(str(args.app.resolve()), Path(directory) / "mobile-volume-catalog")
