@@ -198,15 +198,15 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
-            var path = rows.GetString(0);
-            var separator = path.LastIndexOf('/');
-            var directory = separator < 0 ? "" : path[..separator];
+            var directory = ReleaseDirectory(rows.GetString(0));
             if (!folders.TryGetValue(directory, out var ids))
                 folders.Add(directory, ids = []);
             if (!rows.IsDBNull(1)) ids.Add(rows.GetString(1));
         }
         return folders.Select(folder => new ReleaseFolder(folder.Key, folder.Value)).ToArray();
     }
+
+    private static string ReleaseDirectory(string path) => path[..Math.Max(0, path.LastIndexOf('/'))];
 
     public IReadOnlyList<SelectedRelease>? ReadReleaseTagsBatch(Guid root, IReadOnlyList<string> fileIds)
     {
