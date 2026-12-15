@@ -79,7 +79,8 @@ internal sealed partial class BookReader
         var equivalent = new HashSet<string>(StringComparer.Ordinal);
         var archives = volumes.DistinctBy(item => item.File.ContentId).ToDictionary(item => item.File.ContentId!, StringComparer.Ordinal);
         var volumeChapters = archives.Where(pair => pair.Value.Volume is not null).ToDictionary(pair => pair.Key,
-            pair => (pair.Value.File.Coverage?.Chapters ?? []).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+            pair => (pair.Value.File.Coverage is { Reviewed: true } coverage ? coverage.Chapters : []).ToHashSet(StringComparer.Ordinal),
+            StringComparer.Ordinal);
         var indexed = new Dictionary<string, ReaderBook>(StringComparer.Ordinal);
         foreach (var (file, volume) in archives.Values)
         {

@@ -8009,7 +8009,8 @@ def verify_archive_chapter_folders(executable, fixture):
             owner.request(f"{LIBRARY_ROOTS}/{root}/series/{group_key}/metadata", 200, method="PUT",
                           token=owner.csrf(), body={"title": title, "kind": "manga"})
             yomi_fallback = json.loads(owner.request(f"/api/yomi/v1/series/{root}/{group_key}", 200))["chapters"]
-            assert [entry["contentId"] for entry in yomi_fallback] == [release["contentId"]], yomi_fallback
+            assert yomi_fallback == [{"contentId": release["contentId"], "title": f"Volume {release['volume']}",
+                                      "chapter": None}], yomi_fallback
             assert json.loads(owner.request(f"/api/reader/{release['contentId']}", 200))["pageCount"] == pages
         file = by_path[f"Folder Chapters/{volume_name}"]
         assert file["coverage"]["chapters"] == [str(number) for number in range(1, 10)], file
@@ -8046,7 +8047,7 @@ def verify_archive_chapter_folders(executable, fixture):
         owner.request(f"{LIBRARY_ROOTS}/{root}/series/{invalid['seriesKey']}/metadata", 200, method="PUT",
                       token=owner.csrf(), body={"title": "Incomplete Layout", "kind": "manga"})
         fallback = json.loads(owner.request(f"/api/yomi/v1/series/{root}/{invalid['seriesKey']}", 200))["chapters"]
-        assert fallback == [{"contentId": invalid["contentId"], "title": f"Volume {invalid['volume']}", "chapter": None}], fallback
+        assert fallback == [{"contentId": invalid["contentId"], "title": "Volume 2 · Chapter 1", "chapter": None}], fallback
         full = f"/api/yomi/v1/chapters/{root}/{invalid['contentId']}"
         assert json.loads(owner.request(full, 200))["pageCount"] > 1
 
