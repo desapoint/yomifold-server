@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using SkiaSharp;
 
 namespace MangaOrganizer.Server;
@@ -16,6 +17,36 @@ internal static class PdfPages
         var bytes = new byte[(int)stream.Length];
         stream.Position = 0;
         stream.ReadExactly(bytes);
+        return Open(bytes);
+    }
+
+    internal static bool CanBufferForVerification(Stream stream)
+    {
+        if (stream.Length is <= 0 or > MaxPdfBytes) return false;
+        Span<byte> header = stackalloc byte[5];
+        var read = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+        stream.Position = 0;
+        return read == header.Length && header.SequenceEqual("%PDF-"u8);
+    }
+
+    internal static ComicArchive? OpenVerified(Stream stream, byte[] expectedHash, CancellationToken cancellationToken)
+    {
+        var bytes = new byte[(int)stream.Length];
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        const int blockSize = 1024 * 1024;
+        for (var offset = 0; offset < bytes.Length; offset += blockSize)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var block = bytes.AsSpan(offset, Math.Min(blockSize, bytes.Length - offset));
+            stream.ReadExactly(block);
+            hash.AppendData(block);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return hash.GetHashAndReset().AsSpan().SequenceEqual(expectedHash) ? Open(bytes) : null;
+    }
+
+    private static ComicArchive? Open(byte[] bytes)
+    {
         var document = new Document(bytes);
         try
         {

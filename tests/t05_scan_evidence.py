@@ -11,7 +11,7 @@ import time
 from uuid import uuid4
 from zipfile import ZipFile, ZipInfo
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, start_app, synthetic_png, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, start_app, synthetic_png, verify_reader_loads_pages_on_demand, wait_for_server
 
 
 def write_bundle(path, first_chapter):
@@ -153,7 +153,9 @@ def verify_scan_archive_evidence(executable, fixture):
         ]
         assert [row[0] for row in paths(digest)] == [copy.name]
         assert read("PRAGMA foreign_key_check") == []
-    print("T05 passed: library/import scopes, shared and versioned extraction, unchanged and renamed paths, loose images, and same-size replacement retry.", flush=True)
+        reader_token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        verify_reader_loads_pages_on_demand(owner, Browser(address), root, primary, reader_token)
+    print("T05 passed: scoped extraction, file reuse and replacement, and reader verification on both clients.", flush=True)
 
 
 if __name__ == "__main__":
