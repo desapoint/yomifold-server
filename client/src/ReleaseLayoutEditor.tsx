@@ -189,7 +189,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const suggestedVolume = volumesForSelection.size === 1 ? [...volumesForSelection][0] : null;
   const suggestedVolumeNode = suggestedVolume ? nodes.find(node => node.kind === 'volume' && node.label === suggestedVolume) : undefined;
   const savedItems = revision > 0 ? draft?.baseline?.items : undefined;
-  const savedChapter = !extras && parent && savedItems?.find(item => item.id === parent && item.kind === 'chapter');
+  const savedChapter = !extras && parent && savedItems?.find(item => item.id === parent && item.kind === 'chapter' && !item.open);
   const chapterPage = savedChapter && savedItems?.find(item => item.parentId === savedChapter.id && item.page && !item.extra)?.page;
   const readPage = chapterPage || savedItems?.find(item => item.page && !item.extra)?.page;
   const readFile = readPage && files.find(file => file.contentId === readPage.contentId);

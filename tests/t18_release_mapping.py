@@ -704,6 +704,19 @@ def verify_shared_release_editor(executable, fixture):
                                                         "contentIds": [second["contentId"]]}, status=204)
         verified = get(alternate + "/file-coverage")[second["contentId"]]
         assert {row["chapter"] for row in verified if row.get("verifiedVolume")} == {"4", "5"}, verified
+        # An unconfirmed chapter start stays visible in the editor. The reader groups its page with the rest of the volume.
+        open_chapter = uuid4().hex
+        alternate_layout = get(alternate)["layout"]
+        alternate_layout["items"] += [{"id": open_chapter, "kind": "chapter", "label": "7", "open": True,
+                                        "parentId": alternate_volume},
+                                       *({"id": uuid4().hex, "kind": "page", "parentId": open_chapter if index == 1 else alternate_volume,
+                                          "page": {"contentId": second["contentId"], "manifest": second_manifest, "index": index}}
+                                         for index in range(1, 5))]
+        write(alternate, {"revision": 1, "layout": alternate_layout})
+        alternate_id = alternate.split("/")[-1]
+        reading = get(f"/api/reader/{second['contentId']}?root={root}&series={series}&file={second['id']}&release={alternate_id}")
+        assert reading["pageCount"] == 5 and reading["mapping"].get("chapter") is None, reading
+        assert {"volume": "2", "chapter": "7", "startOnly": True} in get(alternate + "/file-coverage")[second["contentId"]]
         assert get(route)["revision"] == 1
     print("Shared release edits preserve legacy physical progress and block automatic joins across editions.")
 
