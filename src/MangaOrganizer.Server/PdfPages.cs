@@ -13,8 +13,9 @@ internal static class PdfPages
 
     public static ComicArchive? Open(Stream stream)
     {
-        if (stream.Length is <= 0 or > MaxPdfBytes) return null;
-        var bytes = new byte[(int)stream.Length];
+        var length = stream.Length;
+        if (length is <= 0 or > MaxPdfBytes) return null;
+        var bytes = new byte[(int)length];
         stream.Position = 0;
         stream.ReadExactly(bytes);
         return Open(bytes);
@@ -31,7 +32,9 @@ internal static class PdfPages
 
     internal static ComicArchive? OpenVerified(Stream stream, byte[] expectedHash, CancellationToken cancellationToken)
     {
-        var bytes = new byte[(int)stream.Length];
+        var length = stream.Length;
+        if (length is <= 0 or > MaxPdfBytes) return null;
+        var bytes = new byte[(int)length];
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         const int blockSize = 1024 * 1024;
         for (var offset = 0; offset < bytes.Length; offset += blockSize)
