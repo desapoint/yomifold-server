@@ -6,26 +6,21 @@ internal sealed record CachedProviderArtwork(string SourceSha256, EncodedCoverFi
 
 internal sealed partial class LibraryStore
 {
-    private static readonly TimeSpan ProviderMetadataFreshness = TimeSpan.FromHours(8);
     private sealed record CachedReading(SeriesMetadata Metadata, MetadataFieldOrigin Origin, ReviewedProviderCover? Cover,
-        SeriesStaffCredit[] Staff, SeriesTag[]? ManualTags);
-    private const string ListingField = "Listing";
+        SeriesStaffCredit[] Staff, SeriesTag[]? ManualTags, IReadOnlyDictionary<string, MetadataSourceIdentity>? Upstream = null);
     private const string ArtworkFingerprintField = "ArtworkFingerprint";
 
-    internal MetadataSourceReading? ReadRecentProviderMetadata(string seriesId, ProviderIdentity identity, DateTimeOffset now)
+    internal MetadataSourceReading? ReadCachedProviderMetadata(ProviderIdentity identity)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT value FROM provider_metadata_cache
-            WHERE series_id = $series AND provider = $provider AND external_id = $external AND field = $field
-                AND fetched_at > $cutoff AND fetched_at <= $now;
+            SELECT value FROM provider_listing_cache WHERE provider = $provider AND external_id = $external;
             """;
-        BindProviderCache(command, seriesId, identity, now, ListingField);
-        command.Parameters.AddWithValue("$cutoff", (now - ProviderMetadataFreshness).ToUnixTimeMilliseconds());
-        command.Parameters.AddWithValue("$now", now.ToUnixTimeMilliseconds());
-        if (command.ExecuteScalar() is not string value || JsonSerializer.Deserialize<CachedReading>(value) is not { } cached) return null;
-        return new(cached.Metadata with { SavedStaff = cached.Staff, ManualTags = cached.ManualTags }, cached.Origin, cached.Cover);
+        command.Parameters.AddWithValue("$provider", identity.Provider);
+        command.Parameters.AddWithValue("$external", identity.Id);
+        if (command.ExecuteScalar() is not string value || JsonSerializer.Deserialize<CachedReading>(value) is not { Metadata: not null, Origin: not null } cached) return null;
+        return new(cached.Metadata with { SavedStaff = cached.Staff, ManualTags = cached.ManualTags, ProviderIdentities = cached.Upstream }, cached.Origin, cached.Cover);
     }
 
     public CachedProviderArtwork? ReadCachedProviderArtwork(string seriesId, ProviderIdentity identity, DateTimeOffset fetchedAt)
@@ -46,12 +41,13 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.CommandText = """
             INSERT INTO provider_metadata_cache (series_id, provider, field, external_id, fetched_at, value)
-                SELECT $series, $provider, $field, $external, $at, $value FROM provider_metadata_cache
-                WHERE series_id = $series AND provider = $provider AND field = $listing AND external_id = $external AND fetched_at = $at
-            ON CONFLICT(series_id, provider, field) DO UPDATE SET value = excluded.value;
+                SELECT $series, $provider, $field, $external, $at, $value FROM provider_listing_cache
+                WHERE provider = $provider AND external_id = $external AND fetched_at = $at
+                    AND EXISTS(SELECT 1 FROM series_metadata WHERE id = $series)
+            ON CONFLICT(series_id, provider, field) DO UPDATE SET external_id = excluded.external_id,
+                fetched_at = excluded.fetched_at, value = excluded.value;
             """;
         BindProviderCache(command, seriesId, identity, fetchedAt, ArtworkFingerprintField);
-        command.Parameters.AddWithValue("$listing", ListingField);
         command.Parameters.AddWithValue("$value", JsonSerializer.Serialize(artwork));
         command.ExecuteNonQuery();
     }
@@ -65,30 +61,21 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$at", fetchedAt.ToUnixTimeMilliseconds());
     }
 
-    internal void CacheProviderMetadata(string seriesId, ProviderIdentity identity, MetadataSourceReading reading, DateTimeOffset fetchedAt)
+    internal void CacheProviderMetadata(ProviderIdentity identity, MetadataSourceReading reading, DateTimeOffset fetchedAt)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
-        BindProviderCache(command, seriesId, identity, fetchedAt, ListingField);
+        command.Parameters.AddWithValue("$provider", identity.Provider);
+        command.Parameters.AddWithValue("$external", identity.Id);
+        command.Parameters.AddWithValue("$at", fetchedAt.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("$value", JsonSerializer.Serialize(new CachedReading(reading.Metadata, reading.Origin,
-            reading.Cover, reading.Metadata.Staff, reading.Metadata.ManualTags)));
+            reading.Cover, reading.Metadata.Staff, reading.Metadata.ManualTags, reading.Metadata.ProviderIdentities)));
         command.CommandText = """
-            INSERT INTO provider_metadata_cache (series_id, provider, field, external_id, fetched_at, value)
-                SELECT $series, $provider, $field, $external, $at, $value
-                WHERE EXISTS(SELECT 1 FROM series_metadata WHERE id = $series)
-            ON CONFLICT(series_id, provider, field) DO UPDATE SET external_id = excluded.external_id,
-                fetched_at = excluded.fetched_at, value = excluded.value
-                WHERE provider_metadata_cache.fetched_at <= excluded.fetched_at;
+            INSERT INTO provider_listing_cache (provider, external_id, fetched_at, value)
+                VALUES ($provider, $external, $at, $value)
+            ON CONFLICT(provider, external_id) DO UPDATE SET fetched_at = excluded.fetched_at, value = excluded.value
+                WHERE provider_listing_cache.fetched_at <= excluded.fetched_at;
             """;
-        command.ExecuteNonQuery();
-    }
-
-    public void RemoveExpiredProviderMetadata(DateTimeOffset now)
-    {
-        using var database = OpenDatabase();
-        using var command = database.CreateCommand();
-        command.Parameters.AddWithValue("$cutoff", (now - ProviderMetadataFreshness).ToUnixTimeMilliseconds());
-        command.CommandText = "DELETE FROM provider_metadata_cache WHERE fetched_at <= $cutoff;";
         command.ExecuteNonQuery();
     }
 }

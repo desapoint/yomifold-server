@@ -11,7 +11,8 @@ internal static class AniListMetadataModels
     internal sealed record ProviderTag(string? Name, bool? IsMediaSpoiler, bool? IsGeneralSpoiler);
     internal sealed record ProviderDate(int? Year);
     internal sealed record ProviderCover(string? Medium, string? Large, string? ExtraLarge);
-    internal sealed record ProviderStaff(ProviderCredit?[]? Edges);
+    internal sealed record ProviderStaff(ProviderCredit?[]? Edges, ProviderPageInfo? PageInfo);
+    internal sealed record ProviderPageInfo(bool HasNextPage);
     internal sealed record ProviderCredit(string? Role, ProviderPerson? Node);
     internal sealed record ProviderPerson(ProviderName? Name);
     internal sealed record ProviderName(string? Full);

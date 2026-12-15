@@ -1,5 +1,5 @@
 import { Bookmark, Check, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import { IntakeReleaseButton } from './IntakeReleaseAssignments';
@@ -9,7 +9,7 @@ import { attachExistingSeries, SavedSeriesRows, searchSavedSeries } from './Libr
 import type { SavedSeriesMatch, SavedSeriesPage } from './LibraryAssociation';
 import { usePageSize } from './PageSize';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
-import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, ProviderSearchProgress, searchProviders, useProviderArtwork, useProviderSearchSession } from './MetadataSearch';
+import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, ProviderSearchProgress, readProviderValues, reviewProviderLinks, searchProviders, useProviderArtwork, useProviderSearchSession } from './MetadataSearch';
 import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
@@ -217,7 +217,7 @@ type EditorSnapshot = {
 };
 
 export type IntakeMetadataDraft = {
-  candidate?: Metadata; libraryMatch?: SavedSeriesMatch; snapshot?: EditorSnapshot; values?: object;
+  candidate?: Metadata; libraryMatch?: SavedSeriesMatch; snapshot?: EditorSnapshot; values?: object & { coverReview?: string };
   cover?: CoverChoice; reviewFiles?: ReviewedFile[]; providerReview?: string; reviewOrigins?: ReviewOrigins; pendingProvider?: ProviderIdentity;
 };
 export type IntakeDraftProps = {
@@ -291,8 +291,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [linkEdits, setLinkEdits] = useState<ProviderLinkEdit[] | undefined>(snapshot?.linkEdits);
   const [fieldReviews, setFieldReviews] = useState(snapshot?.fieldReviews ?? {});
   const [sourceValues, setSourceValues] = useState<Record<string, ProviderReview | null>>({});
-  const sourceRequests = useRef(new Map<string, { promise: Promise<ProviderReview | null>; controller: AbortController; display: boolean }>());
-  const sourceControllers = useRef(new Map<AbortController, { key: string; display: boolean }>());
+  const refreshVersions = useRef(new Map<string, number>());
+  const providerRefresh = useRef<AbortController>(null);
   const [titleOptions, setTitleOptions] = useState<TitleOption[]>([
     { value: 'en', label: 'English' }, { value: 'romanized', label: 'Romanized' }, { value: 'original', label: 'Original language' },
   ]);
@@ -352,7 +352,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   }
   const choices = [...active.values()].filter(link => enabled.includes(link.provider));
   const artwork = useProviderArtwork(url, published, choices,
-    [...(original?.remoteCovers ?? []), ...Object.values(sourceValues).flatMap(review => review?.covers ?? [])],
+    [...Object.values(sourceValues).flatMap(review => review?.covers ?? []), ...(original?.remoteCovers ?? [])],
     context.onSignedOut, false);
   const links = [...active.values()];
   const validationKey = JSON.stringify(links.map(({ provider, id }) => ({ provider, id })));
@@ -378,60 +378,51 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   }, [url, published, linksReady, validationKey, onValidationSignedOut]);
   const linkedProviders = links.filter(link => providerNames[link.provider] && link.provider !== 'manual');
   const stageCover = !!context.intake || !!providerReview || !!linkEdits?.length || !metadata;
-  const candidate: Metadata | undefined = stageCover && links.length ? {
+  const candidate: Metadata | undefined = links.length ? {
     ...(original ?? { title: fields.title, kind: fields.kind, alternateTitle: null, alternateTitles: fields.alternateTitles,
       summary: fields.summary, status: fields.status, totalChapters: null, totalVolumes: null,
       providerUrl: null, providerDetails: null, tags: tagsFromDraft(tagDraft) }),
-    sourceKey: original?.sourceKey ?? 'links/' + context.seriesKey,
+    sourceKey: original?.sourceKey ?? (stageCover ? 'links/' + context.seriesKey : undefined),
     providerLinks: links,
     sourceLabel: linkedProviders.length > 1 ? 'Linked providers' : providerNames[linkedProviders[0]?.provider ?? ''] ?? original?.sourceLabel,
     remoteCovers: artwork.covers,
   } : original;
   const { onSignedOut } = context;
-  useEffect(() => {
-    const requests = sourceRequests.current;
-    const controllers = sourceControllers.current;
-    return () => { for (const controller of controllers.keys()) controller.abort(); controllers.clear(); requests.clear(); };
-  }, [url, published]);
-  const loadProviderValue = useCallback(async (link: ProviderIdentity, retry = false) => {
-    const key = link.provider + '/' + link.id;
-    if (sourceValues[key] || !retry && key in sourceValues) return sourceValues[key];
-    const pending = sourceRequests.current.get(key);
-    if (pending && (!retry || !pending.display)) return pending.promise;
-    // Let the explicit subscriber attach before removing the passive one.
-    // Shared provider work can then be promoted instead of restarted.
-    const controller = new AbortController();
-    const display = !retry;
-    sourceControllers.current.set(controller, { key, display });
-    const isCurrent = () => !controller.signal.aborted && sourceRequests.current.get(key)?.controller === controller;
-    const request = prepareProviderReview(url, published, [link], 'single', false, onSignedOut, false, undefined, display, controller.signal)
-      .then(result => {
-        if (isCurrent()) setSourceValues(values => ({ ...values, [key]: result }));
-        return result;
-      }, (error: unknown) => {
-        if (isCurrent()) setSourceValues(values => ({ ...values, [key]: null }));
-        throw error;
-      }).finally(() => {
-        sourceControllers.current.delete(controller);
-        if (sourceRequests.current.get(key)?.controller === controller) sourceRequests.current.delete(key);
-        if (!display && pending?.display) pending.controller.abort();
-      });
-    sourceRequests.current.set(key, { promise: request, controller, display });
-    return request;
-  }, [url, published, onSignedOut, sourceValues]);
+  useEffect(() => () => providerRefresh.current?.abort(), [url, published]);
 
   const providerKeys = JSON.stringify(choices);
   useEffect(() => {
     const links = JSON.parse(providerKeys) as ProviderIdentity[];
-    const visible = new Set(links.map(link => link.provider + '/' + link.id));
-    for (const [controller, pending] of sourceControllers.current)
-      if (pending.display && !visible.has(pending.key)) {
-        controller.abort();
-        sourceControllers.current.delete(controller);
-        if (sourceRequests.current.get(pending.key)?.controller === controller) sourceRequests.current.delete(pending.key);
-      }
-    void Promise.allSettled(links.map(link => loadProviderValue(link)));
-  }, [providerKeys, loadProviderValue]);
+    const request = new AbortController();
+    for (const link of links) {
+      const key = `${link.provider}/${link.id}`;
+      const version = refreshVersions.current.get(key);
+      void readProviderValues(url, published, link, onSignedOut, false, request.signal).catch(() => null).then(review => {
+        if (!request.signal.aborted && refreshVersions.current.get(key) === version)
+          setSourceValues(values => ({ ...values, [key]: review }));
+      });
+    }
+    return () => request.abort();
+  }, [providerKeys, url, published, onSignedOut]);
+
+  async function refreshProviderValues(link: ProviderIdentity) {
+    const key = `${link.provider}/${link.id}`;
+    const request = new AbortController();
+    providerRefresh.current = request;
+    setBusy(true);
+    try {
+      const review = await readProviderValues(url, published, link, onSignedOut, true, request.signal);
+      if (!review || request.signal.aborted) return;
+      refreshVersions.current.set(key, (refreshVersions.current.get(key) ?? 0) + 1);
+      setSourceValues(values => ({ ...values, [key]: review }));
+      notify('success', `Refreshed ${providerNames[link.provider] ?? link.provider} metadata.`);
+    } catch (error) {
+      if (!request.signal.aborted) notify('error', error instanceof Error ? error.message : 'Could not refresh provider metadata.');
+    } finally {
+      if (!request.signal.aborted) setBusy(false);
+      if (providerRefresh.current === request) providerRefresh.current = null;
+    }
+  }
 
   const statuses = fields.status && !metadataStatuses.some(option => option.value === fields.status)
     ? [...metadataStatuses, { value: fields.status, label: fields.status }] : metadataStatuses;
@@ -463,10 +454,10 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       [...new Set([...(current[field] ?? []), reference])].slice(-6) }));
   }
 
-  async function applyField(link: ProviderIdentity, field: string, mode: ProviderApplyMode) {
+  function applyField(link: ProviderIdentity, field: string, mode: ProviderApplyMode) {
     setBusy(true);
     try {
-      const review = await loadProviderValue(link, true);
+      const review = sourceValues[`${link.provider}/${link.id}`];
       if (!review) return;
       const incoming = metadataFields(review.metadata, '');
       const fieldsForAction = field === 'metadata'
@@ -550,7 +541,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
         const link = choices.find(choice => choice.provider === provider);
         if (!link) return;
         if (['staff', 'tags', 'genres', 'alternateTitles'].includes(field)) setOperation({ link, field });
-        else void applyField(link, field, 'replace');
+        else applyField(link, field, 'replace');
       }} />;
   }
 
@@ -604,6 +595,12 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   }
 
   function reviewedValues() {
+    const cover = reviewedCover();
+    const cachedReview = cover?.kind === 'provider' && cover.source && cover.id
+      ? sourceValues[`${cover.source}/${cover.id}`] : null;
+    const coverReview = cover?.kind === 'provider' && cachedReview?.covers?.some(option => option.thumbnail === cover.preview?.thumbnail &&
+      option.provider === cover.source && option.id === cover.id)
+      ? cachedReview.reference : storedCoverReview(cover);
     return {
       ...fields,
       alternateTitles: distinctAlternateTitles(fields.title, fields.alternateTitles),
@@ -622,8 +619,16 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       clearMetadata,
       tags: tagMode === 'manual' ? tagsFromDraft(tagDraft) : undefined,
       useProviderTags: tagMode === 'provider',
-      cover: reviewedCover(),
+      cover,
+      coverReview,
     };
+  }
+
+  function storedCoverReview(cover: CoverChoice | undefined) {
+    const prior = context.intakeDraft?.cover;
+    const reference = context.intakeDraft?.values?.coverReview;
+    return cover?.kind === 'provider' && prior?.kind === 'provider' && cover.source === prior.source && cover.id === prior.id &&
+      cover.preview?.thumbnail === prior.preview?.thumbnail && typeof reference === 'string' ? reference : undefined;
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -678,9 +683,13 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
               </p>
             </div>
             {supported && <>
-              <Button type="button" variant="secondary" size="compact" disabled={busy}
+              {sourceValues[`${link.provider}/${link.id}`] === null && <span className="text-xs text-muted">No cached values</span>}
+              <Button type="button" variant="ghost" size="compact" disabled={busy}
+                aria-label={`Refresh ${providerNames[link.provider] ?? link.provider} cached metadata`}
+                onClick={() => void refreshProviderValues(link)}>Refresh cached metadata</Button>
+              <Button type="button" variant="secondary" size="compact" disabled={busy || !sourceValues[`${link.provider}/${link.id}`]}
                 onClick={() => setOperation({ link, field: 'metadata' })}>Set metadata</Button>
-              <Button type="button" variant="secondary" size="compact" disabled={busy}
+              <Button type="button" variant="secondary" size="compact" disabled={busy || !sourceValues[`${link.provider}/${link.id}`]}
                 onClick={() => setOperation({ link, field: 'tags' })}>Set tags</Button>
             </>}
             <Button type="button" variant="ghost" size="icon" icon={Trash2} disabled={busy}
@@ -763,7 +772,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
         fieldAction={fieldPicker('tags', 'Tags')} />
       <details className="border-t border-line" onToggle={event => setCoversOpen(event.currentTarget.open)}>
         <summary className="min-h-11 cursor-pointer py-3 font-semibold">Series cover</summary>
-        {coversOpen && <SeriesCoverEditor {...context} url={url} title={fields.title || title} candidate={candidate}
+        {coversOpen && <SeriesCoverEditor {...context} url={url} title={fields.title || title} candidate={candidate} cachedProviderValues
           stage={stageCover} allowUpload={!context.intake && !!metadata}
           onSaved={context.onCoverSaved ?? context.onChange} />}
       </details>
@@ -788,19 +797,18 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     </form>
     {searchOpen && <ProviderLinkSearch title={pendingProvider ? `${pendingProvider.provider}:${pendingProvider.id}` : fields.title || title} links={[...active.values()]} onSignedOut={context.onSignedOut}
       onClose={() => setSearchOpen(false)}
-      prepare={item => prepareProviderReview(url, published, [item], 'single', false, context.onSignedOut)}
-      onPick={(item, reviewed, selected) => {
+      prepare={(item, selected) => reviewProviderLinks(url, published, item, selected, context.onSignedOut)}
+      onPick={(_, reviewed, selected) => {
         setActiveLinks(selected, reviewed.reference);
         setPendingProvider(undefined);
-        setSourceValues(values => ({ ...values, [item.provider + '/' + item.id]: reviewed }));
       }} />}
     {operation && <Modal title={operation.field === 'metadata' ? 'Set metadata' : `Set ${metadataFieldNames[operation.field]?.toLowerCase() ?? operation.field}`}
       onClose={() => { if (!busy) setOperation(undefined); }}>
       <p className="mt-0 text-sm text-muted">{providerNames[operation.link.provider] ?? operation.link.provider}</p>
       <ModalFooter>
-        {operation.field === 'metadata' && <Button variant="secondary" disabled={busy} onClick={() => void applyField(operation.link, operation.field, 'fill')}>Fill missing</Button>}
-        <Button variant="secondary" disabled={busy} onClick={() => void applyField(operation.link, operation.field, 'replace')}>Replace</Button>
-        <Button disabled={busy} onClick={() => void applyField(operation.link, operation.field, 'combine')}>Combine</Button>
+        {operation.field === 'metadata' && <Button variant="secondary" disabled={busy} onClick={() => applyField(operation.link, operation.field, 'fill')}>Fill missing</Button>}
+        <Button variant="secondary" disabled={busy} onClick={() => applyField(operation.link, operation.field, 'replace')}>Replace</Button>
+        <Button disabled={busy} onClick={() => applyField(operation.link, operation.field, 'combine')}>Combine</Button>
       </ModalFooter>
     </Modal>}
   </>;

@@ -97,6 +97,7 @@ internal sealed partial class LibraryStore
         foreach (var owner in new[] { choice["values"], choice["snapshot"] }.OfType<JsonObject>())
         {
             yield return (owner["providerReview"], value => owner["providerReview"] = value);
+            yield return (owner["coverReview"], value => owner["coverReview"] = value);
             var links = owner["providerLinks"] as JsonArray ?? owner["linkEdits"] as JsonArray;
             if (links is not null)
                 foreach (var link in links.OfType<JsonObject>()) yield return (link["review"], value => link["review"] = value);

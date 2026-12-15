@@ -88,6 +88,20 @@ internal sealed partial class LibraryStore
         return command.ExecuteScalar() as string == revision;
     }
 
+    private static bool IsSavedDraftReview(SqliteCommand command, string? revision, string? providerReview)
+    {
+        if (revision is null || providerReview is null) return false;
+        command.Parameters.AddWithValue("$reviewedDraftRevision", revision);
+        command.Parameters.AddWithValue("$savedProviderReview", providerReview);
+        command.CommandText = """
+            SELECT 1 FROM import_series_draft draft
+            JOIN json_each(draft.draft, '$.drafts') choice ON choice.type = 'object' AND choice.key = json_extract(draft.draft, '$.selected')
+            WHERE draft.root_id = $root AND draft.series_key = $series AND draft.revision = $reviewedDraftRevision
+              AND json_extract(choice.value, '$.values.providerReview') = $savedProviderReview;
+            """;
+        return command.ExecuteScalar() is not null;
+    }
+
     private static void ClearImportDraft(SqliteCommand command)
     {
         command.CommandText = "DELETE FROM import_series_draft WHERE root_id = $root AND series_key = $series;";

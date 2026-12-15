@@ -43,6 +43,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   const [lead, setLead] = useState('');
   const [includeArtwork, setIncludeArtwork] = useState(false);
   const [unattended, setUnattended] = useState(false);
+  const [refreshProviders, setRefreshProviders] = useState(false);
   const [open, setOpen] = useState(!action);
   const [reviewId, setReviewId] = useState<string | null>(initialReviewId ?? null);
   const [sending, setSending] = useState(false);
@@ -151,6 +152,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     setReviewId(null);
     setIncludeArtwork(false);
     setUnattended(false);
+    setRefreshProviders(false);
     setChoices({});
     setReviewOnly(false);
     setError('');
@@ -163,7 +165,8 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     onClose?.();
   }
 
-  function start(mode: Mode) { void send('', {mode, sources: allowed, seriesKeys: keys, includeArtwork, unattended, lead: allowed.includes('combined') && lead && (allowed.length === 1 || allowed.includes(lead)) ? lead : null}); }
+  function start(mode: Mode) { void send('', {mode, sources: allowed, seriesKeys: keys, includeArtwork, unattended, refreshProviders,
+    lead: allowed.includes('combined') && lead && (allowed.length === 1 || allowed.includes(lead)) ? lead : null}); }
   const reviewCount = review?.rows.flatMap(row => row.fields).filter(field => field.needsReview).length ?? 0;
   const allowStart = !sending && !active && keys.length > 0 && sources?.some(source => allowed.includes(source.id));
   const finished = batch?.state === 'complete' || batch?.state === 'failed';
@@ -193,6 +196,10 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         <div className="mt-2 grid gap-2 rounded-xl border border-line bg-inset p-3 sm:grid-cols-2">
           <SelectionCheckbox label="Include cover artwork" checked={includeArtwork} showLabel onChange={() => setIncludeArtwork(value => !value)} />
           <SelectionCheckbox label="Run unattended" checked={unattended} showLabel onChange={() => setUnattended(value => !value)} />
+          <SelectionCheckbox label="Fetch live provider results" checked={refreshProviders} showLabel onChange={() => setRefreshProviders(value => !value)}
+            className="grid min-h-11 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 sm:col-span-2">
+            <span className="col-start-2 text-xs text-muted">Fetch fresh listings when cached results are available.</span>
+          </SelectionCheckbox>
           <p className="m-0 text-xs text-muted sm:col-span-2">
             {unattended ? 'Apply recommended updates automatically and leave conflicting or protected values for review later.' :
               'Compare proposed updates and choose which changes to apply.'}

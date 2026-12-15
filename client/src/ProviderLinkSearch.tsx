@@ -6,14 +6,14 @@ import { Button, Modal, ModalFooter } from './ui';
 
 export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare, onPick }: {
   title: string; links: ProviderIdentity[]; onSignedOut: () => void; onClose: () => void;
-  prepare: (candidate: MetadataCandidate) => Promise<ProviderReview | null>;
+  prepare: (candidate: MetadataCandidate, selected: ProviderIdentity[]) => Promise<ProviderReview | null>;
   onPick: (candidate: MetadataCandidate, review: ProviderReview, selected: ProviderIdentity[]) => void | Promise<void>;
 }) {
   const [query, setQuery] = useState(title);
   const searchSession = useProviderSearchSession();
   const lastSearch = useRef<{ query: string; exact: boolean } | null>(null);
   const [results, setResults] = useState<MetadataCandidate[]>();
-  const [confirm, setConfirm] = useState<{ candidate: MetadataCandidate; review: ProviderReview; selected: ProviderIdentity[]; replacements: ProviderIdentity[] }>();
+  const [confirm, setConfirm] = useState<{ candidate: MetadataCandidate; selected: ProviderIdentity[]; replacements: ProviderIdentity[] }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -35,32 +35,31 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
     } finally { searchSession.finish(controller, interrupted); }
   }
 
-  async function apply(candidate: MetadataCandidate, review: ProviderReview, selected: ProviderIdentity[]) {
+  async function apply(candidate: MetadataCandidate, selected: ProviderIdentity[]) {
     searchSession.cancel();
     setError('');
     setBusy(true);
     try {
-      await onPick(candidate, review, selected);
+      const review = await prepare(candidate, selected);
+      if (!review) return;
+      await onPick(candidate, review, review.links);
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not add the provider link.');
     } finally { setBusy(false); }
   }
 
-  async function pick(candidate: MetadataCandidate, all: boolean) {
-    if (busy) return;
-    setBusy(true);
+  function pick(candidate: MetadataCandidate, all: boolean) {
+    if (busy || !candidate.id) return;
     setError('');
-    try {
-      const review = await prepare(candidate);
-      if (!review) return;
-      const selected = all ? review.links : review.links.filter(link => link.provider === candidate.provider);
-      const replacements = selected.filter(item => links.some(link => link.provider === item.provider && link.id !== item.id));
-      if (replacements.length) setConfirm({ candidate, review, selected, replacements });
-      else await apply(candidate, review, selected);
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not prepare provider links.');
-    } finally { setBusy(false); }
+    const primary = { provider: candidate.provider, id: candidate.id };
+    const related = all ? Object.entries(candidate.upstream ?? {}).flatMap(([provider, item]) =>
+      provider === candidate.provider ? [] : [{ provider, id: item.id }]) : [];
+    const selected = [primary, ...related].filter(item => !links.some(link => link.provider === item.provider && link.id === item.id));
+    if (!selected.length) { onClose(); return; }
+    const replacements = selected.filter(item => links.some(link => link.provider === item.provider));
+    if (replacements.length) setConfirm({ candidate, selected, replacements });
+    else void apply(candidate, selected);
   }
 
   return <Modal title={confirm ? 'Review link replacements' : 'Find provider links'} wide
@@ -73,7 +72,7 @@ export function ProviderLinkSearch({ title, links, onSignedOut, onClose, prepare
       </ul>
       <ModalFooter>
         <Button variant="ghost" disabled={busy} onClick={() => setConfirm(undefined)}>Back</Button>
-        <Button disabled={busy} onClick={() => void apply(confirm.candidate, confirm.review, confirm.selected)}>Apply link changes</Button>
+        <Button disabled={busy} onClick={() => void apply(confirm.candidate, confirm.selected)}>Apply link changes</Button>
       </ModalFooter>
     </> : <>
       <ProviderSearchForm query={query} setQuery={setQuery} busy={busy} searching={searchSession.searching} onCancel={searchSession.cancel}

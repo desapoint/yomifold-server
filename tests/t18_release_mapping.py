@@ -399,6 +399,7 @@ def verify_visible_counts_upgrade(executable, fixture):
 
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
         physical = database.execute("SELECT page_index, page_count, revision FROM reading_progress").fetchall()
+        target_schema, = database.execute("SELECT MAX(version) FROM schema_migration").fetchone()
         drop_reader_visibility_schema(database)
         database.execute("DELETE FROM schema_migration WHERE version > 106")
     with closing(sqlite3.connect(data / "cover-cache.sqlite")) as cache, cache:
@@ -406,7 +407,7 @@ def verify_visible_counts_upgrade(executable, fixture):
         cache.execute("ALTER TABLE image DROP COLUMN thumbnail_etag")
 
     run_migrations(executable, data)
-    verified_snapshot(data, 106, 110)
+    verified_snapshot(data, 106, target_schema)
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
         assert database.execute("SELECT page_index, page_count, revision FROM reading_progress").fetchall() == physical
         assert database.execute("SELECT physical_count, visible_count FROM reader_review_projection").fetchall() == [(6, 3)]
