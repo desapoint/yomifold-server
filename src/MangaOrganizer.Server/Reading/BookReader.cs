@@ -105,11 +105,13 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
             if (file is null) continue;
+            pageImages.TryGetValue<RasterImage>(key, out var cached);
             var page = source.Format == LooseImagePages.Format
                 ? ReadLoose(file, source, cancellationToken, archive => ReadImage(archive, expected, checkChecksum: false))
                 : ReadVerified(file, source, contentId, cancellationToken,
-                stream => pageImages.TryGetValue<RasterImage>(key, out var cached) ? cached : ReadImage(stream, expected, checkChecksum: false),
-                expected.Checksum.HasValue ? stream => ReadImage(stream, expected, checkChecksum: true) : null);
+                stream => cached ?? ReadImage(stream, expected, checkChecksum: false),
+                expected.Checksum.HasValue ? stream => ReadImage(stream, expected, checkChecksum: true) : null,
+                cached is null && source.Format == "pdf" ? archive => ReadImage(archive, expected, checkChecksum: false) : null);
             if (page is null || page.Width != expected.Width || page.Height != expected.Height) continue;
             if (page.Bytes.Length <= MaxCachedPageBytes)
                 pageImages.Set(key, page, new MemoryCacheEntryOptions { Size = page.Bytes.Length, SlidingExpiration = TimeSpan.FromMinutes(2) });
@@ -191,7 +193,7 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
     }
 
     private T? ReadVerified<T>(FileInfo file, ReaderSource source, string contentId, CancellationToken cancellationToken,
-        Func<FileStream, T?> read, Func<FileStream, T?>? verifyPage = null) where T : class
+        Func<FileStream, T?> read, Func<FileStream, T?>? verifyPage = null, Func<ComicArchive, T?>? readPdf = null) where T : class
     {
         try
         {
@@ -207,9 +209,14 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
                 if (stamp is null && verifyPage is not null) return verifyPage(stream);
 
                 // Legacy records and filesystems without a reliable change stamp still need a content check.
-                if (!MediaFiles.Hash(stream, cancellationToken).AsSpan().SequenceEqual(source.Hash)) return null;
-                stream.Position = 0;
                 verifiedStamp = stamp;
+                if (readPdf is not null && PdfPages.CanBufferForVerification(stream))
+                {
+                    using var pdf = PdfPages.OpenVerified(stream, source.Hash, cancellationToken);
+                    return pdf is null ? null : readPdf(pdf);
+                }
+                if (!MediaFiles.HashReaderFile(stream, cancellationToken).AsSpan().SequenceEqual(source.Hash)) return null;
+                stream.Position = 0;
                 return read(stream);
             });
             if (result is not null && verifiedStamp is not null)

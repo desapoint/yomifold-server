@@ -2588,10 +2588,13 @@ def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
     # This page has a readable PNG header and a damaged body. Opening the reader can reserve its space.
     damaged = synthetic_png(12, 42, 91, 42, 77)[:-12] + b"x" * 1024
 
-    def write_archive(cover):
+    def write_archive(cover, comment=b"archived"):
         with ZipFile(release, "w") as archive:
             archive.writestr("001.png", cover)
             archive.writestr("002.png", damaged)
+            # Exercise full verification for a large archive whose image reads stay small.
+            archive.writestr("archive-notes.dat", bytes(8 * 1024 * 1024))
+            archive.comment = comment
 
     write_archive(first)
     try:
@@ -2611,6 +2614,7 @@ def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
         version = f"?revision={book['pageRevision']}"
         assert owner.request(book_url + "/pages/0" + version, 200) == first
         conditional = {"If-None-Match": owner.headers["ETag"]}
+        assert owner.request(book_url + "/pages/0" + version, 304, headers=conditional) == b""
         assert reader.request(yomi_url + "/pages/0" + version, 304, bearer=bearer, headers=conditional) == b""
         owner.request(book_url + "/pages/1" + version, 422, headers={"If-None-Match": "*"})
         assert owner.headers["Cache-Control"] == "no-store"
@@ -2618,6 +2622,15 @@ def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
         owner.request(book_url + "/pages/2" + version, 404, headers={"If-None-Match": "*"})
 
         before = release.stat()
+        # The requested image stays byte-for-byte identical during this change.
+        write_archive(first, comment=b"modified")
+        os.utime(release, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert release.stat().st_size == before.st_size
+        owner.request(book_url, 422)
+        reader.request(yomi_url, 422, bearer=bearer)
+        owner.request(book_url + "/pages/0" + version, 422, headers=conditional)
+        reader.request(yomi_url + "/pages/0" + version, 422, bearer=bearer, headers=conditional)
+
         write_archive(first[:-1] + bytes([first[-1] ^ 1]))
         os.utime(release, ns=(before.st_atime_ns, before.st_mtime_ns))
         assert release.stat().st_size == before.st_size
@@ -2717,6 +2730,17 @@ def verify_reader_formats(owner, root, path):
         file, url = reader(release)
         manifest = json.loads(owner.request(url, 200))
         assert manifest["pageCount"] == 2, (release, manifest)
+        if release == "Document.pdf":
+            pdf = base / release
+            before = pdf.stat()
+            original = pdf.read_bytes()
+            replacement = original.replace(b"0 1 0 rg", b"0 1 1 rg")
+            assert replacement != original and len(replacement) == len(original)
+            pdf.write_bytes(replacement)
+            os.utime(pdf, ns=(before.st_atime_ns, before.st_mtime_ns))
+            owner.request(f"{url}/pages/1", 422)
+            pdf.write_bytes(original)
+            os.utime(pdf, ns=(before.st_atime_ns, before.st_mtime_ns))
         pages = [owner.request(f"{url}/pages/{index}", 200) for index in range(2)]
         if release == "Document.pdf":
             assert all(page.startswith(b"\xff\xd8") for page in pages)
