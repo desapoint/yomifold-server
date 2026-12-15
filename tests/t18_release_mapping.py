@@ -750,6 +750,12 @@ def verify_shared_release_editor(executable, fixture):
         assert chapter_two["pageCount"] == 3, chapter_two
         mapping = chapter_two["mapping"]
         assert owner.request(mapping["endpoint"] + "/pages/0" + mapping["query"], 200) == synthetic_png(12, 30, 40)
+        insert = {**edit_source, "layout": get(standalone)["layout"], "index": 1, "label": "2"}
+        duplicate = write(standalone + "/simple-edit", insert, method="POST", status=400)
+        assert duplicate["code"] == "chapter-number-conflict", duplicate
+        with_decimal = write(standalone + "/simple-edit", {**insert, "label": "1.5"}, method="POST")
+        chapter_numbers = [item["label"] for item in with_decimal["items"] if item["kind"] == "chapter"]
+        assert chapter_numbers == ["1", "1.5", "2"], chapter_numbers
     print("Shared release edits preserve legacy physical progress and block automatic joins across editions.")
 
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chapterCoverage, volumeCoverage } from '../client/src/duplicateCoverage.ts';
 import { comparePublicationLabels } from '../client/src/publicationLabelOrder.ts';
-import { planPageRenumbering } from '../client/src/pageReviewNumbering.ts';
+import { planPageInsertion, planPageRenumbering } from '../client/src/pageReviewNumbering.ts';
 import { buildSeriesStructure } from '../client/src/seriesStructure.ts';
 import { canPreviewChapters, chapterRange } from '../client/src/provisionalChapters.ts';
 
@@ -35,6 +35,15 @@ test('renumbering stops at a file that restarts numbering and rejects unrepresen
   assert.deepEqual(renamed(plan), [['0', '1'], ['1', '2'], ['2', '3'], ['3', '4']]);
   assert.match(planPageRenumbering(starts('a', ['0', '1']), 0, '999999', true).error, /do not fit/);
   assert.match(planPageRenumbering(starts('a', ['6', '7', '7.5', '8']), 1, '6.999999', true).error, /do not fit/);
+});
+
+test('inserting a chapter offers a custom number or an explicit shift across files', () => {
+  const chapters = [...starts('a', ['3']), ...starts('b', ['4', '4.5']), ...starts('c', ['5']), ...starts('d', ['1', '2'])];
+  assert.match(planPageInsertion(chapters, 1, '4', false).error, /before Chapter 4/);
+  assert.deepEqual(renamed(planPageInsertion(chapters, 1, '3.5', false)), []);
+  const shift = planPageInsertion(chapters, 1, '4', true);
+  assert.equal(shift.restart, true);
+  assert.deepEqual(renamed(shift), [['4', '5'], ['4.5', '5.5'], ['5', '6']]);
 });
 
 test('reported volumes appear even without files, without inventing chapter labels', () => {

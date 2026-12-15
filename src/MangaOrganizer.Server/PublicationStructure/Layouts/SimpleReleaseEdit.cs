@@ -3,6 +3,9 @@ namespace MangaOrganizer.Server;
 internal sealed record SimpleReleaseEdit(ReleaseLayout Layout, string File, string Content, string Manifest, int Index,
     string Action, string? Volume = null, string? Label = null, int? Last = null);
 
+internal sealed class SimpleChapterNumberConflict(string label)
+    : InvalidOperationException($"Chapter {label} already exists in this volume.");
+
 internal sealed class SimpleReleaseEditing(ReleaseLayout layout, IReadOnlyDictionary<string, MappingEdition> editions)
 {
     private readonly List<ReleaseLayoutItem> items = [.. OrderedItems(layout)];
@@ -47,7 +50,7 @@ internal sealed class SimpleReleaseEditing(ReleaseLayout layout, IReadOnlyDictio
                 parent = Volume(change.Volume);
             var label = BookNumbers.ChapterLabel(change.Label!);
             if (items.Any(item => item.Kind == "chapter" && item.ParentId == parent && SameNumber(item.Label, label)))
-                throw new InvalidOperationException("That chapter already exists in this volume. Rename it or choose its pages in Advanced.");
+                throw new SimpleChapterNumberConflict(label);
 
             var (end, open) = Boundary(pages, at, current, change.Last);
             var node = new ReleaseLayoutItem(Id(), parent, "chapter", label, null,

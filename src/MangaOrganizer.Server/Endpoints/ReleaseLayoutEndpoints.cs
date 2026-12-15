@@ -144,6 +144,10 @@ internal static class ReleaseLayoutEndpoints
                     return Results.BadRequest(new { message = $"This release layout has reached its {ReleaseLayout.MaxItems:N0}-item limit." });
                 return result.IsValid() ? Results.Ok(result) : Results.BadRequest(new { message = "This edit conflicts with existing page assignments." });
             }
+            catch (SimpleChapterNumberConflict failure)
+            {
+                return Results.BadRequest(new { code = "chapter-number-conflict", message = failure.Message });
+            }
             catch (InvalidOperationException failure) { return Results.BadRequest(new { message = failure.Message }); }
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
 
