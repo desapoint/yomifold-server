@@ -5,7 +5,7 @@ import { getCsrfToken } from './api';
 import { IntakeTransfer } from './BatchOrganizer';
 import { CatalogInventory, SeriesPage } from './CatalogInventory';
 import { availableIntakeDestinations, hasPendingScanLookups, organizeToolsHref, ROOTS_URL, scanIsActive } from './library';
-import type { FolderRole, LibraryRoot, SeriesLocation, toolsLocation } from './library';
+import type { FolderRole, LibraryRoot, LibraryRootScanStatus, SeriesLocation, toolsLocation } from './library';
 import { Overview } from './Overview';
 import { ScanFolderInfo, ScanStatus } from './ScanStatus';
 import { Select } from './Select';
@@ -24,6 +24,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   intakeSeries?: SeriesLocation | null; tools: ReturnType<typeof toolsLocation>; serverUnavailable: boolean; children?: ReactNode;
 }) {
   const [roots, setRoots] = useState<LibraryRoot[] | null>(null);
+  const [liveScans, setLiveScans] = useState<LibraryRootScanStatus[] | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [scanPending, setScanPending] = useState(false);
@@ -63,26 +64,55 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
     }
     const request = new AbortController();
     let timer: number | undefined;
+    let available: LibraryRoot[] | undefined;
+    let refreshDetailsAt = 0;
 
-    async function loadRoots() {
+    async function read<T>(url: string): Promise<T | undefined> {
+      const response = await fetch(url, { cache: 'no-store', signal: request.signal });
+      if (request.signal.aborted) return;
+      if (response.status === 401) {
+        onSignedOut();
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const result = await response.json() as T;
+      if (!request.signal.aborted) return result;
+    }
+
+    async function pollRoots() {
       try {
-        const response = await fetch(ROOTS_URL, { cache: 'no-store', signal: request.signal });
-        if (request.signal.aborted) return;
-        if (response.status === 401) return onSignedOut();
-        if (!response.ok) throw new Error();
-        const available = await response.json() as LibraryRoot[];
-        if (request.signal.aborted) return;
-        setRoots(previous => previous && JSON.stringify(previous) === JSON.stringify(available) ? previous : available);
+        const lastFolders = available;
+        if (lastFolders?.some(scanIsActive) && performance.now() < refreshDetailsAt) {
+          const statuses = await read<LibraryRootScanStatus[]>(`${ROOTS_URL}/scan-status`);
+          if (!statuses || request.signal.aborted) return;
+          if (statuses.length === lastFolders.length && lastFolders.every(({ id, state, lastScannedAt }, index) => {
+            const status = statuses[index];
+            return status?.id === id && status.state === state && status.lastScannedAt === lastScannedAt;
+          })) {
+            setLiveScans(statuses);
+            timer = window.setTimeout(pollRoots, 500);
+            return;
+          }
+        }
+
+        const folders = await read<LibraryRoot[]>(ROOTS_URL);
+        if (!folders || request.signal.aborted) return;
+        available = folders;
+        setRoots(previous => previous && JSON.stringify(previous) === JSON.stringify(folders) ? previous : folders);
+        setLiveScans(null);
         setRootsStatus('ready');
-        timer = window.setTimeout(loadRoots, available.some(scanIsActive) ? 500 : available.some(hasPendingScanLookups) ? 1500 : 4500);
+        const detailInterval = folders.some(hasPendingScanLookups) ? 1500 : 4500;
+        refreshDetailsAt = performance.now() + detailInterval;
+        timer = window.setTimeout(pollRoots, folders.some(scanIsActive) ? 500 : detailInterval);
       } catch {
         if (request.signal.aborted) return;
+        available = undefined;
         setRootsStatus('failed');
-        timer = window.setTimeout(loadRoots, 4500);
+        timer = window.setTimeout(pollRoots, 4500);
       }
     }
 
-    void loadRoots();
+    void pollRoots();
     return () => {
       request.abort();
       window.clearTimeout(timer);
@@ -131,7 +161,9 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   const folderTitle = view === 'import' ? 'Import folder' : 'Library folder';
   const paused = selected?.state === 'paused';
   const scanActive = selected && scanIsActive(selected);
-  const controlPending = scanPending || !!selected?.scanProgress?.requestedAction || selected?.scanProgress?.phase === 'publishing';
+  const liveScan = liveScans?.find(root => root.id === selected?.id);
+  const selectedProgress = liveScan ? liveScan.scanProgress : selected?.scanProgress;
+  const controlPending = scanPending || !!selectedProgress?.requestedAction || selectedProgress?.phase === 'publishing';
   return (
     <section className="workspace-page" aria-labelledby="catalog-heading">
       <PageHeader id="catalog-heading" section={section} title={title} />
@@ -181,7 +213,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
                 </>}
               </div>
             </div>
-            <ScanStatus root={selected} />
+            <ScanStatus root={{ ...selected, scanProgress: selectedProgress ?? null }} />
           </div>
           {view === 'import' && roots && <>
             <IntakeTransfer source={selected} folders={roots} version={`${inventoryVersion}:${refresh}`}

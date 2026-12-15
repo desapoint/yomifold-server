@@ -7,6 +7,7 @@ using Microsoft.Extensions.Caching.Memory;
 namespace MangaOrganizer.Server;
 
 internal sealed record LibraryRoot(Guid Id, string Path);
+internal sealed record LibraryRootScanStatus(Guid Id, string State, DateTimeOffset? LastScannedAt, ScanSnapshot? ScanProgress = null);
 internal sealed record LibraryRootStatus(Guid Id, string Path, string State, long FileCount,
     DateTimeOffset? LastAttemptAt, DateTimeOffset? LastScannedAt, long SkippedLinks, string? Name, string Kind, bool HasCovers,
     bool Managed, bool AllowDeletion, ScanSnapshot? ScanProgress = null, Guid? IntakeTargetId = null, ScanSnapshot? LastScan = null,
@@ -69,6 +70,22 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$id", id);
         root = command.ExecuteScalar() is string path ? new LibraryRoot(id, path) : null;
         return root is not null;
+    }
+
+    public IReadOnlyList<LibraryRootScanStatus> ReadRootScanStatuses()
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = """
+            SELECT r.id, r.state, r.last_scanned_at
+            FROM library_folder f JOIN library_root r ON r.id = f.root_id
+            ORDER BY f.rowid;
+            """;
+        var result = new List<LibraryRootScanStatus>();
+        using var row = command.ExecuteReader();
+        while (row.Read())
+            result.Add(new(row.GetGuid(0), row.GetString(1), row.IsDBNull(2) ? null : row.GetDateTimeOffset(2)));
+        return result;
     }
 
     public IReadOnlyList<LibraryRootStatus> ReadRoots()
