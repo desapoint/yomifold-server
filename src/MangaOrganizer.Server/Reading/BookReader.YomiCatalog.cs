@@ -52,7 +52,7 @@ internal sealed partial class BookReader
         for (var offset = 0; ; offset += batchSize)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var page = store.ReadFiles(root, offset, batchSize, series, "", null, "library", includeCoverage: true);
+            var page = store.ReadFiles(root, offset, batchSize, series, "", null, "library", includeCoverageReview: true);
             foreach (var file in page.Items)
             {
                 if (file.ContentId is not { } content || !ArchivePages.Supports(file.Extension) || file.PageCount == 0) continue;
