@@ -20,7 +20,8 @@ internal sealed record IntakeReleaseChoice(string FileId, string ContentId, stri
 internal sealed record IntakeReleaseOption(string Id, string Name);
 internal sealed record IntakeReleaseFile(string FileId, string ContentId, string Path, string Choice, string? ReleaseId, string? NewName);
 internal sealed record IntakeReleaseView(IntakeReleaseOption[] Releases, IntakeReleaseFile[] Files);
-internal sealed record PublicationSourceAssignment(string FileId, string ReleaseId, bool Mapped, string ContentId);
+internal sealed record PublicationSourceAssignment(string FileId, string ReleaseId, bool Mapped,
+    [property: System.Text.Json.Serialization.JsonIgnore] string ContentId);
 
 internal sealed partial class LibraryStore
 {
