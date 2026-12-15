@@ -59,7 +59,7 @@ internal sealed partial class BookReader
                 var name = Path.GetFileNameWithoutExtension(file.RelativePath);
                 var title = file.Coverage?.MultipleVolumes == true ? name
                     : file.Coverage?.WholeVolume == true && volume is not null ? $"Volume {volume}"
-                    : chapters is [var chapter] ? volume is null ? $"Chapter {chapter}" : $"Vol. {volume}, Chapter {chapter}"
+                    : chapters is [var chapter] ? ChapterHeading(volume, chapter)
                     : volume is not null ? $"Volume {volume}"
                     : chapters.Length != 0 ? $"Chapters {string.Join(", ", chapters)}" : name;
                 if (file.Coverage?.MultipleVolumes != true && (chapters.Length > 1 || file.Coverage?.WholeVolume == true || reviewedSources.Contains(content)))
@@ -196,8 +196,8 @@ internal static class YomiCatalogOrder
             .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
         var alternateTitles = listed.GroupBy(row => row.Title, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var volumeOrder = listed.All(row => row.Volume is not null);
-        return listed.OrderByDescending(row => volumeOrder && row.Volume is { } volume ? BookNumbers.SortKey(volume) : "", StringComparer.Ordinal)
+        return listed.OrderByDescending(row => row.Volume is null)
+            .ThenByDescending(row => row.Volume is { } volume ? BookNumbers.SortKey(volume) : "", StringComparer.Ordinal)
             .ThenByDescending(row => row.FirstChapter is not null)
             .ThenByDescending(row => (row.FirstChapter ?? row.Volume) is { } label ? BookNumbers.SortKey(label) : "", StringComparer.Ordinal)
             .ThenByDescending(row => row.Title, StringComparer.OrdinalIgnoreCase)

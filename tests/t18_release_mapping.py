@@ -837,6 +837,15 @@ def verify_mobile_volume_catalog(executable, fixture):
         assert owner.request(chapter_route, 200) == synthetic_png(22, 30, 40)
         assert mobile.request(original_route, 200, bearer=token) == synthetic_png(10, 30, 40)
         assert mobile.request(old_chapter_route, 200, bearer=token) == synthetic_png(10, 30, 40)
+
+        standalone_path = primary / "Mobile Order Ch.26.cbz"
+        write_archive(standalone_path, [("01.png", 26)])
+        owner.scan(root)
+        standalone = next(file for file in owner.files(root, "?view=all")["items"] if file["relativePath"] == standalone_path.name)
+        owner.request(base + "/association", 204, method="POST", token=owner.csrf(),
+                      body={"fileId": standalone["id"], "contentId": standalone["contentId"]})
+        entries(["Chapter 26", "Volume 10", "Vol. 2 · Chapter 3", "Vol. 2 · Chapter 2.5",
+                 "Vol. 1 · Chapter 2", "Vol. 1 · Chapter 1"])
     print("Both mobile catalogs verified volume fallback, complete chapter layouts, numeric ordering, cache refresh and old reading URLs.")
 
 
