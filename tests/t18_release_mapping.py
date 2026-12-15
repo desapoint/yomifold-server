@@ -718,6 +718,38 @@ def verify_shared_release_editor(executable, fixture):
         assert reading["pageCount"] == 5 and reading["mapping"].get("chapter") is None, reading
         assert {"volume": "2", "chapter": "7", "startOnly": True} in get(alternate + "/file-coverage")[second["contentId"]]
         assert get(route)["revision"] == 1
+
+        # Split a saved chapter in an archive with no volume in the layout.
+        standalone_id = uuid4().hex
+        standalone = f"{endpoint}/{standalone_id}"
+        source_pages = [
+            {"id": uuid4().hex, "kind": "page", "page": {"contentId": first["contentId"], "manifest": first_manifest, "index": index}}
+            for index in range(5)
+        ]
+        edit_source = {"file": first["id"], "content": first["contentId"], "manifest": first_manifest, "action": "start"}
+        one_chapter = write(standalone + "/simple-edit", {
+            **edit_source, "layout": {"name": "Chapters only", "items": source_pages}, "index": 0, "label": "1", "last": 4,
+        }, method="POST")
+        one_chapter = write(standalone, {"layout": one_chapter, "revision": 0})["layout"]
+        first_chapter = next(item for item in one_chapter["items"] if item["kind"] == "chapter")
+        original_reader = get(old_reader + f"&release={standalone_id}&node={first_chapter['id']}")
+        write(original_reader["mapping"]["endpoint"] + "/progress" + original_reader["mapping"]["query"],
+              {"pageIndex": 1, "baseRevision": 0, "updateId": str(uuid4())})
+        two_chapters = write(standalone + "/simple-edit", {
+            **edit_source, "layout": one_chapter, "index": 2, "label": "2",
+        }, method="POST")
+        chapters = [item for item in two_chapters["items"] if item["kind"] == "chapter"]
+        assert [(item["label"], item.get("parentId")) for item in chapters] == [("1", None), ("2", None)], chapters
+        assert chapters[0]["id"] == first_chapter["id"]
+        pages = [item for item in two_chapters["items"] if item["kind"] == "page"]
+        assert [item["id"] for item in pages] == [item["id"] for item in source_pages]
+        assert [item["parentId"] for item in pages] == [chapters[0]["id"]] * 2 + [chapters[1]["id"]] * 3
+        write(standalone, {"layout": two_chapters, "revision": 1})
+        assert get(old_reader + f"&release={standalone_id}&node={first_chapter['id']}")["progress"]["pageIndex"] == 1
+        chapter_two = get(old_reader + f"&release={standalone_id}&node={chapters[1]['id']}")
+        assert chapter_two["pageCount"] == 3, chapter_two
+        mapping = chapter_two["mapping"]
+        assert owner.request(mapping["endpoint"] + "/pages/0" + mapping["query"], 200) == synthetic_png(12, 30, 40)
     print("Shared release edits preserve legacy physical progress and block automatic joins across editions.")
 
 

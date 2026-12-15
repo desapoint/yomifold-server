@@ -42,7 +42,7 @@ internal sealed class SimpleReleaseEditing(ReleaseLayout layout, IReadOnlyDictio
         if (change.Action == "start")
         {
             if (current is not null && FirstPage(current) == source) throw new InvalidOperationException("A chapter already starts here.");
-            var parent = current?.ParentId ?? source.ParentId ?? Volume(change.Volume);
+            var parent = current is not null ? current.ParentId : source.ParentId ?? Volume(change.Volume);
             if (current is not null && FirstPage(current)?.Page?.ContentId != change.Content && change.Volume is not null)
                 parent = Volume(change.Volume);
             var label = BookNumbers.ChapterLabel(change.Label!);

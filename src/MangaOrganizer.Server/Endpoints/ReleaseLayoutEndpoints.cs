@@ -140,7 +140,9 @@ internal static class ReleaseLayoutEndpoints
             {
                 var result = new SimpleReleaseEditing(change.Layout, editions).Apply(change, book,
                     change.Action == "attach" ? books.ReadLayoutSourceRoles(book, change.Content) : new Dictionary<int, string>());
-                return result.IsValid() ? Results.Ok(result) : Results.BadRequest(new { message = "This edit exceeds the layout limits or conflicts with its page assignments." });
+                if (result.Items.Length > ReleaseLayout.MaxItems)
+                    return Results.BadRequest(new { message = $"This release layout has reached its {ReleaseLayout.MaxItems:N0}-item limit." });
+                return result.IsValid() ? Results.Ok(result) : Results.BadRequest(new { message = "This edit conflicts with existing page assignments." });
             }
             catch (InvalidOperationException failure) { return Results.BadRequest(new { message = failure.Message }); }
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
