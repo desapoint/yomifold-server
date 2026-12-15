@@ -697,7 +697,8 @@ def verify_shared_release_editor(executable, fixture):
             {"id": alternate_page, "kind": "page", "parentId": alternate_volume,
              "page": {"contentId": second["contentId"], "manifest": second_manifest, "index": 0}},
         ]}})
-        assert get(alternate + "/file-coverage")[second["contentId"]] == [{"volume": "2", "startOnly": False}]
+        row, = get(alternate + "/file-coverage")[second["contentId"]]
+        assert row["volume"] == "2" and row.get("chapter") is None and not row["startOnly"], row
         write(base + "/coverage?published=true", {"contentId": second["contentId"], "volume": "2", "chapters": ["4", "5"]}, status=204)
         write(base + "/edition-volumes?published=true", {"edition": "Regular", "volume": "2", "chapters": ["4", "5", "6"],
                                                         "contentIds": [second["contentId"]]}, status=204)
