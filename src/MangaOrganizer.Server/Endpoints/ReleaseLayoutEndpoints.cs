@@ -116,6 +116,66 @@ internal static class ReleaseLayoutEndpoints
             Valid(seriesKey, id) && store.ReadReleaseLayoutHistory(root, seriesKey.ToLowerInvariant(), id) is { } history
                 ? Results.Ok(history) : Results.NotFound());
 
+        releases.MapPost("/{id}/simple-edit", async (Guid root, string seriesKey, string id, SimpleReleaseEdit change,
+            LibraryStore store, BookReader books, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellation) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !Valid(seriesKey, id) || change.Layout?.IsValid() != true ||
+                !ReleaseLayout.IsId(change.File, 32) || !ReleaseLayout.IsId(change.Content, 32) || !ReleaseLayout.IsId(change.Manifest, 64) ||
+                change.Index < 0 || change.Last < change.Index || change.Volume is not null && !BookNumbers.IsNumber(change.Volume) ||
+                change.Action == "start" && !BookNumbers.IsNumber(change.Label ?? "") ||
+                change.Action is not ("attach" or "start" or "remove" or "end" or "clear-end" or "hide" or "show" or "extras" or "restore-folder"))
+                return Results.BadRequest();
+            var series = seriesKey.ToLowerInvariant();
+            if (!store.IsLayoutSource(root, series, change.File, change.Content)) return Results.NotFound();
+            var book = books.ReadIndexedBook(change.Content, change.File, root);
+            if (book is null || book.Manifest.Fingerprint != change.Manifest || change.Index >= book.Pages.Count || change.Last >= book.Pages.Count)
+                return LayoutChanged();
+            if (change.Action == "attach" && (book.Pages.Count + change.Layout.Items.Length >= ReleaseLayout.MaxItems ||
+                !store.ReadPublicationSourceAssignments(root, series, includeDefault: true).Any(file => file.FileId == change.File && file.ReleaseId == id)))
+                return Results.BadRequest(new { message = "Assign this file to the selected release and check the layout size before attaching it." });
+
+            var editions = store.ReadMappingEditions(root, series, change.Layout.ReferencedPages().Select(page => page.ContentId).Append(change.Content));
+            try
+            {
+                var result = new SimpleReleaseEditing(change.Layout, editions).Apply(change, book,
+                    change.Action == "attach" ? books.ReadLayoutSourceRoles(book, change.Content) : new Dictionary<int, string>());
+                return result.IsValid() ? Results.Ok(result) : Results.BadRequest(new { message = "This edit exceeds the layout limits or conflicts with its page assignments." });
+            }
+            catch (InvalidOperationException failure) { return Results.BadRequest(new { message = failure.Message }); }
+        }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
+
+        releases.MapGet("/{id}/file-coverage", (Guid root, string seriesKey, string id, LibraryStore store, BookReader books,
+            CancellationToken cancellation) =>
+        {
+            if (!Valid(seriesKey, id)) return Results.NotFound();
+            var series = seriesKey.ToLowerInvariant();
+            if (store.ReadReleaseLayout(root, series, id, null) is not { } edition) return Results.NotFound();
+            if (edition is { IsDefault: true, Revision: 0 }) edition = books.PreviewDefaultRelease(root, series, edition, cancellation, indexedOnly: true);
+            var nodes = edition.Layout.Items.Where(item => item.Page is null).ToDictionary(item => item.Id, StringComparer.Ordinal);
+            var covered = edition.Layout.Items.Where(item => item.Page is not null && !item.Extra).GroupBy(item => item.Page!.ContentId)
+                .ToDictionary(group => group.Key, group => group.Select(page =>
+                {
+                    var parent = page.ParentId is { } key ? nodes.GetValueOrDefault(key) : null;
+                    var chapter = parent?.Kind == "chapter" ? parent : null;
+                    var volume = chapter is null ? parent : chapter.ParentId is { } volumeId ? nodes.GetValueOrDefault(volumeId) : null;
+                    return new ReleaseFileCoverage(volume?.Label, chapter?.Label, chapter?.Open == true);
+                }).Distinct().ToList(), StringComparer.Ordinal);
+            if (store.ReadVerifiedFileVolumeCoverage(root, series) is { Count: > 0 } verified)
+            {
+                var allocated = store.ReadPublicationSourceAssignments(root, series, includeDefault: true)
+                    .Where(file => file.ReleaseId == id).Select(file => file.ContentId).ToHashSet(StringComparer.Ordinal);
+                allocated.UnionWith(covered.Keys);
+                foreach (var (content, volume, chapter) in verified.Where(row => allocated.Contains(row.Content)))
+                {
+                    if (!covered.TryGetValue(content, out var entries)) covered.Add(content, entries = []);
+                    if (!entries.Any(entry => entry.Volume == volume && entry.Chapter == chapter))
+                        entries.Add(new(volume, chapter, false, VerifiedVolume: true));
+                }
+            }
+            return Results.Ok(covered);
+        });
+
         releases.MapGet("/{id}/overview", (Guid root, string seriesKey, string id, bool? includeSources, LibraryStore store, BookReader books,
             CancellationToken cancellationToken) =>
         {
@@ -264,3 +324,7 @@ internal sealed record ReleaseSequenceRequest(Guid Root, string SeriesKey, strin
 {
     public ReleaseSequenceKey ToKey() => new(Root, SeriesKey.ToLowerInvariant(), Id, Revision, Node, Extras == true);
 }
+
+internal sealed record ReleaseFileCoverage(string? Volume, string? Chapter, bool StartOnly,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool VerifiedVolume = false);

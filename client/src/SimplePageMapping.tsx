@@ -4,33 +4,32 @@ import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { isReadableArchive } from './library';
 import { planPageRenumbering } from './pageReviewNumbering';
-import type { ChapterRenumbering, ChapterStart } from './pageReviewNumbering';
 import { canonicalNumericLabel, comparePublicationLabels } from './publicationLabelOrder';
 import { Select } from './Select';
 import type { MapFile } from './seriesStructure';
+import type { Layout, LayoutItem } from './ReleaseLayoutEditor';
 import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
 type SourceFile = MapFile & { extension?: string; volume?: string | null; chapter?: string | null };
-type Mark = { index: number; chapter?: string | null; chapterEnd?: number | null; extrasEnd?: number | null; hidden?: boolean; skippedStart?: boolean };
+type Mark = { index: number; chapter?: string | null; chapterEnd?: number | null; extrasEnd?: number | null; hidden?: boolean; restoreExtras?: boolean };
 type Review = { revision: string; manifest: string; marks: Mark[] };
 type Span = { chapter: string; firstPage: number; lastPage?: number };
 type Archive = { review: Review; paths: string[]; spans: Span[]; starts?: Span[]; roles: Record<string, string> };
 type FolderRange = { id: string; name: string; first: number; last: number; children: FolderRange[] };
 type FileTree = { folders: Map<string, FileTree>; files: SourceFile[] };
 type RenameMode = 'single' | 'shift';
-type MappingStart = { file: string; index: number; manifest: string; chapter: string; absolute: string; relative?: string; end?: number | null };
+type MappingStart = { node: string; file: string; index: number; manifest: string; chapter: string; absolute: string; relative?: string; end?: number | null };
 type MappingRange = { file: string; manifest: string; first: number; count: number };
 type MappingJoin = { start: MappingStart; next: MappingStart; visibleCount: number; files: string[]; ranges: MappingRange[] };
 type ChapterOutline = MappingRange & { color: string };
 type SavedMapping = { files: string[]; starts: MappingStart[]; joins: MappingJoin[] };
-const emptyMapping: SavedMapping = { files: [], starts: [], joins: [] };
 const numberingOptions = [{ value: 'absolute', label: 'Absolute' }, { value: 'relative', label: 'Relative to volume' }] as const;
 const chapterOutlines = ['inset-ring-chapter-turquoise', 'inset-ring-chapter-amber', 'inset-ring-chapter-blue',
   'inset-ring-chapter-rose', 'inset-ring-chapter-green', 'inset-ring-chapter-violet'];
 type ChapterRename = {
   file: SourceFile; controlId: string; original: string; label: string; mode: RenameMode;
-  reviews: Map<string, Review>; single: ReturnType<typeof planPageRenumbering>; shift: ReturnType<typeof planPageRenumbering>;
-  hasFollowing: boolean; draftStart: boolean; error?: string; stale?: boolean;
+  single: ReturnType<typeof planPageRenumbering>; shift: ReturnType<typeof planPageRenumbering>;
+  hasFollowing: boolean; error?: string;
 };
 const batchSize = 36;
 const scopeOptions = [{ value: 'all', label: 'All files' }, { value: 'one', label: 'Selected file' }] as const;
@@ -53,8 +52,69 @@ const volumeOf = (file: SourceFile) => file.coverage?.multipleVolumes ? null : f
 const chapterControlId = (file: string, page: number) => `map-chapter-${file}-${page}`;
 const pagePreviewId = (file: string, page: number) => `map-preview-${file}-${page}`;
 
-function withVolumeStart(marks: Mark[]): Mark[] {
-  return [{ ...marks.find(mark => mark.index === 0), index: 0, chapter: '1' }, ...marks.filter(mark => mark.index !== 0)];
+function mapRelease(layout: Layout, files: SourceFile[]) {
+  const byContent = new Map<string, SourceFile>();
+  for (const file of files) if (file.contentId && !byContent.has(file.contentId)) byContent.set(file.contentId, file);
+  const children = new Map<string | null, LayoutItem[]>();
+  for (const item of layout.items) {
+    const entries = children.get(item.parentId) ?? [];
+    entries.push(item);
+    children.set(item.parentId, entries);
+  }
+  const filesInOrder = new Set<string>();
+  const starts: MappingStart[] = [];
+  const joins: MappingJoin[] = [];
+  const marks = new Map<string, Map<number, Mark>>();
+  const mapped = new Set<string>();
+  function walk(parent: string | null, volume?: Map<number, number>) {
+    for (const item of children.get(parent) ?? []) {
+      if (item.page) {
+        const file = byContent.get(item.page.contentId);
+        if (file) {
+          filesInOrder.add(file.id);
+          mapped.add(item.page.contentId);
+          if (item.extra) {
+            const entries = marks.get(item.page.contentId) ?? new Map<number, Mark>();
+            entries.set(item.page.index, { ...entries.get(item.page.index), index: item.page.index, hidden: true });
+            marks.set(item.page.contentId, entries);
+          }
+        }
+      } else if (item.kind === 'volume') walk(item.id, new Map());
+      else {
+        const pages = (children.get(item.id) ?? []).flatMap(page => page.page && byContent.has(page.page.contentId) ? [page] : []);
+        if (pages.length && item.label) {
+          const first = pages[0]!.page!;
+          const file = byContent.get(first.contentId)!;
+          const numeric = canonicalNumericLabel(item.label);
+          const whole = Math.floor(Number(numeric));
+          if (volume && numeric && !volume.has(whole)) volume.set(whole, volume.size + 1);
+          const relative = volume && numeric ? String(volume.get(whole)! + Number(numeric) - whole) : undefined;
+          const ranges: MappingRange[] = [];
+          for (const page of pages) {
+            const physical = page.page!;
+            const source = byContent.get(physical.contentId)!;
+            const previous = ranges.at(-1);
+            if (previous?.file === source.id && previous.manifest === physical.manifest && previous.first + previous.count === physical.index)
+              previous.count++;
+            else ranges.push({ file: source.id, manifest: physical.manifest, first: physical.index, count: 1 });
+          }
+          const last = pages.at(-1)!.page!;
+          const start = { node: item.id, file: file.id, manifest: first.manifest, index: first.index,
+            chapter: item.label, absolute: item.label, relative, end: !item.open && ranges.length === 1 ? last.index : null };
+          starts.push(start);
+          const entries = marks.get(first.contentId) ?? new Map<number, Mark>();
+          entries.set(first.index, { ...entries.get(first.index), index: first.index, chapter: item.label,
+            chapterEnd: item.fixedEnd ? last.index : null });
+          marks.set(first.contentId, entries);
+          if (!item.open) joins.push({ start, next: start, visibleCount: pages.filter(page => !page.extra).length,
+            files: [...new Set(ranges.map(range => range.file))], ranges });
+        }
+        walk(item.id, volume);
+      }
+    }
+  }
+  walk(null);
+  return { files: [...filesInOrder], starts, joins, marks, mapped };
 }
 
 function folderRanges(paths: string[]) {
@@ -171,11 +231,12 @@ function PageVisibilityButton({ index, hidden, disabled, labeled = false, onTogg
   </Button>;
 }
 
-function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selected, pending, disabled, draftStart,
-  chapterLabels, joinedStarts, outlines, continuation, onSave, onRename, onLoad, onPreview }: {
+function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selected, pending, disabled,
+  chapterLabels, joinedStarts, outlines, continuation, onAttach, onSave, onRename, onLoad, onPreview }: {
   file: SourceFile; archive?: Archive; folders: ReturnType<typeof folderRanges>; endpoint: string; scope: HTMLElement | null; columns: string;
-  selected?: number; pending: boolean; disabled: boolean; draftStart: boolean;
+  selected?: number; pending: boolean; disabled: boolean;
   chapterLabels: Map<number, string>; joinedStarts: Map<number, MappingJoin>; outlines?: ChapterOutline[]; continuation?: string;
+  onAttach?: () => void;
   onSave: (index: number, change: Partial<Mark>, startChapter?: boolean) => void;
   onRename: (index: number, label: string, controlId: string) => void;
   onLoad: () => void; onPreview: (index: number) => void;
@@ -183,11 +244,9 @@ function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selecte
   const [limit, setLimit] = useState(batchSize);
   const [edge, setEdge] = useState<HTMLDivElement | null>(null);
   const marks = useMemo(() => {
-    const saved = archive?.review.marks ?? [];
-    return new Map((draftStart ? withVolumeStart(saved) : saved).map(mark => [mark.index, mark]));
-  }, [archive?.review.marks, draftStart]);
+    return new Map((archive?.review.marks ?? []).map(mark => [mark.index, mark]));
+  }, [archive?.review.marks]);
   const spans = useMemo(() => new Map([...(archive?.spans ?? []), ...(archive?.starts ?? [])].map(span => [span.firstPage, span.chapter])), [archive?.spans, archive?.starts]);
-  const extras = useMemo(() => [...marks.values()].filter(mark => mark.extrasEnd != null), [marks]);
   const lastChapter = [...marks.values()].filter(mark => mark.chapter).at(-1);
   const gridTemplateColumns = columns === 'auto' ? undefined :
     `repeat(auto-fill, minmax(min(100%, max(10rem, calc((100% + var(--preview-gap)) / ${columns} - var(--preview-gap) - .01px))), 1fr))`;
@@ -196,13 +255,13 @@ function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selecte
     if (!archive) return [];
     const colors: (string | undefined)[] = [];
     const saved = outlines?.filter(range => range.manifest === archive.review.manifest);
-    const detected = archive.spans.filter(span => span.lastPage != null && !marks.get(span.firstPage)?.skippedStart)
+    const detected = archive.spans.filter(span => span.lastPage != null)
       .map((span, index) => ({ first: span.firstPage, count: span.lastPage! - span.firstPage + 1,
         color: chapterOutlines[index % chapterOutlines.length]! }));
     for (const range of saved?.length ? saved : detected)
       for (let index = range.first; index < Math.min(range.first + range.count, visible); index++) colors[index] = range.color;
     return colors;
-  }, [archive, marks, outlines, visible]);
+  }, [archive, outlines, visible]);
 
   useEffect(() => {
     if (selected != null) setLimit(value => Math.max(value, selected + batchSize));
@@ -235,33 +294,36 @@ function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selecte
       <h3 className="m-0 text-base wrap-anywhere">{leaf(file.relativePath)}</h3>
       <p className="m-0 text-sm text-muted wrap-anywhere">{file.relativePath}</p>
       {continuation && <p className="m-0 text-sm text-accent-readable">Continues Chapter {continuation}</p>}
+      {archive && onAttach && <Button variant="secondary" size="compact" onClick={onAttach}>Add file to layout</Button>}
     </div>
     {archive && <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] items-start gap-(--preview-gap) [--preview-gap:0.75rem]"
       style={{ gridTemplateColumns }}>
       {archive.paths.slice(0, visible).map((path, index) => {
         const mark = marks.get(index);
-        const inExtras = extras.some(extra => extra.index <= index && extra.extrasEnd! >= index);
-        const detected = mark?.skippedStart ? undefined : spans.get(index);
+        const detected = spans.get(index);
         const joined = joinedStarts.get(index);
         const endsAtLastPage = mark?.chapterEnd === archive.paths.length - 1;
-        const endsAtNextStart = joined?.next.index === 0 && joined.files.length === 1;
+        const endsAtNextStart = joined?.start.end === archive.paths.length - 1 && joined.files.length === 1;
         return <Fragment key={index}>
-          {(folders.starts.get(index) ?? []).map(folder => <header id={`map-folder-${file.id}-${folder.id}`} key={folder.id}
+          {(folders.starts.get(index) ?? []).map(folder => {
+          const hidden = Array.from({ length: folder.last - index + 1 }, (_, offset) => index + offset)
+            .every(page => marks.get(page)?.hidden);
+          return <header id={`map-folder-${file.id}-${folder.id}`} key={folder.id}
             className="action-row col-span-full scroll-mt-3 justify-between rounded-lg border border-line bg-page px-3 py-2">
             <span className="flex min-w-0 items-center gap-2 text-sm font-semibold wrap-anywhere"><Folder size={16} />{folder.name}</span>
-            <span className="action-row">{(index !== 0 || !draftStart) && chapterControl(index, folder)}
+            <span className="action-row">{chapterControl(index, folder)}
               <Button variant="ghost" size="compact" disabled={disabled} onClick={() =>
-                onSave(index, { extrasEnd: mark?.extrasEnd === folder.last ? null : folder.last })}>
-                {mark?.extrasEnd === folder.last ? 'Restore folder to reader' : 'Mark folder as extras'}
+                onSave(index, { extrasEnd: folder.last, restoreExtras: hidden })}>
+                {hidden ? 'Restore folder to reader' : 'Mark folder as extras'}
               </Button>
             </span>
-          </header>)}
+          </header>; })}
           <article className={`grid min-w-0 gap-2 rounded-lg border border-line bg-panel p-2 ${outlineByPage[index] ? `inset-ring-2 ${outlineByPage[index]}` : ''}`}
             aria-label={`Page ${index + 1}`}>
             <button id={pagePreviewId(file.id, index)} type="button" className="group relative grid aspect-[3/4] w-full cursor-pointer place-items-center overflow-hidden rounded border-0 bg-page p-0"
               aria-label={`Preview page ${index + 1}`} title="Preview page" onClick={() => onPreview(index)}>
               <img loading="lazy" decoding="async" src={pageUrl(endpoint, archive, file, index, true)} alt=""
-                className={`size-full object-contain ${mark?.hidden || inExtras ? 'opacity-50' : ''}`}
+                className={`size-full object-contain ${mark?.hidden ? 'opacity-50' : ''}`}
                 onError={event => {
                   if (new URL(event.currentTarget.src).searchParams.has('thumbnail'))
                     event.currentTarget.src = pageUrl(endpoint, archive, file, index);
@@ -274,13 +336,9 @@ function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selecte
               <PageVisibilityButton index={index} hidden={mark?.hidden} disabled={disabled}
                 onToggle={() => onSave(index, { hidden: !mark?.hidden })} />
             </div>
-            {(mark?.hidden || inExtras || detected || archive.roles[index] === 'front-cover') &&
-              <span className="text-xs text-muted">{[mark?.hidden && 'Hidden', inExtras && 'Extra',
-                detected && detected !== mark?.chapter && `Detected chapter ${detected}`, archive.roles[index] === 'front-cover' && 'Cover'].filter(Boolean).join(' · ')}</span>}
+            {(mark?.hidden || detected || archive.roles[index] === 'front-cover') &&
+              <span className="text-xs text-muted">{[mark?.hidden && 'Hidden', detected && detected !== mark?.chapter && `Detected chapter ${detected}`, archive.roles[index] === 'front-cover' && 'Cover'].filter(Boolean).join(' · ')}</span>}
             {chapterControl(index)}
-            {index === 0 && draftStart && <span className="text-xs text-muted">Draft start</span>}
-            {index === 0 && detected && !draftStart && !mark?.chapter && <Button variant="ghost" size="compact" disabled={disabled}
-              onClick={() => onSave(0, { chapter: null, chapterEnd: null })}>Remove detected start</Button>}
             {chapterLabels.has(index) && chapterLabels.get(index) !== (mark?.chapter ?? detected) &&
               <span className="text-xs text-muted">Shown as Chapter {chapterLabels.get(index)}</span>}
             {joined && <span className="text-xs text-muted">{joined.files.length > 1 ? 'Continues into the next file · ' : ''}
@@ -313,14 +371,15 @@ function pageUrl(endpoint: string, archive: Archive, file: SourceFile, index: nu
   })}`;
 }
 
-export function SimplePageMapping({ url, files, initialFile, initialVolume, preferredContent, onClose, onAdvanced, onSaved, onSignedOut }: {
-  url: string; files: SourceFile[]; initialFile?: string; initialVolume?: string; preferredContent?: string;
-  onClose: () => void; onAdvanced: () => void; onSaved: () => void; onSignedOut: () => void;
+export function SimplePageMapping({ url, release, layout, files, initialFile, initialVolume, toolbar, footer, busy,
+  onClose, onAdvanced, onChange, onSignedOut }: {
+  url: string; release: string; layout: Layout; files: SourceFile[]; initialFile?: string; initialVolume?: string;
+  toolbar: ReactNode; footer: ReactNode; busy: boolean; onClose: () => void; onAdvanced: () => void;
+  onChange: (layout: Layout) => void; onSignedOut: () => void;
 }) {
   const endpoint = url + '/page-review';
-  const [mapping, setMapping] = useState(emptyMapping);
+  const mapping = useMemo(() => mapRelease(layout, files), [layout, files]);
   const [numbering, setNumbering] = useState<'absolute' | 'relative'>('absolute');
-  const [mappingRefresh, setMappingRefresh] = useState(0);
   const availableSources = useMemo(() => files.filter(file => file.contentId && file.pageCount !== 0 &&
     (!file.extension || isReadableArchive(file.extension))).sort((a, b) => {
     const left = volumeOf(a), right = volumeOf(b);
@@ -335,15 +394,17 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
   }, [availableSources, mapping.files]);
   const sourceById = useMemo(() => new Map(sources.map(file => [file.id, file])), [sources]);
   const firstFile = sources.find(file => file.id === initialFile) ??
-    sources.find(file => preferredContent && file.contentId === preferredContent) ??
     sources.find(file => initialVolume != null && volumeOf(file) === initialVolume) ?? sources[0];
   const [active, setActive] = useState(firstFile?.id);
   const [scope, setScope] = useState<'all' | 'one'>(initialFile || initialVolume ? 'one' : 'all');
   const [columns, setColumns] = useState(savedPreviewColumns);
   const [port, setPort] = useState<HTMLDivElement | null>(null);
-  const [archives, setArchives] = useState<Record<string, Archive>>({});
-  const [allReviews, setAllReviews] = useState<Record<string, Review> | null>(null);
-  const [reviewRefresh, setReviewRefresh] = useState(0);
+  const [sourceArchives, setArchives] = useState<Record<string, Archive>>({});
+  const archives: Record<string, Archive> = useMemo(() => Object.fromEntries(Object.entries(sourceArchives).map(([id, archive]) => {
+    const file = sourceById.get(id);
+    const marks = file?.contentId ? mapping.marks.get(file.contentId) : undefined;
+    return [id, { ...archive, review: { ...archive.review, marks: [...(marks?.values() ?? [])].sort((a, b) => a.index - b.index) } }];
+  })), [sourceArchives, mapping, sourceById]);
   const [loading, setLoading] = useState(new Set<string>());
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
@@ -389,27 +450,12 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
   }, [mapping]);
 
   useEffect(() => {
-    const request = new AbortController();
-    void fetch(endpoint + '/mapping', { signal: request.signal }).then(async response => {
-      if (response.status === 401) return onSignedOut();
-      if (!response.ok) throw Error();
-      const saved = await response.json() as SavedMapping;
-      if (!request.signal.aborted) setMapping(saved);
-    }).catch(() => { if (!request.signal.aborted) setMapping(emptyMapping); });
-    return () => request.abort();
-  }, [endpoint, mappingRefresh, onSignedOut]);
-
-  useEffect(() => {
-    const request = new AbortController();
-    void fetch(endpoint + '?revisions=true', { signal: request.signal }).then(async response => {
-      if (response.status === 401) return onSignedOut();
-      if (!response.ok) throw Error();
-      const reviews = await response.json() as Record<string, Review>;
-      if (!request.signal.aborted) setAllReviews(reviews);
-    }).catch(() => { if (!request.signal.aborted) setErrors(prior => ({ ...prior, series: 'Could not load existing page review.' })); });
     const pending = requests.current;
-    return () => { request.abort(); pending.forEach(controller => controller.abort()); pending.clear(); };
-  }, [endpoint, onSignedOut, reviewRefresh]);
+    return () => { pending.forEach(controller => controller.abort()); pending.clear(); };
+  }, []);
+  useEffect(() => {
+    if (!active || !sources.some(file => file.id === active)) setActive(firstFile?.id);
+  }, [active, firstFile?.id, sources]);
 
   useEffect(() => {
     if (!target) return;
@@ -452,167 +498,74 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
     load(file);
   }
 
-  function hasDraftStart(file: SourceFile, archive?: Archive) {
-    if (!archive?.paths.length || !file.contentId || canonicalNumericLabel(volumeOf(file)) !== '1' || file.chapter ||
-        archive.starts?.length || archive.spans.some(span => span.firstPage === 0)) return false;
-    return !archive.review.marks.some(mark => mark.chapter || (mark.index === 0 && (mark.hidden || mark.extrasEnd != null || mark.skippedStart)));
-  }
-
-  function chapterAfter(file: SourceFile, index: number, archive: Archive, marks: Mark[]) {
-    const evidence = [...archive.spans, ...(archive.starts ?? [])].filter(span => !marks.some(mark => mark.index === span.firstPage && mark.skippedStart));
-    const mapped = mapping.starts.filter(start => start.file === file.id && start.manifest === archive.review.manifest);
-    const candidates = [...evidence.map(span => ({ index: span.firstPage,
-      chapter: mapped.find(start => start.index === span.firstPage)?.absolute ?? span.chapter })), ...marks]
-      .filter(mark => mark.index < index && mark.chapter && canonicalNumericLabel(mark.chapter) !== null)
-      .sort((a, b) => a.index - b.index);
-    let previous = candidates.at(-1)?.chapter;
-    for (let position = sources.indexOf(file) - 1; previous == null && position >= 0; position--) {
-      const earlier = sources[position]!;
-      if (earlier.contentId === file.contentId) continue;
-      const earlierSource = archives[earlier.id];
-      const previousEvidence = [...(earlierSource?.spans ?? []), ...(earlierSource?.starts ?? [])]
-        .map(span => ({ index: span.firstPage, chapter: span.chapter }));
-      const reviewed = [...previousEvidence, ...(allReviews?.[earlier.contentId!]?.marks ?? [])]
-        .filter(mark => mark.chapter && canonicalNumericLabel(mark.chapter) !== null)
-        .sort((a, b) => a.index - b.index).at(-1)?.chapter;
-      const detected = earlier.coverage?.chapters.map(label => label.split(':').at(-1)!)
-        .filter(label => canonicalNumericLabel(label) !== null).sort(comparePublicationLabels).at(-1);
-      const mappedEarlier = mapping.starts.filter(start => start.file === earlier.id).at(-1)?.absolute;
-      previous = mappedEarlier ?? reviewed ?? detected;
-    }
-    const assigned = new Set(marks.map(mark => mark.chapter));
-    let next = previous == null ? 1 : Math.floor(Number(previous)) + 1;
+  function chapterAfter(file: SourceFile, index: number, archive: Archive) {
+    const order = sources.findIndex(source => source.id === file.id);
+    const before = mapping.starts.filter(start => start.file === file.id
+      ? start.index < index : sources.findIndex(source => source.id === start.file) < order).at(-1);
+    const assigned = new Set(mapping.starts.filter(start => start.file === file.id).map(start => start.chapter));
+    let next = before && canonicalNumericLabel(before.chapter) !== null ? Math.floor(Number(before.chapter)) + 1 : 1;
     while (assigned.has(String(next))) next++;
-    const exact = mapped.find(start => start.index === index)?.absolute ?? evidence.find(span => span.firstPage === index)?.chapter;
-    return exact && canonicalNumericLabel(exact) !== null && !assigned.has(exact) &&
-      (previous == null || comparePublicationLabels(exact, previous) > 0) ? exact : String(next);
+    const detected = archive.spans.find(span => span.firstPage === index)?.chapter;
+    return detected && canonicalNumericLabel(detected) !== null && Number(detected) >= next && !assigned.has(detected)
+      ? detected : String(next);
   }
 
-  function updateReviews(reviews: Record<string, Review>) {
-    const staleLoads = new Set<string>();
-    for (const [id, request] of requests.current) {
-      const content = sourceById.get(id)?.contentId;
-      if (content && reviews[content]) {
-        request.abort();
-        requests.current.delete(id);
-        staleLoads.add(id);
-      }
-    }
-    if (staleLoads.size) setLoading(prior => new Set([...prior].filter(id => !staleLoads.has(id))));
-    setArchives(prior => Object.fromEntries(Object.entries(prior).map(([id, current]) => {
-      const content = sourceById.get(id)?.contentId;
-      const review = content && reviews[content];
-      return [id, review ? { ...current, review } : current];
-    })));
-    setAllReviews(prior => ({ ...prior, ...reviews }));
-    setMappingRefresh(value => value + 1);
-    onSaved();
-  }
-
-  async function save(file: SourceFile, index: number, change: Partial<Mark>, startChapter?: boolean) {
+  async function edit(file: SourceFile, index: number, action: string, last?: number, label?: string) {
     const archive = archives[file.id];
-    if (!archive || saving) return;
-    const draft = hasDraftStart(file, archive);
-    const removingFirst = index === 0 && change.chapter === null;
-    const reviewed = draft && !removingFirst && (startChapter || change.chapterEnd !== undefined)
-      ? withVolumeStart(archive.review.marks) : archive.review.marks;
-    const marks = reviewed.filter(mark => mark.index !== index);
-    const mark = { index, ...reviewed.find(entry => entry.index === index), ...change };
-    if (startChapter) {
-      mark.chapter = chapterAfter(file, index, archive, reviewed);
-      mark.skippedStart = false;
-    } else if (removingFirst) mark.skippedStart = true;
-    if (mark.chapter || mark.hidden || mark.extrasEnd != null || mark.skippedStart) marks.push(mark);
+    if (!archive || saving || busy) return;
     setSaving(file.id);
     setErrors(prior => ({ ...prior, save: '' }));
     try {
-      const response = await fetch(`${endpoint}/${file.contentId}?${new URLSearchParams({ file: file.id })}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await getCsrfToken() },
-        body: JSON.stringify({ manifest: archive.review.manifest, revision: archive.review.revision, marks }),
+      const response = await fetch(`${url}/${release}/simple-edit`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await getCsrfToken() },
+        body: JSON.stringify({ layout, file: file.id, content: file.contentId, manifest: archive.review.manifest,
+          index, action, last, label, volume: volumeOf(file) }),
       });
       if (response.status === 401) return onSignedOut();
       const result = await response.json();
-      if (!response.ok) throw Error(result.message ?? 'Could not save the page review.');
-      updateReviews({ [file.contentId!]: result as Review });
+      if (!response.ok) throw Error(result.message ?? 'Could not update the release draft.');
+      onChange(result as Layout);
     } catch (error) {
-      setErrors(prior => ({ ...prior, save: error instanceof Error ? error.message : 'Could not save the page review.' }));
+      setErrors(prior => ({ ...prior, save: error instanceof Error ? error.message : 'Could not update the release draft.' }));
     } finally { setSaving(null); }
   }
 
+  function save(file: SourceFile, index: number, change: Partial<Mark>, startChapter?: boolean) {
+    const archive = archives[file.id];
+    if (!archive) return;
+    if (startChapter) return edit(file, index, 'start', change.chapterEnd ?? undefined, chapterAfter(file, index, archive));
+    if (change.chapter === null) return edit(file, index, 'remove');
+    if (change.hidden !== undefined) return edit(file, index, change.hidden ? 'hide' : 'show');
+    if (change.extrasEnd !== undefined) return edit(file, index, change.restoreExtras ? 'restore-folder' : 'extras', change.extrasEnd ?? undefined);
+    if (change.chapterEnd !== undefined) return edit(file, index, change.chapterEnd === null ? 'clear-end' : 'end', change.chapterEnd ?? undefined);
+  }
+
   function reviewRename(file: SourceFile, page: number, label: string, controlId: string) {
-    const seen = new Set<string>();
-    const reviews = new Map<string, Review>();
-    const starts: ChapterStart[] = [];
-    const draftStart = page === 0 && hasDraftStart(file, archives[file.id]);
-    for (const source of sources) {
-      if (!source.contentId || seen.has(source.contentId) || (source.contentId === file.contentId && source.id !== file.id)) continue;
-      seen.add(source.contentId);
-      const review = archives[source.id]?.review ?? allReviews?.[source.contentId];
-      if (!review) continue;
-      reviews.set(source.id, review);
-      for (const mark of draftStart && source.id === file.id ? withVolumeStart(review.marks) : review.marks) {
-        if (mark.chapter) starts.push({ file: source.id, index: mark.index, chapter: mark.chapter });
-      }
-    }
+    const starts = mapping.starts;
     const index = starts.findIndex(start => start.file === file.id && start.index === page);
     if (index === -1) return;
     const single = planPageRenumbering(starts, index, label, false);
     const shift = planPageRenumbering(starts, index, label, true);
     const hasFollowing = index < starts.length - 1;
-    setRename({ file, controlId, original: starts[index]!.chapter, label, reviews, single, shift, hasFollowing, draftStart,
+    setRename({ file, controlId, original: starts[index]!.chapter, label, single, shift, hasFollowing,
       mode: hasFollowing && !shift.error && (shift.changes.length > 1 || single.error) ? 'shift' : 'single' });
   }
 
-  async function confirmRename() {
-    if (!rename || saving) return;
+  function confirmRename() {
+    if (!rename || saving || busy) return;
     const plan = rename[rename.mode];
-    if (plan.error || rename.stale) return;
-    const perFile = new Map<string, ChapterRenumbering[]>();
-    for (const item of plan.changes) {
-      const group = perFile.get(item.file) ?? [];
-      group.push(item);
-      perFile.set(item.file, group);
+    if (plan.error) return;
+    const labels = new Map(plan.changes.map(change =>
+      [mapping.starts.find(start => start.file === change.file && start.index === change.index)?.node, change.label]));
+    const items = layout.items.map(item => labels.has(item.id) ? { ...item, label: labels.get(item.id) } : item);
+    const chapters = items.filter(item => item.kind === 'chapter');
+    if (chapters.some(chapter => labels.has(chapter.id) && chapters.some(other => other.id !== chapter.id &&
+      other.parentId === chapter.parentId && comparePublicationLabels(other.label ?? '', chapter.label ?? '') === 0))) {
+      setRename({ ...rename, error: 'That chapter number is already used in this volume.' });
+      return;
     }
-    const changes = [];
-    for (const [id, chapters] of perFile) {
-      const source = sourceById.get(id);
-      const snapshot = rename.reviews.get(id);
-      if (!source?.contentId || !snapshot) {
-        setRename({ ...rename, stale: true, error: 'The files changed. Reload the reviews and try the rename again.' });
-        return;
-      }
-      changes.push({ file: id, content: source.contentId, manifest: snapshot.manifest, revision: snapshot.revision,
-        chapters: chapters.map(({ index, label }) => ({ index, label, addStart: rename.draftStart && id === rename.file.id && index === 0 })) });
-    }
-    setSaving(rename.file.id);
-    setRename({ ...rename, error: undefined });
-    try {
-      const response = await fetch(endpoint + '/chapter-numbers', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await getCsrfToken() }, body: JSON.stringify(changes),
-      });
-      if (response.status === 401) return onSignedOut();
-      const result = await response.json();
-      if (response.status === 409) {
-        setRename({ ...rename, stale: true, error: 'An affected file changed. Reload the reviews and try the rename again.' });
-        return;
-      }
-      if (!response.ok) throw Error(result.message ?? 'Could not rename the chapters.');
-      updateReviews(result as Record<string, Review>);
-      closeRename(rename);
-    } catch (error) {
-      setRename({ ...rename, error: error instanceof Error ? error.message : 'Could not rename the chapters.' });
-    } finally { setSaving(null); }
-  }
-
-  function reloadReviews() {
-    setRename(null);
-    setPreview(null);
-    setAllReviews(null);
-    setArchives({});
-    setLoading(new Set());
-    setErrors({});
-    setReviewRefresh(value => value + 1);
-    setMappingRefresh(value => value + 1);
+    onChange({ ...layout, items });
+    closeRename(rename);
   }
 
   function closeRename(request: ChapterRename) {
@@ -629,11 +582,8 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
   const nextPreviewFile = previewSourceIndex >= 0 ? sources[previewSourceIndex + 1] : undefined;
   const previewIndex = preview?.index;
   const previewMark = preview && previewArchive?.review.marks.find(mark => mark.index === preview.index);
-  const previewDraftStart = preview?.index === 0 && hasDraftStart(preview.file, previewArchive ?? undefined);
-  const previewDetected = preview?.index === 0 && !previewDraftStart && !previewMark?.chapter && !previewMark?.skippedStart &&
-    [...(previewArchive?.spans ?? []), ...(previewArchive?.starts ?? [])].some(span => span.firstPage === 0);
   const previewControlId = preview ? `${chapterControlId(preview.file.id, preview.index)}-preview` : '';
-  const editsDisabled = !!saving || allReviews === null;
+  const editsDisabled = !!saving || busy;
   const folderTrees = useMemo(() => Object.fromEntries(Object.entries(archives).map(([id, archive]) =>
     [id, folderRanges(archive.paths)])), [archives]);
   const movePreview = useCallback((amount: number) => {
@@ -686,6 +636,7 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
       className="!h-[min(84rem,calc(100dvh-2rem))] !w-[min(89rem,calc(100%-2rem))]">
       <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">
         <div className="action-row justify-between border-b border-line px-3 py-2 sm:px-5">
+          <fieldset disabled={editsDisabled} className="action-row m-0 w-full border-0 p-0">{toolbar}</fieldset>
           <SegmentedControl label="Files to show" value={scope} options={scopeOptions} onChange={value => {
             setScope(value); if (active) setTarget({ id: active });
           }} />
@@ -698,8 +649,7 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
             }} />
             <Button variant="secondary" size="compact" icon={Settings2} disabled={!!saving} onClick={onAdvanced}>Advanced</Button>
           </div>
-          {(errors.series || errors.save) && <p role="alert" className="m-0 basis-full text-sm text-danger">{errors.series || errors.save}</p>}
-          {mapping.files.length > 1 && <p className="m-0 basis-full text-xs text-muted">Chapters follow the reading order of the Default release.</p>}
+          {errors.save && <p role="alert" className="m-0 basis-full text-sm text-danger">{errors.save}</p>}
         </div>
         <div className="grid min-h-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[minmax(12rem,17rem)_minmax(0,1fr)] md:grid-rows-1">
           <aside aria-label="File and archive folders" className="max-h-[24dvh] overflow-y-auto border-b border-line p-2 md:max-h-none md:border-r md:border-b-0">
@@ -714,8 +664,8 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
               {(scope === 'all' ? sources : sources.filter(file => file.id === active)).map(file => <div key={file.id} className="min-w-0">
                 <ArchiveGrid file={file} archive={archives[file.id]} folders={folderTrees[file.id] ?? emptyFolders}
                   endpoint={endpoint} scope={port} columns={columns} pending={loading.has(file.id)}
-                  selected={target?.id === file.id ? target.page ?? target.folder?.first : undefined} disabled={editsDisabled}
-                  draftStart={hasDraftStart(file, archives[file.id])}
+                  selected={target?.id === file.id ? target.page ?? target.folder?.first : undefined} disabled={editsDisabled || !mapping.mapped.has(file.contentId!)}
+                  onAttach={!editsDisabled && !mapping.mapped.has(file.contentId!) ? () => void edit(file, 0, 'attach') : undefined}
                   chapterLabels={labelsByFile.get(file.id) ?? new Map()}
                   joinedStarts={new Map(mapping.joins.filter(join => join.start.file === file.id).map(join => [join.start.index, join]))}
                   outlines={outlinesByFile.get(file.id)}
@@ -732,7 +682,7 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
       </div>
       <ModalFooter>
         {saving && <span role="status" className="text-sm text-muted">Saving…</span>}
-        <Button variant="secondary" disabled={!!saving} onClick={onClose}>Close</Button>
+        <fieldset className="action-row m-0 border-0 p-0" disabled={editsDisabled}>{footer}</fieldset>
       </ModalFooter>
     </Modal>
     {preview && <Modal title={previewPageCount ? `Page ${preview.index + 1}` : 'Page preview'} wide dismissOnBackdrop onClose={closePreview}>
@@ -761,18 +711,15 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
             <Button variant="ghost" size="compact" icon={ArrowRight} disabled={preview.index + 1 >= previewPageCount && !nextPreviewFile} onClick={() => movePreview(1)}>Next</Button>
           </div>
           {previewArchive && previewPageCount > 0 && <div className="action-row" key={previewControlId}>
-            <PageChapterControl id={previewControlId} chapter={previewDraftStart ? '1' : previewMark?.chapter} disabled={editsDisabled} labeled
+            <PageChapterControl id={previewControlId} chapter={previewMark?.chapter} disabled={editsDisabled || !mapping.mapped.has(preview.file.contentId!)} labeled
               onStart={() => void save(preview.file, preview.index, {
                 chapterEnd: detectedFolderEnd(previewArchive, preview.index, folderTrees[preview.file.id]?.starts.get(preview.index)) ?? null,
               }, true)} onChange={value => {
                 if (value === null) void save(preview.file, preview.index, { chapter: null, chapterEnd: null });
                 else reviewRename(preview.file, preview.index, value, previewControlId);
               }} />
-            <PageVisibilityButton index={preview.index} hidden={previewMark?.hidden} disabled={editsDisabled} labeled
+            <PageVisibilityButton index={preview.index} hidden={previewMark?.hidden} disabled={editsDisabled || !mapping.mapped.has(preview.file.contentId!)} labeled
               onToggle={() => void save(preview.file, preview.index, { hidden: !previewMark?.hidden })} />
-            {previewDetected && <Button variant="ghost" size="compact" disabled={editsDisabled}
-              onClick={() => void save(preview.file, 0, { chapter: null, chapterEnd: null })}>Remove detected start</Button>}
-            {previewDraftStart && <span className="text-xs text-muted">Draft start</span>}
             {saving && !rename && <span role="status" className="text-sm text-muted">Saving…</span>}
           </div>}
         </div>
@@ -780,7 +727,7 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
     </Modal>}
     {rename && <Modal title={`Rename Chapter ${rename.original} to ${rename.label}`} onClose={() => { if (!saving) closeRename(rename); }}>
       <div className="grid min-w-0 gap-3">
-        {rename.hasFollowing && <SegmentedControl label="Chapter numbering" value={rename.mode} disabled={!!saving || rename.stale}
+        {rename.hasFollowing && <SegmentedControl label="Chapter numbering" value={rename.mode} disabled={editsDisabled}
           options={[{ value: 'single', label: 'This chapter only' }, { value: 'shift', label: 'Shift following chapters' }]}
           onChange={mode => setRename({ ...rename, mode, error: undefined })} />}
         {rename[rename.mode].restart && <p className="m-0 text-sm text-muted">The shift stops where chapter numbering restarts.</p>}
@@ -796,10 +743,9 @@ export function SimplePageMapping({ url, files, initialFile, initialVolume, pref
       </div>
       <ModalFooter>
         <Button variant="secondary" disabled={!!saving} onClick={() => closeRename(rename)}>Cancel</Button>
-        {rename.stale ? <Button onClick={reloadReviews}>Reload reviews</Button> :
-          <Button disabled={!!saving || !!rename[rename.mode].error} onClick={() => void confirmRename()}>
-            {saving ? 'Saving…' : rename[rename.mode].changes.length > 1 ? 'Rename chapters' : 'Rename chapter'}
-          </Button>}
+        <Button disabled={editsDisabled || !!rename[rename.mode].error} onClick={confirmRename}>
+          {rename[rename.mode].changes.length > 1 ? 'Rename chapters' : 'Rename chapter'}
+        </Button>
       </ModalFooter>
     </Modal>}
   </>;

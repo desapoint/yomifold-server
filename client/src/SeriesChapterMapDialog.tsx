@@ -9,7 +9,6 @@ import { ChapterIdentityReview } from './ChapterMappingEditor';
 import { ChapterNumberingDialog } from './ChapterNumberingDialog';
 import { ChapterStartDialog } from './ChapterStartDialog';
 import { ReleaseLayoutEditor } from './ReleaseLayoutEditor';
-import { SimplePageMapping } from './SimplePageMapping';
 import type { ReleaseWorkspaceView } from './ReleaseLayoutEditor';
 import { ROOTS_URL } from './library';
 import { providerNames } from './MetadataSearch';
@@ -24,7 +23,7 @@ import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, SegmentedControl, WorkspaceLoading } from './ui';
 
 type ReviewView = 'files' | 'structure' | 'editions' | 'identities' | 'sources';
-export type ChapterMapContext = { view: ReviewView | ReleaseWorkspaceView; file?: string; volume?: string; assignment?: ChapterVolumeSelection };
+export type ChapterMapContext = { release?: string; view: ReviewView | ReleaseWorkspaceView; file?: string; volume?: string; assignment?: ChapterVolumeSelection };
 type Props = {
   rootId: string; seriesKey: string; published?: boolean; version?: string;
   onSignedOut: () => void; onChange?: () => void; onClose: () => void;
@@ -70,12 +69,6 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
   const [editionVolume, setEditionVolume] = useState(initialContext?.volume);
   const [editingEdition, setEditingEdition] = useState(false);
   const directMapping = published && !!releaseView;
-  const [advancedMapping, setAdvancedMapping] = useState(releaseView !== undefined && releaseView !== 'mapping');
-  const mappingChanged = useRef(false);
-  function closeMapping() {
-    if (mappingChanged.current) { mappingChanged.current = false; changed(); }
-    onClose();
-  }
   const [numberingFile, setNumberingFile] = useState<string | null>(null);
   const [chapterStartFile, setChapterStartFile] = useState<MapFile | null>(null);
   const notify = useToast();
@@ -198,16 +191,10 @@ export function SeriesChapterMapDialog({ rootId, seriesKey, published = false, v
 
   if (directMapping) {
     if (!files) return <Modal title="Map pages" onClose={onClose}>{loadingInventory}</Modal>;
-    return advancedMapping ?
-      <ReleaseLayoutEditor url={seriesUrl + '/release-layouts'} rootId={rootId} seriesKey={seriesKey} files={files}
-        initialFile={initialContext?.file} initialVolume={initialContext?.volume} initialView={releaseView}
-        reportedTotal={details?.metadata?.totalChapters} onClose={closeMapping}
-        onSimpleMode={() => setAdvancedMapping(false)} onInventoryChanged={changed} onSignedOut={onSignedOut} />
-      : <SimplePageMapping url={seriesUrl + '/release-layouts'} files={files} initialFile={initialContext?.file}
-        initialVolume={initialContext?.volume}
-        preferredContent={details?.volumeReading.find(reading => reading.volume === initialContext?.volume)?.contentId}
-        onClose={closeMapping} onAdvanced={() => setAdvancedMapping(true)}
-        onSaved={() => { mappingChanged.current = true; }} onSignedOut={onSignedOut} />;
+    return <ReleaseLayoutEditor url={seriesUrl + '/release-layouts'} rootId={rootId} seriesKey={seriesKey} files={files}
+      initialFile={initialContext?.file} initialVolume={initialContext?.volume} initialRelease={initialContext?.release}
+      initialView={releaseView} initialSimple={releaseView === 'mapping'} reportedTotal={details?.metadata?.totalChapters}
+      onClose={onClose} onInventoryChanged={changed} onSignedOut={onSignedOut} />;
   }
 
   return <><Modal title="Chapter and volume management" wide onClose={() => { if (!editing && !numberingFile && !chapterStartFile) onClose(); }}>

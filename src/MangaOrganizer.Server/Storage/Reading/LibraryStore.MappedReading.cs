@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
@@ -47,6 +48,21 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$window", window);
         return ReadMappedReading(command, "window_id = $window");
+    }
+
+    public MappedReading? ReadLegacyReleasePosition(Guid owner, ReaderWindow window)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$owner", owner);
+        command.Parameters.AddWithValue("$root", window.Source.RootId);
+        command.Parameters.AddWithValue("$series", window.Source.SeriesKey);
+        command.Parameters.AddWithValue("$pages", JsonSerializer.Serialize(window.Pages.Select(page => page.Physical)));
+        return ReadMappedReading(command, """
+            root_id = $root AND series_key = $series AND release_id IS NULL AND EXISTS (
+                SELECT 1 FROM json_each($pages) page WHERE (page.value ->> 'ContentId') = source_content_id
+                    AND (page.value ->> 'Manifest') = source_manifest AND (page.value ->> 'Index') = source_index)
+            """);
     }
 
     public MappedReading? ReadPreviousMappedAnchor(Guid owner, ReaderSource source, string content, ReaderWindowRequest? request, string? window)
