@@ -6658,7 +6658,7 @@ def verify_import_evidence_reset(executable, fixture):
         chapters = json.loads(owner.request(reader, 200))["chapters"]
         assert [entry["chapter"] for entry in chapters] == ["26", None, None, None], chapters
         assert [entry["title"] for entry in chapters] == [
-            "Chapter 26", "Vol. 3 · Chapter 1", "Vol. 2 · Chapter 1", "Volume 1"], chapters
+            "Chapter 26", "Volume 3 · Chapter 1", "Volume 2 · Chapter 1", "Volume 1"], chapters
 
         # The reset clears even a settled proposal.
         def legacy_proposal():

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MangaOrganizer.Server;
 
 internal sealed partial class BookReader
@@ -76,6 +78,8 @@ internal sealed partial class BookReader
         var slices = new List<YomiCatalogRow>();
         var equivalent = new HashSet<string>(StringComparer.Ordinal);
         var archives = volumes.DistinctBy(item => item.File.ContentId).ToDictionary(item => item.File.ContentId!, StringComparer.Ordinal);
+        var volumeChapters = archives.Where(pair => pair.Value.Volume is not null).ToDictionary(pair => pair.Key,
+            pair => (pair.Value.File.Coverage?.Chapters ?? []).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
         var indexed = new Dictionary<string, ReaderBook>(StringComparer.Ordinal);
         foreach (var (file, volume) in archives.Values)
         {
@@ -93,7 +97,10 @@ internal sealed partial class BookReader
                 ? WholeVolumeChapters(book, content, volume, alignments, standalone, cancellationToken) : [];
             var spans = automatic.Count > 0 ? automatic.Select(item => item.Span).ToArray()
                 : ReadLayoutSourceSpans(book, content, cancellationToken);
-            var extra = mappedByContent[content].Where(start => start.Manifest == book.Manifest.Fingerprint && start.End >= start.Index &&
+            var starts = mappedByContent[content].Where(start => start.Manifest == book.Manifest.Fingerprint && start.Index < book.Pages.Count).ToArray();
+            if (volumeChapters.TryGetValue(content, out var known))
+                known.UnionWith(starts.Where(start => start.Volume == volume).Select(start => start.Absolute));
+            var extra = starts.Where(start => start.End >= start.Index &&
                 start.End < book.Pages.Count && !spans.Any(span => span.FirstPage <= start.End && start.Index <= span.LastPage))
                 .Select(start => new ChapterSpan(start.Canonical ?? WindowHash($"simple-chapter:{content}:{start.Index}")[..32],
                     start.Chapter, start.Volume ?? "", start.Index, start.End!.Value)).ToArray();
@@ -110,6 +117,7 @@ internal sealed partial class BookReader
                 var source = new YomiSpan(content, span.ChapterId, book.Manifest.Fingerprint, span.FirstPage, span.LastPage - span.FirstPage + 1);
                 var absolute = labels[(content, span.FirstPage)].FirstOrDefault(start => start.Manifest == book.Manifest.Fingerprint)?.Absolute ?? span.Chapter;
                 var chapterVolume = string.IsNullOrEmpty(span.Volume) ? volume : span.Volume;
+                if (chapterVolume == volume) known?.Add(absolute);
                 slices.Add(new(content, ChapterHeading(chapterVolume, absolute), chapterVolume, null,
                     absolute, source, Listed: !exactStandalone, ArchiveName: rows[content].ArchiveName));
             }
@@ -120,6 +128,8 @@ internal sealed partial class BookReader
             if (!rows.ContainsKey(join.Start.Content) || !VerifySimpleJoin(root, series, join)) continue;
             joins[join.Revision] = join;
             var start = join.Start;
+            foreach (var run in join.Runs)
+                if (volumeChapters.TryGetValue(run.Content, out var known)) known.Add(start.Absolute);
             var span = new YomiSpan(start.Content, start.Canonical ?? WindowHash($"simple-chapter:{start.Content}:{start.Index}")[..32],
                 start.Manifest, start.Index, join.Runs[0].Count, join.Revision);
             slices.RemoveAll(row => row.Span is { } old && old.Content == start.Content && old.First == start.Index);
@@ -149,7 +159,12 @@ internal sealed partial class BookReader
             var slice = slices[index];
             if (slice.Listed && !complete.Contains(slice.ContentId)) slices[index] = slice with { Listed = false };
         }
-        ApplyDefaultYomiLayout(root, series, rows, archives.Keys.ToHashSet(StringComparer.Ordinal), slices, joins.Values, cancellationToken);
+        ApplyDefaultYomiLayout(root, series, rows, archives.Keys.ToHashSet(StringComparer.Ordinal), slices, joins.Values, volumeChapters, cancellationToken);
+        foreach (var (content, chapters) in volumeChapters)
+        {
+            var row = rows[content];
+            if (row.Listed) rows[content] = row with { Title = VolumeHeading(row.Volume!, chapters) };
+        }
         return rows.Values.Select(row => equivalent.Contains(row.ContentId) ? row with { Chapter = row.FirstChapter } : row)
             .Concat(slices).ToList();
     }
@@ -163,8 +178,37 @@ internal sealed partial class BookReader
         return join is not null && VerifySimpleJoin(root, chapter.Series, join) ? join : null;
     }
 
-    private static string ChapterHeading(string? volume, string chapter) =>
-        volume is null ? $"Chapter {chapter}" : $"Vol. {volume} · Chapter {chapter}";
+    private static string ChapterHeading(string? volume, string chapter, string? title = null)
+    {
+        var heading = volume is null ? $"Chapter {chapter}" : $"Volume {volume} · Chapter {chapter}";
+        return string.IsNullOrWhiteSpace(title) ? heading : $"{heading} — {title}";
+    }
+
+    private static string VolumeHeading(string volume, IEnumerable<string> chapters)
+    {
+        var labels = chapters.Select(BookNumbers.ChapterLabel).Distinct(StringComparer.Ordinal)
+            .OrderBy(BookNumbers.SortKey, StringComparer.Ordinal).ToArray();
+        if (labels.Length == 0) return $"Volume {volume}";
+        if (labels.Length == 1) return $"Volume {volume} · Chapter {labels[0]}";
+
+        var ranges = new List<string>();
+        for (var first = 0; first < labels.Length;)
+        {
+            var last = first;
+            if (int.TryParse(labels[first], NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            {
+                while (last + 1 < labels.Length &&
+                    int.TryParse(labels[last + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var next) && next - 1 == number)
+                {
+                    last++;
+                    number = next;
+                }
+            }
+            ranges.Add(first == last ? labels[first] : $"{labels[first]}–{labels[last]}");
+            first = last + 1;
+        }
+        return $"Volume {volume} · Chapters {string.Join(", ", ranges)}";
+    }
 
     private static bool CoversYomiArchive(ReaderBook book, IEnumerable<(int First, int Count)> ranges, ReaderPageVisibility? visibility)
     {

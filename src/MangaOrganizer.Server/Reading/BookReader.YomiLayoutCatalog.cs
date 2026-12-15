@@ -3,7 +3,8 @@ namespace MangaOrganizer.Server;
 internal sealed partial class BookReader
 {
     private void ApplyDefaultYomiLayout(Guid root, string series, Dictionary<string, YomiCatalogRow> rows,
-        IReadOnlySet<string> archives, List<YomiCatalogRow> slices, IEnumerable<SimpleChapterJoin> legacyJoins, CancellationToken cancellationToken)
+        IReadOnlySet<string> archives, List<YomiCatalogRow> slices, IEnumerable<SimpleChapterJoin> legacyJoins,
+        IReadOnlyDictionary<string, HashSet<string>> volumeChapters, CancellationToken cancellationToken)
     {
         if (store.ReadSavedDefaultRelease(root, series) is not { } edition) return;
         var items = edition.Layout.Items.ToDictionary(item => item.Id, StringComparer.Ordinal);
@@ -25,6 +26,13 @@ internal sealed partial class BookReader
         {
             if (manifests.GetValueOrDefault(content) is not { } manifest) continue;
             var pages = placements[content].ToArray();
+            if (volumeChapters.TryGetValue(content, out var known))
+                known.UnionWith(pages.Where(item => !item.Extra && item.Page!.Manifest == manifest.Fingerprint &&
+                        item.Page.Index < manifest.Pages.Count && item.ParentId is not null)
+                    .Select(item => items[item.ParentId!]).DistinctBy(item => item.Id)
+                    .Where(item => item.Kind == "chapter" &&
+                        (!item.Open || item.Id != LayoutId(edition.Id, "opening-chapter", content)))
+                    .Select(item => item.Label!));
             if (pages.Length != manifest.Pages.Count || pages.Any(item => item.Page!.Manifest != manifest.Fingerprint ||
                 item.Page.Index >= manifest.Pages.Count || !item.Extra &&
                 (item.ParentId is not { } parent || items[parent] is not { Kind: "chapter", Open: false }))) continue;
@@ -51,8 +59,7 @@ internal sealed partial class BookReader
             var first = pages[0].Page!;
             if (!chapterSources[chapter.Id].All(mapped.Contains)) continue;
             var volume = chapter.ParentId is { } parent ? items[parent].Label : rows[first.ContentId].Volume;
-            var label = ChapterHeading(volume, chapter.Label!);
-            if (chapter.Title is { Length: > 0 } title) label += $" · {title}";
+            var label = ChapterHeading(volume, chapter.Label!, chapter.Title);
 
             // Keep the existing advertised chapter URL when the new layout uses exactly the same pages.
             var legacy = slices.FindIndex(entry => entry.Span is { Sequence: null } span && span.Content == first.ContentId &&
