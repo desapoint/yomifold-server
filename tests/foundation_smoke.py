@@ -425,6 +425,7 @@ def verify_web_setup(executable, fixture, media):
             DROP TABLE series_metadata_binding;
             DROP TABLE series_metadata_provider;
             DROP TABLE provider_metadata_cache;
+            DROP TABLE provider_listing_cache;
             DROP TABLE series_metadata;
             DROP INDEX library_file_content;
             DROP INDEX library_file_series;
@@ -1896,15 +1897,17 @@ def verify_external_metadata(executable, fixture):
                 verify_library_series_batch(browser, root_id, media / "primary", bulk_works, dynamic,
                                             fixture / "metadata-data" / "organizer.sqlite", bulk_reads, artwork, cover_requests)
             database_path = fixture / "metadata-data" / "organizer.sqlite"
+            old_listing = int(time.time() * 1000) - 7 * 24 * 60 * 60 * 1000
             with closing(sqlite3.connect(database_path)) as database, database:
-                database.execute("UPDATE provider_metadata_cache SET fetched_at = ? WHERE external_id = '142'",
-                                 (int(time.time() * 1000) - 8 * 60 * 60 * 1000,))
-                assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '142'").fetchone()[0] >= 1
+                database.execute("UPDATE provider_listing_cache SET fetched_at = ? WHERE provider = 'anilist' AND external_id = '142'", (old_listing,))
             with start_app(executable, fixture / "metadata-data", media, None) as address:
                 wait_for_server(address)
+                browser = Browser(address)
+                browser.sign_in(password)
+                browser.request("/api/maintenance/cache/maintain", 200, method="POST", token=browser.csrf(), body={})
                 with closing(sqlite3.connect(database_path)) as database:
-                    assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '142'").fetchone() == (0,)
-                    assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '144'").fetchone()[0] >= 1
+                    assert database.execute("SELECT fetched_at FROM provider_listing_cache WHERE provider = 'anilist' AND external_id = '142'").fetchone() == (old_listing,)
+                    assert database.execute("SELECT COUNT(*) FROM provider_listing_cache WHERE external_id = '144'").fetchone() == (1,)
         finally:
             service.shutdown()
             server.join(timeout=5)
@@ -1941,11 +1944,6 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
         return json.loads(browser.request(urls[index] + "/details?published=true", 200))["metadata"]
 
     refresh = base + "/metadata-refresh"
-    def expire(identifier):
-        with closing(sqlite3.connect(database_path)) as database, database:
-            database.execute("UPDATE provider_metadata_cache SET fetched_at = ? WHERE provider = 'anilist' AND external_id = ?",
-                             (int(time.time() * 1000) - 8 * 60 * 60 * 1000, str(identifier)))
-
     Browser(browser.url).request(refresh, 401)
     browser.request(refresh, 204)
     assert {source["id"] for source in json.loads(browser.request(refresh + "/sources", 200))} == {
@@ -2011,7 +2009,6 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
         "Story": "comicinfo", "Translator (English)": "anilist"}
 
     works[143] = {**works[143], "chapters": 9}
-    expire(143)
     batch = preview("all")
     north = fields(batch["rows"][0])
     south = fields(batch["rows"][1])
@@ -2053,7 +2050,6 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
 
     artwork = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/fixture.jpg"
     works[142] = {**works[142], "chapters": 15, "coverImage": {"medium": artwork}}
-    expire(142)
     cover_before = browser.request(urls[0] + "/cover", 200)
     unattended = {"seriesKeys": keys[:2], "mode": "all", "sources": ["anilist"], "unattended": True}
     browser.request(refresh, 202, method="POST", token=token, body=unattended)
@@ -2065,7 +2061,18 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
 
     resolved = {"seriesKeys": keys[:1], "mode": "missing", "sources": ["anilist"]}
     works[142] = {**works[142], "volumes": 2}
-    expire(142)
+    provider_values = urls[0] + "/metadata/provider-values/anilist/142"
+    with closing(sqlite3.connect(database_path)) as database, database:
+        database.execute("UPDATE provider_listing_cache SET fetched_at = 1 WHERE provider = 'anilist' AND external_id = '142'")
+    before = len(bulk_reads)
+    cached = json.loads(browser.request(provider_values + "?published=true", 200))
+    assert cached["metadata"]["totalChapters"] == 15 and cached["metadata"]["totalVolumes"] is None
+    browser.request(provider_values + "/refresh?published=true", 400, method="POST")
+    assert len(bulk_reads) == before
+    refreshed = json.loads(browser.request(provider_values + "/refresh?published=true", 200, method="POST", token=token))
+    assert bulk_reads[before:] == [142] and refreshed["metadata"]["totalVolumes"] == 2
+    assert details(0)["totalVolumes"] is None
+    assert json.loads(browser.request(provider_values + "?published=true", 200))["metadata"] == refreshed["metadata"]
     browser.request(refresh, 202, method="POST", token=token, body=resolved)
     batch = wait_batch("ready")
     (north_row,) = batch["rows"]
@@ -2094,12 +2101,10 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
     original_bytes = artwork_assets["/file/anilistcdn/media/manga/cover/large/fixture.jpg"]
     artwork_assets[moved_path] = original_bytes
     works[142] = {**works[142], "coverImage": {"medium": "https://s4.anilist.co" + moved_path}}
-    expire(142)
     request = {**resolved, "mode": "all", "includeArtwork": True}
     browser.request(refresh, 202, method="POST", token=token, body=request)
     assert "cover" not in fields(wait_batch("ready")["rows"][0])
     artwork_assets[moved_path] = synthetic_png(35, 65, 120, 130, 200)
-    expire(142)
     requests_before = len(cover_requests)
     browser.request(refresh, 202, method="POST", token=token, body=request)
     batch = wait_batch("ready")
@@ -6567,6 +6572,25 @@ def verify_metadata_queue(executable, fixture):
                 token = browser.csrf()
                 browser.request(root_url, 200, method="PUT", token=token,
                                 body={"path": folder["path"], "name": folder["name"], "kind": "both"})
+                moon_url = f"{LIBRARY_ROOTS}/{root}/series/{same_key}"
+                proof = json.loads(browser.request(moon_url + "/metadata/compose?published=false", 200, method="POST", token=token,
+                    body={"lead": {"provider": "anilist", "id": "26"}, "candidates": [], "mode": "single",
+                          "suggestionRevision": rescanned["revision"]}))
+                reviewed = {"title": proof["metadata"]["title"], "kind": proof["metadata"]["kind"],
+                            "providerReview": proof["reference"], "confirmSuggestion": True}
+                folder = next(item for item in browser.roots() if item["id"] == root)
+                draft = json.loads(browser.request(f"{LIBRARY_ROOTS}/{root}/import-drafts/{same_key}", 200, method="PUT", token=token,
+                    body={"importRevision": folder["importRevision"], "draft": {"selected": "anilist/26",
+                          "drafts": {"anilist/26": {"values": reviewed, "reviewFiles": rescanned["reviewFiles"]}}}}))
+                with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
+                    database.execute("UPDATE metadata_suggestion SET revision = ?, candidates = '[]' WHERE series_key = ?", (uuid4().hex, same_key))
+                reads = len(calls)
+                reviewed["reviewFiles"] = rescanned["reviewFiles"]
+                browser.request(moon_url + "/metadata", 409, method="PUT", token=token, body=reviewed)
+                published = json.loads(browser.request(moon_url + "/metadata", 200, method="PUT", token=token,
+                    body={**reviewed, "draftRevision": draft["revision"], "importRevision": folder["importRevision"]}))
+                assert published["title"] == reviewed["title"] and len(calls) == reads
+
                 beta_key = rows["Beta Shelf"]["seriesKey"]
                 gamma_key = rows["Gamma Shelf"]["seriesKey"]
                 match = {"revision": rows["Beta Shelf"]["revision"], "reference": {"provider": "anilist", "id": "23"}}
@@ -6987,6 +7011,8 @@ def verify_metadata_providers(executable, fixture):
                              {"type": "cover_art", "id": dex_cover_id, "attributes": {"fileName": dex_filename}}]}
     calls = []
     dex_reads = []
+    anilist_reads = []
+    baka_reads = []
     summary_reads = []
     dex_cover_lookups = []
     credentials = {"username": "fixture-user", "password": "fixture-password",
@@ -7044,6 +7070,7 @@ def verify_metadata_providers(executable, fixture):
             elif self.path == "/graphql":
                 if "id" in body["variables"]:
                     assert "idMal" in body["query"] and body["variables"]["id"] == 42, body
+                    anilist_reads.append(42)
                     self.respond({"data": {"Media": {"id": 42, "idMal": 17, "title": {"english": "Fixture Match"}}}})
                 else:
                     self.respond({"data": {"Page": {"media": []}}})
@@ -7115,13 +7142,14 @@ def verify_metadata_providers(executable, fixture):
             elif self.path == "/v1/series/5":
                 self.respond({**mu, "series_id": 5, "title": "Related Title"})
             elif self.path == "/v2/series/23?schema=full":
+                baka_reads.append(23)
                 self.respond({"data": baka})
             elif self.path == "/v2/series/23":
                 summary_reads.append("mangabaka")
                 # The lightweight record does not contain full metadata.
                 self.respond({"data": {key: baka[key] for key in ("id", "status", "total_chapters", "final_volume", "canonical_url")}})
             elif self.path == "/v2/series/search?limit=8&q=Unavailable":
-                self.respond({}, 429, {"Retry-After": "60"})
+                self.respond({}, 429, {"Retry-After": "4"})
             else:
                 self.respond({}, 404)
 
@@ -7419,6 +7447,7 @@ def verify_metadata_providers(executable, fixture):
                     "provider": "mangabaka", "resume": continuation}), 409)
                 owner.request(f"{endpoint}/mangabaka/99", 502)
                 owner.request(search + "?title=Fixture&root=" + root_id, 400)
+                time.sleep(4.1)
 
                 series_url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
                 links = series_url + "/provider-links"
@@ -7458,6 +7487,15 @@ def verify_metadata_providers(executable, fixture):
                 assert link_map(json.loads(owner.request(links, 200))) == {"anilist": "42", "myanimelist": "17"}
                 details = json.loads(owner.request(series_url + "/details?published=true", 200))
                 assert any(link == {"provider": "anilist", "id": "42"} for link in details["providerLinks"])
+                previous_reads = (len(anilist_reads), len(baka_reads), len(dex_reads))
+                link_review = series_url + "/metadata/review-provider-links?published=true"
+                dex_reference = {"provider": "mangadex", "id": dex_id}
+                proof = json.loads(owner.request(link_review, 200, method="POST", token=owner.csrf(),
+                    body={"lead": dex_reference, "candidates": [dex_reference]}))
+                assert proof["links"] == [dex_reference]
+                assert (len(anilist_reads), len(baka_reads), len(dex_reads)) == (*previous_reads[:2], previous_reads[2] + 1)
+                cached = json.loads(owner.request(series_url + f"/metadata/provider-values/mangadex/{dex_id}?published=true", 200))
+                assert cached["metadata"] == proof["metadata"] and len(dex_reads) == previous_reads[2] + 1
                 owner.request(links, 400, method="POST", body={"provider": "mangadex", "id": dex_id})
                 dex_links = json.loads(owner.request(links, 200, method="POST", token=owner.csrf(),
                     body={"provider": "mangadex", "id": dex_id}))
@@ -7504,8 +7542,9 @@ def verify_metadata_providers(executable, fixture):
                                            ({**dex_ref, "id": None}, {"mangabaka"}),
                                            (dex_ref, {"mangadex", "mangabaka"})):
                     owner.request(match_url, 202, method="POST", token=owner.csrf(), body=reference)
-                    row, = wait_for_provider_batch("ready")["rows"]
-                    assert {link["provider"] for link in row["links"] if link["pending"]} == pending
+                    staged_batch = wait_for_provider_batch("ready")
+                    row, = staged_batch["rows"]
+                    assert {link["provider"] for link in row["links"] if link["pending"]} == pending, staged_batch.get("error") or row
                     assert not pending.intersection(link_map(json.loads(owner.request(links, 200))))
                 selection["fields"] = {"cover": "mangadex"}
                 owner.request(apply_url, 202, method="POST", token=owner.csrf(), body={"selections": [{**selection, "link": True}]})
@@ -7613,19 +7652,19 @@ def verify_metadata_providers(executable, fixture):
                 reads = len(dex_reads)
                 with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
                     cached_at, = database.execute("""
-                        SELECT fetched_at FROM provider_metadata_cache
-                        WHERE provider = 'mangadex' AND external_id = ? AND field = 'Listing'
+                        SELECT fetched_at FROM provider_listing_cache
+                        WHERE provider = 'mangadex' AND external_id = ?
                         """, (dex_id,)).fetchone()
                 owner.request(refresh, 202, method="POST", token=owner.csrf(), body=cache_request)
                 batch = wait_for_provider_batch("ready")
-                assert len(dex_reads) == reads
+                assert len(dex_reads) == reads + 1
                 owner.request(f"{refresh}/{batch['id']}/sources/mangadex/refresh", 202, method="POST", token=owner.csrf())
                 wait_for_provider_batch("ready")
-                assert len(dex_reads) == reads + 1
+                assert len(dex_reads) == reads + 2
                 with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
                     refreshed_at, = database.execute("""
-                        SELECT fetched_at FROM provider_metadata_cache
-                        WHERE provider = 'mangadex' AND external_id = ? AND field = 'Listing'
+                        SELECT fetched_at FROM provider_listing_cache
+                        WHERE provider = 'mangadex' AND external_id = ?
                         """, (dex_id,)).fetchone()
                     assert refreshed_at > cached_at
                 with ZipFile(primary / "Other Work Ch.02.cbz", "w") as archive:

@@ -158,7 +158,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
     try {
       const selected = add && provider ? metadataReferences(provider) : [];
       const incoming = metadataReferences(item);
-      const references = [...selected, ...incoming.filter(entry => !selected.some(old => old.provider === entry.provider))];
+      const added = incoming.filter(entry => !selected.some(old => old.provider === entry.provider));
+      const references = [...selected, ...added];
       if (!references.length || add && references.length === selected.length) return;
       const response = await fetch(metadataProviderRoutes.settings);
       if (response.status === 401) { onSignedOut(); return; }
@@ -167,7 +168,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       const mode = add ? 'combined' : item.cachedSuggestion?.mode ?? settings.mode;
       const combineLists = add ? settings.combineLists : item.cachedSuggestion?.combineLists ?? settings.combineLists;
       const review = await prepareProviderReview(seriesCoverUrl(series.rootId, series.key), false, references,
-        mode, combineLists, onSignedOut, add, add ? undefined : item.cachedSuggestion);
+        mode, combineLists, onSignedOut, add, add ? undefined : item.cachedSuggestion, false, undefined,
+        add ? { refreshCandidates: added, priorReview: intakeDraft?.providerReview } : undefined);
       if (!review) return;
       const previous = add ? intakeDraft?.snapshot : undefined;
       const fields = previous?.fields;

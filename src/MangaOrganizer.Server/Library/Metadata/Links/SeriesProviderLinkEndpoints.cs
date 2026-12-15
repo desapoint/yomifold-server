@@ -72,12 +72,12 @@ internal static class SeriesProviderLinkEndpoints
 
             try
             {
-                var match = await agent.Read(id, cancellationToken);
-                if (match?.Id is not { } found || ProviderIdentities.Normalize(provider, found) is not { } primary)
+                if (ProviderIdentities.Normalize(provider, id) is not { } primary ||
+                    await LinkedCatalogMetadata.RefreshListing(store, agent, primary, cancellationToken) is not { } match)
                     return Results.NotFound();
 
                 string? failure = null;
-                return store.SaveSeriesProviderLinks(root, seriesKey.ToLowerInvariant(), work.SeriesId, primary, match.Upstream, message => failure = message)
+                return store.SaveSeriesProviderLinks(root, seriesKey.ToLowerInvariant(), work.SeriesId, primary, match.Metadata.ProviderIdentities, message => failure = message)
                     is { } saved ? Results.Ok(saved) : Results.Conflict(new
                     {
                         message = failure ?? "The series association changed. Refresh and review the provider link.",

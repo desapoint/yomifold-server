@@ -1,6 +1,6 @@
 namespace MangaOrganizer.Server;
 
-internal sealed record CacheMaintenanceResult(long Images, long ImageBytes, int ExpiredProviderEntries);
+internal sealed record CacheMaintenanceResult(long Images, long ImageBytes, int ExpiredProviderEntries = 0);
 
 internal sealed partial class LibraryStore
 {
@@ -44,13 +44,10 @@ internal sealed partial class LibraryStore
 
         command.CommandText = "DELETE FROM artwork.image AS image WHERE " + orphan;
         command.ExecuteNonQuery();
-        command.CommandText = "DELETE FROM provider_metadata_cache WHERE fetched_at <= $cutoff;";
-        command.Parameters.AddWithValue("$cutoff", (DateTimeOffset.UtcNow - ProviderMetadataFreshness).ToUnixTimeMilliseconds());
-        var expired = command.ExecuteNonQuery();
         transaction.Commit();
         command.Transaction = null;
         command.CommandText = "PRAGMA artwork.incremental_vacuum;";
         command.ExecuteNonQuery();
-        return new(images, bytes, expired);
+        return new(images, bytes);
     }
 }

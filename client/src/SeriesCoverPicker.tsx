@@ -26,6 +26,7 @@ type CoverCheck = { covers: LatestCover[]; unavailable: string[] };
 
 export type CoverPickerProps = CoverDraftProps & {
   url: string; title?: string; candidate?: Metadata; published?: boolean; fileId?: string; stage?: boolean; hideProvider?: boolean;
+  cachedProviderValues?: boolean;
   onSignedOut: () => void; onSaved: () => void; revision?: number;
 };
 
@@ -86,7 +87,7 @@ export function ChooseSeriesCover({ iconOnly, ...props }: CoverPickerProps & { i
   </>;
 }
 
-export function SeriesCoverPicker({ url, title, candidate, published, fileId, stage, hideProvider, coverDraft, onCoverDraftChange,
+export function SeriesCoverPicker({ url, title, candidate, published, fileId, stage, hideProvider, cachedProviderValues, coverDraft, onCoverDraftChange,
   onSignedOut, onSaved, revision = 0, pinActions = false, onSelectionChange }: CoverPickerProps & { pinActions?: boolean; onSelectionChange?: (choice?: CoverChoice) => void }) {
   const [options, setOptions] = useState<Options | null>(null);
   const { offset, setOffset, pageSize } = usePageOffset();
@@ -133,12 +134,13 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const draft = staging ? coverForMetadata(coverDraft, candidate) : undefined;
   const selected = selection ?? draft ?? saved;
   const linkedArtwork = useProviderArtwork(url, !!published, candidate?.providerLinks ?? [], candidate?.remoteCovers,
-    onSignedOut, staging && !hideProvider);
-  const canLoadRemote = !!published && !staging && !candidate?.sourceKey && !hideProvider;
+    onSignedOut, staging && !hideProvider && !cachedProviderValues);
+  const canCheckRemote = !!published && !staging && !candidate?.sourceKey && !hideProvider;
+  const canLoadRemote = canCheckRemote && !cachedProviderValues;
   const remoteCovers = hideProvider ? [] : staging && candidate?.providerLinks?.length ?
     [...(candidate.remoteCovers ?? []).filter(cover => candidate.providerLinks?.some(link => link.provider === cover.provider && link.id === cover.id)),
       ...linkedArtwork.covers.filter(cover => !candidate.remoteCovers?.some(known => known.provider === cover.provider && known.id === cover.id))]
-    : candidate?.remoteCovers ?? (canLoadRemote ? checked?.covers.map(item => item.cover) : undefined) ?? linkedCovers ?? [];
+    : (canCheckRemote ? checked?.covers.map(item => item.cover) : undefined) ?? candidate?.remoteCovers ?? linkedCovers ?? [];
   const remoteKey = selected?.kind === 'provider' || selected?.kind === 'remote' ? selected.source : remoteCovers[0]?.provider ?? candidate?.coverSource;
   const remote = remoteCovers.find(cover => cover.provider === (remotePreview ?? remoteKey)) ??
     (selected?.kind === 'provider' && !remotePreview ? selected.preview : undefined) ?? remoteCovers[0];
@@ -192,7 +194,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   }
 
   async function checkLatest() {
-    if (!canLoadRemote || checking || busy || coverRequest.current) return;
+    if (!canCheckRemote || checking || busy || coverRequest.current) return;
     const request = new AbortController();
     coverRequest.current = request;
     setChecking(true);
@@ -311,7 +313,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
           className="max-w-full whitespace-normal" aria-expanded={browseRemote} onClick={() => setBrowseRemote(value => !value)}>
           {browseRemote ? 'Hide remote covers' : 'Browse remote covers'}
         </Button>}
-        {canLoadRemote &&
+        {canCheckRemote &&
           <Button variant="ghost" size="compact" icon={RefreshCw} className="max-w-full whitespace-normal" disabled={busy || checking}
             onClick={() => void checkLatest()}>{checking ? 'Checking providers…' : 'Check for updated covers'}</Button>}
         {provider && choiceStatus(provider) && <span className="text-xs font-medium text-accent-readable">{choiceStatus(provider)}</span>}

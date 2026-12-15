@@ -270,14 +270,15 @@ export function cachedGroupMetadata(group: { members: MetadataCandidate[]; previ
 }
 
 export async function prepareProviderReview(url: string, published: boolean, candidates: ProviderReference[],
-  mode: 'single' | 'combined', combineLists: boolean, onSignedOut: () => void, ordered = false, cached?: CachedSuggestion, display = false, signal?: AbortSignal) {
+  mode: 'single' | 'combined', combineLists: boolean, onSignedOut: () => void, ordered = false, cached?: CachedSuggestion, display = false, signal?: AbortSignal,
+  extension?: { refreshCandidates: ProviderReference[]; priorReview?: string }) {
   const references = candidates.map(({ provider, id }) => ({ provider, id }));
   const lead = references[0];
   if (!lead) throw new Error('Choose a metadata source.');
   const response = await fetch(url + '/metadata/compose?published=' + published + (display ? '&display=true' : ''), {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     body: JSON.stringify({ lead, candidates: references, mode, combineLists, ordered,
-      suggestionRevision: cached?.revision, automaticOnly: cached?.automaticOnly }),
+      suggestionRevision: cached?.revision, automaticOnly: cached?.automaticOnly, ...extension }),
   });
   if (response.status === 401) { onSignedOut(); return null; }
   if (!response.ok) {
@@ -289,6 +290,34 @@ export async function prepareProviderReview(url: string, published: boolean, can
   return { ...result, metadata: { ...result.metadata, sourceKey, coverSource: result.coverSource,
     remoteCovers: result.covers, references, providerLinks: result.links, cachedSuggestion: cached,
     sourceLabel: mode === 'combined' && candidates.length > 1 ? 'Combined metadata' : providerNames[lead.provider] ?? lead.provider } };
+}
+
+export async function readProviderValues(url: string, published: boolean, link: ProviderIdentity, onSignedOut: () => void,
+  refresh = false, signal?: AbortSignal): Promise<ProviderReview | null> {
+  const listing = `${url}/metadata/provider-values/${encodeURIComponent(link.provider)}/${encodeURIComponent(link.id)}`;
+  const response = await fetch(`${listing}${refresh ? '/refresh' : ''}?published=${published}`, refresh ? {
+    method: 'POST', signal, headers: { 'X-CSRF-Token': await getCsrfToken() },
+  } : { signal });
+  if (response.status === 401) { onSignedOut(); return null; }
+  if (response.status === 204) return null;
+  if (!response.ok) {
+    const error = await response.json().catch(() => null) as { message?: string } | null;
+    throw new Error(error?.message ?? (refresh ? 'Could not refresh provider metadata.' : 'Could not load cached provider metadata.'));
+  }
+  return await response.json() as ProviderReview;
+}
+
+export async function reviewProviderLinks(url: string, published: boolean, lead: MetadataCandidate, candidates: ProviderIdentity[], onSignedOut: () => void) {
+  const response = await fetch(`${url}/metadata/review-provider-links?published=${published}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    body: JSON.stringify({ lead: { provider: lead.provider, id: lead.id }, candidates }),
+  });
+  if (response.status === 401) { onSignedOut(); return null; }
+  if (!response.ok) {
+    const error = await response.json().catch(() => null) as { message?: string } | null;
+    throw new Error(error?.message ?? 'Could not review the selected provider links.');
+  }
+  return await response.json() as ProviderReview;
 }
 
 export function useProviderArtwork(url: string, published: boolean, links: ProviderIdentity[],

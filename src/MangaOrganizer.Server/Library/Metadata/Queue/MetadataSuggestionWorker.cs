@@ -6,17 +6,10 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, RankedMetadat
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var nextCacheCleanup = DateTimeOffset.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                var now = DateTimeOffset.UtcNow;
-                if (now >= nextCacheCleanup)
-                {
-                    store.RemoveExpiredProviderMetadata(now);
-                    nextCacheCleanup = now.AddMinutes(15);
-                }
                 if (store.NextMetadataSuggestion() is { } work)
                     await LookUp(work, stoppingToken);
             }

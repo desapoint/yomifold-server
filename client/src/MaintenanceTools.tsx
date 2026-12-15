@@ -67,9 +67,9 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
   async function maintainCaches() {
     setPending('cache');
     try {
-      const outcome = await request<{ images: number; imageBytes: number; expiredProviderEntries: number }>('cache/maintain', {});
+      const outcome = await request<{ images: number; imageBytes: number }>('cache/maintain', {});
       if (outcome) {
-        notify('success', `Removed ${outcome.images} unreferenced images (${formatSize(outcome.imageBytes)} stored) and ${outcome.expiredProviderEntries} expired provider cache entries.`);
+        notify('success', `Removed ${outcome.images} unreferenced images (${formatSize(outcome.imageBytes)} stored).`);
         onChanged();
       }
     } catch (reason) {
@@ -147,7 +147,7 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
     </section>
     <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-artwork">
       <SectionHeader id="maintenance-artwork" title="Cache maintenance" />
-      <p className="m-0 text-sm text-muted">Remove unreferenced images and expired provider entries without clearing active artwork. Updates do not run this action.</p>
+      <p className="m-0 text-sm text-muted">Remove unreferenced images from the artwork cache.</p>
       <Button icon={Image} variant="secondary" className="justify-self-start" disabled={!roots || pending !== null || scanActive}
         onClick={() => void maintainCaches()}>Maintain caches</Button>
       <p className="m-0 text-sm text-muted">Clear stored cover images. Scanning the source folders rebuilds the cache.</p>

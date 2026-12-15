@@ -221,7 +221,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                     if (source.Info.Id == "combined" && CompareCombined(batch)) continue;
                     try
                     {
-                        if (await ReadSource(source, original, cancellationToken, lead: batch.Lead,
+                        if (await ReadSource(source, original, cancellationToken, refresh: batch.Mode == "all", lead: batch.Lead,
                             priority: Priority(batch)) is { } reading) readings[source.Info.Id] = reading;
                     }
                     catch (MetadataLookupException error) { errors.Add(error.Message); }
@@ -254,10 +254,10 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
 
     private async ValueTask<MetadataSourceReading?> ReadSource(ILibraryMetadataSource source, LinkedMetadata original,
         CancellationToken cancellationToken, bool refresh = false, string? lead = null,
-        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive, bool cachedOnly = false)
     {
         ValueTask<MetadataSourceReading?> Read(CancellationToken token) => !IsAvailable(source.Info.Id) ? ValueTask.FromResult<MetadataSourceReading?>(null) :
-            source is CombinedLibraryMetadata combined ? combined.ReadWithLead(original, lead, token, refresh, priority) :
+            source is CombinedLibraryMetadata combined ? combined.ReadWithLead(original, lead, token, refresh, priority, cachedOnly) :
                 source.Read(original, token, refresh, priority);
         try
         {
@@ -286,11 +286,11 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
             var changed = match.Id is { } id && id != originalId;
             if (changed) proposal.Links[match.Provider] = new(match.Provider, originalId, match.Id);
             else proposal.Links.Remove(match.Provider);
-            var reviewed = await ReadProposalSource(batch, proposal, registry[match.Provider], cancellationToken);
+            var reviewed = await ReadProposalSource(batch, proposal, registry[match.Provider], cancellationToken, refresh: changed);
             if (changed && !reviewed)
                 throw new MetadataLookupException("The selected listing did not return metadata.");
             if (batch.Sources.Length == 1 && batch.Sources[0].Info.Id == "combined")
-                await ReadProposalSource(batch, proposal, registry["combined"], cancellationToken);
+                await ReadProposalSource(batch, proposal, registry["combined"], cancellationToken, cachedOnly: true);
             await PublishProposal(batch, match.Key, proposal, cancellationToken, priority: ProviderRequestPriority.Interactive);
         }
         catch (MetadataLookupException error)
@@ -350,13 +350,13 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
 
     private async Task<bool> ReadProposalSource(Batch batch, Proposal proposal, ILibraryMetadataSource source,
         CancellationToken cancellationToken, bool refresh = false,
-        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive, bool cachedOnly = false)
     {
         var work = proposal.Original;
         if (proposal.Links.Count > 0)
             work = work with { ProviderLinks = (work.ProviderLinks ?? []).Where(item => !proposal.Links.ContainsKey(item.Provider))
                 .Concat(proposal.Links.Values.Select(link => new ProviderIdentity(link.Provider, link.Id!))).ToArray() };
-        var reading = await ReadSource(source, work, cancellationToken, refresh, batch.Lead, priority);
+        var reading = await ReadSource(source, work, cancellationToken, refresh, batch.Lead, priority, cachedOnly);
         if (reading is null) proposal.Sources.Remove(source.Info.Id);
         else proposal.Sources[source.Info.Id] = reading;
         return reading is not null;

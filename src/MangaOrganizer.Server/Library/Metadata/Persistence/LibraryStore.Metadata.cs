@@ -455,7 +455,7 @@ internal sealed partial class LibraryStore
         bool composedReview = false, bool clearMetadata = false, ProviderLinkEdit[]? linkEdits = null,
         IReadOnlyDictionary<string, SeriesMetadata[]>? fieldReviews = null, string[]? genres = null, EditablePublicationFacts? publicationFacts = null,
         string? suggestionRevision = null, string[]? suggestionProviders = null, bool attachExisting = false,
-        Action<string>? reportFailure = null, string? releaseBatch = null)
+        Action<string>? reportFailure = null, string? releaseBatch = null, string? savedDraftReview = null)
     {
         using var database = OpenCoverDatabase();
         if (suggestionRevision is not null) database.DefaultTimeout = 2;
@@ -474,7 +474,9 @@ internal sealed partial class LibraryStore
             return Reject("SERIES_NOT_FOUND: The selected series is no longer in this inventory view. Refresh the list and select the current group.");
         if (GroupHasActiveIntakeTransfer(command))
             return Reject("TRANSFER_IN_PROGRESS: This series has an active file transfer. Wait for it to finish, then refresh and review again.");
-        if (suggestionRevision is not null && (published || !MatchesSuggestionRevision(command, suggestionRevision, suggestionProviders)))
+        var usesSavedDraft = !published && IsSavedDraftReview(command, draftRevision, savedDraftReview);
+        if (suggestionRevision is not null && (published || !usesSavedDraft &&
+                !MatchesSuggestionRevision(command, suggestionRevision, suggestionProviders)))
             return Reject("SUGGESTION_REVISION_CHANGED: The selected cached metadata suggestion is no longer valid. Search or review the latest suggestions again.");
         if (!published && !BindReviewedFiles(command, reviewFiles))
             return Reject("REVIEWED_FILES_CHANGED: None of the reviewed file/content identities still match this group. Refresh Import and review the files again.");
@@ -489,6 +491,8 @@ internal sealed partial class LibraryStore
 
         if (existingSuggestionWork is { } existingWork)
         {
+            if (usesSavedDraft)
+                return Reject("EXISTING_WORK_REQUIRES_REVIEW: A Library series already uses this provider listing. Review the attachment before using its saved metadata.");
             if (GroupHasActiveDeletion(command))
                 return Reject("DELETION_IN_PROGRESS: Wait for the deletion to finish, then refresh Import.");
             if (!MatchesAttachmentDraftRevision(command, draftRevision))

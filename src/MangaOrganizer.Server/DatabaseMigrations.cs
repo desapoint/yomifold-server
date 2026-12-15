@@ -122,6 +122,7 @@ internal static class DatabaseMigrations
         new("0108-simple-chapter-continuation", (_, command, _) => LibraryStore.CreateSimpleChapterMappingTriggers(command)),
         new("0109-recheck-chapter-editions", (_, command, _) => LibraryStore.CreateMappingEditionTriggers(command)),
         new("0110-mobile-catalog-version"),
+        new("0111-retain-provider-listings"),
     ];
 
     public static int Apply(string dataDirectory)

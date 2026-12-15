@@ -78,6 +78,7 @@ def drop_work_crosswalk_schema(database):
     drop_reading_summary_schema(database)
     database.execute("ALTER TABLE series_cover_preference DROP COLUMN source_sha256")
     database.execute("DROP TABLE provider_metadata_cache")
+    database.execute("DROP TABLE provider_listing_cache")
     legacy_chapters = (MIGRATIONS / "0036-canonical-chapters.sql").read_text(encoding="utf-8")
     legacy_coverage = legacy_chapters.split("CREATE VIEW canonical_legacy_coverage AS", 1)[1].split("CREATE VIEW existing_chapter_labels", 1)[0]
     database.executescript("""
@@ -547,7 +548,8 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
                 """, (provider, provider, provider))
         db.execute("""
             INSERT INTO provider_metadata_cache(series_id, provider, field, external_id, fetched_at, value)
-            VALUES ('mangabaka', 'mangabaka', 'Listing', '1', 1, '{}'), ('anilist', 'anilist', 'Listing', '2', 1, '{}');
+            VALUES ('mangabaka', 'mangabaka', 'Listing', '1', 1, '{}'), ('anilist', 'anilist', 'Listing', '2', 1, '{}'),
+                   ('manual', 'anilist', 'Listing', '2', 2, '{"newest":true}');
             """)
         db.execute("""
             INSERT INTO series_release_metadata(series_id, volume, chapter, title, summary)
@@ -570,7 +572,10 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
             SELECT id, total_volumes, json_extract(field_origins, '$.volumes.Source'), json_extract(provider_details, '$.FinalVolumeLabel')
             FROM series_metadata ORDER BY id;
             """).fetchall() == [("anilist", 7, "anilist", None), ("mangabaka", None, None, "7"), ("manual", 7, "manual", None)]
-        assert db.execute("SELECT provider FROM provider_metadata_cache").fetchall() == [("anilist",)]
+        assert db.execute("SELECT provider, external_id, fetched_at, value FROM provider_listing_cache").fetchall() == [
+            ("anilist", "2", 2, '{"newest":true}'),
+        ]
+        assert db.execute("SELECT count(*) FROM provider_metadata_cache").fetchone() == (0,)
         assert db.execute("SELECT title, summary, title_source FROM series_release_metadata WHERE series_id = 'manual'").fetchall() == [
             ("Saved chapter title", "Saved chapter summary", None),
         ]

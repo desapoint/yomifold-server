@@ -13,7 +13,7 @@ internal sealed record MetadataChange(string? Title, string? Kind, string? Alter
     StaffCreditChange?[]? Staff = null, long? ImportRevision = null, string? DraftRevision = null, string? ProviderReview = null,
     bool ClearMetadata = false, ProviderLinkEdit?[]? ProviderLinks = null, Dictionary<string, string[]>? FieldReviews = null,
     string?[]? Genres = null, EditablePublicationFacts? PublicationFacts = null, bool ConfirmSuggestion = false, MetadataTitleVariant?[]? TitleVariants = null,
-    string? ReleaseBatch = null);
+    string? ReleaseBatch = null, string? CoverReview = null);
 internal sealed record EditablePublicationFacts(string? Format, string? Country, int? StartYear, int? EndYear)
 {
     internal bool IsValid => Format is not { Length: > 64 } && Country is not { Length: > 20 } &&
@@ -243,9 +243,17 @@ internal static class MetadataEndpoints
                     var effective = edit is null ? linkEdits is null ? reviewLink ?? currentLink : currentLink : edit.Id;
                     if (effective != coverId)
                         return Results.Conflict(new { message = "The provider link for this cover changed. Choose a cover again." });
-                    var verified = reviewedCovers?.FirstOrDefault(item => item.Provider == provider && item.Id == coverId);
+                    ReviewedProviderCover? verified = null;
+                    if (change.CoverReview is { } coverReview)
+                    {
+                        try { verified = ReadReview(coverReview).Covers?.FirstOrDefault(item => item.Provider == provider && item.Id == coverId); }
+                        catch (Exception invalidReview) when (invalidReview is JsonException or CryptographicException) { }
+                        if (verified is null) return Results.Conflict(new { message = "Review the selected provider cover again before saving." });
+                    }
+                    verified ??= reviewedCovers?.FirstOrDefault(item => item.Provider == provider && item.Id == coverId);
                     if (verified is null && edit?.Review is { } linkReview)
                         verified = tokens.GetValueOrDefault(linkReview)?.Covers?.FirstOrDefault(item => item.Provider == provider && item.Id == coverId);
+                    verified ??= store.ReadCachedProviderMetadata(identity)?.Cover;
                     if (verified is null)
                     {
                         try { verified = await ProviderCoverEndpoints.Read(catalog, identity, cancellationToken); }
@@ -268,7 +276,7 @@ internal static class MetadataEndpoints
                 linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts,
                 suggestionRevision: cachedReview?.SuggestionRevision, suggestionProviders: cachedReview?.SuggestionProviders,
                 attachExisting: change.ConfirmSuggestion || attachExisting, reportFailure: message => failure = message,
-                releaseBatch: change.ReleaseBatch) is { } saved
+                releaseBatch: change.ReleaseBatch, savedDraftReview: change.ProviderReview) is { } saved
                 ? Results.Ok(saved)
                 : change.ProviderReview is not null || linkEdits is { Length: > 0 } || change.ImportRevision is not null ||
                     cover is not null || change.ReviewFiles is not null

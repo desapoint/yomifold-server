@@ -9,28 +9,34 @@ internal sealed class LinkedCatalogMetadata(IRemoteMetadataProvider provider, st
     {
         if (!MetadataProviderSettings.IsEnabled(store, provider.Id) ||
             current.ProviderLinks?.FirstOrDefault(link => link.Provider == provider.Id) is not { } linked) return null;
-        return await ReadLinked(store, provider, current.Id, linked, refresh, cancellationToken, priority);
+        return await ReadLinked(store, provider, linked, refresh, cancellationToken, priority);
     }
 
     internal static async Task<MetadataSourceReading?> ReadLinked(LibraryStore store, IRemoteMetadataProvider provider,
-        string seriesId, ProviderIdentity linked, bool refresh, CancellationToken cancellationToken,
+        ProviderIdentity linked, bool refresh, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         if (!provider.IsValidId(linked.Id)) return null;
-        var observed = DateTimeOffset.UtcNow;
         var titleOrder = store.ReadMetadataProviderConfiguration().PreferredTitles;
-        if (!refresh && store.ReadRecentProviderMetadata(seriesId, linked, observed) is { Metadata.TitleVariants: not null } cached)
-            return cached with { Metadata = MetadataTitlePreferences.Apply(cached.Metadata, titleOrder) };
-        if (await provider.ReadForRefresh(linked.Id, cancellationToken, refresh, priority) is not { Id: { } id } candidate ||
+        var reading = (refresh ? null : store.ReadCachedProviderMetadata(linked)) ??
+            await RefreshListing(store, provider, linked, cancellationToken, priority);
+        return reading is null ? null : reading with { Metadata = MetadataTitlePreferences.Apply(reading.Metadata, titleOrder) };
+    }
+
+    internal static async Task<MetadataSourceReading?> RefreshListing(LibraryStore store, IRemoteMetadataProvider provider,
+        ProviderIdentity linked, CancellationToken cancellationToken, ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
+    {
+        var observed = DateTimeOffset.UtcNow;
+        if (await provider.ReadForRefresh(linked.Id, cancellationToken, refresh: true, priority: priority) is not { Id: { } id } candidate ||
             ProviderIdentities.Normalize(candidate.Provider, id) != linked) return null;
         var observedAt = candidate.ListingOrigin.ObservedAt ?? observed;
         var reading = ToReading(candidate with { Origin = candidate.ListingOrigin with { ObservedAt = observedAt } });
-        store.CacheProviderMetadata(seriesId, linked, reading, observedAt);
-        return reading with { Metadata = MetadataTitlePreferences.Apply(reading.Metadata, titleOrder) };
+        store.CacheProviderMetadata(linked, reading, observedAt);
+        return reading;
     }
 
     internal static MetadataSourceReading ToReading(CatalogMetadataMatch candidate) =>
-        new(candidate.Metadata, candidate.ListingOrigin, ReviewedProviderCover.From(candidate));
+        new(candidate.Metadata with { ProviderIdentities = candidate.Upstream }, candidate.ListingOrigin, ReviewedProviderCover.From(candidate));
 }
 
 internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadataCatalog catalog) : ILibraryMetadataSource
@@ -43,7 +49,7 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
         ReadWithLead(current, null, cancellationToken, refresh, priority);
 
     internal async ValueTask<MetadataSourceReading?> ReadWithLead(LinkedMetadata current, string? lead, CancellationToken cancellationToken, bool refresh = false,
-        ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
+        ProviderRequestPriority priority = ProviderRequestPriority.Interactive, bool cachedOnly = false)
     {
         var configuration = store.ReadMetadataProviderConfiguration();
         var sources = new List<MetadataSourceReading>();
@@ -59,7 +65,9 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
             if (link is null || catalog.Find(preference.Id) is not { } provider || !provider.IsValidId(link.Id)) continue;
             try
             {
-                if (await LinkedCatalogMetadata.ReadLinked(store, provider, current.Id, link, refresh, cancellationToken, priority) is { } reading)
+                var reading = cachedOnly ? store.ReadCachedProviderMetadata(link)
+                    : await LinkedCatalogMetadata.ReadLinked(store, provider, link, refresh, cancellationToken, priority);
+                if (reading is not null)
                     sources.Add(reading);
             }
             catch (MetadataLookupException error) { failure ??= error; }

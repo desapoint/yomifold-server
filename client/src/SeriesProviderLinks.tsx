@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { getCsrfToken } from './api';
 import { ROOTS_URL } from './library';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
-import { prepareProviderReview } from './MetadataSearch';
+import { reviewProviderLinks } from './MetadataSearch';
 import type { ProviderLinkEdit } from './MetadataSearch';
 import { Button, Modal } from './ui';
 
@@ -75,8 +75,8 @@ export function SeriesProviderLinks({ rootId, seriesKey, title, onSignedOut, onC
       </ul> : <p className="m-0 text-sm text-muted">This series has no provider links yet.</p>}
       {!readOnly && <Button variant="secondary" icon={Search} className="justify-self-start" onClick={() => setSearchOpen(true)}>Search providers</Button>}
       {!readOnly && searchOpen && <ProviderLinkSearch title={title} links={links} onSignedOut={onSignedOut} onClose={() => setSearchOpen(false)}
-        prepare={candidate => prepareProviderReview(url.slice(0, -'/provider-links'.length), true,
-          [candidate], 'single', false, onSignedOut)}
+        prepare={(candidate, selected) => reviewProviderLinks(url.slice(0, -'/provider-links'.length), true,
+          candidate, selected, onSignedOut)}
         onPick={async (_, review, selected) => {
           await applyEdits(selected.map(link => ({ ...link, expected: links.find(old => old.provider === link.provider)?.id ?? null, review: review.reference })));
         }} />}
