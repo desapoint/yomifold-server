@@ -128,7 +128,7 @@ export function useBulkFileCoverage(rootId: string, published: boolean, onSigned
   return { drafts, busy, suggesting, update, apply, suggest, start: () => setDrafts(new Map()), cancel };
 }
 
-export function BulkCoverageRow({ file, editor }: { file: CoverageFile; editor: ReturnType<typeof useBulkFileCoverage> }) {
+export function BulkCoverageRow({ file, editor, mappedCoverage }: { file: CoverageFile; editor: ReturnType<typeof useBulkFileCoverage>; mappedCoverage?: string }) {
   const { coverage, contentId, relativePath } = file;
   const draft = contentId ? editor.drafts?.get(contentId) : undefined;
   const editable = coverage;
@@ -137,6 +137,7 @@ export function BulkCoverageRow({ file, editor }: { file: CoverageFile; editor: 
     @[40rem]:grid-cols-[minmax(0,1fr)_7rem_minmax(10rem,1fr)]">
     <div className="grid min-w-0 gap-0.5 self-center">
       <code className="text-sm wrap-anywhere">{relativePath}</code>
+      {mappedCoverage && <span className="text-xs text-muted">Mapped coverage · {mappedCoverage}</span>}
       {draft && <span className="text-xs text-accent-readable">{draft.suggested ? 'Suggested from filename' : 'Edited'}</span>}
     </div>
     {editable ? <>

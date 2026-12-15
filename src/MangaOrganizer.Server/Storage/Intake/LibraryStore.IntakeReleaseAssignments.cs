@@ -20,7 +20,8 @@ internal sealed record IntakeReleaseChoice(string FileId, string ContentId, stri
 internal sealed record IntakeReleaseOption(string Id, string Name);
 internal sealed record IntakeReleaseFile(string FileId, string ContentId, string Path, string Choice, string? ReleaseId, string? NewName);
 internal sealed record IntakeReleaseView(IntakeReleaseOption[] Releases, IntakeReleaseFile[] Files);
-internal sealed record PublicationSourceAssignment(string FileId, string ReleaseId, bool Mapped);
+internal sealed record PublicationSourceAssignment(string FileId, string ReleaseId, bool Mapped,
+    [property: System.Text.Json.Serialization.JsonIgnore] string ContentId);
 
 internal sealed partial class LibraryStore
 {
@@ -248,14 +249,14 @@ internal sealed partial class LibraryStore
                 SELECT 1 FROM publication_release_page pages
                 JOIN reader_page_manifest manifest ON manifest.content_id = pages.content_id
                     AND manifest.fingerprint = pages.manifest AND manifest.page_revision = $pagePolicy
-                WHERE pages.release_id = scoped.release_id AND pages.content_id = scoped.content_id)
+                WHERE pages.release_id = scoped.release_id AND pages.content_id = scoped.content_id), scoped.content_id
             FROM scoped;
             """;
         command.Parameters.AddWithValue("$includeDefault", includeDefault);
         command.Parameters.AddWithValue("$pagePolicy", BookReader.PageRevision);
         using var rows = command.ExecuteReader();
         var result = new List<PublicationSourceAssignment>();
-        while (rows.Read()) result.Add(new(rows.GetString(0), rows.GetString(1), rows.GetBoolean(2)));
+        while (rows.Read()) result.Add(new(rows.GetString(0), rows.GetString(1), rows.GetBoolean(2), rows.GetString(3)));
         return result;
     }
 }

@@ -120,6 +120,7 @@ internal static class DatabaseMigrations
         new("0106-page-review"),
         new("0107-reader-visible-page-counts", (database, command, _) => LibraryStore.BackfillPageReviewProjections(database, command.Transaction!)),
         new("0108-simple-chapter-continuation", (_, command, _) => LibraryStore.CreateSimpleChapterMappingTriggers(command)),
+        new("0109-recheck-chapter-editions", (_, command, _) => LibraryStore.CreateMappingEditionTriggers(command)),
     ];
 
     public static int Apply(string dataDirectory)

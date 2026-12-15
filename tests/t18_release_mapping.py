@@ -407,7 +407,7 @@ def verify_visible_counts_upgrade(executable, fixture):
         cache.execute("ALTER TABLE image DROP COLUMN thumbnail_etag")
 
     run_migrations(executable, data)
-    verified_snapshot(data, 106, 108)
+    verified_snapshot(data, 106, 109)
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
         assert database.execute("SELECT page_index, page_count, revision FROM reading_progress").fetchall() == physical
         assert database.execute("SELECT physical_count, visible_count FROM reader_review_projection").fetchall() == [(6, 3)]
@@ -606,6 +606,121 @@ def verify_simple_continuation(executable, fixture):
     print("Simple mapping persisted a cross-volume chapter, honored a removed start and ending, and shared exact pages with Web and Yomi.")
 
 
+def verify_shared_release_editor(executable, fixture):
+    primary = fixture / "media" / "primary"
+    folder = primary / "Shared Story"
+    folder.mkdir(parents=True)
+    for volume in (1, 2):
+        write_archive(folder / f"Shared Story Vol.0{volume}.cbz", [(f"{page:02}.png", volume * 10 + page) for page in range(5)])
+    password = uuid4().hex
+    with start_app(executable, fixture / "data", primary.parent, password) as url:
+        wait_for_server(url)
+        owner = Browser(url)
+        owner.sign_in(password)
+        root = owner.roots()[0]["id"]
+        owner.scan(root)
+        first, second = sorted(owner.files(root, "?view=all")["items"], key=lambda file: file["relativePath"])
+        series = first["seriesKey"]
+        base = f"{LIBRARY_ROOTS}/{root}/series/{series}"
+        endpoint = base + "/release-layouts"
+
+        def get(route):
+            return json.loads(owner.request(route, 200))
+
+        def write(route, data, method="PUT", status=200):
+            result = owner.request(route, status, method=method, token=owner.csrf(), body=data)
+            return json.loads(result) if result else None
+
+        def tag(file, edition, language):
+            path = f"/api/releases/{root}/files/{file['id']}"
+            write(path, {"contentId": file["contentId"], "edition": edition, "language": language,
+                         "revision": get(path)["tags"]["revision"]}, status=204)
+
+        def review(file, marks):
+            path = f"{endpoint}/page-review/{file['contentId']}?file={file['id']}"
+            data = get(path)["review"]
+            write(path, {"manifest": data["manifest"], "revision": data["revision"], "marks": marks})
+            return data["manifest"]
+
+        write(base + "/metadata", {"title": "Shared Story", "kind": "manga"})
+        tag(first, "Regular", "en")
+        tag(second, "Deluxe", "ja")
+        first_manifest = review(first, [{"index": 0, "chapter": "2"}, {"index": 3, "chapter": "3"}])
+        second_manifest = review(second, [{"index": 0, "skippedStart": True}, {"index": 2, "chapter": "4", "chapterEnd": 4}])
+        assert get(endpoint + "/page-review/mapping")["joins"] == []
+
+        release = get(endpoint)[0]["id"]
+        route = f"{endpoint}/{release}"
+        draft = get(route)["layout"]
+        second_start = next(item for item in draft["items"] if item.get("label") == "4" and item["kind"] == "chapter")
+
+        def simple(layout, file, manifest, action, index, **options):
+            return write(route + "/simple-edit", {"layout": layout, "file": file["id"], "content": file["contentId"],
+                                                  "manifest": manifest, "action": action, "index": index, **options}, "POST")
+
+        assert {"volume": "1", "chapter": "3", "startOnly": True} in get(route + "/file-coverage")[first["contentId"]]
+        # Removing a boundary in the draft must never silently merge Deluxe pages into Regular.
+        removed = simple(draft, second, second_manifest, "remove", 2)
+        assert all(item.get("parentId") != second_start["id"] for item in removed["items"])
+        regular_start = next(item for item in removed["items"] if item.get("label") == "3" and item["kind"] == "chapter")
+        assert all(item["page"]["contentId"] == first["contentId"] for item in removed["items"] if item.get("parentId") == regular_start["id"])
+        assert get(route)["revision"] == 0
+
+        tag(second, "Regular", "en")
+        # Saving a mark makes the legacy resolution current and simulates an existing reviewed library.
+        review(second, [{"index": 0, "skippedStart": True}, {"index": 2, "chapter": "4", "chapterEnd": 4}])
+        assert len(get(endpoint + "/page-review/mapping")["joins"]) == 1
+        old_reader = f"/api/reader/{first['contentId']}?root={root}&series={series}&file={first['id']}"
+        legacy = get(old_reader + "&bounded=true&chapter=3&volume=1")
+        assert legacy["pageCount"] == 4
+        write(legacy["mapping"]["endpoint"] + "/progress" + legacy["mapping"]["query"],
+              {"pageIndex": 2, "baseRevision": 0, "updateId": str(uuid4()), "scrollOffset": 13})
+        draft = get(route)["layout"]
+        chapter = next(item["id"] for item in draft["items"] if item.get("label") == "3" and item["kind"] == "chapter")
+        coverage = get(route + "/file-coverage")
+        assert {"volume": "1", "chapter": "3", "startOnly": False} in coverage[second["contentId"]], coverage
+        edited = simple(draft, first, first_manifest, "hide", 4)
+        saved = write(route, {"layout": edited, "revision": 0})
+        saved_layout = get(route)["layout"]
+        assert saved["revision"] == 1 and len(saved_layout["items"]) == len(draft["items"])
+        assert any(item.get("extra") and item.get("page", {}).get("index") == 4 and
+                   item["page"]["contentId"] == first["contentId"] for item in saved_layout["items"])
+        assert get(route + "/file-coverage")[second["contentId"]] == coverage[second["contentId"]]
+        # The physical page at the old offset survives a hidden page and the change of layout identity.
+        projected = get(old_reader + f"&release={release}&node={chapter}")
+        assert projected["pageCount"] == 3 and projected["progress"]["pageIndex"] == 1, projected
+        assert projected["progress"]["scrollOffset"] == 13, projected
+        alternate = f"{endpoint}/{uuid4().hex}"
+        alternate_volume, alternate_page = uuid4().hex, uuid4().hex
+        write(alternate, {"revision": 0, "layout": {"name": "Alternate", "items": [
+            {"id": alternate_volume, "kind": "volume", "label": "2"},
+            {"id": alternate_page, "kind": "page", "parentId": alternate_volume,
+             "page": {"contentId": second["contentId"], "manifest": second_manifest, "index": 0}},
+        ]}})
+        row, = get(alternate + "/file-coverage")[second["contentId"]]
+        assert row["volume"] == "2" and row.get("chapter") is None and not row["startOnly"], row
+        write(base + "/coverage?published=true", {"contentId": second["contentId"], "volume": "2", "chapters": ["4", "5"]}, status=204)
+        write(base + "/edition-volumes?published=true", {"edition": "Regular", "volume": "2", "chapters": ["4", "5", "6"],
+                                                        "contentIds": [second["contentId"]]}, status=204)
+        verified = get(alternate + "/file-coverage")[second["contentId"]]
+        assert {row["chapter"] for row in verified if row.get("verifiedVolume")} == {"4", "5"}, verified
+        # An unconfirmed chapter start stays visible in the editor. The reader groups its page with the rest of the volume.
+        open_chapter = uuid4().hex
+        alternate_layout = get(alternate)["layout"]
+        alternate_layout["items"] += [{"id": open_chapter, "kind": "chapter", "label": "7", "open": True,
+                                        "parentId": alternate_volume},
+                                       *({"id": uuid4().hex, "kind": "page", "parentId": open_chapter if index == 1 else alternate_volume,
+                                          "page": {"contentId": second["contentId"], "manifest": second_manifest, "index": index}}
+                                         for index in range(1, 5))]
+        write(alternate, {"revision": 1, "layout": alternate_layout})
+        alternate_id = alternate.split("/")[-1]
+        reading = get(f"/api/reader/{second['contentId']}?root={root}&series={series}&file={second['id']}&release={alternate_id}")
+        assert reading["pageCount"] == 5 and reading["mapping"].get("chapter") is None, reading
+        assert {"volume": "2", "chapter": "7", "startOnly": True} in get(alternate + "/file-coverage")[second["contentId"]]
+        assert get(route)["revision"] == 1
+    print("Shared release edits preserve legacy physical progress and block automatic joins across editions.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
@@ -616,3 +731,4 @@ if __name__ == "__main__":
         verify_visible_counts_upgrade(str(args.app.resolve()), Path(directory) / "visible-counts")
         verify_atomic_review_renumber(str(args.app.resolve()), Path(directory) / "chapter-rename")
         verify_simple_continuation(str(args.app.resolve()), Path(directory) / "chapter-continuation")
+        verify_shared_release_editor(str(args.app.resolve()), Path(directory) / "shared-release")

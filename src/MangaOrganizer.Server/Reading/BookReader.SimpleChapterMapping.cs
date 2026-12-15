@@ -102,6 +102,7 @@ internal sealed partial class BookReader
         }
 
         var reviews = store.ReadSeriesPageReviewSnapshots(root, series);
+        var editions = store.ReadMappingEditions(root, series, files.Select(file => file.ContentId!));
         var ambiguousVolumes = chosen is not { Length: > 0 } ? files.Where(file => DefaultVolume(file) is not null)
             .GroupBy(DefaultVolume).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet() : [];
         var allStarts = new List<SimpleChapterStart>();
@@ -131,7 +132,8 @@ internal sealed partial class BookReader
                 chosen is not { Length: > 0 } &&
                 source.Volume is not null && previous.Volume is not null && !ambiguousVolumes.Contains(source.Volume) && !ambiguousVolumes.Contains(previous.Volume) &&
                 ChapterNumberingEvidence.PreviousVolume(source.Volume) == previous.Volume)
-                && !string.Equals(previous.File.ContentId, content, StringComparison.Ordinal);
+                && !string.Equals(previous.File.ContentId, content, StringComparison.Ordinal)
+                && editions[content].Matches(editions[previous.File.ContentId!]);
             if (!adjacent)
             {
                 open = null;

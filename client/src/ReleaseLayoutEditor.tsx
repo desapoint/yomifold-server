@@ -8,6 +8,7 @@ import { PagePickerDialog } from './PagePickerDialog';
 import { canonicalNumericLabel, comparePublicationLabels } from './publicationLabelOrder';
 import { chapterRange } from './provisionalChapters';
 import { Select } from './Select';
+import { SimplePageMapping } from './SimplePageMapping';
 import { pageRoles } from './ReleaseCorrespondenceEditor';
 import type { ReleaseOverview, ReleasePortion, SourceSpan } from './ReleaseCorrespondenceEditor';
 import { ReleaseCorrespondenceView } from './ReleaseCorrespondenceView';
@@ -21,7 +22,7 @@ import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
 type PageReference = { contentId: string; manifest: string; index: number };
 export type LayoutItem = { id: string; parentId: string | null; kind: 'volume' | 'chapter' | 'page'; label?: string;
-  title?: string; page?: PageReference; extra?: boolean; role?: string; exclusive?: boolean };
+  title?: string; page?: PageReference; extra?: boolean; role?: string; exclusive?: boolean; open?: boolean; fixedEnd?: boolean };
 export type Layout = { name: string; language?: string; publisher?: string; description?: string; edition?: string;
   group?: string; cover?: PageReference; items: LayoutItem[]; correspondence?: ReleasePortion[];
   color?: ReleaseTags['color'] | null; censorship?: ReleaseTags['censorship'] | null; sourceType?: ReleaseTags['sourceType'] | null };
@@ -65,14 +66,15 @@ function dirty(draft: Draft) {
   return JSON.stringify(draft.current) !== JSON.stringify(draft.baseline);
 }
 
-export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles, initialFile, initialVolume, initialView = 'mapping', reportedTotal,
-  onClose: closeEditor, onSimpleMode, onInventoryChanged, onSignedOut }: {
+export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles, initialFile, initialVolume, initialView = 'mapping', initialRelease, initialSimple = false, reportedTotal,
+  onClose: closeEditor, onInventoryChanged, onSignedOut }: {
   url: string; rootId: string; seriesKey: string; files: MapFile[]; initialFile?: string; initialVolume?: string;
-  initialView?: ReleaseWorkspaceView; reportedTotal?: number | null;
-  onClose: () => void; onSimpleMode?: () => void; onInventoryChanged: () => void; onSignedOut: () => void;
+  initialView?: ReleaseWorkspaceView; initialRelease?: string; initialSimple?: boolean; reportedTotal?: number | null;
+  onClose: () => void; onInventoryChanged: () => void; onSignedOut: () => void;
 }) {
   const volumeForm = useId();
   const [releases, setReleases] = useState<Summary[]>([]);
+  const [simple, setSimple] = useState(initialSimple);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [selected, setSelected] = useState('');
   const [assignedSources, setAssignedSources] = useState<PublicationSource[]>([]);
@@ -187,7 +189,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const suggestedVolume = volumesForSelection.size === 1 ? [...volumesForSelection][0] : null;
   const suggestedVolumeNode = suggestedVolume ? nodes.find(node => node.kind === 'volume' && node.label === suggestedVolume) : undefined;
   const savedItems = revision > 0 ? draft?.baseline?.items : undefined;
-  const savedChapter = !extras && parent && savedItems?.find(item => item.id === parent && item.kind === 'chapter');
+  const savedChapter = !extras && parent && savedItems?.find(item => item.id === parent && item.kind === 'chapter' && !item.open);
   const chapterPage = savedChapter && savedItems?.find(item => item.parentId === savedChapter.id && item.page && !item.extra)?.page;
   const readPage = chapterPage || savedItems?.find(item => item.page && !item.extra)?.page;
   const readFile = readPage && files.find(file => file.contentId === readPage.contentId);
@@ -356,10 +358,10 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
       const available = await response.json() as Summary[];
       if (abort.signal.aborted) return;
       setReleases(available);
-      setSelected(available[0]?.id ?? '');
+      setSelected(available.find(release => release.id === initialRelease)?.id ?? available[0]?.id ?? '');
     }).catch(failure => { if (!abort.signal.aborted) failed(failure); });
     return () => abort.abort();
-  }, [url, onSignedOut]);
+  }, [url, onSignedOut, initialRelease]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -776,7 +778,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
       if (position && anchor < 0) throw new Error('Choose an insertion point outside the moved range.');
       if (remaining.length + pages.length > 16000) throw new Error('A release can contain up to 16,000 mapped items.');
       remaining.splice(anchor < 0 ? remaining.length : anchor + Number(position?.after), 0, ...pages);
-      const next = { [selected]: { ...layout, items: remaining } };
+      const next = { [selected]: { ...layout, items: confirmChapterPlacement(remaining, target, extra) } };
       if (from && transfer) next[transfer] = { ...from.current, items: from.current.items.filter(item => !removed.has(item.id)) };
       applyEdit(next, from && transfer ? { [transfer]: from } : {});
       chooseDestination((target ?? '') + (extra ? ':extra' : ''));
@@ -884,7 +886,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     if (position && anchor < 0) return;
     remaining.splice(position ? anchor + Number(position.after) : remaining.length, 0,
       ...moving.map(item => ({ ...item, parentId: target, extra })));
-    update({ ...layout, items: remaining });
+    update({ ...layout, items: confirmChapterPlacement(remaining, target, extra) });
     setMappedSelection(new Set());
     chooseDestination((target ?? '') + (extra ? ':extra' : ''));
     setRevealMapped(moving[0]!.id);
@@ -942,6 +944,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
       }));
       setHistory(null);
       setMappingNotice('Release layout saved.');
+      tagsEdited.current = true;
       if (close) onClose();
     } catch (failure) { failed(failure); } finally { setSaving(false); }
   }
@@ -1124,6 +1127,41 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     </>;
   }
 
+  const releasePicker = releases.length > 0 && <Select label="Release" value={selected} onChange={select}
+    options={releases.map(release => ({ value: release.id, label: drafts[release.id]?.current.name ?? release.name }))} />;
+  const historyActions = <>
+    <Button icon={Undo2} variant="ghost" disabled={!edits.past.length} onClick={() => step(true)}>Undo</Button>
+    <Button icon={Redo2} variant="ghost" disabled={!edits.future.length} onClick={() => step(false)}>Redo</Button>
+  </>;
+  const editorFooter = <>
+      {confirmClose ? <>
+        <span role="status" className="text-sm text-muted">Discard unsaved layout changes?</span>
+        <Button variant="secondary" onClick={() => setConfirmClose(false)}>Keep editing</Button>
+        <Button variant="ghost" onClick={onClose}>Discard drafts</Button>
+      </> : <>
+        {changed.length > 0 && <span role="status" className="me-auto text-sm text-muted">
+          Unsaved changes · {changed.length} {changed.length === 1 ? 'release' : 'releases'}</span>}
+        <Button variant="secondary" disabled={saving} onClick={close}>Close</Button>
+      </>}
+      <Button disabled={saving || mapping || !canSave} onClick={() => void save(confirmClose)}>
+        {saving ? 'Saving…' : changed.length > 1 ? 'Save release layouts' : 'Save release layout'}</Button>
+  </>;
+
+  if (simple) {
+    if (!layout) return <Modal title="Map pages" onClose={close}>{releasePicker}
+      {error ? <p role="alert" className="text-danger">{error}</p> : <p role="status">Loading release layout…</p>}
+    </Modal>;
+    return <SimplePageMapping key={selected} url={url} release={selected} layout={layout} files={releaseSourceFiles}
+      initialFile={selectedFile} initialVolume={initialVolume} busy={saving} onChange={update}
+      onClose={close} onAdvanced={() => { setView('mapping'); setSimple(false); }} onSignedOut={onSignedOut}
+      toolbar={<>{releasePicker}{historyActions}
+        {revision > 0 && readPage && readFile && <ActionLink variant="ghost" icon={BookOpen}
+          href={seriesReaderHref(readPage.contentId, rootId, seriesKey, false, { fileId: readFile.id, release: selected })}>Read release</ActionLink>}
+        {mappingNotice && <span role="status" className="text-sm text-muted">{mappingNotice}</span>}
+        {error && <p role="alert" className="m-0 w-full text-sm text-danger">{error}</p>}</>}
+      footer={editorFooter} />;
+  }
+
   return <Modal title="Release layouts" wide onClose={close} bodyClassName="lg:px-6"
     className={maximized ? '!m-0 !h-dvh !max-h-dvh !w-screen !max-w-none !rounded-none' : '!w-[min(86rem,calc(100%-2rem))]'}>
     {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
@@ -1131,23 +1169,19 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
       onDragEnd={() => { setSourceDrag(null); setDragged(null); }}>
       <div className="action-row sticky top-0 z-10 justify-between border-b border-line bg-panel pb-2">
         <SegmentedControl label="Release workspace" value={view} options={structureViews} onChange={setView} compactOnNarrowScreens />
-        {onSimpleMode && <Button variant="secondary" size="compact" disabled={changed.length > 0} onClick={onSimpleMode}>
-          Simple page mapping
-        </Button>}
+        <Button variant="secondary" size="compact" onClick={() => setSimple(true)}>Simple page mapping</Button>
         <Button icon={maximized ? Minimize2 : Maximize2} variant="ghost" size="compact"
           aria-label={maximized ? 'Restore workspace size' : 'Maximize workspace'}
           onClick={() => setMaximized(value => !value)} />
       </div>
       <div className="action-row items-end">
-        {releases.length > 0 && <Select label="Release" value={selected} onChange={select}
-          options={releases.map(release => ({ value: release.id, label: drafts[release.id]?.current.name ?? release.name }))} />}
+        {releasePicker}
         {view !== 'correspondence' && <Button icon={Plus} variant="secondary" onClick={() => create()}>New release</Button>}
         {view === 'management' && <Button icon={Copy} variant="secondary" disabled={!layout} onClick={() => create(layout)}>Copy layout</Button>}
         {view === 'management' && <Button variant="ghost" disabled={!layout} onClick={() => create(layout, false)}>Copy structure</Button>}
         {view === 'management' && <Button variant="ghost" disabled={!nodes.some(node => node.kind === 'chapter')}
           onClick={() => setCopyChapters(true)}>Copy selected chapters</Button>}
-        <Button icon={Undo2} variant="ghost" disabled={!edits.past.length} onClick={() => step(true)}>Undo</Button>
-        <Button icon={Redo2} variant="ghost" disabled={!edits.future.length} onClick={() => step(false)}>Redo</Button>
+        {historyActions}
         {view === 'management' && <Button variant="ghost" disabled={!draft?.revision} onClick={() => void prior()}>History</Button>}
         {view === 'mapping' && <Button variant="ghost" disabled={!draft || draft.baseline === null} aria-expanded={overviewOpen}
           onClick={() => setOverviewOpen(open => !open)}>Release overview</Button>}
@@ -1573,19 +1607,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
       onCopy={selected => { setCopyChapters(false); create(layout, true, undefined, selected); }} />}
     {removal && <ReleaseDeletionDialog endpoint={`${url}/${removal.id}/deletion`} revision={removal.revision}
       onSignedOut={onSignedOut} onClose={() => setRemoval(undefined)} onRemoved={paths => releaseRemoved(removal.id, paths)} />}
-    <ModalFooter>
-      {confirmClose ? <>
-        <span role="status" className="text-sm text-muted">Discard unsaved layout changes?</span>
-        <Button variant="secondary" onClick={() => setConfirmClose(false)}>Keep editing</Button>
-        <Button variant="ghost" onClick={onClose}>Discard drafts</Button>
-      </> : <>
-        {changed.length > 0 && <span role="status" className="me-auto text-sm text-muted">
-          Unsaved changes · {changed.length} {changed.length === 1 ? 'release' : 'releases'}</span>}
-        <Button variant="secondary" disabled={saving} onClick={close}>Close</Button>
-      </>}
-      <Button disabled={saving || mapping || !canSave} onClick={() => void save(confirmClose)}>
-        {saving ? 'Saving…' : changed.length > 1 ? 'Save release layouts' : 'Save release layout'}</Button>
-    </ModalFooter>
+    <ModalFooter>{editorFooter}</ModalFooter>
   </Modal>;
 }
 
@@ -1651,4 +1673,10 @@ function sameDestination(item: LayoutItem, parent: string | null, extra: boolean
 
 function mappedDestination(parent: string | null, extra: boolean) {
   return (parent ?? '') + (extra ? ':extra' : '');
+}
+
+
+function confirmChapterPlacement(items: LayoutItem[], chapter: string | null, extra: boolean) {
+  if (!chapter || extra || !items.some(item => item.id === chapter && item.open)) return items;
+  return items.map(item => item.id === chapter ? { ...item, open: undefined, fixedEnd: true } : item);
 }

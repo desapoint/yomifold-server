@@ -216,6 +216,29 @@ internal sealed partial class LibraryStore
         return true;
     }
 
+    public IReadOnlyList<(string Content, string Volume, string Chapter)> ReadVerifiedFileVolumeCoverage(Guid root, string series)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        AddWorkKey(command, root);
+        // A volume manifest lists the chapters in the edition. Match each file against its own coverage.
+        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(true) + $$"""
+            )
+            SELECT DISTINCT coverage.content_id, manifest.volume, coverage.chapter
+            FROM edition_volume_manifest manifest
+            JOIN edition_volume_release membership ON membership.manifest_id = manifest.id
+            JOIN covered coverage ON coverage.content_id = membership.content_id AND coverage.volume = manifest.volume
+            WHERE manifest.work_key IN ({{GroupWorkKeys}})
+                AND coverage.chapter IN (SELECT value FROM json_each(manifest.chapters))
+            ORDER BY chapter_sort(manifest.volume), chapter_sort(coverage.chapter);
+            """;
+        using var rows = command.ExecuteReader();
+        var result = new List<(string Content, string Volume, string Chapter)>();
+        while (rows.Read()) result.Add((rows.GetString(0), rows.GetString(1), rows.GetString(2)));
+        return result;
+    }
+
     public IReadOnlyList<EditionVolume>? ReadEditionVolumes(Guid root, string series, bool published)
     {
         using var database = OpenDatabase();

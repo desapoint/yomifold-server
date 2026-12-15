@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class BookReader
 {
-    public ReleaseLayoutEdition PreviewDefaultRelease(Guid root, string series, ReleaseLayoutEdition edition, CancellationToken cancellationToken)
+    public ReleaseLayoutEdition PreviewDefaultRelease(Guid root, string series, ReleaseLayoutEdition edition, CancellationToken cancellationToken, bool indexedOnly = false)
     {
         var files = DefaultReleaseFiles(root, series, edition.Id, cancellationToken);
         var items = new List<ReleaseLayoutItem>();
@@ -16,6 +16,7 @@ internal sealed partial class BookReader
         var chapterIds = new HashSet<string>(StringComparer.Ordinal);
         var wholeUnmappedVolumes = new HashSet<string>(StringComparer.Ordinal);
         var mapped = new List<string>();
+        string? openingVolumeContent = null;
         IReadOnlyList<ContinuityAsset>? indexedAssets = null;
         var alternatives = 0;
         var unavailable = 0;
@@ -37,7 +38,7 @@ internal sealed partial class BookReader
                 continue;
             }
 
-            var book = ReadIndexedBook(content, file.Id, root) ?? Open(content, cancellationToken, file.Id, root, series, root);
+            var book = ReadIndexedBook(content, file.Id, root) ?? (indexedOnly ? null : Open(content, cancellationToken, file.Id, root, series, root));
             if (book?.Source.FileId != file.Id)
             {
                 unavailable++;
@@ -99,6 +100,8 @@ internal sealed partial class BookReader
             }
             if (wholeVolume && spans.Length == 0 && claims.Length == 0) wholeUnmappedVolumes.Add(scope);
             coveredChapters.UnionWith(claims);
+            if (volume == "1" && createVolume && file.Chapter is null && spans.Length == 0)
+                openingVolumeContent = content;
             mapped.Add(content);
         }
 
@@ -110,12 +113,96 @@ internal sealed partial class BookReader
             Edition = SharedReleaseTag(tags, mapped.Count, tag => tag.Edition),
             Group = SharedReleaseTag(tags, mapped.Count, tag => tag.Group),
         };
+        projected = SeedSimpleReview(root, series, edition.Id, projected with { Correspondence = [.. portions] }, cancellationToken, indexedOnly);
+        if (openingVolumeContent is not null && volumeNodes.TryGetValue("1", out var openingVolume))
+            projected = SeedOpeningChapter(root, series, edition.Id, projected, openingVolume, openingVolumeContent);
         var chapterPages = new ReleaseChapterPages(projected);
         return edition with
         {
-            Layout = projected with { Correspondence = portions.Select(portion => portion with { Binding = chapterPages.Bind(portion) }).ToArray() },
+            Layout = projected with { Correspondence = projected.Correspondence?.Select(portion => portion with { Binding = chapterPages.Bind(portion) }).ToArray() },
             DefaultSources = new(mapped.Count, alternatives, unavailable, beyondLayoutLimit),
         };
+    }
+
+    private ReleaseLayout SeedOpeningChapter(Guid root, string series, string release, ReleaseLayout layout, string volume, string content)
+    {
+        if (layout.Items.Length == ReleaseLayout.MaxItems || layout.Items.Any(item => item.Kind == "chapter" && item.ParentId == volume))
+            return layout;
+        var first = Array.FindIndex(layout.Items, item => item.ParentId == volume && !item.Extra && item.Page is { Index: 0 } page &&
+            page.ContentId == content);
+        if (first < 0) return layout;
+        var page = layout.Items[first];
+        var review = store.ReadSeriesPageReviewSnapshots(root, series).GetValueOrDefault(content);
+        if (review?.Manifest == page.Page!.Manifest && review.Marks.Any(mark => mark.Chapter is not null || mark.Index == 0 && mark.SkippedStart))
+            return layout;
+        var id = LayoutId(release, "opening-chapter", content);
+        return layout with
+        {
+            Items = [.. layout.Items.Take(first), new(id, volume, "chapter", "1", null, Open: true),
+                page with { ParentId = id }, .. layout.Items.Skip(first + 1)],
+        };
+    }
+
+    private ReleaseLayout SeedSimpleReview(Guid root, string series, string release, ReleaseLayout layout,
+        CancellationToken cancellationToken, bool indexedOnly)
+    {
+        var reviews = store.ReadSeriesPageReviewSnapshots(root, series);
+        if (reviews.Count == 0 || layout.Items.Length == 0) return layout;
+        var plan = ReadSimpleChapterMapping(root, series);
+        if (!indexedOnly && plan.Release is null)
+        {
+            RebuildSimpleChapterMapping(root, series, cancellationToken);
+            plan = ReadSimpleChapterMapping(root, series);
+        }
+        var items = layout.Items.ToList();
+        var positions = layout.Items.Select((item, index) => (item, index)).Where(pair => pair.item.Page is not null)
+            .ToDictionary(pair => pair.item.Page!, pair => pair.index);
+        var chapters = layout.Items.Where(item => item.Kind == "chapter").ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var visibility = positions.Keys.GroupBy(page => (page.ContentId, page.Manifest)).ToDictionary(group => group.Key, group =>
+            reviews.TryGetValue(group.Key.ContentId, out var review) && review.Manifest == group.Key.Manifest
+                ? review.BuildVisibility(group.Max(page => page.Index) + 1) : null);
+        foreach (var (page, index) in positions)
+            if (visibility[(page.ContentId, page.Manifest)]?.Count(page.Index, 1) == 0) items[index] = items[index] with { Extra = true };
+
+        var joins = plan.Joins.ToDictionary(join => (join.Start.Content, join.Start.Index));
+        var insertions = new Dictionary<int, ReleaseLayoutItem>();
+        var editions = store.ReadMappingEditions(root, series, positions.Keys.Select(page => page.ContentId));
+        foreach (var start in plan.Starts)
+        {
+            var anchor = new PhysicalReleasePage(start.Content, start.Manifest, start.Index);
+            if (!positions.TryGetValue(anchor, out var first)) continue;
+            var page = items[first];
+            var review = reviews.GetValueOrDefault(start.Content);
+            var mark = review?.Manifest == start.Manifest ? review.Marks.FirstOrDefault(mark => mark.Index == start.Index) : null;
+            var join = joins.GetValueOrDefault((start.Content, start.Index));
+            var joined = join?.Runs.SelectMany(run => Enumerable.Range(run.First, run.Count)
+                .Select(index => new PhysicalReleasePage(run.Content, run.Manifest, index))).ToArray();
+            if (joined is not null && (!joined.All(positions.ContainsKey) ||
+                !joined.All(member => editions[start.Content].Matches(editions[member.ContentId])))) joined = null;
+            if (page.ParentId is { } existing && chapters.TryGetValue(existing, out var chapter))
+            {
+                var node = items.FindIndex(item => item.Id == chapter.Id);
+                items[node] = chapter with { Label = start.Absolute, FixedEnd = mark?.ChapterEnd is not null };
+                if (joined is not null)
+                    foreach (var member in joined) items[positions[member]] = items[positions[member]] with { ParentId = chapter.Id };
+                continue;
+            }
+            if (joined is null && !start.Reviewed || items.Count + insertions.Count >= ReleaseLayout.MaxItems) continue;
+            var id = start.Canonical is { } canonical ? LayoutId(release, "chapter", canonical)
+                : LayoutId(release, start.Content, "chapter:" + start.Index.ToString(CultureInfo.InvariantCulture));
+            if (chapters.ContainsKey(id)) continue;
+            chapter = new(id, page.ParentId, "chapter", start.Absolute, null,
+                Open: joined is null && start.End is null, FixedEnd: mark?.ChapterEnd is not null);
+            chapters.Add(id, chapter);
+            insertions[first] = chapter;
+            foreach (var member in joined ?? Enumerable.Range(start.Index, (start.End ?? start.Index) - start.Index + 1)
+                         .Select(index => anchor with { Index = index }).ToArray())
+                if (positions.TryGetValue(member, out var index)) items[index] = items[index] with { ParentId = id };
+        }
+        var result = items.SelectMany((item, index) => insertions.TryGetValue(index, out var node) ? new[] { node, item } : [item]).ToArray();
+        var byId = result.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        return layout with { Items = result, Correspondence = layout.Correspondence?.Where(portion => portion.Occurrences.All(id =>
+            byId.TryGetValue(id, out var page) && page.ParentId == portion.Node && !page.Extra)).ToArray() };
     }
 
     private CatalogEntry[] DefaultReleaseFiles(Guid root, string series, string defaultRelease, CancellationToken cancellationToken)

@@ -166,6 +166,9 @@ internal static class ReaderMappedEndpoints
 
     private static ReadingProgress LegacyWindowProgress(LibraryStore store, Guid owner, ReaderWindow window, ReaderBook anchor)
     {
+        if (window.Sequence is not null && store.ReadLegacyReleasePosition(owner, window) is { } mapped &&
+            window.FindPosition(mapped.Page) is var inherited && inherited >= 0)
+            return new(inherited, 0, false, mapped.Progress.ScrollOffset);
         var physical = store.ReadVerifiedPhysicalProgress(owner, window.Anchor, anchor.Manifest.Fingerprint);
         var index = physical.Revision > 0 ? Array.FindIndex(window.Pages, page =>
             page.Physical.ContentId == window.Anchor && page.Physical.Manifest == anchor.Manifest.Fingerprint &&

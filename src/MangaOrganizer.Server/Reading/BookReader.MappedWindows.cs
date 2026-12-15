@@ -200,9 +200,9 @@ internal sealed partial class BookReader
         for (var start = 0; start < pages.Length;)
         {
             var item = items[pages[start].Occurrence!];
+            var parent = ReaderParent(item);
             var end = start + 1;
-            while (end < pages.Length && items[pages[end].Occurrence!].ParentId == item.ParentId) end++;
-            var parent = item.ParentId is { } id ? items[id] : null;
+            while (end < pages.Length && ReaderParent(items[pages[end].Occurrence!])?.Id == parent?.Id) end++;
             var chapter = parent?.Kind == "chapter" ? parent : null;
             var volume = parent?.Kind == "volume" ? parent.Label
                 : chapter?.ParentId is { } volumeId ? items[volumeId].Label : null;
@@ -215,6 +215,12 @@ internal sealed partial class BookReader
         readerLayouts.Set(cacheKey, plan, new MemoryCacheEntryOptions
             { Size = edition.Layout.Items.Length, SlidingExpiration = TimeSpan.FromMinutes(10) });
         return plan;
+
+        ReleaseLayoutItem? ReaderParent(ReleaseLayoutItem item)
+        {
+            var parent = item.ParentId is { } id ? items[id] : null;
+            return parent is { Open: true } ? parent.ParentId is { } volume ? items[volume] : null : parent;
+        }
     }
 
     private static string WindowHash(string input) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input)));

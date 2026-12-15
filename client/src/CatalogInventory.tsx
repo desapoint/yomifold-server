@@ -343,11 +343,11 @@ function fileCoverageLabel(file: CatalogEntry, compact: boolean) {
 }
 
 function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSignedOut, selection, onAssociationChanged, importGroupSize, onCoverageChanged,
-  onReleaseTagsChanged, showNumbering, publishedCoverage, previewReading, knownVolumes, onMapFile }:
+  onReleaseTagsChanged, showNumbering, publishedCoverage, previewReading, knownVolumes, onMapFile, mappedCoverage }:
   Pick<InventoryProps, 'rootId' | 'version'> & {
   file: CatalogEntry; seriesKey?: string; onInspect?: Inspect; onSignedOut: () => void; management?: FileManagement;
   selection: ReturnType<typeof useInventorySelection>; onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
-  onReleaseTagsChanged?: () => void; showNumbering: boolean; publishedCoverage: boolean; previewReading: boolean; knownVolumes: string[]; onMapFile?: (file: CatalogEntry) => void;
+  onReleaseTagsChanged?: () => void; showNumbering: boolean; publishedCoverage: boolean; previewReading: boolean; knownVolumes: string[]; onMapFile?: (file: CatalogEntry) => void; mappedCoverage?: string;
 }) {
   const [showCoverage, setShowCoverage] = useState(false);
   const [showVolumeAssignment, setShowVolumeAssignment] = useState(false);
@@ -428,6 +428,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
           {management && !onInspect && file.filenameEvidence && <small>{[file.filenameEvidence.alternateTitle, file.filenameEvidence.event,
             file.filenameEvidence.creator, ...file.filenameEvidence.notes].filter(Boolean).join(' · ')}</small>}
           {!showNumbering && coverage && <small>{coverage}</small>}
+          {mappedCoverage && <small>Mapped coverage · {mappedCoverage}</small>}
           {file.indexedLocations === null && <small>Content identity unavailable</small>}
           {intake && file.associationConfirmed && file.intakePath &&
             <small>{transferTarget ? 'Ready to transfer' : staysInPlace ? 'Available in Library in place' : 'Transfer destination needs attention'}</small>}
@@ -509,13 +510,63 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   seriesToolbar?: (actions: ReactNode) => ReactNode;
   sort?: FileSort | IntakeFileSort;
   filters?: CatalogFilterValues;
-  reading?: ReadingStatus; rootPath?: string; previewReading?: boolean; knownVolumes?: string[]; onMapFile?: (file: CatalogEntry) => void;
+  reading?: ReadingStatus; rootPath?: string; previewReading?: boolean; knownVolumes?: string[]; onMapFile?: (file: CatalogEntry, release?: string) => void;
   onReady?: () => void;
 }) {
   const bulkCoverage = useBulkFileCoverage(rootId, catalogView === 'library', onSignedOut, () => {
     selection.stop();
     (onCoverageChanged ?? management?.onDataChanged)?.();
   });
+  const releaseEndpoint = seriesKey && catalogView === 'library' && onMapFile
+    ? `${ROOTS_URL}/${rootId}/series/${seriesKey}/release-layouts` : '';
+  const [releases, setReleases] = useState<{ endpoint: string; options: { value: string; label: string }[] }>();
+  const [releaseChoice, setReleaseChoice] = useState<{ endpoint: string; id: string }>();
+  const releaseOptions = releases?.endpoint === releaseEndpoint ? releases.options : [];
+  const releaseId = releaseOptions.find(option => releaseChoice?.endpoint === releaseEndpoint && option.value === releaseChoice.id)?.value
+    ?? releaseOptions[0]?.value;
+  const coverageEndpoint = releaseId && releaseEndpoint ? `${releaseEndpoint}/${releaseId}/file-coverage` : '';
+  const [mappedFiles, setMappedFiles] = useState<{ endpoint: string; version: string; labels: Record<string, string> }>();
+  const [mappingError, setMappingError] = useState('');
+  useEffect(() => {
+    if (!releaseEndpoint) return;
+    const controller = new AbortController();
+    setMappingError('');
+    void (async () => {
+      const response = await fetch(releaseEndpoint, { signal: controller.signal });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error();
+      const list = await response.json() as { id: string; name: string }[];
+      setReleases({ endpoint: releaseEndpoint, options: list.map(item => ({ value: item.id, label: item.name })) });
+    })().catch(() => { if (!controller.signal.aborted) setMappingError('Could not load release choices.'); });
+    return () => controller.abort();
+  }, [releaseEndpoint, version, onSignedOut]);
+  useEffect(() => {
+    if (!coverageEndpoint) return;
+    const controller = new AbortController();
+    setMappingError('');
+    void (async () => {
+      const response = await fetch(coverageEndpoint, { signal: controller.signal });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error();
+      const mapped = await response.json() as Record<string, { volume: string | null; chapter: string | null; startOnly: boolean; verifiedVolume?: boolean }[]>;
+      const labels = Object.fromEntries(Object.entries(mapped).map(([content, entries]) => {
+        const volumes = new Map<string | null, string[]>();
+        for (const entry of entries) {
+          const chapters = volumes.get(entry.volume) ?? [];
+          if (entry.chapter) chapters.push(`${entry.chapter}${entry.startOnly ? ' (start only)' : entry.verifiedVolume ? ' (verified volume)' : ''}`);
+          volumes.set(entry.volume, chapters);
+        }
+        return [content, [...volumes].map(([volume, chapters]) => [
+          volume && `Vol. ${volume}`,
+          chapters.length > 0 && `Ch. ${chapters.join(', ')}`,
+        ].filter(Boolean).join(' · ')).filter(Boolean).join(' / ')];
+      }));
+      setMappedFiles({ endpoint: coverageEndpoint, version, labels });
+    })().catch(() => { if (!controller.signal.aborted) setMappingError('Could not load mapped chapter coverage.'); });
+    return () => controller.abort();
+  }, [coverageEndpoint, version, onSignedOut]);
+  const mappedLabel = (file: CatalogEntry) => file.contentId && mappedFiles?.endpoint === coverageEndpoint && mappedFiles.version === version
+    ? mappedFiles.labels[file.contentId] : undefined;
   const editingCoverage = bulkCoverage.drafts !== null;
   const canEditCoverage = !!onCoverageChanged || !!onInspect && !!management;
   const params = filters && catalogView === 'library' ? catalogFilterQuery(filters, true, reading) : new URLSearchParams();
@@ -619,6 +670,13 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
         trailing={editingCoverage ? editedStatus : <InventorySelectionControls selection={selection} pageIds={pageIds} />}>
         {actions}
       </StickyActionBar> : !seriesToolbar && (canEditCoverage || tagActions) && <div className="action-row border-b border-line px-4 py-2">{actions}</div>}
+      {releaseId && <div className="action-row px-4 py-2">
+        <Select label="Mapped coverage release" value={releaseId} options={releaseOptions}
+          onChange={id => setReleaseChoice({ endpoint: releaseEndpoint, id })} />
+        {!mappingError && (mappedFiles?.endpoint !== coverageEndpoint || mappedFiles.version !== version) &&
+          <span role="status" className="text-sm text-muted">Loading mapped coverage…</span>}
+      </div>}
+      {releaseEndpoint && mappingError && <p role="alert" className="px-4 text-sm text-danger">{mappingError}</p>}
       {editingCoverage && <div className="px-4 py-2"><CoverageHelp /></div>}
       {error && <div className="px-4 pb-3"><InventoryError retry={retry}>Could not load files.</InventoryError></div>}
       {!page && !error && <p className="px-4" role="status">Loading files…</p>}
@@ -628,7 +686,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
       {page && page.total > 0 && (
         <div className={`${seriesKey ? 'min-w-0 rounded-b-xl border-t border-line bg-inset' : 'surface'}${showNumbering ? ' @container/numbered-files' : ''}`}>
           {editingCoverage ? <ul ref={fileList} className="@container m-0 list-none p-0" role="list" aria-label={`${label} coverage editor`}>
-            {page.items.map(file => <BulkCoverageRow key={file.id} file={file} editor={bulkCoverage} />)}
+            {page.items.map(file => <BulkCoverageRow key={file.id} file={file} editor={bulkCoverage} mappedCoverage={mappedLabel(file)} />)}
           </ul> : <>
           <div className={`catalog-columns ${rowLayout}${foldersUrl ? ' with-series-selection' : ''}`}>
             {foldersUrl ? <span className="flex min-w-0 items-center gap-3">
@@ -656,7 +714,8 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
                 ...entries.map(file => <FileRow key={file.id} file={file} rootId={rootId} seriesKey={seriesKey} version={version}
                   onInspect={onInspect} onSignedOut={onSignedOut} management={management} selection={selection} showNumbering={showNumbering}
                   onReleaseTagsChanged={onReleaseTagsChanged}
-                  publishedCoverage={catalogView === 'library'} previewReading={previewReading} knownVolumes={knownVolumes} onMapFile={onMapFile}
+                  publishedCoverage={catalogView === 'library'} previewReading={previewReading} knownVolumes={knownVolumes} mappedCoverage={mappedLabel(file)}
+                  onMapFile={onMapFile && (file => onMapFile(file, releaseId))}
                   onAssociationChanged={onAssociationChanged} importGroupSize={importGroupSize} onCoverageChanged={onCoverageChanged} />),
               ];
             })}
@@ -970,7 +1029,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             {volume && <div className="action-row p-3"><span>Volume {volume}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all files</Button></div>}
             <FileInventory key={volume ?? 'all-files'} {...catalog} seriesKey={seriesKey} volume={volume ?? undefined} catalogView={catalogView}
               rootPath={rootPath} onCoverageChanged={onDataChanged} previewReading={!published} onReady={readyInventory}
-              onMapFile={published ? file => openChapterMap({ view: 'mapping', file: file.id }) : undefined}
+              onMapFile={published ? (file, release) => openChapterMap({ view: 'mapping', file: file.id, release }) : undefined}
               knownVolumes={[...(details?.volumes ?? []), ...Array.from({ length: metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))]} />
           </>}
           {view === 'chapters' && <>

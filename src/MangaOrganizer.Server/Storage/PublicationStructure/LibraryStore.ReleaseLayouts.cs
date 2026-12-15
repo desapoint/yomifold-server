@@ -124,7 +124,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$layout", payload);
         command.Parameters.AddWithValue("$sources", JsonSerializer.Serialize(sources.Select(source => source.Key)));
         command.Parameters.AddWithValue("$sequences", JsonSerializer.Serialize(layout.PageSequences()));
-        var entries = layout.Items.Where(item => item.Kind == "chapter").Select(item => item.Id).Append(ReleaseLayout.OtherPages)
+        var entries = layout.Items.Where(item => item.Kind == "chapter" && !item.Open).Select(item => item.Id).Append(ReleaseLayout.OtherPages)
             .Select(node => new { Id = MihonLayoutId(id, node), Node = node });
         command.Parameters.AddWithValue("$entries", JsonSerializer.Serialize(entries));
         command.CommandText = """

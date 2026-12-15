@@ -1,9 +1,13 @@
+using System.Text.Json.Serialization;
+
 namespace MangaOrganizer.Server;
 
 internal sealed record PhysicalReleasePage(string ContentId, string Manifest, int Index);
 
 internal sealed record ReleaseLayoutItem(string Id, string? ParentId, string Kind, string? Label, string? Title,
-    PhysicalReleasePage? Page = null, bool Extra = false, string? Role = null, bool Exclusive = false);
+    PhysicalReleasePage? Page = null, bool Extra = false, string? Role = null, bool Exclusive = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Open = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FixedEnd = false);
 
 internal sealed record ReleaseLayout(string Name, string? Language, string? Publisher, string? Description, ReleaseLayoutItem[] Items,
     string? Edition = null, string? Group = null, PhysicalReleasePage? Cover = null,
@@ -26,7 +30,8 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
         var physicalPages = new HashSet<PhysicalReleasePage>();
         foreach (var item in Items)
         {
-            if (item is null || !IsId(item.Id, 32) || !byId.TryAdd(item.Id, item)) return false;
+            if (item is null || !IsId(item.Id, 32) || !byId.TryAdd(item.Id, item) ||
+                (item.Open || item.FixedEnd) && item.Kind != "chapter" || item.Open && item.FixedEnd) return false;
             switch (item.Kind)
             {
                 case "volume" when !item.Extra && !item.Exclusive && item.Role is null && item.ParentId is null &&
@@ -85,9 +90,9 @@ internal sealed record ReleaseLayout(string Name, string? Language, string? Publ
                 }
                 else
                 {
-                    ancestors.Add(item.Id);
-                    Visit(item.Id, item.Kind == "chapter");
-                    ancestors.RemoveAt(ancestors.Count - 1);
+                    if (!item.Open) ancestors.Add(item.Id);
+                    Visit(item.Id, item.Kind == "chapter" && !item.Open);
+                    if (!item.Open) ancestors.RemoveAt(ancestors.Count - 1);
                 }
             }
         }
