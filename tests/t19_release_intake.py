@@ -72,6 +72,10 @@ def verify(app, workspace):
         plain = initial[ordinary.name]
         assert plain["chapter"] is None and plain["volume"] is None
         confirm(plain, "Quiet House", [plain])
+        (incoming,) = owner.series(root_id, f"?view=all&seriesKey={plain['seriesKey']}")["items"]
+        (published,) = owner.series(root_id, f"?view=library&seriesKey={plain['seriesKey']}")["items"]
+        assert incoming["sourceFolders"] == [""]
+        assert "sourceFolders" not in published
         details = get(scope(plain) + "/details?published=true")
         assert details["defaultInventoryView"] == "files"
         assert details["reading"]["contentId"] == plain["contentId"]
@@ -260,7 +264,27 @@ def verify(app, workspace):
         ]
         assert get(release_url(first) + "/" + custom_id) == authority
 
-    print("T19 passed optional mapping, archive catalog fallback, staged choices, scan reconciliation, and managed transfer.")
+        shared_folder = primary / "Incoming" / "Batch"
+        other_folder = primary / "Separate" / "Batch"
+        shared_folder.mkdir(parents=True)
+        other_folder.mkdir(parents=True)
+        write_archive(shared_folder / "Starlit Lane.cbz", [("01.png", 70)])
+        write_archive(shared_folder / "Quiet Meadow.cbz", [("01.png", 71)])
+        write_archive(other_folder / "Forest Room.cbz", [("01.png", 72)])
+        owner.scan(root_id)
+        fresh = inventory("pending")
+        shared, sibling, separate = (fresh[name]["seriesKey"] for name in ("Starlit Lane.cbz", "Quiet Meadow.cbz", "Forest Room.cbz"))
+        assert len({shared, sibling, separate}) == 3
+        groups = {item["key"]: item for item in owner.series(root_id, "?view=pending")["items"]}
+        assert groups[shared]["sourceFolders"] == groups[sibling]["sourceFolders"] == ["Incoming/Batch"]
+        assert groups[separate]["sourceFolders"] == ["Separate/Batch"]
+        owner.request(f"{LIBRARY_ROOTS}/{root_id}/group-series", 204, method="POST", token=owner.csrf(), body={
+            "seriesKeys": [shared, separate], "title": "Folder review fixture",
+        })
+        (multi_folder,) = owner.series(root_id, "?view=pending&search=Folder+review+fixture")["items"]
+        assert multi_folder["sourceFolders"] == ["Incoming/Batch", "Separate/Batch"]
+
+    print("T19 passed optional mapping, archive catalog fallback, staged choices, scan reconciliation, managed transfer, and source folders.")
 
 
 if __name__ == "__main__":

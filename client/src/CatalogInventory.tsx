@@ -1,6 +1,6 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
-  ChevronRight, ChevronsLeft, ChevronsRight, Copy, FileCheck, FilePenLine, FolderInput, Group, ImagePlus, Info, Library, Link2, ListMinus,
+  ChevronRight, ChevronsLeft, ChevronsRight, Copy, FileCheck, FilePenLine, Folder, FolderInput, Group, ImagePlus, Info, Library, Link2, ListMinus,
   ListChecks, ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Settings2, Split, Trash2, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -83,7 +83,7 @@ type CatalogEntry = {
 export type Series = { metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
   metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
   savedMetadata?: Metadata; savedProviderLinks?: import("./MetadataSearch").ProviderIdentity[]; lookupQueued?: boolean; coverSeriesKey?: string; coverRevision?: string; localCoverCandidateId?: string;
-  lookupTitle?: string; reviewFiles?: ReviewedFile[]; existingMatchId?: string; pendingMatchFiles?: ReviewedFile[]; libraryMatches?: SavedSeriesMatch[]; readingProgress?: CoverReading };
+  lookupTitle?: string; reviewFiles?: ReviewedFile[]; existingMatchId?: string; pendingMatchFiles?: ReviewedFile[]; libraryMatches?: SavedSeriesMatch[]; readingProgress?: CoverReading; sourceFolders?: string[] };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
 type InventoryProps = { rootId: string; version: string; onSignedOut: () => void };
 type FileManagement = { onDataChanged: () => void; managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[]; allowDeletion?: boolean;
@@ -742,6 +742,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
 }) {
   const [open, setOpen] = useState(!!initiallyOpen);
   const filesId = useId();
+  const sourceFolders = series.sourceFolders?.map(folder => folder || 'Import root');
 
   const draft = inventory.intakeReview?.props(series.key) ?? {};
   const selectedMatch = resolveIntakeMatch(series, draft);
@@ -773,6 +774,12 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
           <span className="min-w-0">
             <strong className="block truncate">{series.title}</strong>
             <span className="block text-sm text-muted">{series.fileCount.toLocaleString()} {series.fileCount === 1 ? 'file' : 'files'}</span>
+            {!!sourceFolders?.length && <span className="mt-0.5 flex min-w-0 items-start gap-1.5 text-xs text-muted"
+              title={sourceFolders.join('\n')}>
+              <Folder aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+              <span className="line-clamp-2 wrap-anywhere">{sourceFolders[0]}</span>
+              {sourceFolders.length > 1 && <span className="shrink-0">+{sourceFolders.length - 1} {sourceFolders.length === 2 ? 'folder' : 'folders'}</span>}
+            </span>}
           </span>
           <ChevronRight aria-hidden="true" className={`size-4 shrink-0 text-muted ${open ? 'rotate-90' : ''}`} />
         </button>
