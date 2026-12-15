@@ -54,6 +54,11 @@ export function useWebLocation() {
   return useSyncExternalStore(subscribe, () => renderedLocation ??= currentWebLocation());
 }
 
+export function readerOrigin() {
+  const origin: unknown = window.history.state?.readerOrigin;
+  return typeof origin === 'string' && origin.startsWith('/') && !origin.startsWith('//') ? origin : undefined;
+}
+
 export function replaceReaderLocation(href: string) {
   // Advancing within the mounted strip updates bookmarks without mounting a new reader.
   if (href !== currentWebLocation()) window.history.replaceState(window.history.state, '', href);
@@ -71,8 +76,20 @@ export function navigate(href: string, { replace = false } = {}) {
   }
   const next = url.pathname + url.search;
   if (next === currentWebLocation() && !window.location.hash) return;
-  if (replace) window.history.replaceState(window.history.state, '', next);
-  else window.history.pushState(null, '', next);
+  const reading = Boolean(readerLocation(webPath(window.location.pathname)));
+  const openingReader = Boolean(readerLocation(webPath(url.pathname)));
+  const origin = reading ? readerOrigin() : undefined;
+  if (origin === next) {
+    window.history.back();
+    return;
+  }
+  if (openingReader && !reading && !replace) {
+    window.history.pushState({ readerOrigin: currentWebLocation() }, '', next);
+  } else if (replace || openingReader && origin) {
+    window.history.replaceState(openingReader ? window.history.state : null, '', next);
+  } else {
+    window.history.pushState(null, '', next);
+  }
   window.dispatchEvent(new Event(navigationEvent));
 }
 

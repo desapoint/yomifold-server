@@ -5,6 +5,8 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
+    private const int YomiCatalogVersion = 2;
+
     internal static void CreateYomiCatalogTriggers(SqliteCommand command)
     {
         string[] tables = ["file_association_review", "content_metadata", "series_metadata_binding", "content_chapter",
@@ -49,10 +51,12 @@ internal sealed partial class LibraryStore
     private static YomiCatalogSnapshot ReadYomiCatalogSnapshot(SqliteCommand command)
     {
         if (!command.Parameters.Contains("$policy")) command.Parameters.AddWithValue("$policy", BookReader.PageRevision);
+        if (!command.Parameters.Contains("$catalogVersion")) command.Parameters.AddWithValue("$catalogVersion", YomiCatalogVersion);
         command.CommandText = """
             SELECT epoch.generation, projection.chapters, mapping.revision FROM yomi_catalog_epoch epoch
             LEFT JOIN yomi_catalog_projection projection ON projection.root_id = $root AND projection.series_key = $series
                 AND projection.generation = epoch.generation AND projection.page_policy = $policy
+                AND projection.catalog_version = $catalogVersion
             LEFT JOIN simple_chapter_mapping mapping ON mapping.root_id = $root AND mapping.series_key = $series AND NOT mapping.dirty
             WHERE epoch.id = 1;
             """;
@@ -69,10 +73,12 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$root", root);
         command.Parameters.AddWithValue("$series", series);
         command.Parameters.AddWithValue("$policy", BookReader.PageRevision);
+        command.Parameters.AddWithValue("$catalogVersion", YomiCatalogVersion);
         command.CommandText = """
             SELECT 1 FROM yomi_catalog_projection projection JOIN yomi_catalog_epoch epoch ON epoch.id = 1
                 AND projection.generation = epoch.generation
-            WHERE projection.root_id = $root AND projection.series_key = $series AND projection.page_policy = $policy;
+            WHERE projection.root_id = $root AND projection.series_key = $series AND projection.page_policy = $policy
+                AND projection.catalog_version = $catalogVersion;
             """;
         return command.ExecuteScalar() is not null;
     }
@@ -137,10 +143,10 @@ internal sealed partial class LibraryStore
                 canonical_id = excluded.canonical_id, first_page = excluded.first_page, page_count = excluded.page_count,
                 page_revision = excluded.page_revision, legacy_unversioned = excluded.legacy_unversioned, active = 1,
                 sequence_revision = excluded.sequence_revision;
-            INSERT INTO yomi_catalog_projection(root_id, series_key, generation, page_policy, chapters)
-            VALUES ($root, $series, $generation, $policy, $chapters)
+            INSERT INTO yomi_catalog_projection(root_id, series_key, generation, page_policy, chapters, catalog_version)
+            VALUES ($root, $series, $generation, $policy, $chapters, $catalogVersion)
             ON CONFLICT(root_id, series_key) DO UPDATE SET generation = excluded.generation,
-                page_policy = excluded.page_policy, chapters = excluded.chapters;
+                page_policy = excluded.page_policy, chapters = excluded.chapters, catalog_version = excluded.catalog_version;
             """;
         command.ExecuteNonQuery();
         transaction.Commit();

@@ -18,6 +18,6 @@ internal sealed record YomiVirtualChapter(string Id, string Work, string Series,
 }
 
 internal sealed record YomiCatalogRow(string ContentId, string Title, string? Volume, string? Chapter, string? FirstChapter,
-    YomiSpan? Span = null, bool Listed = true);
+    YomiSpan? Span = null, bool Listed = true, string? LayoutEntryId = null, string? ArchiveName = null);
 internal sealed record YomiCatalogSnapshot(long Generation, MihonReleaseEntry[]? Chapters, long? MappingRevision);
 internal sealed record YomiRegistryAudit(string Id, string ContentId, string State);

@@ -32,6 +32,15 @@ internal sealed partial class LibraryStore
         return releases;
     }
 
+    public ReleaseLayoutEdition? ReadSavedDefaultRelease(Guid root, string series)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        return ReleaseLayoutWork(command, root) is { } work && ReadReleaseLayout(command, work, work, null) is { Revision: > 0 } release
+            ? release : null;
+    }
+
     public ReleaseLayoutEdition? ReadReleaseLayout(Guid root, string series, string id, long? revision)
     {
         using var database = OpenDatabase();

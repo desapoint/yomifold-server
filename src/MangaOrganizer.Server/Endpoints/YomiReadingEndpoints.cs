@@ -146,7 +146,7 @@ internal static class YomiReadingEndpoints
         {
             if (!ReaderEndpoints.TryContentId(contentId, out var content)) return Results.NotFound();
             if (!store.IsYomiPublishedRoot(root)) return ReaderEndpoints.Unavailable();
-            if (context.Items.ContainsKey(MihonRequest) && store.ReadMihonLayoutIdentity(root, content) is { } layout)
+            if (store.ReadMihonLayoutIdentity(root, content, context.Items.ContainsKey(MihonRequest)) is { } layout)
             {
                 var key = new ReleaseSequenceKey(root, layout.SeriesKey, layout.ReleaseId, layout.Revision, layout.Node, false);
                 var sequence = books.OpenReleaseSequence(key, cancellation);
@@ -175,7 +175,7 @@ internal static class YomiReadingEndpoints
         {
             if (!ReaderEndpoints.TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
             if (!store.IsYomiPublishedRoot(root)) return ReaderEndpoints.Unavailable();
-            if (context.Items.ContainsKey(MihonRequest) && store.ReadMihonLayoutIdentity(root, content) is { } layout)
+            if (store.ReadMihonLayoutIdentity(root, content, context.Items.ContainsKey(MihonRequest)) is { } layout)
             {
                 if (layout.PageRevision is not { } active ||
                     revision != active.ToString(System.Globalization.CultureInfo.InvariantCulture)) return Results.Conflict();
