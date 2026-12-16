@@ -27,6 +27,7 @@ type Progress = ReadingPosition & { revision: number; completed: boolean };
 type Mapping = { id: string; revision: string; label: string; endpoint: string; query: string; chapter?: string | null;
   volume?: string | null; release?: string | null; node?: string | null; canFinishFromResume?: boolean; reviewedWhole?: boolean };
 type Book = { title: string; pageCount: number; pageRevision: number; progress: Progress;
+  initialPage?: { index: number; mediaType: string; bytes: string } | null;
   mapping?: Mapping | null; mappingFallback?: boolean; preferredReleaseUnavailable?: boolean;
   fallbackRelease?: string | null; fallbackReturnRelease?: string | null;
   manifestFingerprint?: string;
@@ -141,6 +142,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
 }) {
   const initialUrl = '/api/reader/' + contentId;
   const source = new URLSearchParams();
+  if (!doNotTrack && !intake && !resumeEnding) source.set('includeInitialPage', 'true');
   if (fileId) source.set('file', fileId);
   if (rootId) source.set('root', rootId);
   if (seriesKey) source.set('series', seriesKey);
@@ -161,6 +163,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const [releaseRevision, setReleaseRevision] = useState(0);
   const [releases, setReleases] = useState<ReaderRelease[]>([]);
   const [visibleRelease, setVisibleRelease] = useState(contentId);
+  const [initialImage, setInitialImage] = useState<{ release: string; index: number; url: string } | null>(null);
   const [, redraw] = useReducer(value => value + 1, 0);
   const release = releases.find(item => item.id === visibleRelease);
   const book = release?.book;
@@ -263,6 +266,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
 
   useEffect(() => {
     const request = new AbortController();
+    let initialImageUrl: string | undefined;
     active.current = true;
 
     async function open() {
@@ -272,9 +276,16 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         const body = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(body?.message ?? 'Could not open this file.');
       }
-      const details = await response.json() as Book;
+      const { initialPage, ...details } = await response.json() as Book;
       if (request.signal.aborted) return;
       const opened = readerRelease(contentId, details, source, releaseContext, initialHref.current);
+      if (initialPage) {
+        const decoded = atob(initialPage.bytes);
+        const bytes = new Uint8Array(decoded.length);
+        for (let index = 0; index < bytes.length; index++) bytes[index] = decoded.charCodeAt(index);
+        initialImageUrl = URL.createObjectURL(new Blob([bytes], { type: initialPage.mediaType }));
+        setInitialImage({ release: opened.id, index: initialPage.index, url: initialImageUrl });
+      } else setInitialImage(null);
       setVisibleRelease(opened.id);
       setProfileChoice(chosenProfile(details.preferences));
       setReaderSettings(resolveReaderPreferences(details.preferences));
@@ -302,10 +313,18 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     return () => {
       active.current = false;
       request.abort();
+      if (initialImageUrl) URL.revokeObjectURL(initialImageUrl);
       for (const controller of pending.values()) controller.abort();
       pending.clear();
     };
   }, [bookUrl, contentId, onSignedOut, doNotTrack, resumeEnding]); // The route mount owns the initial release context.
+
+  useEffect(() => {
+    if (initialImage && (atEnding || page !== initialImage.index || visibleRelease !== initialImage.release)) {
+      URL.revokeObjectURL(initialImage.url);
+      setInitialImage(null);
+    }
+  }, [initialImage, page, visibleRelease, atEnding]);
 
   async function discoverContinuity(current: ReaderRelease) {
     const { book } = current;
@@ -701,12 +720,14 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     ? <ReaderLoadingCard>{progress.completed || doNotTrack ? 'Opening next release…' : 'Saving completion…'}</ReaderLoadingCard>
     : release && finishCard(release);
   const nextDisabled = atEnding ? !nextHref || nextBlocked || !!skipTile : atEnd && pageStatus !== 'ready';
-  const pageUrl = (page: number) => release ? readerPageUrl(release, page) : '';
+  const displayedPageUrl = (current: ReaderRelease, page: number) =>
+    initialImage?.release === current.id && initialImage.index === page ? initialImage.url : readerPageUrl(current, page);
+  const pageUrl = (page: number) => release ? displayedPageUrl(release, page) : '';
   const scrollReleases: ScrollRelease[] = (continuous ? releases : release ? [release] : []).map((current, index) => {
     const following = continuous ? releases[index + 1] : undefined;
     return {
       id: current.id, pages: current.book.pageSizes,
-      pageUrl: page => readerPageUrl(current, page),
+      pageUrl: page => displayedPageUrl(current, page),
       followed: !!following,
       ending: continuous ? finishCard(current, following) : atEnding ? finishTile : undefined,
     };

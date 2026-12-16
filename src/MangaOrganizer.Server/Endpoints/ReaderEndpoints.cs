@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
 
@@ -8,6 +9,8 @@ namespace MangaOrganizer.Server;
 
 internal static class ReaderEndpoints
 {
+    private static readonly SemaphoreSlim StartupCatalogReads = new(2);
+    private sealed record StartupCatalog(ReaderSource Source, ReaderSeries? Series, ReaderPreferences Preferences);
     internal sealed record SeriesPreferenceChange([property: JsonRequired] ReaderSettings? Settings);
     internal sealed record SeriesProfileChange(string? Profile, ReaderSettings? Settings = null);
 
@@ -49,9 +52,10 @@ internal static class ReaderEndpoints
             return Results.NoContent();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
-        reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, bool? preview, bool? continuity,
+        reader.MapGet("/{contentId}", async (string contentId, string? file, Guid? root, string? series, bool? preview, bool? continuity,
             string? chapter, string? volume, string? fromContent, int? fromPage, string? fromManifest, bool? deferDiscovery,
-            bool? bounded, string? release, string? node, string? fallbackWindow, bool? useReleasePreference, bool? startRelease, HttpContext context,
+            bool? bounded, string? release, string? node, string? fallbackWindow, bool? useReleasePreference, bool? startRelease,
+            bool? includeInitialPage, HttpContext context,
             LibraryStore store, BookReader books, ReaderProfileDetector detector, CancellationToken cancellationToken) =>
         {
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
@@ -60,7 +64,31 @@ internal static class ReaderEndpoints
                 ? new ReaderWindowRequest(chapter, volume, release, node) : null;
             if (request?.IsValid() == false || fallbackWindow is not null && !ReleaseLayout.IsId(fallbackWindow, 32))
                 return Results.BadRequest();
-            if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
+            var initialProgress = includeInitialPage == true && preview != true && request is null && chapter is null &&
+                fromContent is null && fromPage is null && fromManifest is null && fallbackWindow is null &&
+                (volume is null || BookNumbers.IsNumber(volume)) ? store.ReadProgress(owner, content) : null;
+            Task<StartupCatalog?>? startup = null;
+            var book = books.Open(content, cancellationToken, file, root, series,
+                initialPage: initialProgress?.PageIndex, prepare: source =>
+                {
+                    // Overlap read-only catalog work with verification, with a bound on concurrent reads.
+                    if (startup is null && StartupCatalogReads.Wait(0))
+                        startup = Task.Run<StartupCatalog?>(() =>
+                        {
+                            try
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                return new(source, store.ReadReaderSeries(source, content, owner), store.ReadReaderPreferences(owner, source));
+                            }
+                            catch (SqliteException) { return null; }
+                            finally { StartupCatalogReads.Release(); }
+                        });
+                });
+            if (book is null)
+            {
+                if (startup is not null) await startup;
+                return Unavailable();
+            }
             var workKey = preview == true ? null : store.PublishedReaderDetectionKey(book.Source);
             if (workKey is not null) detector.Check(workKey, cancellationToken);
             ReaderContinuity? readingContinuity = null;
@@ -105,7 +133,7 @@ internal static class ReaderEndpoints
                 }
             }
             var opening = ReaderMappedEndpoints.Open(books, store, book, content, owner, readingRequest,
-                preview == true ? null : fallbackWindow, readingContinuity, switchPosition, cancellationToken);
+                preview == true ? null : fallbackWindow, readingContinuity, switchPosition, cancellationToken, initialProgress);
             string? fallbackRelease = null;
             if (preference is not null && opening.Window?.Route.Release != preference)
             {
@@ -128,6 +156,19 @@ internal static class ReaderEndpoints
                 opening = ReaderMappedEndpoints.ApplyPageVisibility(books, book, content, opening, cancellationToken);
             var window = opening.Window;
             var physicalPages = opening.Pages ?? book.Pages;
+            var continuityResult = window is null && !opening.Fallback ? readingContinuity : null;
+            ReaderOpeningImage? initialImage = null;
+            if (book.InitialPage is { } first && physicalPages.Count > 0)
+            {
+                var initialIndex = Math.Clamp(continuityResult?.Resume?.PageIndex ?? continuityResult?.ChapterEntryPage ??
+                    opening.Progress.PageIndex, 0, physicalPages.Count - 1);
+                var initialLocation = window?.Pages[initialIndex].Physical;
+                if (initialLocation is null ? first.Index == initialIndex : initialLocation.ContentId == content &&
+                    initialLocation.Manifest == book.Manifest.Fingerprint && initialLocation.Index == first.Index)
+                    initialImage = new(initialIndex, first.Image.MediaType, first.Image.Bytes);
+            }
+            if (initialImage is not null) context.Response.Headers.CacheControl = "no-store";
+            var catalog = startup is null ? null : await startup;
             var mapping = window is null ? null : new
             {
                 window.Id, window.Revision, window.Label, window.Route.Chapter, window.Route.Volume,
@@ -151,14 +192,15 @@ internal static class ReaderEndpoints
                 ManifestFingerprint = book.Manifest.Fingerprint,
                 PageSizes = physicalPages.Select(page => new { page.Width, page.Height }),
                 Progress = opening.Progress,
-                Continuity = window is null && !opening.Fallback ? readingContinuity : null,
+                Continuity = continuityResult,
+                InitialPage = initialImage,
                 Mapping = mapping,
                 MappingFallback = opening.Fallback,
                 PreferredReleaseUnavailable = preference is not null && window?.Route.Release != preference && fallbackRelease is null,
                 FallbackRelease = fallbackRelease,
                 FallbackReturnRelease = fallbackRelease is not null ? preference : null,
-                Series = store.ReadReaderSeries(book.Source, content, owner),
-                Preferences = store.ReadReaderPreferences(owner, book.Source),
+                Series = catalog?.Source == book.Source ? catalog.Series : store.ReadReaderSeries(book.Source, content, owner),
+                Preferences = catalog?.Source == book.Source ? catalog.Preferences : store.ReadReaderPreferences(owner, book.Source),
                 CanSaveProfile = workKey is not null,
                 File = new
                 {
@@ -302,6 +344,8 @@ internal static class ReaderEndpoints
             return result.Conflict ? Results.Conflict(result.Progress) : Results.Ok(result.Progress);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
     }
+
+    private sealed record ReaderOpeningImage(int Index, string MediaType, byte[] Bytes);
 
     public static void MapSeriesReaderProfiles(this RouteGroupBuilder library)
     {

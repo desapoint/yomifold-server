@@ -2676,10 +2676,10 @@ def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
     # This page has a readable PNG header and a damaged body. Opening the reader can reserve its space.
     damaged = synthetic_png(12, 42, 91, 42, 77)[:-12] + b"x" * 1024
 
-    def write_archive(cover, comment=b"archived"):
+    def write_archive(cover, comment=b"archived", second=damaged):
         with ZipFile(release, "w") as archive:
             archive.writestr("001.png", cover)
-            archive.writestr("002.png", damaged)
+            archive.writestr("002.png", second)
             # Exercise full verification for a large archive whose image reads stay small.
             archive.writestr("archive-notes.dat", bytes(8 * 1024 * 1024))
             archive.comment = comment
@@ -2693,9 +2693,16 @@ def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
                       200, method="PUT", token=owner.csrf(), body={"title": name, "kind": "manga"})
         (file,) = owner.files(root_id, query)["items"]
         book_url = f"/api/reader/{file['contentId']}"
+        initial_url = book_url + "?includeInitialPage=true"
         yomi_url = f"/api/yomi/v1/chapters/{root_id}/{file['contentId']}"
         book = json.loads(owner.request(book_url, 200))
         assert book["pageSizes"] == [{"width": 40, "height": 63}, {"width": 42, "height": 77}]
+        assert book.get("initialPage") is None
+        reader.request(initial_url, 401)
+        initial = json.loads(owner.request(initial_url, 200))["initialPage"]
+        assert initial["index"] == 0 and initial["mediaType"] == "image/png" and b64decode(initial["bytes"]) == first
+        assert owner.headers["Cache-Control"] == "no-store"
+        assert json.loads(owner.request(initial_url + "&preview=true", 200)).get("initialPage") is None
         assert json.loads(reader.request(yomi_url, 200, bearer=bearer)) == {
             "pageCount": 2, "pageRevision": book["pageRevision"],
         }
@@ -2715,13 +2722,21 @@ def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
         os.utime(release, ns=(before.st_atime_ns, before.st_mtime_ns))
         assert release.stat().st_size == before.st_size
         owner.request(book_url, 422)
+        owner.request(initial_url, 422)
         reader.request(yomi_url, 422, bearer=bearer)
         owner.request(book_url + "/pages/0" + version, 422, headers=conditional)
         reader.request(yomi_url + "/pages/0" + version, 422, bearer=bearer, headers=conditional)
 
+        write_archive(first, second=damaged[:-1] + b"y")
+        os.utime(release, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert release.stat().st_size == before.st_size
+        owner.request(initial_url, 422)
+        reader.request(yomi_url, 422, bearer=bearer)
+
         write_archive(first[:-1] + bytes([first[-1] ^ 1]))
         os.utime(release, ns=(before.st_atime_ns, before.st_mtime_ns))
         assert release.stat().st_size == before.st_size
+        owner.request(initial_url, 422)
         owner.request(book_url + "/pages/0" + version, 422, headers=conditional)
         reader.request(yomi_url + "/pages/0" + version, 422, bearer=bearer, headers=conditional)
     finally:
@@ -2938,6 +2953,9 @@ def verify_reader(owner, peer, root_id, path):
     result = json.loads(owner.request(f"{book_url}/progress", 200, method="PUT", token=owner.csrf(), body=first_update))
     assert result == {"pageIndex": 1, "revision": 1, "completed": False, "scrollOffset": 340}
     assert json.loads(peer.request(book_url, 200))["progress"] == result
+    resumed = json.loads(peer.request(book_url + "?includeInitialPage=true", 200))
+    assert resumed["progress"] == result and resumed["initialPage"]["index"] == 1
+    assert b64decode(resumed["initialPage"]["bytes"]) == synthetic_png(221, 42, 70, 26, 39)
     series_reading = json.loads(peer.request(f"{details}/details", 200))["reading"]
     assert series_reading["contentId"] == identity and (series_reading["pageIndex"], series_reading["pageCount"]) == (1, 2)
     resume = json.loads(peer.request("/api/reader/resume", 200))

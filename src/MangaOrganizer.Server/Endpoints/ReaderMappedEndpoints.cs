@@ -104,7 +104,7 @@ internal static class ReaderMappedEndpoints
 
     internal static ReaderMappedOpening Open(BookReader books, LibraryStore store, ReaderBook book, string content, Guid owner,
         ReaderWindowRequest? request, string? fallbackWindow, ReaderContinuity? continuity,
-        PhysicalReleasePage? switchPosition, CancellationToken cancellation)
+        PhysicalReleasePage? switchPosition, CancellationToken cancellation, ReadingProgress? physicalProgress = null)
     {
         if (fallbackWindow is null && request is not null && books.ResolveReaderWindow(book, content, request, cancellation, switchPosition) is { } window &&
             books.ReadWindowPages(window, cancellation) is { } pages)
@@ -130,7 +130,7 @@ internal static class ReaderMappedEndpoints
         }
 
         var fallback = request is not null || fallbackWindow is not null;
-        var legacy = store.ReadProgress(owner, content);
+        var legacy = physicalProgress ?? store.ReadProgress(owner, content);
         if (fallback && store.ReadPreviousMappedAnchor(owner, book.Source, content, request, fallbackWindow) is { } last &&
             last.Page.Physical is var physical && physical.ContentId == content && physical.Manifest == book.Manifest.Fingerprint &&
             physical.Index < book.Pages.Count)
