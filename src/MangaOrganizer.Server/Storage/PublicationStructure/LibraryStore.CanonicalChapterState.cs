@@ -68,58 +68,74 @@ internal sealed partial class LibraryStore
     // The tuple is an input alias. An ambiguous tuple has no single logical target.
     // When a file changes work keys on publication, its old inferred reference is kept as history.
     // Only current file evidence or an explicit review should compete for an active tuple.
-    private static string ChapterStateQueries = $$"""
+    private static string ChapterStateQueries => ChapterIdentityQueries() + ", " + ChapterReadingStateQueries;
+
+    private static string ChapterIdentityQueries() => $$"""
         chapter_refs AS MATERIALIZED (
             SELECT * FROM chapter_reference WHERE work_key IN ({{GroupWorkKeys}})
         ), active_legacy_coverage AS MATERIALIZED (
             SELECT work_key, content_id, volume, chapter FROM canonical_legacy_coverage WHERE work_key IN ({{GroupWorkKeys}})
-        ), edition_claims AS MATERIALIZED (
-            SELECT DISTINCT ref.volume, ref.label, ref.canonical_id, asset.content_id FROM chapter_refs ref
+        ), {{ChapterTupleQueries(batched: false)}}
+        """;
+
+    private static string ChapterTupleQueries(bool batched)
+    {
+        string Scope(string alias) => batched ? alias + ".scope_id, " : "";
+        string Match(string left, string right) => batched ? left + ".scope_id = " + right + ".scope_id AND " : "";
+        var volumeLinks = batched ? "batch_volume_links" : "(" + VolumeLinks + ")";
+        return $$"""
+        edition_claims AS MATERIALIZED (
+            SELECT DISTINCT {{Scope("ref")}}ref.volume, ref.label, ref.canonical_id, asset.content_id FROM chapter_refs ref
             JOIN chapter_edition_member member ON member.reference_id = ref.id
             JOIN edition_volume_release asset ON asset.manifest_id = member.manifest_id
         ), unowned_membership AS (
-            SELECT MIN(member.volume) AS volume, member.label FROM chapter_edition_member member
+            SELECT {{Scope("ref")}}MIN(member.volume) AS volume, member.label FROM chapter_edition_member member
             JOIN chapter_refs ref ON ref.id = member.reference_id
-            WHERE NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE claim.label = member.label)
-            GROUP BY member.label HAVING COUNT(*) = 1
+            WHERE NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE {{Match("claim", "ref")}}claim.label = member.label)
+            GROUP BY {{Scope("ref")}}member.label HAVING COUNT(*) = 1
         ), chapter_tuples AS MATERIALIZED (
-            SELECT volume, label, MIN(canonical_id) AS canonical_id
+            SELECT {{(batched ? "scope_id, " : "")}}volume, label, MIN(canonical_id) AS canonical_id
             FROM (
-                SELECT ref.volume, ref.label, ref.canonical_id FROM chapter_refs ref WHERE ref.source = ''
+                SELECT {{Scope("ref")}}ref.volume, ref.label, ref.canonical_id FROM chapter_refs ref WHERE ref.source = ''
                 AND (ref.resolution IN ('reviewed', 'separate')
-                    OR EXISTS (SELECT 1 FROM active_legacy_coverage active WHERE active.work_key = ref.work_key
+                    OR EXISTS (SELECT 1 FROM active_legacy_coverage active WHERE {{Match("active", "ref")}}active.work_key = ref.work_key
                         AND active.volume = ref.volume AND active.chapter = ref.label)
                     OR NOT EXISTS (SELECT 1 FROM active_legacy_coverage active
-                        WHERE active.volume = ref.volume AND active.chapter = ref.label))
+                        WHERE {{Match("active", "ref")}}active.volume = ref.volume AND active.chapter = ref.label))
                 AND (
-                    NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE claim.volume = ref.volume AND claim.label = ref.label)
+                    NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE {{Match("claim", "ref")}}claim.volume = ref.volume AND claim.label = ref.label)
                     OR EXISTS (SELECT 1 FROM active_legacy_coverage c
-                        WHERE c.work_key = ref.work_key AND c.volume = ref.volume AND c.chapter = ref.label
-                            AND NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE claim.volume = c.volume
+                        WHERE {{Match("c", "ref")}}c.work_key = ref.work_key AND c.volume = ref.volume AND c.chapter = ref.label
+                            AND NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE {{Match("claim", "c")}}claim.volume = c.volume
                                 AND claim.label = c.chapter AND claim.content_id = c.content_id)))
                 UNION
-                SELECT volume, label, canonical_id FROM edition_claims
+                SELECT {{Scope("claim")}}volume, label, canonical_id FROM edition_claims claim
                 UNION
-                SELECT member.volume, ref.label, ref.canonical_id FROM unowned_membership member
-                JOIN chapter_refs ref ON ref.label = member.label AND ref.source = '' AND ref.volume = ''
+                SELECT {{Scope("ref")}}member.volume, ref.label, ref.canonical_id FROM unowned_membership member
+                JOIN chapter_refs ref ON {{Match("ref", "member")}}ref.label = member.label AND ref.source = '' AND ref.volume = ''
                 WHERE NOT EXISTS (SELECT 1 FROM active_legacy_coverage c JOIN chapter_refs known
-                        ON known.work_key = c.work_key AND known.source = '' AND known.volume = c.volume AND known.label = c.chapter
-                    WHERE c.chapter = member.label)
+                        ON {{Match("known", "c")}}known.work_key = c.work_key AND known.source = '' AND known.volume = c.volume AND known.label = c.chapter
+                    WHERE {{Match("c", "ref")}}c.chapter = member.label)
                 UNION
                 -- A reviewed scoped member is an explicit identity even when no asset is linked.
                 -- Non-numeric members are not merged into the absolute numeric scheme.
-                SELECT member.volume, ref.label, ref.canonical_id FROM chapter_edition_member member
+                SELECT {{Scope("ref")}}member.volume, ref.label, ref.canonical_id FROM chapter_edition_member member
                 JOIN chapter_refs ref ON ref.id = member.reference_id
                 WHERE (member.absolute_numbering AND ref.kind <> 'chapter' OR ref.resolution IN ('reviewed', 'separate'))
-                    AND NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE claim.volume = member.volume AND claim.label = ref.label)
-                    AND NOT EXISTS (SELECT 1 FROM chapter_refs local WHERE local.source = '' AND local.label = ref.label
+                    AND NOT EXISTS (SELECT 1 FROM edition_claims claim WHERE {{Match("claim", "ref")}}claim.volume = member.volume AND claim.label = ref.label)
+                    AND NOT EXISTS (SELECT 1 FROM chapter_refs local WHERE {{Match("local", "ref")}}local.source = '' AND local.label = ref.label
                         AND local.volume IN ('', member.volume) AND local.canonical_id <> ref.canonical_id)
                 UNION
-                SELECT link.volume, ref.label, ref.canonical_id FROM chapter_refs ref
-                JOIN ({{VolumeLinks}}) link ON link.chapter = ref.label
+                SELECT {{Scope("ref")}}link.volume, ref.label, ref.canonical_id FROM chapter_refs ref
+                JOIN {{volumeLinks}} link ON {{Match("link", "ref")}}link.chapter = ref.label
                 WHERE ref.volume = '' AND ref.source = ''
-            ) GROUP BY volume, label HAVING COUNT(DISTINCT canonical_id) = 1
-        ), inherited_chapter_evidence AS (
+            ) GROUP BY {{(batched ? "scope_id, " : "")}}volume, label HAVING COUNT(DISTINCT canonical_id) = 1
+        )
+        """;
+    }
+
+    private const string ChapterReadingStateQueries = """
+        inherited_chapter_evidence AS (
             SELECT ref.canonical_id, state.imported_completed AS completed, state.imported_preferred_content_id AS preference
             FROM chapter_refs ref JOIN canonical_chapter_state state ON state.owner_id = $owner AND state.chapter_id = ref.id
             WHERE state.imported_completed IS NOT NULL OR state.imported_preferred_content_id IS NOT NULL
