@@ -4734,7 +4734,7 @@ def verify_provisional_chapter_mapping(owner, root, path):
         owner.scan(root)
 
 
-def verify_catalog_visibility(owner, root, path):
+def verify_catalog_visibility(owner, root, path, data_directory=None):
     def comic(name, color):
         with ZipFile(path / name, "w") as archive:
             archive.writestr("01.png", synthetic_png(*color))
@@ -4820,6 +4820,25 @@ def verify_catalog_visibility(owner, root, path):
     filtered = f"?view=library&seriesKey={parchment}&minTotalChapters=9&maxAvailableChapters=1&availability=missing"
     assert owner.series(root, filtered)["total"] == 0
     declare_chapter(owner, url, "4")
+    broad = "?view=library&limit=500&availability=missing"
+    no_cover_key = no_cover_url.rsplit("/", 1)[-1]
+    cold = owner.series(root, broad)
+    assert parchment in {entry["key"] for entry in cold["items"]}
+    assert no_cover_key not in {entry["key"] for entry in cold["items"]}
+    assert owner.series(root, broad) == cold
+    available_paths = {entry["relativePath"] for entry in owner.files(root, broad)["items"]}
+    assert first in available_paths and no_cover not in available_paths
+
+    def coverage_rows():
+        with closing(sqlite3.connect(data_directory / "organizer.sqlite", timeout=10)) as database:
+            return dict(database.execute("""
+                SELECT series_key, refreshed_at FROM chapter_availability_summary
+                WHERE root_id = UPPER(?) AND series_key IN (?, ?)
+                """, (root, parchment, no_cover_key)))
+
+    if data_directory is not None:
+        before = coverage_rows()
+        assert set(before) == {parchment, no_cover_key}
     assert owner.series(root, filtered)["total"] == 1
     assert owner.series(root, filtered + "&minPagesPerChapter=0.11&maxPagesPerChapter=0.12")["total"] == 1
     assert owner.series(root, filtered + "&minPagesPerChapter=0.12")["total"] == 0
@@ -4830,6 +4849,8 @@ def verify_catalog_visibility(owner, root, path):
     assert owner.files(root, "?view=library&publicationStatus=HIATUS")["items"][0]["relativePath"] == no_cover
     assert [item["relativePath"] for item in owner.files(root, filtered + "&minPagesPerChapter=0.11")["items"]] == [first]
     declare_chapter(owner, url, "4", active=False)
+    if data_directory is not None:
+        assert coverage_rows() == {no_cover_key: before[no_cover_key]}
     assert owner.series(root, filtered)["total"] == 0
     owner.request(f"{LIBRARY_ROOTS}/{root}/series?view=library&minTotalChapters=12&maxTotalChapters=2", 400)
     owner.request(f"{LIBRARY_ROOTS}/{root}/files?view=all&availability=complete", 400)
@@ -5561,7 +5582,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         from t02_audit_fixtures import verify_audit_fixtures
         timed_check("verify_audit_fixtures", verify_audit_fixtures, first, roots[-1]["id"], media / "intake",
                     synthetic_png, LIBRARY_ROOTS)
-        verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
+        verify_catalog_visibility(first, roots[-1]["id"], media / "intake", data_directory)
         verify_yomi_reading(first, roots[-1]["id"], media / "intake", data_directory)
         verify_chapter_crosswalk(first, second, roots[-1]["id"], media / "intake")
         verify_chapter_work_rename(first, roots[-1]["id"], media / "intake")

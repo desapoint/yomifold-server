@@ -71,14 +71,16 @@ internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChap
 
 internal sealed partial class LibraryStore
 {
-    private static string MetadataIdForGroup => """
+    private static string MetadataIdForGroup => MetadataIdForSeries("$root", "$series");
+
+    private static string MetadataIdForSeries(string root, string series) => $$"""
         COALESCE(
             (SELECT binding.metadata_id FROM series_metadata_binding binding
-                WHERE binding.root_id = $root AND binding.series_key = $series),
+                WHERE binding.root_id = {{root}} AND binding.series_key = {{series}}),
             (SELECT CASE WHEN COUNT(DISTINCT cm.metadata_id) = 1 THEN MIN(cm.metadata_id) END
                 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
                 JOIN series_metadata confirmed ON confirmed.id = cm.metadata_id
-                WHERE f.root_id = $root AND f.series_key = $series AND
+                WHERE f.root_id = {{root}} AND f.series_key = {{series}} AND
         """ + " " + LinkedSeriesScope("f", "confirmed") + "))";
 
     private static string FinishedOneShot => """

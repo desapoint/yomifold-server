@@ -180,39 +180,48 @@ internal sealed partial class LibraryStore
 
     // Scope generic coverage to the requested group. An archive assigned to an edition
     // belongs to that edition's resolved chapters, even when another edition reuses its labels.
-    private static string ChapterAssets => $$"""
+    private static string ChapterAssets => ChapterAssetQueries(batched: false);
+
+    private static string ChapterAssetQueries(bool batched)
+    {
+        string Scope(string alias) => batched ? alias + ".scope_id, " : "";
+        string Match(string left, string right) => batched ? left + ".scope_id = " + right + ".scope_id AND " : "";
+        var files = batched ? "batch_files" : "library_file_numbered";
+        var fileScope = batched ? "f.scope_id = archive.scope_id" : "f.root_id = $root AND " + GroupSeriesKeys;
+        return $$"""
         edition_assets AS MATERIALIZED (
-            SELECT DISTINCT member.canonical_id, asset.content_id, member.volume, member.label
+            SELECT DISTINCT {{Scope("ref")}}member.canonical_id, asset.content_id, member.volume, member.label
             FROM chapter_edition_member member JOIN chapter_refs ref ON ref.id = member.reference_id
             JOIN edition_volume_release asset ON asset.manifest_id = member.manifest_id
-            WHERE EXISTS (SELECT 1 FROM coverage c WHERE c.content_id = asset.content_id
+            WHERE EXISTS (SELECT 1 FROM coverage c WHERE {{Match("c", "ref")}}c.content_id = asset.content_id
                         AND c.volume = member.volume AND c.chapter = member.label)
-                OR EXISTS (SELECT 1 FROM volume_archives archive WHERE archive.content_id = asset.content_id
-                    AND NOT EXISTS (SELECT 1 FROM coverage c WHERE c.content_id = asset.content_id))
+                OR EXISTS (SELECT 1 FROM volume_archives archive WHERE {{Match("archive", "ref")}}archive.content_id = asset.content_id
+                    AND NOT EXISTS (SELECT 1 FROM coverage c WHERE {{Match("c", "ref")}}c.content_id = asset.content_id))
         ), chapter_assets AS MATERIALIZED (
-            SELECT DISTINCT tuple.canonical_id, c.content_id FROM coverage c JOIN chapter_tuples tuple
-                ON tuple.volume = c.volume AND tuple.label = c.chapter
-            WHERE NOT EXISTS (SELECT 1 FROM edition_assets e WHERE e.content_id = c.content_id
+            SELECT DISTINCT {{Scope("tuple")}}tuple.canonical_id, c.content_id FROM coverage c JOIN chapter_tuples tuple
+                ON {{Match("tuple", "c")}}tuple.volume = c.volume AND tuple.label = c.chapter
+            WHERE NOT EXISTS (SELECT 1 FROM edition_assets e WHERE {{Match("e", "c")}}e.content_id = c.content_id
                 AND e.volume = c.volume AND e.label = c.chapter AND e.canonical_id <> tuple.canonical_id)
             UNION
-            SELECT canonical_id, content_id FROM edition_assets
+            SELECT {{Scope("asset")}}canonical_id, content_id FROM edition_assets asset
             UNION
-            SELECT ref.canonical_id, alignment.release_content_id
+            SELECT {{Scope("ref")}}ref.canonical_id, alignment.release_content_id
             FROM reader_chapter_alignment alignment JOIN chapter_refs ref ON ref.id = alignment.chapter_id
             JOIN reader_page_manifest original ON original.content_id = alignment.chapter_content_id
                 AND original.page_revision = alignment.page_revision AND original.fingerprint = alignment.chapter_manifest
             JOIN reader_page_manifest release ON release.content_id = alignment.release_content_id
                 AND release.page_revision = alignment.page_revision AND release.fingerprint = alignment.release_manifest
-            JOIN volume_archives archive ON archive.content_id = alignment.release_content_id
-            JOIN chapter_tuples tuple ON tuple.canonical_id = ref.canonical_id
-            JOIN library_file_numbered f ON f.content_id = archive.content_id AND f.volume_hint = tuple.volume
-                AND f.root_id = $root AND {{GroupSeriesKeys}}
-            JOIN coverage c ON c.content_id = alignment.chapter_content_id AND c.volume = tuple.volume AND c.chapter = tuple.label
+            JOIN volume_archives archive ON {{Match("archive", "ref")}}archive.content_id = alignment.release_content_id
+            JOIN chapter_tuples tuple ON {{Match("tuple", "ref")}}tuple.canonical_id = ref.canonical_id
+            JOIN {{files}} f ON f.content_id = archive.content_id AND f.volume_hint = tuple.volume
+                AND {{fileScope}}
+            JOIN coverage c ON {{Match("c", "ref")}}c.content_id = alignment.chapter_content_id AND c.volume = tuple.volume AND c.chapter = tuple.label
             WHERE alignment.page_revision = {{BookReader.PageRevision}}
                 AND alignment.chapter_manifest IS NOT NULL AND alignment.release_manifest IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM coverage actual WHERE actual.content_id = archive.content_id)
+                AND NOT EXISTS (SELECT 1 FROM coverage actual WHERE {{Match("actual", "archive")}}actual.content_id = archive.content_id)
         )
         """;
+    }
 
     private static IReadOnlyList<ChapterRelease> CanonicalChapterReleases(SqliteCommand command, string id, bool published)
     {
