@@ -195,6 +195,15 @@ internal static partial class SeriesSuggestions
 
     internal static string? SeriesContext(string path, string rootPath) => FindSeriesFolder(path.Split('/'), rootPath);
 
+    internal static string? YearQualifiedFolderTitle(string path)
+    {
+        var folder = Path.GetFileName(path).Trim();
+        if (FolderYearSuffix().Match(folder) is not { Success: true } year) return null;
+        var title = folder[..year.Index].TrimEnd();
+        return title.Any(char.IsLetter) && !ReleaseNameParser.IsGenericSeriesFolder(title) && !IsNumberOnlyRelease(title)
+            ? title : null;
+    }
+
     private static string ChapterReleaseStem(string relativePath) =>
         CleanReleaseStem(Path.GetFileNameWithoutExtension(relativePath.Split('/')[^1]));
 
@@ -310,6 +319,9 @@ internal static partial class SeriesSuggestions
 
     [GeneratedRegex(@"\s*\((?:18|19|20|21)[0-9]{2}\s*[-–—]\s*(?:18|19|20|21)[0-9]{2}\)$", RegexOptions.CultureInvariant)]
     private static partial Regex FolderYearRange();
+
+    [GeneratedRegex(@"\s+\((?:18|19|20|21)[0-9]{2}\)$", RegexOptions.CultureInvariant)]
+    private static partial Regex FolderYearSuffix();
 
     [GeneratedRegex(@"^[\s._-]*#?\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?[\s._-]*$", MatchOptions)]
     private static partial Regex NumberOnly();

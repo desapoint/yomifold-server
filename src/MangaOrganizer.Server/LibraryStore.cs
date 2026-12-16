@@ -472,6 +472,7 @@ internal sealed partial class LibraryStore
             if (count > 0)
             {
                 StageHashes(database, root, scan, resume, loosePageDigests, cancellationToken);
+                StageYearQualifiedChapters(database, root);
                 StageKnownSeries(database, root.Id);
                 StageIntakeSplits(database, root.Id);
             }
