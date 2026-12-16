@@ -643,6 +643,7 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
         cancellationToken.ThrowIfCancellationRequested();
         CommitCoverChanges(transaction);
+        if (published) WakeMetadataSuggestions();
         return true;
     }
 

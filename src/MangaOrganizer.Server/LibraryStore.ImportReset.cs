@@ -96,5 +96,6 @@ internal sealed partial class LibraryStore
             """;
         command.ExecuteNonQuery();
         CommitCoverChanges(transaction);
+        WakeMetadataSuggestions();
     }
 }

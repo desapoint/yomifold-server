@@ -95,6 +95,7 @@ internal sealed partial class LibraryStore
         if (!waiting)
         {
             CommitCoverChanges(transaction);
+            if (group?.Confirm != true) WakeMetadataSuggestions();
             return new();
         }
 

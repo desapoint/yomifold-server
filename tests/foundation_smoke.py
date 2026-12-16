@@ -6790,6 +6790,54 @@ def verify_metadata_queue(executable, fixture):
             thread.join()
 
 
+def verify_metadata_queue_wake(executable, fixture):
+    media = fixture / "queue-wake-media"
+    primary = media / "primary"
+    primary.mkdir(parents=True)
+    (media / "archive").mkdir()
+    titles = [f"Embedded Queue Work {letter}" for letter in "ABCDEFGH"]
+    for title in titles:
+        with ZipFile(primary / f"{title} Vol.01.cbz", "w") as archive:
+            archive.writestr("01.png", synthetic_png(10, 20, 30))
+            archive.writestr("ComicInfo.xml", f"<ComicInfo><Series>{title}</Series><Writer>Fixture Writer</Writer></ComicInfo>")
+
+    password = uuid4().hex
+    queue = "/api/metadata-suggestions"
+    with start_app(executable, fixture / "queue-wake-data", media, password) as address:
+        wait_for_server(address)
+        owner = Browser(address)
+        owner.sign_in(password)
+        settings = "/api/providers/metadata/settings"
+        preferences = json.loads(owner.request(settings, 200))["providers"]
+        owner.request(settings, 200, method="PUT", token=owner.csrf(), body={"providers": [
+            {"id": provider["id"], "usage": "automatic" if provider["id"] == "comicinfo" else "disabled"}
+            for provider in preferences
+        ]})
+        root = next(folder["id"] for folder in owner.roots() if Path(folder["path"]).name == "primary")
+        assert json.loads(owner.request(queue, 200))["total"] == 0
+
+        def wait_for_queue(revisions=None):
+            started = time.monotonic()
+            while time.monotonic() - started < 10:
+                rows = json.loads(owner.request(queue, 200))["items"]
+                if {row["title"] for row in rows} == set(titles) and all(
+                        row["lookupComplete"] and not row["queued"] and
+                        (revisions is None or row["revision"] != revisions[row["seriesKey"]]) for row in rows):
+                    assert all(row["metadataSuggestions"][0]["members"][0]["provider"] == "comicinfo" for row in rows)
+                    return rows, time.monotonic() - started
+                time.sleep(0.1)
+            raise AssertionError(f"Embedded metadata queue did not finish within 10 seconds: {rows}")
+
+        owner.scan(root)
+        scanned, scan_seconds = wait_for_queue()
+        items = [{"rootId": root, "seriesKey": row["seriesKey"]} for row in scanned]
+        revisions = {row["seriesKey"]: row["revision"] for row in scanned}
+        result = json.loads(owner.request(queue + "/refresh", 202, method="POST", token=owner.csrf(), body={"items": items}))
+        assert result == {"queued": len(titles)}
+        _, refresh_seconds = wait_for_queue(revisions)
+        print(f"Embedded queue drained {len(titles)} jobs in {scan_seconds:.2f}s after scan and {refresh_seconds:.2f}s after refresh.", flush=True)
+
+
 def verify_import_evidence_reset(executable, fixture):
     media, data = fixture / "import-evidence-media", fixture / "import-evidence-data"
     source = media / "primary"
@@ -8518,6 +8566,7 @@ def main():
             timed_check("verify_archive_chapter_folders", verify_archive_chapter_folders, executable, Path(fixture))
             timed_check("verify_existing_intake_match", verify_existing_intake_match, executable, Path(fixture))
             timed_check("verify_metadata_queue", verify_metadata_queue, executable, Path(fixture))
+            timed_check("verify_metadata_queue_wake", verify_metadata_queue_wake, executable, Path(fixture))
             timed_check("verify_scan_checkpoints", verify_scan_checkpoints, executable, Path(fixture))
             timed_check("verify_import_evidence_reset", verify_import_evidence_reset, executable, Path(fixture))
             timed_check("verify_maintenance_resets", verify_maintenance_resets, executable, Path(fixture))
