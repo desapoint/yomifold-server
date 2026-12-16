@@ -278,11 +278,18 @@ def verify_page_review(executable, fixture):
         assert saved["pageIndex"] == 3
         second = get(web_url + "&bounded=true&continuity=true&chapter=2&volume=1")
         assert second["mapping"]["chapter"] == "2" and second["pageCount"] == 2, second
-        assert owner.request(mapped(second, "pages/0"), 200) == synthetic_png(64, 30, 40)
+        old_page = mapped(second, "pages/0")
+        assert owner.request(old_page, 200) == synthetic_png(64, 30, 40)
+        conditional = {"If-None-Match": owner.headers["ETag"]}
+        owner.request(old_page, 304, headers=conditional)
+        owner.request(old_page.replace("volume=1", "volume=999"), 409, headers=conditional)
+        Browser(url).request(old_page, 401)
 
         put(mapped(second, "progress"), {"pageIndex": 0, "baseRevision": 0, "updateId": str(uuid4()), "scrollOffset": 17})
         changed_marks = [dict(mark, hidden=True) if mark["index"] == 3 else mark for mark in both["marks"]]
         masked = save(both, changed_marks)
+        owner.request(old_page, 409, headers=conditional)
+        owner.request(mapped(web, "pages/0"), 409)
         masked_second = get(web_url + "&bounded=true&continuity=true&chapter=2&volume=1")
         assert masked_second["mapping"]["chapter"] == "2" and masked_second["pageCount"] == 1, masked_second
         assert masked_second["progress"].get("scrollOffset") is None, masked_second
@@ -325,8 +332,12 @@ def verify_page_review(executable, fixture):
         assert [row["chapter"] for row in get(chapters + "&offset=197&limit=3")["items"]] == ["197", "198"]
         assert get(chapters + "&search=199")["total"] == 0
         assert [(row["chapter"], row["provisionalSlot"]) for row in get(chapters + "&reading=read")["items"]] == [("12", 12)]
-        save(zero, [{"index": 0, "chapter": "0"}, {"index": 6, "chapter": "199"}])
+        save(zero, [{"index": 0, "chapter": "0"}, {"index": 4, "hidden": True}, {"index": 6, "chapter": "199"}])
         assert chapter("199")["volume"] == "3"
+        published_page = mapped(get(web_url), "pages/0")
+        assert owner.request(published_page, 200) == synthetic_png(61, 30, 40)
+        put(f"{LIBRARY_ROOTS}/{root}", {"path": str(primary), "kind": "import"})
+        owner.request(published_page, 409)
     print("Page review passed partial starts, explicit folder ranges, chapter gaps, hidden pages, physical progress, and shared reader delivery.")
 
 
@@ -576,6 +587,17 @@ def verify_simple_continuation(executable, fixture):
         web = web_reader()
         assert web["pageCount"] == 3 and web["mapping"]["chapter"] == "3", web
         verify_bytes(web, lambda index: web["mapping"]["endpoint"] + f"/pages/{index}" + web["mapping"]["query"], [13, 14, 20])
+        # Publishing a rebuilt plan can change its scoped revision without changing the catalog generation.
+        old_page = web["mapping"]["endpoint"] + "/pages/2" + web["mapping"]["query"]
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            plan, = database.execute("SELECT plan FROM simple_chapter_mapping WHERE series_key = ?", (series,)).fetchone()
+            with database:
+                database.execute("""UPDATE simple_chapter_mapping SET plan = json_set(plan, '$.joins', json('[]')), revision = revision + 1
+                    WHERE series_key = ?""", (series,))
+            owner.request(old_page, 409)
+            with database:
+                database.execute("UPDATE simple_chapter_mapping SET plan = ?, revision = revision + 1 WHERE series_key = ?", (plan, series))
+        assert owner.request(old_page, 200) == synthetic_png(20, 30, 40)
         next_route = get(web["mapping"]["endpoint"] + "/ending" + web["mapping"]["query"])["next"]
         assert next_route["contentId"] == second["contentId"] and next_route["chapter"] == "4", next_route
 

@@ -123,6 +123,7 @@ internal static class DatabaseMigrations
         new("0109-recheck-chapter-editions", (_, command, _) => LibraryStore.CreateMappingEditionTriggers(command)),
         new("0110-mobile-catalog-version"),
         new("0111-retain-provider-listings"),
+        new("0112-reader-window-revisions"),
     ];
 
     public static int Apply(string dataDirectory)

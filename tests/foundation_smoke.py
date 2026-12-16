@@ -101,7 +101,8 @@ class Browser:
 
 def drop_simple_chapter_mapping_schema(database):
     triggers = database.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND "
-                                "(name GLOB 'simple_chapter_mapping_*' OR name GLOB 'yomi_catalog_epoch_release_layout_*')").fetchall()
+                                "(name GLOB 'simple_chapter_mapping_*' OR name GLOB 'yomi_catalog_epoch_release_layout_*' "
+                                "OR name GLOB 'yomi_catalog_epoch_reader_*')").fetchall()
     for (trigger,) in triggers:
         database.execute(f'DROP TRIGGER "{trigger}"')
     database.execute("DROP TABLE IF EXISTS simple_chapter_mapping")

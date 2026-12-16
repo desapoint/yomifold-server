@@ -20,9 +20,11 @@ internal static class ReaderMappedEndpoints
         mapped.MapGet("/pages/{index:int}", ([AsParameters] ReaderMappedQuery query, int index, HttpContext context,
             BookReader books, LibraryStore store, CancellationToken cancellation) =>
         {
-            if (Resolve(query, books, cancellation) is not { } current) return Changed();
-            if (index < 0 || index >= current.Window.Pages.Length) return Results.NotFound();
-            var window = current.Window;
+            var scope = query.Scope();
+            if (!Valid(query, scope, out var content) ||
+                books.ReadMappedPageWindow(query.Root, query.Series, query.File, content, scope, query.MappingRevision, cancellation) is not { } window)
+                return Changed();
+            if (index < 0 || index >= window.Pages.Length) return Results.NotFound();
             if (window.Sequence is { } key)
                 return ReaderEndpoints.ReadReleasePage(context, books, store, key, window.First + index, cancellation);
             var page = window.Pages[index].Physical;
@@ -178,13 +180,16 @@ internal static class ReaderMappedEndpoints
 
     private static (ReaderWindow Window, ReaderBook Book)? Resolve(ReaderMappedQuery query, BookReader books, CancellationToken cancellation)
     {
-        if (!ReaderEndpoints.TryContentId(query.ContentId, out var content) || !ReleaseLayout.IsId(query.File, 32) ||
-            !LibraryEndpoints.IsSeriesKey(query.Series) || !ReleaseLayout.IsId(query.MappingRevision, 64) ||
-            !query.Scope().IsValid() || books.ReadMappedAnchor(query.Root, query.Series, content, query.File) is not { } book ||
-            books.ResolveReaderWindow(book, content, query.Scope(), cancellation) is not { } window ||
+        var scope = query.Scope();
+        if (!Valid(query, scope, out var content) || books.ReadMappedAnchor(query.Root, query.Series, content, query.File) is not { } book ||
+            books.ResolveReaderWindow(book, content, scope, cancellation) is not { } window ||
             window.Revision != query.MappingRevision) return null;
         return (window, book);
     }
+
+    private static bool Valid(ReaderMappedQuery query, ReaderWindowRequest scope, out string content) =>
+        ReaderEndpoints.TryContentId(query.ContentId, out content) && ReleaseLayout.IsId(query.File, 32) &&
+        LibraryEndpoints.IsSeriesKey(query.Series) && ReleaseLayout.IsId(query.MappingRevision, 64) && scope.IsValid();
 
     private static IResult Changed() => Results.Conflict(new { MappingChanged = true });
 }

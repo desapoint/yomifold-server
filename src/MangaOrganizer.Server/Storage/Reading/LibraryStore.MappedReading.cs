@@ -3,8 +3,35 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record ReaderWindowState(long Generation, string Manifest, long? SimpleRevision, string? EvidencePath);
+
 internal sealed partial class LibraryStore
 {
+    public ReaderWindowState? ReadReaderWindowState(Guid root, string file, string content, bool chapter)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$root", root);
+        command.Parameters.AddWithValue("$file", file);
+        command.Parameters.AddWithValue("$content", content);
+        command.Parameters.AddWithValue("$pageRevision", BookReader.PageRevision);
+        command.Parameters.AddWithValue("$chapter", chapter);
+        command.CommandText = """
+            SELECT epoch.generation, manifest.fingerprint,
+                CASE WHEN $chapter THEN (SELECT mapping.revision FROM simple_chapter_mapping mapping
+                    WHERE mapping.root_id = f.root_id AND mapping.series_key = f.series_key AND NOT mapping.dirty) END,
+                CASE WHEN $chapter THEN (SELECT source.id FROM structure_current_path_snapshot source
+                    WHERE source.root_id = f.root_id AND source.location_id = f.id AND source.path_state = 'indexed') END
+            FROM library_file f
+            JOIN reader_page_manifest manifest ON manifest.content_id = f.content_id AND manifest.page_revision = $pageRevision
+            CROSS JOIN yomi_catalog_epoch epoch
+            WHERE f.id = $file AND f.root_id = $root AND f.content_id = $content
+                AND epoch.id = 1 AND manifest.fingerprint IS NOT NULL
+            """ + LibraryVisibility + ";";
+        using var row = command.ExecuteReader();
+        return row.Read() ? new(row.GetInt64(0), row.GetString(1), row.IsDBNull(2) ? null : row.GetInt64(2), ReadText(row, 3)) : null;
+    }
+
     public ReaderLayoutChoice[] ReadReaderLayoutChoices(Guid root, string series)
     {
         using var database = OpenDatabase();
