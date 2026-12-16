@@ -42,13 +42,53 @@ internal sealed record MappedReading(ReadingProgress Progress, ReaderWindowPage 
 
 internal sealed partial class BookReader
 {
+    private sealed record CachedReaderWindow(ReaderWindowState State, ReaderWindow Window);
+
     private readonly MemoryCache readerLayouts = new(new MemoryCacheOptions { SizeLimit = 48_000 });
+    private readonly MemoryCache readerWindows = new(new MemoryCacheOptions { SizeLimit = 24_000 });
+
+    internal ReaderWindow? ReadMappedPageWindow(Guid root, string series, string file, string content, ReaderWindowRequest request,
+        string revision, CancellationToken cancellationToken)
+    {
+        var chapter = request.Release is null && !request.ReviewedWhole;
+        var key = (root, series, file, content, request, revision);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (store.ReadReaderWindowState(root, file, content, chapter) is not { } state) return null;
+
+            // The exact request scope was checked when the window was resolved. Check current
+            // publication and mapping state on every read before reusing its page order.
+            if (readerWindows.TryGetValue<CachedReaderWindow>(key, out var cached) && cached is not null && cached.State == state)
+                return cached.Window;
+            if (ReadMappedAnchor(root, series, content, file) is not { } anchor || anchor.Manifest.Fingerprint != state.Manifest ||
+                ResolvePublishedReaderWindow(anchor, content, request, cancellationToken, null) is not { } window || window.Revision != revision)
+                return null;
+
+            // Resolution uses several reads. Retry if a write changed their inputs.
+            if (store.ReadReaderWindowState(root, file, content, chapter) != state) continue;
+            readerWindows.Set(key, new CachedReaderWindow(state, window), new MemoryCacheEntryOptions
+            {
+                Size = window.Pages.Length,
+                SlidingExpiration = TimeSpan.FromMinutes(5),
+            });
+            return window;
+        }
+        return null;
+    }
 
     internal ReaderWindow? ResolveReaderWindow(ReaderBook anchor, string content, ReaderWindowRequest request, CancellationToken cancellationToken,
         PhysicalReleasePage? switchPosition = null)
     {
         var source = anchor.Source;
         if (!request.IsValid() || !store.IsLayoutSource(source.RootId, source.SeriesKey, source.FileId, content)) return null;
+        return ResolvePublishedReaderWindow(anchor, content, request, cancellationToken, switchPosition);
+    }
+
+    private ReaderWindow? ResolvePublishedReaderWindow(ReaderBook anchor, string content, ReaderWindowRequest request,
+        CancellationToken cancellationToken, PhysicalReleasePage? switchPosition)
+    {
+        var source = anchor.Source;
         if (request.Release is { } release)
         {
             var plan = ReadReaderLayoutPlan(source, release);

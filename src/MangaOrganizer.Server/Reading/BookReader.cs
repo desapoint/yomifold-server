@@ -150,6 +150,7 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
         looseDigests.Dispose();
         alignmentCache.Dispose();
         readerLayouts.Dispose();
+        readerWindows.Dispose();
         simpleChapterMappings.Dispose();
     }
 

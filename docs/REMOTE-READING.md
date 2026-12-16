@@ -29,6 +29,8 @@ The web reader and Android page API open the archive index and read image header
 
 Both readers share the server's two-minute cache of validated pages, including JPEG conversions. The server checks the archive location before serving a page and bounds the cache to 64 MiB.
 
+The web reader reuses resolved page orders for mapped chapters, reviewed archives, and saved release layouts. Each page request checks current Library access and mapping state before reusing a window. Outdated mappings prompt the reader to reload the current page order.
+
 | Format | Included releases |
 |---|---|
 | CBZ / ZIP | Unencrypted image archives |
