@@ -525,6 +525,7 @@ def verify_folder_settings(owner, media, data_directory):
     verify_series_metadata(owner, shared["id"], media / "intake")
     verify_coverage_suggestions(owner, shared["id"], media / "intake")
     verify_folder_chapters(owner, shared["id"], media / "intake")
+    verify_year_qualified_chapter_groups(owner, shared["id"], media / "intake")
     verify_numbered_archive_pages(owner, shared["id"], media / "intake")
     verify_filename_release_evidence(owner, shared["id"], media / "intake")
     owner.request(f"{LIBRARY_ROOTS}/{archive['id']}", 204, method="DELETE", token=owner.csrf())
@@ -739,6 +740,92 @@ def verify_folder_chapters(owner, root, path):
 
     rmtree(folder)
     (path / "Unrelated Title.cbz").unlink()
+    owner.scan(root)
+
+
+def verify_year_qualified_chapter_groups(owner, root, path):
+    root_url = f"{LIBRARY_ROOTS}/{root}"
+    title = "Three Digit Trail"
+    first_year = path / f"{title} (2021)"
+    second_year = path / f"{title} (2023)"
+    reviewed_folder = path / "Already Reviewed Trail (2020)"
+    manual_folder = path / "Manually Grouped Trail (2019)"
+    numbered_title = path / "Route 66 (2021)"
+    isolated = path / "Single Trail (2021)"
+    folders = (first_year, second_year, reviewed_folder, manual_folder, numbered_title, isolated)
+    for folder in folders:
+        folder.mkdir()
+
+    def release(folder, name):
+        file = folder / (name + ".cbz")
+        with ZipFile(file, "w") as archive:
+            archive.writestr("001.png", synthetic_png(84, 121, 149))
+            archive.comment = file.relative_to(path).as_posix().encode()
+        return file.relative_to(path).as_posix()
+
+    def files(search):
+        return {item["relativePath"]: item for item in owner.files(root,
+            "?" + urlencode({"search": search, "includeCoverage": "true"}))["items"]}
+
+    first_files = [release(first_year, f"{title} {chapter:03d}") for chapter in (98, 99, 100, 104)]
+    second_files = [release(second_year, f"{title} {chapter:03d}") for chapter in (99, 100)]
+    numbered_files = [release(numbered_title, f"Route 66 {chapter:03d}") for chapter in (99, 100)]
+    title_only = release(numbered_title, "Route 66")
+    unmatched = release(first_year, "Different Trail 104")
+    single = release(isolated, "Single Trail 104")
+    reviewed = release(reviewed_folder, "Already Reviewed Trail 099")
+    manual = release(manual_folder, "Manually Grouped Trail 099")
+    companion = release(path, "Manually Grouped Trail Companion Ch.001")
+    owner.scan(root)
+
+    dated = files(title)
+    first_keys = {dated[name]["seriesKey"] for name in first_files}
+    second_keys = {dated[name]["seriesKey"] for name in second_files}
+    assert len(first_keys) == len(second_keys) == 1 and first_keys.isdisjoint(second_keys), dated
+    assert [dated[name]["chapter"] for name in first_files] == ["98", "99", "100", "104"]
+    assert [dated[name]["chapter"] for name in second_files] == ["99", "100"]
+    groups = owner.series(root, "?" + urlencode({"search": title, "view": "pending"}))["items"]
+    assert {group["key"]: group["fileCount"] for group in groups} == {next(iter(first_keys)): 4, next(iter(second_keys)): 2}
+    assert files("Different Trail")[unmatched]["seriesKey"] not in first_keys | second_keys
+    assert files("Single Trail")[single]["seriesTitle"] == "Single Trail 104"
+    route = files("Route 66")
+    assert len({route[name]["seriesKey"] for name in numbered_files}) == 1
+    assert all(route[name]["seriesTitle"] == "Route 66" for name in numbered_files)
+    assert route[title_only]["chapter"] is None
+
+    assigned = files("Already Reviewed Trail")[reviewed]
+    reviewed_series = assigned["seriesKey"]
+    owner.request(f"{root_url}/series/{reviewed_series}/metadata", 200, method="PUT", token=owner.csrf(),
+                  body={"title": "My Reviewed Trail", "kind": "manga"})
+    current = files("Already Reviewed Trail")[reviewed]
+    owner.request(root_url + "/file-coverage", 204, method="PUT", token=owner.csrf(), body={"changes": [{
+        "fileId": current["id"], "contentId": current["contentId"], "seriesKey": reviewed_series,
+        "revision": current["coverage"]["revision"], "volume": "", "chapters": ["7.5"],
+    }]})
+    manual_files = files("Manually Grouped Trail")
+    owner.request(root_url + "/group-series", 204, method="POST", token=owner.csrf(), body={
+        "seriesKeys": [manual_files[name]["seriesKey"] for name in (manual, companion)], "title": "My Manual Trail",
+    })
+    manual_series = files("Manually Grouped Trail")[manual]["seriesKey"]
+
+    new_reviewed = release(reviewed_folder, "Already Reviewed Trail 100")
+    new_manual = release(manual_folder, "Manually Grouped Trail 100")
+    owner.scan(root)
+    dated = files(title)
+    assert {dated[name]["seriesKey"] for name in first_files} == first_keys
+    assert {dated[name]["seriesKey"] for name in second_files} == second_keys
+    reviewed_files = files("Already Reviewed Trail")
+    assert reviewed_files[reviewed]["seriesKey"] == reviewed_series
+    assert reviewed_files[reviewed]["associationConfirmed"]
+    assert reviewed_files[reviewed]["coverage"]["chapters"] == ["7.5"]
+    assert reviewed_files[new_reviewed]["seriesKey"] != reviewed_series
+    manual_files = files("Manually Grouped Trail")
+    assert {manual_files[name]["seriesKey"] for name in (manual, companion)} == {manual_series}
+    assert manual_files[new_manual]["seriesKey"] != manual_series
+
+    for folder in folders:
+        rmtree(folder)
+    (path / companion).unlink()
     owner.scan(root)
 
 
