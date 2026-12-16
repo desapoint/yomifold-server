@@ -18,6 +18,7 @@ internal sealed class ComicArchive(IDisposable backend, IReadOnlyList<ComicEntry
 {
     public IReadOnlyList<ComicEntry> Entries { get; } = entries;
     public bool PreservePageOrder { get; } = preservePageOrder;
+    public RarArchive? SolidRar { get; init; }
     public long? SequentialDecodedBytes { get; init; }
     public bool HasRejectedPages { get; init; }
     public void Dispose() => backend.Dispose();
@@ -38,6 +39,7 @@ internal static class ArchivePages
         IDisposable? backend = null;
         try
         {
+            RarArchive? solidRar = null;
             Span<byte> signature = stackalloc byte[8];
             stream.Position = 0;
             var count = stream.ReadAtLeast(signature, signature.Length, throwOnEndOfStream: false);
@@ -56,7 +58,11 @@ internal static class ArchivePages
                 backend = rar;
                 var solid = rar.IsSolid;
                 if (solid && rar.Entries.Any(entry => entry.IsEncrypted || !entry.IsComplete)) return null;
-                if (inspectStructure && solid) sequentialBytes = TotalDecodedBytes(rar.Entries.Where(entry => !entry.IsDirectory).Select(entry => entry.Size));
+                if (solid)
+                {
+                    solidRar = rar;
+                    sequentialBytes = TotalDecodedBytes(rar.Entries.Where(entry => !entry.IsDirectory).Select(entry => entry.Size));
+                }
                 rejectedPages = inspectStructure && rar.Entries.Any(entry => !entry.IsDirectory && (entry.IsEncrypted || !entry.IsComplete) &&
                     entry.Key is { } name && RasterImage.IsPageName(name));
                 entries = rar.Entries.Where(entry => !entry.IsDirectory && entry.IsComplete && !entry.IsEncrypted && entry.Key is not null)
@@ -99,7 +105,10 @@ internal static class ArchivePages
                     (entry.FullName.Contains(':') || entry.FullName.Contains('\0') || entry.FullName.Split('/').Any(part => part is ".." or "")))
                     rejectedPages = true;
             }
-            var result = new ComicArchive(backend, accepted) { SequentialDecodedBytes = sequentialBytes, HasRejectedPages = rejectedPages };
+            var result = new ComicArchive(backend, accepted)
+            {
+                SolidRar = solidRar, SequentialDecodedBytes = sequentialBytes, HasRejectedPages = rejectedPages,
+            };
             backend = null;
             return result;
         }
@@ -122,6 +131,20 @@ internal static class ArchivePages
             total += length;
         }
         return total;
+    }
+
+    // Let the decoder advance in physical order. The entry stream is scoped to a single visit.
+    internal static void VisitSolidRar(RarArchive rar, CancellationToken cancellationToken,
+        Func<string, long, Func<Stream>, bool> visit)
+    {
+        using var reader = rar.ExtractAllEntries();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!reader.MoveToNextEntry()) break;
+            if (!reader.Entry.IsDirectory && reader.Entry.Key is { } name &&
+                !visit(name.Replace('\\', '/'), reader.Entry.Size, reader.OpenEntryStream)) break;
+        }
     }
 
     private static Stream OpenSolidRarPage(RarArchive rar, RarArchiveEntry expected)
