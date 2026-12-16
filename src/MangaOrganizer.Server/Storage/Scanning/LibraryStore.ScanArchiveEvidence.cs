@@ -4,6 +4,62 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
+    private const int ArchiveEvidenceBatchSize = 512;
+
+    private const string HasCurrentArchiveEvidence = """
+        EXISTS(SELECT 1 FROM main.structure_archive_extraction stored
+            JOIN main.reader_page_manifest manifest ON manifest.content_id = stored.content_id AND manifest.page_revision = $page
+            WHERE stored.content_id = content.id AND stored.extractor_revision = $extractor AND stored.page_revision = $page)
+        """;
+
+    private static void StageReusableArchiveEvidence(SqliteConnection database, CancellationToken cancellationToken)
+    {
+        using var command = database.CreateCommand();
+        command.CommandText = """
+            CREATE TEMP TABLE scan_cached_extraction (sha256 BLOB PRIMARY KEY) WITHOUT ROWID;
+            CREATE TEMP TABLE scan_evidence_batch (id TEXT PRIMARY KEY, sha256 BLOB NOT NULL) WITHOUT ROWID;
+            """;
+        command.ExecuteNonQuery();
+
+        command.CommandText = $$"""
+            DELETE FROM temp.scan_evidence_batch;
+            INSERT INTO temp.scan_evidence_batch
+            SELECT id, sha256 FROM main.library_content WHERE id > $after ORDER BY id LIMIT $batch;
+            INSERT OR IGNORE INTO temp.scan_cached_extraction
+            SELECT content.sha256 FROM temp.scan_evidence_batch content WHERE {{HasCurrentArchiveEvidence}};
+            SELECT MAX(id) FROM temp.scan_evidence_batch;
+            """;
+        var after = command.Parameters.AddWithValue("$after", "");
+        command.Parameters.AddWithValue("$batch", ArchiveEvidenceBatchSize);
+        command.Parameters.AddWithValue("$extractor", ArchiveStructureExtractor.Revision);
+        command.Parameters.AddWithValue("$page", BookReader.PageRevision);
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (command.ExecuteScalar() is not string last) break;
+            after.Value = last;
+        }
+        command.CommandText = "DROP TABLE temp.scan_evidence_batch;";
+        command.ExecuteNonQuery();
+    }
+
+    private static void VerifyReusableArchiveEvidence(SqliteConnection database, SqliteTransaction transaction)
+    {
+        using var command = database.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $$"""
+            SELECT EXISTS(
+                SELECT 1 FROM temp.scan_hash staged
+                JOIN temp.scan_cached_extraction cached ON cached.sha256 = staged.sha256
+                LEFT JOIN main.library_content content ON content.sha256 = staged.sha256
+                WHERE NOT {{HasCurrentArchiveEvidence}});
+            """;
+        command.Parameters.AddWithValue("$extractor", ArchiveStructureExtractor.Revision);
+        command.Parameters.AddWithValue("$page", BookReader.PageRevision);
+        if ((long)command.ExecuteScalar()! != 0)
+            throw new ScanSourceChangedException("Cached archive evidence changed during the scan.");
+    }
+
     private static void PublishArchiveEvidence(SqliteCommand command)
     {
         command.Parameters.AddWithValue("$extractor", ArchiveStructureExtractor.Revision);

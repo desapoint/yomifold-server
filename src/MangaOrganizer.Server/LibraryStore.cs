@@ -520,6 +520,7 @@ internal sealed partial class LibraryStore
         }
         else
         {
+            if (count > 0) VerifyReusableArchiveEvidence(database, transaction);
             command.CommandText = "SELECT EXISTS(SELECT 1 FROM intake_review_queue WHERE root_id = $id AND state = 'queued');";
             intakeReviews = (long)command.ExecuteScalar()! != 0;
             if (intakeReviews) StageIntakeReviewRenames(command);

@@ -4,6 +4,8 @@ Library and Import share the existing scan. Hashing inspects an archive only if 
 
 Stage observations in the scan's temporary tables. Read ordinary archives from the same verified handle used by hashing. Before publishing, revalidate the staged sources with their file identity and change time. Where those observations are unavailable, verify the digest again. Loose images use the existing ordered image-set digest. If a verified source changes, retry once with fresh discovery. A second change leaves the previous published inventory available and the scan incomplete. Pause and stop use the existing checkpoint; unpublished extraction is discarded and resumed work checks the durable cache again.
 
+Copy file lookup inputs and reusable extraction keys to temporary tables before hashing. Look up extraction keys in bounded catalog batches so hashing and archive inspection hold no catalog read transaction. If concurrent maintenance removes evidence that the scan reused, retry before publishing.
+
 Publish snapshots and cache entries in the inventory transaction, after current review/grouping state has been applied. Reuse T03's root-qualified folder context, path history and content/extractor/page revision key. Keep unchanged snapshots and cache records, including timestamps. Directory context preserves discovered ancestry and does not assert chapter completeness. Whole-file and chapter reading continue to use the existing catalog and reader projections. T06 will consume the observations when preparing reviewed mappings.
 
 ## Verification

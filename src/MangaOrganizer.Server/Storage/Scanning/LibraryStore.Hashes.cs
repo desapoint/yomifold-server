@@ -16,7 +16,7 @@ internal sealed partial class LibraryStore
         CancellationToken cancellationToken)
     {
         scan.StartPhase("hashing");
-        // Copy just the reusable metadata before reading files so the catalog is free for interactive writes.
+        // Keep the file walk on temporary tables so archive reads leave the catalog available for writes.
         using var snapshot = database.CreateCommand();
         snapshot.CommandText = """
             CREATE TEMP TABLE scan_cached_hash AS
@@ -37,24 +37,25 @@ internal sealed partial class LibraryStore
                 AND file.volume_hint IS saved.value ->> 3
                 AND (file.volume_hint IS NULL OR (file.chapter_hint IS NULL) = (saved.value ->> 4 IS NULL))
             WHERE checkpoint.root_id = $root AND $checkpoint;
+
+            CREATE TEMP TABLE scan_hash_input AS
+            SELECT f.relative_path, f.size, f.modified_at, f.extension, f.volume_hint, f.chapter_hint,
+                saved.scan_stamp, saved.sha256, saved.scan_chapters, saved.scan_chapter_source,
+                COALESCE(previous.refresh_import_evidence, 0) AS refresh_evidence, previous.id IS NOT NULL AS already_indexed
+            FROM scan_file f
+            LEFT JOIN scan_cached_hash saved ON saved.relative_path = f.relative_path
+            LEFT JOIN main.library_file previous ON previous.root_id = $root AND previous.relative_path = f.relative_path;
+            DROP TABLE temp.scan_cached_hash;
             """;
         snapshot.Parameters.AddWithValue("$root", root.Id);
         snapshot.Parameters.AddWithValue("$reuse", !scan.Full);
         snapshot.Parameters.AddWithValue("$checkpoint", resume || !scan.Full);
         snapshot.ExecuteNonQuery();
+        StageReusableArchiveEvidence(database, cancellationToken);
         using var transaction = database.BeginTransaction(deferred: true);
         using var query = database.CreateCommand();
         query.Transaction = transaction;
-        query.CommandText = """
-            SELECT f.relative_path, f.size, f.modified_at, f.extension, f.volume_hint, f.chapter_hint,
-                saved.scan_stamp, saved.sha256, saved.scan_chapters, saved.scan_chapter_source,
-                COALESCE(previous.refresh_import_evidence, 0), previous.id IS NOT NULL
-            FROM scan_file f
-            LEFT JOIN scan_cached_hash saved ON saved.relative_path = f.relative_path
-            LEFT JOIN library_file previous ON previous.root_id = $root AND previous.relative_path = f.relative_path
-            ORDER BY f.relative_path;
-            """;
-        query.Parameters.AddWithValue("$root", root.Id);
+        query.CommandText = "SELECT * FROM temp.scan_hash_input ORDER BY relative_path;";
         using var insert = database.CreateCommand();
         insert.Transaction = transaction;
         insert.CommandText = "INSERT INTO scan_hash VALUES ($path, $sha256, $chapters, $source, $stamp, $observation);";
@@ -69,15 +70,10 @@ internal sealed partial class LibraryStore
         using var cachedExtraction = database.CreateCommand();
         cachedExtraction.Transaction = transaction;
         cachedExtraction.CommandText = """
-            SELECT EXISTS(SELECT 1 FROM scan_archive_extraction WHERE sha256 = $digest)
-                OR EXISTS(SELECT 1 FROM library_content content
-                    JOIN structure_archive_extraction stored ON stored.content_id = content.id
-                    JOIN reader_page_manifest manifest ON manifest.content_id = content.id AND manifest.page_revision = $page
-                    WHERE content.sha256 = $digest AND stored.extractor_revision = $extractor AND stored.page_revision = $page);
+            SELECT EXISTS(SELECT 1 FROM temp.scan_archive_extraction WHERE sha256 = $digest)
+                OR EXISTS(SELECT 1 FROM temp.scan_cached_extraction WHERE sha256 = $digest);
             """;
         var lookupDigest = cachedExtraction.Parameters.Add("$digest", SqliteType.Blob);
-        cachedExtraction.Parameters.AddWithValue("$extractor", ArchiveStructureExtractor.Revision);
-        cachedExtraction.Parameters.AddWithValue("$page", BookReader.PageRevision);
         cachedExtraction.Prepare();
 
         using var stageExtraction = database.CreateCommand();

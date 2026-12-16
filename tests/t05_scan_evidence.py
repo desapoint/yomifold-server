@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from shutil import copyfile
 import sqlite3
 import tempfile
 import time
@@ -93,8 +94,23 @@ def verify_scan_archive_evidence(executable, fixture):
             ON e.content_id = s.observed_content_id WHERE s.relative_path = 'Loose Series'""")
         assert json.loads(loose_evidence[0])["Structure"]["PageLabels"][0]["Span"] == {"FirstPage": 0, "LastPage": 1}
 
+        # The reusable evidence is past the first batch. Reject a redundant attempt to publish it.
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
+            (content_id,) = db.execute("SELECT id FROM library_content WHERE sha256 = ?", (digest,)).fetchone()
+            assert int(content_id, 16) > 520
+            db.executemany("INSERT INTO library_content (id, sha256) VALUES (?, ?)", [
+                (f"{index:032x}", sha256(f"Batch padding {index}".encode()).digest()) for index in range(1, 521)])
+            db.execute(f"""
+                CREATE TRIGGER verify_cross_batch_evidence_reuse BEFORE INSERT ON structure_archive_extraction
+                WHEN NEW.content_id = '{content_id}'
+                BEGIN
+                    SELECT RAISE(ABORT, 'The scan should reuse existing evidence from a subsequent batch');
+                END;
+                """)
         owner.scan(root)
         owner.scan(import_root, full=True)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
+            db.execute("DROP TRIGGER verify_cross_batch_evidence_reuse")
         assert observations(digest) == [before] and paths(digest) == initial_paths
         assert page_maps(digest) == [manifest]
 
@@ -153,6 +169,23 @@ def verify_scan_archive_evidence(executable, fixture):
             "Ch.3/001.png", "Ch.3/002.png"
         ]
         assert [row[0] for row in paths(digest)] == [copy.name]
+
+        # An archive already hashed by the scan loses its cached evidence while it reads a later file.
+        import_only = intake / "Concurrent Cache Reset Ch.05.cbz"
+        reset_digest = write_bundle(import_only, 5)
+        owner.scan(import_root)
+        assert len(observations(reset_digest)) == 1
+        copyfile(import_only, primary / import_only.name)
+        owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
+        wait_for(lambda item: (item["scanProgress"] or {}).get("phase") == "hashing"
+                 and item["scanProgress"].get("currentPath") == slow.name)
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
+            result = db.execute("""DELETE FROM structure_archive_extraction
+                WHERE content_id = (SELECT id FROM library_content WHERE sha256 = ?)""", (reset_digest,))
+            assert result.rowcount == 1
+        finished = wait_for(lambda item: item["state"] not in {"queued", "scanning"})
+        assert finished["state"] == "complete", finished
+        assert len(observations(reset_digest)) == 1 and len(paths(reset_digest)) == 2
         assert read("PRAGMA foreign_key_check") == []
         reader_token = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
         verify_reader_loads_pages_on_demand(owner, Browser(address), root, primary, reader_token)
