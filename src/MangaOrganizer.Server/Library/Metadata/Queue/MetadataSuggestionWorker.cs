@@ -4,29 +4,48 @@ namespace MangaOrganizer.Server;
 
 internal sealed class MetadataSuggestionWorker(LibraryStore store, RankedMetadataCatalog catalog, ILogger<MetadataSuggestionWorker> logger) : BackgroundService
 {
+    private const int IdleCheckMilliseconds = 30_000;
+    private const int ProviderRecheckMilliseconds = 3_000;
+    private static readonly TimeSpan DatabaseRetryDelay = TimeSpan.FromSeconds(3);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                if (store.NextMetadataSuggestion() is { } work)
-                    await LookUp(work, stoppingToken);
+                var (work, retryAt) = store.NextMetadataSuggestion();
+                var maxWait = IdleCheckMilliseconds;
+                if (work is not null)
+                {
+                    retryAt = await LookUp(work, stoppingToken);
+                    if (retryAt is null) continue;
+
+                    // Avoid rescheduling every other job against the same blocked provider.
+                    // Recheck the queue promptly for work that can use a different provider.
+                    maxWait = ProviderRecheckMilliseconds;
+                }
+
+                var idleMilliseconds = retryAt is { } retry
+                    ? Math.Clamp(retry - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, maxWait)
+                    : maxWait;
+                await store.WaitForMetadataSuggestions(TimeSpan.FromMilliseconds(idleMilliseconds), stoppingToken);
             }
             catch (SqliteException error)
             {
                 logger.LogWarning("Could not update the metadata suggestion queue (SQLite error {ErrorCode}).", error.SqliteErrorCode);
+                await Task.Delay(DatabaseRetryDelay, stoppingToken);
             }
-
-            await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken);
         }
     }
 
-    private async Task LookUp(MetadataWork work, CancellationToken stoppingToken)
+    private async Task<long?> LookUp(MetadataWork work, CancellationToken stoppingToken)
     {
         var targets = store.ReadMetadataLookupTargets(work);
         var state = work.State;
         var proposals = work.Candidates.ToList();
+        var attempted = false;
+        var providerProgress = false;
         // Remove obsolete folder-local evidence without discarding reusable remote matches.
         proposals.RemoveAll(candidate => candidate.RootId is not null && !targets.Any(target => target.RootId == candidate.RootId &&
             target.Preference.Id == candidate.Provider));
@@ -69,14 +88,17 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, RankedMetadat
         var message = pending.Length > 0 ? "Metadata lookup is waiting for provider retries." :
             failed ? "Metadata lookup incomplete: " + string.Join(", ", failures) + ". Retry the lookup or search manually." : null;
         store.FinishMetadataSuggestion(work, proposals, state, message, retry, failed);
+        return attempted && !providerProgress ? retry : null;
 
         void Record(MetadataLookupTarget target, RankedMetadataResult result)
         {
+            attempted = true;
             var at = DateTimeOffset.UtcNow;
             var previous = state[target.Key];
             var failure = result.Failures.FirstOrDefault(item => item.Provider == target.Preference.Id);
             if (failure is not null)
             {
+                providerProgress |= !failure.Deferred && failure.RetryAt is null;
                 var attempts = previous.Attempts + (failure.Deferred ? 0 : 1);
                 if (attempts >= 5)
                 {
@@ -90,6 +112,7 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, RankedMetadat
                 return;
             }
 
+            providerProgress = true;
             var matches = result.Matches.Where(match => match.Provider == target.Preference.Id).ToArray();
             proposals.RemoveAll(candidate => candidate.Provider == target.Preference.Id && candidate.RootId == target.RootId);
             proposals.AddRange(matches.Select(match => MetadataProposal.FromCandidate(match, target.RootId)));

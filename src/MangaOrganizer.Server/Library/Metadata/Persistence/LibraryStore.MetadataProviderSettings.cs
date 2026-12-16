@@ -41,7 +41,8 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
         var before = previous.Providers.Where(item => item.AllowsAutomatic).Select(item => item.Id).ToHashSet();
         var after = configuration.Providers.Where(item => item.AllowsAutomatic).Select(item => item.Id).ToHashSet();
-        if (!before.SetEquals(after))
+        var automaticChanged = !before.SetEquals(after);
+        if (automaticChanged)
         {
             // Invalidate in-flight policy snapshots and let pending jobs reconsider eligibility immediately.
             command.CommandText = "UPDATE metadata_suggestion SET retry_at = NULL, revision = lower(hex(randomblob(16))) WHERE queued = 1;";
@@ -53,6 +54,7 @@ internal sealed partial class LibraryStore
             foreach (var root in roots) QueueMetadataSuggestions(database, transaction, root, trackScan: false);
         }
         transaction.Commit();
+        if (automaticChanged) WakeMetadataSuggestions();
     }
 
 }

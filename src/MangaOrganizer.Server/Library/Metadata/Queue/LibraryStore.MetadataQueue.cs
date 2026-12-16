@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
@@ -55,6 +56,23 @@ internal sealed record MetadataQueueLocation(Guid RootId, string SeriesKey, bool
 
 internal sealed partial class LibraryStore
 {
+    // The database holds the jobs. Keep just one wake-up when several commits arrive together.
+    private readonly Channel<bool> metadataSuggestionWake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        SingleReader = true,
+        FullMode = BoundedChannelFullMode.DropWrite,
+    });
+
+    private void WakeMetadataSuggestions() => metadataSuggestionWake.Writer.TryWrite(true);
+
+    internal async Task WaitForMetadataSuggestions(TimeSpan delay, CancellationToken stoppingToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        timeout.CancelAfter(delay);
+        try { await metadataSuggestionWake.Reader.ReadAsync(timeout.Token); }
+        catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested) { }
+    }
+
     private static string UnresolvedSeries => """
         SELECT f.root_id, f.series_key, MIN(f.series_title) AS title,
             COUNT(DISTINCT cm.metadata_id) > 1 OR MAX(cm.metadata_id IS NOT NULL AND linked.id IS NULL) AS conflict
@@ -427,30 +445,45 @@ internal sealed partial class LibraryStore
             changed += command.ExecuteNonQuery();
         }
         transaction.Commit();
+        if (changed != 0) WakeMetadataSuggestions();
         return changed;
     }
 
-    public MetadataWork? NextMetadataSuggestion()
+    private const string EligibleMetadataSuggestions = """
+         FROM metadata_suggestion s WHERE s.queued = 1
+            AND EXISTS (SELECT 1 FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
+                WHERE f.series_key = s.series_key AND NOT EXISTS(
+                    SELECT 1 FROM series_metadata_binding binding WHERE binding.root_id = f.root_id AND binding.series_key = s.series_key)
+                GROUP BY f.root_id HAVING COUNT(f.content_id) > 0 AND COUNT(DISTINCT (
+                    SELECT cm.metadata_id FROM content_metadata cm WHERE cm.content_id = f.content_id)) = 0)
+        """;
+
+    public (MetadataWork? Work, long? RetryAt) NextMetadataSuggestion()
     {
+        // Consume notifications covered by this read. A commit during or after
+        // the read can leave a new notification for the subsequent wait.
+        metadataSuggestionWake.Reader.TryRead(out _);
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
-        command.CommandText = """
-            SELECT s.series_key, s.title, s.revision, s.priority, s.lookup_state, s.candidates FROM metadata_suggestion s
-            WHERE s.queued = 1
+        command.CommandText = "SELECT s.series_key, s.title, s.revision, s.priority, s.lookup_state, s.candidates"
+            + EligibleMetadataSuggestions + """
+
                 AND (s.retry_at IS NULL OR s.retry_at <= $now)
-                AND EXISTS (SELECT 1 FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
-                    WHERE f.series_key = s.series_key AND NOT EXISTS(
-                        SELECT 1 FROM series_metadata_binding binding WHERE binding.root_id = f.root_id AND binding.series_key = s.series_key)
-                    GROUP BY f.root_id HAVING COUNT(f.content_id) > 0 AND COUNT(DISTINCT (
-                        SELECT cm.metadata_id FROM content_metadata cm WHERE cm.content_id = f.content_id)) = 0)
             ORDER BY s.priority DESC, s.requested_at, s.series_key LIMIT 1;
             """;
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        using var rows = command.ExecuteReader();
-        if (!rows.Read()) return null;
-        var title = rows.GetString(1);
-        return new(rows.GetString(0), DoujinFilename.LookupOverride(title) ?? title, rows.GetString(2), rows.GetBoolean(3),
-            ReadLookupState(ReadText(rows, 4)), ReadMetadataProposals(ReadText(rows, 5)) ?? []);
+        using (var rows = command.ExecuteReader())
+        {
+            if (rows.Read())
+            {
+                var title = rows.GetString(1);
+                return (new(rows.GetString(0), DoujinFilename.LookupOverride(title) ?? title, rows.GetString(2), rows.GetBoolean(3),
+                    ReadLookupState(ReadText(rows, 4)), ReadMetadataProposals(ReadText(rows, 5)) ?? []), null);
+            }
+        }
+
+        command.CommandText = "SELECT MIN(s.retry_at)" + EligibleMetadataSuggestions + " AND s.retry_at > $now;";
+        return (null, command.ExecuteScalar() as long?);
     }
 
     public void FinishMetadataSuggestion(MetadataWork work, IReadOnlyList<MetadataProposal> candidates,
