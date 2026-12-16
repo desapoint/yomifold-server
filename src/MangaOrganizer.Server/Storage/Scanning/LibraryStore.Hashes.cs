@@ -5,6 +5,13 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
+    private sealed record ScanHashInput(string Path, long Size, DateTimeOffset Modified, string Format, string? VolumePath,
+        IndexedDigest? Cached, bool RefreshEvidence, bool AlreadyIndexed)
+    {
+        public bool CanPair => !AlreadyIndexed && Cached is null && Format != LooseImagePages.Format && ArchivePages.Supports(Format);
+        public bool MayNeedSolidExtraction => Size >= 1024 * 1024 && Format is "cbr" or "rar" or "cb7" or "7z";
+    }
+
     private static void StageHashes(SqliteConnection database, LibraryRoot root, ScanProgress scan, bool resume, MemoryCache loosePageDigests,
         CancellationToken cancellationToken)
     {
@@ -41,7 +48,7 @@ internal sealed partial class LibraryStore
         query.CommandText = """
             SELECT f.relative_path, f.size, f.modified_at, f.extension, f.volume_hint, f.chapter_hint,
                 saved.scan_stamp, saved.sha256, saved.scan_chapters, saved.scan_chapter_source,
-                COALESCE(previous.refresh_import_evidence, 0)
+                COALESCE(previous.refresh_import_evidence, 0), previous.id IS NOT NULL
             FROM scan_file f
             LEFT JOIN scan_cached_hash saved ON saved.relative_path = f.relative_path
             LEFT JOIN library_file previous ON previous.root_id = $root AND previous.relative_path = f.relative_path
@@ -89,40 +96,42 @@ internal sealed partial class LibraryStore
         }
 
         var buffer = new byte[64 * 1024];
+        var pairArchives = !resume && Environment.ProcessorCount >= 2;
+        var secondBuffer = pairArchives ? new byte[buffer.Length] : buffer;
         try
         {
             using var rows = query.ExecuteReader();
+            ScanHashInput? pending = null;
             while (rows.Read())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var relativePath = rows.GetString(0);
-                scan.BeginFile(relativePath);
-                var file = MediaFiles.Resolve(root.Path, relativePath);
-                var volumePath = ArchivePages.Supports(rows.GetString(3)) && !rows.IsDBNull(4) && rows.IsDBNull(5) ? relativePath : null;
+                var format = rows.GetString(3);
+                var volumePath = ArchivePages.Supports(format) && !rows.IsDBNull(4) && rows.IsDBNull(5) ? relativePath : null;
                 var cached = rows.IsDBNull(7) || rows.IsDBNull(6) ? null : new IndexedDigest(rows.GetFieldValue<byte[]>(7), rows.GetString(6),
                     ReadText(rows, 8), ReadText(rows, 9));
-                var result = file is null ? null : rows.GetString(3) == LooseImagePages.Format
-                    ? ReadLoose(file, rows.GetInt64(1), rows.GetDateTimeOffset(2), cancellationToken, scan, loosePageDigests, NeedsExtraction)
-                    : LibraryFileHasher.ReadForIndex(file, rows.GetInt64(1), rows.GetDateTimeOffset(2).UtcDateTime,
-                    buffer, cancellationToken, scan.ReadBytes, volumePath, cached, rows.GetBoolean(10), NeedsExtraction);
-                path.Value = relativePath;
-                sha256.Value = (object?)result?.Digest ?? DBNull.Value;
-                chapters.Value = (object?)result?.Chapters ?? DBNull.Value;
-                source.Value = (object?)result?.ChapterSource ?? DBNull.Value;
-                stamp.Value = (object?)result?.Stamp ?? DBNull.Value;
-                observation.Value = (object?)result?.ObservationStamp ?? DBNull.Value;
-                insert.ExecuteNonQuery();
-                if (result?.Extraction is { } extraction)
+                var input = new ScanHashInput(relativePath, rows.GetInt64(1), rows.GetDateTimeOffset(2), format,
+                    volumePath, cached, rows.GetBoolean(10), rows.GetBoolean(11));
+                if (pairArchives && input.CanPair)
                 {
-                    var payload = SerializePageManifest(extraction.PageManifest);
-                    stageDigest.Value = result.Digest;
-                    evidence.Value = (object?)SerializeArchiveExtraction(extraction) ?? DBNull.Value;
-                    fingerprint.Value = payload is null ? DBNull.Value : extraction.PageManifest!.Fingerprint;
-                    pages.Value = (object?)payload ?? DBNull.Value;
-                    stageExtraction.ExecuteNonQuery();
+                    if (pending is not null && (pending.MayNeedSolidExtraction || input.MayNeedSolidExtraction))
+                    {
+                        ReadPair(pending, input);
+                        pending = null;
+                    }
+                    else
+                    {
+                        if (pending is not null) ReadSerial(pending);
+                        pending = input;
+                    }
+                    continue;
                 }
-                scan.FinishedFile(result is not null, result?.Reused == true);
+
+                if (pending is not null) ReadSerial(pending);
+                pending = null;
+                ReadSerial(input);
             }
+            if (pending is not null) ReadSerial(pending);
         }
         catch (OperationCanceledException) when (scan.RequestedAction is not null)
         {
@@ -131,6 +140,113 @@ internal sealed partial class LibraryStore
         }
 
         transaction.Commit();
+
+        IndexedDigest? ReadInput(ScanHashInput input, byte[] readBuffer, CancellationToken token, Func<byte[], bool> needsExtraction)
+        {
+            token.ThrowIfCancellationRequested();
+            scan.BeginFile(input.Path);
+            var file = MediaFiles.Resolve(root.Path, input.Path);
+            if (file is null) return null;
+            return input.Format == LooseImagePages.Format
+                ? ReadLoose(file, input.Size, input.Modified, token, scan, loosePageDigests, needsExtraction)
+                : LibraryFileHasher.ReadForIndex(file, input.Size, input.Modified.UtcDateTime, readBuffer, token,
+                    scan.ReadBytes, input.VolumePath, input.Cached, input.RefreshEvidence, needsExtraction);
+        }
+
+        void ReadSerial(ScanHashInput input) => Record(input, ReadInput(input, buffer, cancellationToken, NeedsExtraction));
+
+        void Record(ScanHashInput input, IndexedDigest? result)
+        {
+            path.Value = input.Path;
+            sha256.Value = (object?)result?.Digest ?? DBNull.Value;
+            chapters.Value = (object?)result?.Chapters ?? DBNull.Value;
+            source.Value = (object?)result?.ChapterSource ?? DBNull.Value;
+            stamp.Value = (object?)result?.Stamp ?? DBNull.Value;
+            observation.Value = (object?)result?.ObservationStamp ?? DBNull.Value;
+            insert.ExecuteNonQuery();
+            if (result?.Extraction is { } extraction)
+            {
+                var payload = SerializePageManifest(extraction.PageManifest);
+                stageDigest.Value = result.Digest;
+                evidence.Value = (object?)SerializeArchiveExtraction(extraction) ?? DBNull.Value;
+                fingerprint.Value = payload is null ? DBNull.Value : extraction.PageManifest!.Fingerprint;
+                pages.Value = (object?)payload ?? DBNull.Value;
+                stageExtraction.ExecuteNonQuery();
+            }
+            scan.FinishedFile(result is not null, result?.Reused == true);
+        }
+
+        void ReadPair(ScanHashInput first, ScanHashInput second)
+        {
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var token = lifetime.Token;
+            var firstRead = new ScanHashWorker(check => ReadInput(first, buffer, token, check), token);
+            var secondRead = new ScanHashWorker(check => ReadInput(second, secondBuffer, token, check), token);
+            var firstRecorded = false;
+            var checkpoint = false;
+            try
+            {
+                var firstDigest = firstRead.Digest.WaitAsync(token).GetAwaiter().GetResult();
+                firstRead.AllowExtraction(firstDigest is not null && NeedsExtraction(firstDigest));
+                var secondDigest = secondRead.Digest.WaitAsync(token).GetAwaiter().GetResult();
+                // Equal content uses the first staged extraction. If that read could not extract it, the second can retry.
+                if (firstDigest is not null && secondDigest is not null && firstDigest.AsSpan().SequenceEqual(secondDigest))
+                    RecordFirst();
+                secondRead.AllowExtraction(secondDigest is not null && NeedsExtraction(secondDigest));
+                if (!firstRecorded) RecordFirst();
+                Record(second, secondRead.Result.GetAwaiter().GetResult());
+            }
+            catch (OperationCanceledException) when (scan.RequestedAction is not null && cancellationToken.IsCancellationRequested)
+            {
+                checkpoint = true;
+                throw;
+            }
+            finally
+            {
+                // Join both workers before reusing buffers or saving a checkpoint.
+                lifetime.Cancel();
+                try { Task.WhenAll(firstRead.Result, secondRead.Result).GetAwaiter().GetResult(); }
+                catch (Exception) { /* The writer propagates the read or cancellation that ended the pair. */ }
+                if (checkpoint)
+                {
+                    if (!firstRecorded && firstRead.Result.IsCompletedSuccessfully) RecordFirst();
+                    if (secondRead.Result.IsCompletedSuccessfully) Record(second, secondRead.Result.GetAwaiter().GetResult());
+                }
+            }
+
+            void RecordFirst()
+            {
+                Record(first, firstRead.Result.GetAwaiter().GetResult());
+                firstRecorded = true;
+            }
+        }
+    }
+
+    private sealed class ScanHashWorker
+    {
+        private readonly TaskCompletionSource<byte[]?> digest = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> extract = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ScanHashWorker(Func<Func<byte[], bool>, IndexedDigest?> read, CancellationToken token)
+        {
+            Result = Task.Run(() =>
+            {
+                try
+                {
+                    // Keep the validated handle open while the scan thread checks the extraction cache.
+                    return read(hash =>
+                    {
+                        digest.SetResult(hash);
+                        return extract.Task.WaitAsync(token).GetAwaiter().GetResult();
+                    });
+                }
+                finally { digest.TrySetResult(null); }
+            });
+        }
+
+        public Task<byte[]?> Digest => digest.Task;
+        public Task<IndexedDigest?> Result { get; }
+        public void AllowExtraction(bool allowed) => extract.SetResult(allowed);
     }
 
     private static IndexedDigest? ReadLoose(FileInfo path, long size, DateTimeOffset modified, CancellationToken cancellationToken,

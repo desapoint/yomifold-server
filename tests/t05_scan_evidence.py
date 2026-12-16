@@ -11,7 +11,8 @@ import time
 from uuid import uuid4
 from zipfile import ZipFile, ZipInfo
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, start_app, synthetic_png, verify_reader_loads_pages_on_demand, wait_for_server
+from foundation_smoke import (Browser, LIBRARY_ROOTS, start_app, stored_rar, supports_quick_scan, synthetic_png,
+                              verify_reader_loads_pages_on_demand, wait_for_server)
 
 
 def write_bundle(path, first_chapter):
@@ -158,9 +159,87 @@ def verify_scan_archive_evidence(executable, fixture):
     print("T05 passed: scoped extraction, file reuse and replacement, and reader verification on both clients.", flush=True)
 
 
+def verify_archive_pair_checkpoint(executable, fixture):
+    media, data = fixture / "pair-media", fixture / "pair-data"
+    primary = media / "primary"
+    primary.mkdir(parents=True)
+    (media / "archive").mkdir()
+    marker = primary / "00 Existing.cbz"
+    write_bundle(marker, 1)
+    first = primary / "01 Archive Vol.1.cbr"
+    duplicate = primary / "02 Duplicate Vol.1.cbr"
+    changed = primary / "03 Changing Vol.1.cbr"
+    slow = primary / "04 Large Vol.1.cbr"
+    archive = stored_rar([("1.png", synthetic_png(1, 2, 3))], rar5=True, solid=True).ljust(1024 ** 2, b"\0")
+    old = stored_rar([("1.png", synthetic_png(4, 5, 6))], rar5=True, solid=True).ljust(len(archive), b"\0")
+    replacement = stored_rar([("1.png", synthetic_png(7, 8, 9))], rar5=True, solid=True).ljust(len(archive), b"\0")
+    password = uuid4().hex
+
+    def wait_for(predicate):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            current = next(item for item in owner.roots() if item["id"] == root)
+            if predicate(current):
+                return current
+            time.sleep(0.01)
+        raise AssertionError(current)
+
+    def hashing_pair(item):
+        progress = item["scanProgress"] or {}
+        return progress.get("phase") == "hashing" and progress["processedFiles"] >= 3 and progress["bytesRead"] >= 64 * 1024 ** 2
+
+    with start_app(executable, data, media, password) as address:
+        wait_for_server(address)
+        owner = Browser(address)
+        owner.sign_in(password)
+        root = next(item["id"] for item in owner.roots() if Path(item["path"]).name == "primary")
+        route = f"{LIBRARY_ROOTS}/{root}/scan"
+        owner.scan(root)
+        first.write_bytes(archive)
+        duplicate.write_bytes(archive)
+        changed.write_bytes(old)
+        with slow.open("wb") as file:
+            file.write(archive)
+            file.truncate(1024 ** 3)
+        token = owner.csrf()
+        owner.request(route + "?full=true", 202, method="POST", token=token)
+        wait_for(hashing_pair)
+        owner.request(route + "/pause", 202, method="POST", token=token)
+        paused = wait_for(lambda item: item["state"] == "paused")
+        assert paused["fileCount"] == 1 and paused["scanProgress"]["processedFiles"] >= 3, paused
+
+    stamp = changed.stat()
+    alternate = fixture / "pair-replacement.cbr"
+    alternate.write_bytes(replacement)
+    os.utime(alternate, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    os.replace(alternate, changed)
+    (primary / "05 Arrived after pause.cbz").write_bytes(b"not in the saved scan plan")
+
+    with start_app(executable, data, media, None) as address:
+        wait_for_server(address)
+        owner = Browser(address)
+        owner.sign_in(password)
+        assert wait_for(lambda item: item["state"] == "paused")["scanProgress"] == paused["scanProgress"]
+        owner.request(route + "/resume", 202, method="POST", token=owner.csrf())
+        result = wait_for(lambda item: item["state"] == "complete")
+        assert result["fileCount"] == 5 and result["lastScan"]["processedFiles"] == 5, result
+        if supports_quick_scan(primary):
+            assert result["lastScan"]["reusedFiles"] >= 3, result
+        by_name = {item["relativePath"]: item for item in owner.files(root, "?view=all")["items"]}
+        assert set(by_name) == {path.name for path in (marker, first, duplicate, changed, slow)}, by_name
+        assert by_name[first.name]["contentId"] == by_name[duplicate.name]["contentId"]
+        assert by_name[changed.name]["sha256"] == sha256(replacement).hexdigest()
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+            assert db.execute("""SELECT count(*) FROM structure_archive_extraction e JOIN library_content c ON c.id = e.content_id
+                WHERE c.sha256 = ?""", (sha256(archive).digest(),)).fetchone() == (1,)
+            assert db.execute("SELECT id FROM library_content WHERE sha256 = ?", (sha256(old).digest(),)).fetchone() is None
+    print("P10 passed: duplicate archive evidence, pause and restart, and changed-file revalidation.", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", required=True, type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         verify_scan_archive_evidence(str(args.app.resolve()), Path(directory))
+        verify_archive_pair_checkpoint(str(args.app.resolve()), Path(directory))
