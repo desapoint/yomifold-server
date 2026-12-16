@@ -8,6 +8,7 @@ import { getCsrfToken, metadataProviderRoutes } from './api';
 import { attachExistingSeries, SavedSeriesRows, searchSavedSeries } from './LibraryAssociation';
 import type { SavedSeriesMatch, SavedSeriesPage } from './LibraryAssociation';
 import { usePageSize } from './PageSize';
+import type { SeriesFilesSnapshot } from './CatalogInventory';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
 import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, ProviderSearchProgress, readProviderValues, reviewProviderLinks, searchProviders, useProviderArtwork, useProviderSearchSession } from './MetadataSearch';
 import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
@@ -68,6 +69,7 @@ type MetadataDetails = {
 
 export type Details = {
   defaultInventoryView?: 'chapters' | 'volumes' | 'files';
+  initialFiles?: SeriesFilesSnapshot;
   metadata: Metadata | null;
   providerLinks?: ProviderIdentity[];
   canRefreshPublicationProgress?: boolean;
@@ -817,9 +819,13 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
 
 type SeriesContext = { rootId: string; seriesKey: string; title: string; version: string; onSignedOut: () => void };
 
-export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published }: Omit<SeriesContext, 'title'> & { published?: boolean }) {
-  const url = ROOTS_URL + '/' + rootId + '/series/' + seriesKey + '/details' + (published ? '?published=true' : '');
-  const [details, setDetails] = useState<Details | null>(null);
+export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published, filesPageSize, openFiles }:
+  Omit<SeriesContext, 'title'> & { published?: boolean; filesPageSize?: number; openFiles?: boolean }) {
+  const baseUrl = ROOTS_URL + '/' + rootId + '/series/' + seriesKey + '/details' + (published ? '?published=true' : '');
+  const url = published && filesPageSize
+    ? baseUrl + '&' + new URLSearchParams({ filesPageSize: String(filesPageSize), ...(openFiles ? { openFiles: 'true' } : {}) })
+    : baseUrl;
+  const [loaded, setLoaded] = useState<{ details: Details; url: string } | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
@@ -827,23 +833,26 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
     const request = new AbortController();
     setLoading(true);
     async function readDetails() {
-      const response = await fetch(url, { signal: request.signal });
+      let response = await fetch(url, { signal: request.signal });
+      if (!response.ok && response.status !== 401 && response.status !== 404 && url !== baseUrl)
+        response = await fetch(baseUrl, { signal: request.signal });
       if (response.status === 401) return onSignedOut();
       if (published && response.status === 404) {
-        if (!request.signal.aborted) { setDetails(null); setError(''); }
+        if (!request.signal.aborted) { setLoaded(null); setError(''); }
         return;
       }
       if (!response.ok) throw new Error();
       const details = await response.json() as Details;
-      if (!request.signal.aborted) { setDetails(details); setError(''); }
+      if (!request.signal.aborted) { setLoaded({ details, url }); setError(''); }
     }
     void readDetails()
       .catch(() => { if (!request.signal.aborted) setError('Could not load series details.'); })
       .finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => request.abort();
-  }, [url, version, onSignedOut, published, attempt]);
+  }, [baseUrl, url, version, onSignedOut, published, attempt]);
 
-  return { details, error, loading, retry: () => setAttempt(value => value + 1) };
+  const initialFiles = loaded?.url === url && !error ? loaded.details.initialFiles : undefined;
+  return { details: loaded?.details ?? null, initialFiles, error, loading, retry: () => setAttempt(value => value + 1) };
 }
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & IntakeDraftProps & {

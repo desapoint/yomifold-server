@@ -59,6 +59,8 @@ internal sealed record VolumeReading(string Volume, string ContentId, int Releas
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OpenWholeFile = false);
 internal sealed record VolumeCoverage(int ChapterCount,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PageCount, bool Owned, bool Completed);
+internal sealed record SeriesFilesSnapshot(CatalogPage<CatalogEntry> Page, IReadOnlyList<ReleaseFolder> Folders,
+    IReadOnlyList<ReleaseLayoutSummary>? ReleaseLayouts);
 internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChapters, int ReadChapters, IReadOnlyList<string> Volumes,
     IReadOnlyList<LibraryChapter> Chapters, SeriesReading? Reading, int IndexedVolumes, IReadOnlyList<string> ReadableVolumes,
     IReadOnlyList<VolumeReading> VolumeReading, IReadOnlyList<string> OwnedVolumes, int ReadCatalogChapters, IReadOnlyDictionary<string, string> VolumeTitles,
@@ -67,7 +69,8 @@ internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChap
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? ProviderLinks = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanRefreshPublicationProgress = false,
-    ChapterCountSummary? ChapterSummary = null);
+    ChapterCountSummary? ChapterSummary = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesFilesSnapshot? InitialFiles = null);
 
 internal sealed partial class LibraryStore
 {
@@ -159,7 +162,8 @@ internal sealed partial class LibraryStore
         return title[..(char.IsHighSurrogate(title[299]) ? 299 : 300)];
     }
 
-    public SeriesDetails? ReadSeriesDetails(Guid root, string seriesKey, Guid owner, bool published)
+    public SeriesDetails? ReadSeriesDetails(Guid root, string seriesKey, Guid owner, bool published, int? filesPageSize = null,
+        bool openFiles = false)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
@@ -262,12 +266,21 @@ internal sealed partial class LibraryStore
         var progressProviders = ReadMetadataProviderConfiguration(database, transaction).Providers.Where(item => item.AllowsManual).ToArray();
         var canRefreshProgress = providerLinks?.Any(link => progressProviders.Any(item => item.Id == link.Provider) &&
             MetadataProviderCapabilities.CanRefreshPublication(link.Provider)) == true;
+        var defaultView = published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null;
+        SeriesFilesSnapshot? initialFiles = null;
+        if (published && filesPageSize is { } limit && (openFiles || defaultView == "files"))
+        {
+            CoverCache.Attach(database, dataDirectory, transaction);
+            initialFiles = new(ReadFiles(root, 0, limit, seriesKey, "", null, "library", includeCoverage: true,
+                    owner: owner, snapshot: transaction),
+                ReadReleaseFolders(root, seriesKey, "library", null, transaction),
+                ReadReleaseLayouts(root, seriesKey, transaction));
+        }
         return new(metadata, chapterSummary.OwnedChapterCount, chapterSummary.OwnedReadChapterCount, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
             reading,
             indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
-            published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null, workId,
-            providerLinks, canRefreshProgress, chapterSummary);
+            defaultView, workId, providerLinks, canRefreshProgress, chapterSummary, initialFiles);
     }
 
     private (List<LibraryChapter> Chapters, Dictionary<string, VolumeCoverage> Coverage, Dictionary<string, bool> Status,
