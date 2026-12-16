@@ -2801,10 +2801,22 @@ def verify_reader_formats(owner, root, path):
     folder.mkdir(parents=True)
     first = synthetic_png(63, 96, 17, 23, 34)
     second = synthetic_png(42, 83, 127, 31, 43)
+    cover = synthetic_png(97, 71, 43, 20, 29)
+    next_page = synthetic_png(70, 40, 90, 27, 36).ljust(512, b"\0")
+    changed_page = synthetic_png(72, 42, 92, 27, 36).ljust(512, b"\0")
+    intervening = [synthetic_png(30 + index, 90, 60, 22, 32) for index in range(11)]
+    solid_pages = [cover, first, *intervening, next_page, second]
     (folder / "10.png").write_bytes(second)
     (folder / "2.png").write_bytes(first)
-    for version in (4, 5):
-        (base / f"Solid{version}.cbr").write_bytes(stored_rar([("10.png", second), ("2.png", first)], rar5=version == 5, solid=True))
+    solid_versions = {"Solid4.cbr": 4, "Solid5.cbr": 5}
+
+    def solid_book(version, page):
+        return stored_rar([("90.png", second), ("2.png", first), ("notes.txt", b"Solid archive notes"),
+                           *((f"{i}.png", body) for i, body in enumerate(intervening, start=10)),
+                           ("21.png", page), ("cover.png", cover)], rar5=version == 5, solid=True)
+
+    for name, version in solid_versions.items():
+        (base / name).write_bytes(solid_book(version, next_page))
     (base / "Archive.cb7").write_bytes(solid_7z([("10.png", second), ("2.png", first)]))
     (base / "Broken.7z").write_bytes(b"7z\xbc\xaf'\x1c\x00\x04")
     (base / "Document.pdf").write_bytes(synthetic_pdf())
@@ -2832,7 +2844,36 @@ def verify_reader_formats(owner, root, path):
     for release in ("Loose/Chapter 2", "Archive.cb7", "Book.epub", "Document.pdf", "Solid4.cbr", "Solid5.cbr"):
         file, url = reader(release)
         manifest = json.loads(owner.request(url, 200))
-        assert manifest["pageCount"] == 2, (release, manifest)
+        solid = release in solid_versions
+        assert manifest["pageCount"] == (len(solid_pages) if solid else 2), (release, manifest)
+        if solid:
+            assert manifest["pageSizes"][:2] == [{"width": 20, "height": 29}, {"width": 23, "height": 34}]
+            assert manifest["pageSizes"][-2:] == [{"width": 27, "height": 36}, {"width": 31, "height": 43}]
+            archive = base / release
+            before = archive.stat()
+            original = archive.read_bytes()
+            changed = solid_book(solid_versions[release], changed_page)
+            assert len(changed) == len(original) and changed != original
+            # Request the preceding page first so that the next page can be in the read-ahead cache.
+            changed_index = len(solid_pages) - 2
+            changed_url = f"{url}/pages/{changed_index}"
+            assert owner.request(f"{url}/pages/{changed_index - 1}", 200) == intervening[-1]
+            replacement = archive.with_suffix(".tmp")
+            replacement.write_bytes(changed)
+            os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+            os.replace(replacement, archive)
+            owner.request(changed_url, 422)
+            owner.request(url, 422)
+            archive.write_bytes(original)
+            os.utime(archive, ns=(before.st_atime_ns, before.st_mtime_ns))
+            assert owner.request(changed_url, 200) == next_page
+            tag = owner.headers["ETag"]
+            owner.request(changed_url, 304, headers={"If-None-Match": tag})
+            archive.write_bytes(changed)
+            os.utime(archive, ns=(before.st_atime_ns, before.st_mtime_ns))
+            owner.request(changed_url, 422, headers={"If-None-Match": tag})
+            archive.write_bytes(original)
+            os.utime(archive, ns=(before.st_atime_ns, before.st_mtime_ns))
         if release == "Document.pdf":
             pdf = base / release
             before = pdf.stat()
@@ -2844,11 +2885,13 @@ def verify_reader_formats(owner, root, path):
             owner.request(f"{url}/pages/1", 422)
             pdf.write_bytes(original)
             os.utime(pdf, ns=(before.st_atime_ns, before.st_mtime_ns))
-        pages = [owner.request(f"{url}/pages/{index}", 200) for index in range(2)]
+        pages = [owner.request(f"{url}/pages/{index}", 200) for index in range(manifest["pageCount"])]
         if release == "Document.pdf":
             assert all(page.startswith(b"\xff\xd8") for page in pages)
             assert manifest["pageSizes"] == [{"width": 40, "height": 66}, {"width": 60, "height": 90}]
             assert pages[0] != pages[1]
+        elif solid:
+            assert pages == solid_pages, release
         else:
             assert pages == [first, second], release
         assert owner.request(f"{LIBRARY_ROOTS}/{root}/files/{file['id']}/cover", 200)

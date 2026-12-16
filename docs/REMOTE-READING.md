@@ -33,6 +33,8 @@ Solid RAR manifests can collect page dimensions in one forward archive pass. The
 
 Both readers share the server's two-minute cache of validated pages, including JPEG conversions. The server checks the archive location before serving a page and bounds the cache to 64 MiB.
 
+The solid RAR reader can reuse a forward decode for up to seven upcoming entries and 8 MiB of additional decoded data. These pages share the existing image cache. On storage without a trusted change stamp, early reads and uncached jumps to the final page use the individual checksum path when a checksum is available. The server checks the full archive hash before filling or reusing a batch. If the hash differs, an individual page can still be read through the existing checksum check.
+
 The web reader reuses resolved page orders for mapped chapters, reviewed archives, and saved release layouts. Each page request checks current Library access and mapping state before reusing a window. Outdated mappings prompt the reader to reload the current page order.
 
 | Format | Included releases |

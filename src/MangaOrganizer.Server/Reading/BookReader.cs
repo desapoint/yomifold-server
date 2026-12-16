@@ -92,7 +92,7 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
         manifestFingerprint = manifest?.Fingerprint;
         return manifest is not null && (expectedManifest is null || manifest.Fingerprint == expectedManifest) &&
             index >= 0 && index < manifest.Pages.Count
-            ? Page(contentId, manifest.Pages[index], cancellationToken, publishedRoot) : null;
+            ? Page(contentId, manifest.Pages[index], cancellationToken, publishedRoot, manifest.Pages, index) : null;
     }
 
     internal byte[]? PageThumbnail(string content, string manifest, int index, Guid root, CancellationToken cancellation)
@@ -113,7 +113,8 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
     internal bool MatchesIndexedPage(string content, string manifest, int index) =>
         IndexedManifest(content) is { } indexed && indexed.Fingerprint == manifest && index < indexed.Pages.Count;
 
-    private RasterImage? Page(string contentId, ArchivePage expected, CancellationToken cancellationToken, Guid? publishedRoot)
+    private RasterImage? Page(string contentId, ArchivePage expected, CancellationToken cancellationToken, Guid? publishedRoot,
+        IReadOnlyList<ArchivePage>? pages = null, int index = 0)
     {
         var key = (contentId, expected.Name);
         foreach (var source in store.ReadSources(contentId, publishedRoot))
@@ -123,17 +124,25 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
             if (file is null) continue;
             pageImages.TryGetValue<RasterImage>(key, out var cached);
             var page = source.Format == LooseImagePages.Format
-                ? ReadLoose(file, source, cancellationToken, archive => ReadImage(archive, expected, checkChecksum: false))
+                ? ReadLoose(file, source, cancellationToken, archive => PageRead.Single(ReadImage(archive, expected, checkChecksum: false)))
                 : ReadVerified(file, source, contentId, cancellationToken,
-                stream => cached ?? ReadImage(stream, expected, checkChecksum: false),
-                expected.Checksum.HasValue ? stream => ReadImage(stream, expected, checkChecksum: true) : null,
-                cached is null && source.Format == "pdf" ? archive => ReadImage(archive, expected, checkChecksum: false) : null);
-            if (page is null || page.Width != expected.Width || page.Height != expected.Height) continue;
-            if (page.Bytes.Length <= MaxCachedPageBytes)
-                pageImages.Set(key, page, new MemoryCacheEntryOptions { Size = page.Bytes.Length, SlidingExpiration = TimeSpan.FromMinutes(2) });
-            return page;
+                stream => cached is not null ? new PageRead(cached) : ReadVerifiedPage(stream, expected, pages, index, cancellationToken),
+                expected.Checksum.HasValue ? stream => ReadChecksumPage(stream, source, expected, pages, index, cached, cancellationToken) : null,
+                cached is null && source.Format == "pdf" ? archive => PageRead.Single(ReadImage(archive, expected, checkChecksum: false)) : null);
+            if (page is null || page.Image.Width != expected.Width || page.Image.Height != expected.Height) continue;
+            // Publish pages only after the open file and its path have passed the final identity check.
+            if (page.Cacheable) CachePage(key, page.Image);
+            if (page.Ahead is not null)
+                foreach (var (name, image) in page.Ahead) CachePage((contentId, name), image);
+            return page.Image;
         }
         return null;
+    }
+
+    private void CachePage((string Content, string Name) key, RasterImage image)
+    {
+        if (image.Bytes.Length <= MaxCachedPageBytes)
+            pageImages.Set(key, image, new MemoryCacheEntryOptions { Size = image.Bytes.Length, SlidingExpiration = TimeSpan.FromMinutes(2) });
     }
 
     public bool VerifyArchive(string contentId, CancellationToken cancellationToken, Guid? publishedRoot)
@@ -217,9 +226,11 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
         if (entry is null || entry.Length != expected.Length || checkChecksum && entry.Checksum != expected.Checksum) return null;
         var page = ArchivePages.Read(entry, ArchivePages.MaxPageBytes);
         if (page is null || checkChecksum && Crc32Stream.Compute(page.Bytes) != expected.Checksum) return null;
-        if (page.MediaType != JpegXl.MediaType) return page;
-        return JpegXl.ToJpeg(page) is { } jpeg ? page with { Bytes = jpeg, MediaType = "image/jpeg" } : null;
+        return ConvertPage(page);
     }
+
+    private static RasterImage? ConvertPage(RasterImage page) => page.MediaType != JpegXl.MediaType ? page :
+        JpegXl.ToJpeg(page) is { } jpeg ? page with { Bytes = jpeg, MediaType = "image/jpeg" } : null;
 
     private T? ReadVerified<T>(FileInfo file, ReaderSource source, string contentId, CancellationToken cancellationToken,
         Func<FileStream, T?> read, Func<FileStream, T?>? verifyPage = null, Func<ComicArchive, T?>? readPdf = null) where T : class
