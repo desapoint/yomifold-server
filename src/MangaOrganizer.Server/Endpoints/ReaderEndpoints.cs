@@ -411,9 +411,10 @@ internal static class ReaderEndpoints
         var cacheKey = virtualManifest is null ? $"{content}-{currentRevision}-{index}" : $"{content}-{currentRevision}-{index}-{virtualManifest}";
         var tag = new EntityTagHeaderValue($"\"{cacheKey}\"", isWeak: true);
         var request = context.Request.GetTypedHeaders();
-        var delivered = store.WasReaderPageDelivered(content, currentRevision, index);
-        if (delivered && request.IfMatch.Count == 0
-            && request.IfNoneMatch.Any(candidate => candidate == EntityTagHeaderValue.Any || candidate.Compare(tag, useStrongComparison: false)))
+        var matches = request.IfNoneMatch.Any(candidate => candidate == EntityTagHeaderValue.Any || candidate.Compare(tag, useStrongComparison: false));
+        var delivery = new ReaderPageDelivery(content, currentRevision, index);
+        var delivered = store.WasReaderPageDelivered(delivery);
+        if (matches && delivered && request.IfMatch.Count == 0)
         {
             if (!books.VerifyArchive(content, cancellationToken, publishedRoot)) return Unavailable();
             SetPageCacheHeaders(context, revision, currentRevision);
@@ -424,7 +425,9 @@ internal static class ReaderEndpoints
         var page = books.Page(content, index, cancellationToken, out var pageCount, out _, publishedRoot,
             expectedManifest: virtualManifest);
         if (page is null) return index >= pageCount ? Results.NotFound() : Unavailable();
-        if (!delivered) store.RecordReaderPageDelivery(content, currentRevision, index);
+        // The file result can also return 304 after decoding, even if a queued delivery record was lost.
+        if (matches && !books.VerifyArchive(content, cancellationToken, publishedRoot)) return Unavailable();
+        if (!delivered) store.ReaderPageDeliveries.TryEnqueue(delivery);
         SetPageCacheHeaders(context, revision, currentRevision);
         return Results.File(page.Bytes, page.MediaType, entityTag: tag);
     }

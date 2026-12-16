@@ -19,6 +19,8 @@ internal sealed class LibraryScanQueue(LibraryStore store, ILogger<LibraryScanQu
         SingleReader = true,
     });
 
+    public bool HasWork => !active.IsEmpty;
+
     public ScanSnapshot? Queue(LibraryRoot root, bool full = false, bool resume = false)
     {
         var previous = resume ? store.ReadPausedScan(root.Id) : null;
