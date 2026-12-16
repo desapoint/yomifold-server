@@ -27,6 +27,8 @@ Cover responses can be cached privately. When a client requests a cached URL aga
 
 The web reader and Android page API open the archive index and read image headers for page order and layout. The server decompresses, validates and sends individual pages when requested. A spread can begin displaying while its other page loads. When the filesystem can confirm the same file version as the library scan, reader startup reuses that verification. For older entries and storage without reliable change stamps, opening verifies the full file with SHA-256. For large files the reader can overlap the next read with hashing the current block. Later page requests validate against the archive's page checksums when available. When a PDF page needs full verification and rendering in the same request, the renderer uses the same bytes checked by SHA-256.
 
+For an indexed ZIP or CBZ, the Web reader can request its initial image with the manifest. The server reads the image on the verified file handle and sends it only when that image matches the resolved first or resume page. The initial image is bounded to 256 KiB. Other pages and opens that need a different source use the existing page requests.
+
 Both readers share the server's two-minute cache of validated pages, including JPEG conversions. The server checks the archive location before serving a page and bounds the cache to 64 MiB.
 
 The web reader reuses resolved page orders for mapped chapters, reviewed archives, and saved release layouts. Each page request checks current Library access and mapping state before reusing a window. Outdated mappings prompt the reader to reload the current page order.

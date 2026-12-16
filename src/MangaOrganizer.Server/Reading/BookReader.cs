@@ -15,7 +15,10 @@ internal sealed record ReaderManifest(IReadOnlyList<ArchivePage> Pages, string F
 internal sealed record ReaderBook(string Title, ReaderManifest Manifest, ReaderSource Source)
 {
     public IReadOnlyList<ArchivePage> Pages => Manifest.Pages;
+    public ReaderInitialPage? InitialPage { get; init; }
 }
+
+internal sealed record ReaderInitialPage(int Index, RasterImage Image);
 
 internal sealed partial class BookReader(LibraryStore store) : IDisposable
 {
@@ -23,6 +26,7 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
     public const int PageRevision = 1;
     private const long MaxDecodedArchiveBytes = 2L * 1024 * 1024 * 1024;
     private const int MaxCachedPageBytes = 12 * 1024 * 1024;
+    private const int MaxInitialPageBytes = 256 * 1024;
     private readonly MemoryCache manifests = new(new MemoryCacheOptions { SizeLimit = 24_000 });
     private readonly MemoryCache verifiedStamps = new(new MemoryCacheOptions { SizeLimit = 256 });
     private readonly MemoryCache looseDigests = new(new MemoryCacheOptions { SizeLimit = 8192 });
@@ -30,7 +34,7 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
     private readonly MemoryCache pageThumbnails = new(new MemoryCacheOptions { SizeLimit = 16 * 1024 * 1024 });
 
     public ReaderBook? Open(string contentId, CancellationToken cancellationToken, string? preferredFile = null, Guid? root = null,
-        string? series = null, Guid? publishedRoot = null)
+        string? series = null, Guid? publishedRoot = null, int? initialPage = null, Action<ReaderSource>? prepare = null)
     {
         var sources = store.ReadSources(contentId, publishedRoot).OrderByDescending(source => source.FileId == preferredFile)
             .ThenByDescending(source => source.RootId == root && source.SeriesKey == series)
@@ -41,17 +45,28 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
             if (file is null) continue;
-            var manifest = source.Format == LooseImagePages.Format
-                ? ReadLoose(file, source, cancellationToken, archive => indexed ?? BuildReaderManifest(BuildManifest(archive, cancellationToken)))
+            var prepareImage = initialPage.HasValue && indexed is not null && source.Format is "cbz" or "zip";
+            if (prepareImage) prepare?.Invoke(source);
+            var book = source.Format == LooseImagePages.Format
+                ? ReadLoose(file, source, cancellationToken, archive =>
+                    MakeBook(indexed ?? BuildReaderManifest(BuildManifest(archive, cancellationToken))))
                 : ReadVerified(file, source, contentId, cancellationToken, stream =>
-                    indexed ?? BuildReaderManifest(BuildManifest(stream, cancellationToken)));
-            if (manifest is null) continue;
+                {
+                    var opened = MakeBook(indexed ?? BuildReaderManifest(BuildManifest(stream, cancellationToken)));
+                    if (!prepareImage || opened is null) return opened;
+                    var index = Math.Clamp(initialPage!.Value, 0, opened.Pages.Count - 1);
+                    return ReadInitialPage(stream, opened.Pages[index]) is { } image
+                        ? opened with { InitialPage = new(index, image) } : opened;
+                });
+            if (book is null) continue;
             if (indexed is null)
             {
-                store.SavePageManifest(contentId, manifest);
-                CacheManifest(contentId, manifest);
+                store.SavePageManifest(contentId, book.Manifest);
+                CacheManifest(contentId, book.Manifest);
             }
-            return new(file.Name, manifest, source);
+            return book;
+
+            ReaderBook? MakeBook(ReaderManifest? manifest) => manifest is null ? null : new(file.Name, manifest, source);
         }
         return null;
     }
@@ -175,6 +190,18 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
 
     private static ReaderManifest? BuildReaderManifest(IReadOnlyList<ArchivePage>? pages) =>
         pages is null ? null : ReaderManifest.Create(pages);
+
+    private static RasterImage? ReadInitialPage(FileStream stream, ArchivePage page)
+    {
+        if (page.Length > MaxInitialPageBytes) return null;
+        try
+        {
+            // ReadVerified checked the archive and validates the file again after this callback.
+            return ReadImage(stream, page, checkChecksum: false) is { } image && image.Bytes.Length <= MaxInitialPageBytes &&
+                image.Width == page.Width && image.Height == page.Height ? image : null;
+        }
+        catch (Exception error) when (ArchivePages.IsUnreadable(error)) { return null; }
+    }
 
     private static RasterImage? ReadImage(Stream stream, ArchivePage expected, bool checkChecksum)
     {
