@@ -26,6 +26,8 @@ Wait for scans of the affected folders to finish before moving, transferring or 
 
 Pause saves the scan counters, completed file checks with reliable filesystem evidence, and the file list once discovery finishes. Resume uses the saved list, revalidates the checks, and rebuilds artwork from the current cache and folder contents. The pause survives a server restart. If discovery was still in progress, Resume starts that folder walk again. Stop saves reusable checks and discards the plan. The next scan discovers the folder from scratch. A Quick scan may reuse valid saved checks. A new Full verification rereads the files. Pausing or stopping leaves the last published inventory available. Automatic provider lookups continue in the background after publication and still require confirmation.
 
+On systems with at least two available logical processors, a fresh scan can process two new archives at a time when one is a RAR or 7z archive of at least 1 MiB. File reads and archive inspection overlap, with one SQLite writer for staged results and checkpoints. The scanner revalidates sources before publishing the inventory.
+
 ## Import intake and association
 
 When a reviewed move would collide with an existing release, allow the owner to keep both using a numbered destination visible in the preview. Preserve each chapter or language variant as a separate file. Allow a reviewed move to bring along source folder artwork, retaining distinct destination cover images with names such as `cover-1.jpg` and `cover-2.jpg`. The planned paths and content must be revalidated at confirmation.
