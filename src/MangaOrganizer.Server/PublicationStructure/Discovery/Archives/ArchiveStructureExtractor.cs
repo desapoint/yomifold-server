@@ -35,8 +35,7 @@ internal static class ArchiveStructureExtractor
         var rawPages = archive.Entries.Where(entry => RasterImage.IsPageName(entry.FullName)).ToArray();
         if (rawPages.Length != entries.Length) issues |= ArchiveStructureIssue.DuplicatePageName;
 
-        // Random entry opens can replay the entire preceding solid block, including
-        // non-image members. Allow small solid archives without unbounded replays.
+        // Keep the scan budget for random entry reads when a solid archive needs a fallback.
         var inspect = archive.SequentialDecodedBytes is not { } decoded || decoded <= MaxSequentialBytes / (entries.Length + 1);
         IReadOnlyList<ArchivePage> pages = [];
         var metadataPath = "";
@@ -46,7 +45,7 @@ internal static class ArchiveStructureExtractor
         {
             comicInfo = ArchiveComicInfoEvidence.ReadXml(archive, out metadataPath, ref issues);
             designatedCover = CoverArt.ComicInfoCover(comicInfo);
-            pages = BookReader.BuildManifest(entries, CoverArt.ArchiveCoverCandidates(entries, comicInfo), cancellationToken) ?? [];
+            pages = BookReader.BuildManifest(archive, entries, CoverArt.ArchiveCoverCandidates(entries, comicInfo), cancellationToken) ?? [];
             if (pages.Count != entries.Length || entries.Length == 0) issues |= ArchiveStructureIssue.UnreadablePage;
         }
         else issues |= ArchiveStructureIssue.InspectionLimit;

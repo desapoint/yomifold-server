@@ -29,6 +29,8 @@ The web reader and Android page API open the archive index and read image header
 
 For an indexed ZIP or CBZ, the Web reader can request its initial image with the manifest. The server reads the image on the verified file handle and sends it only when that image matches the resolved first or resume page. The initial image is bounded to 256 KiB. Other pages and opens that need a different source use the existing page requests.
 
+Solid RAR manifests can collect page dimensions in one forward archive pass. The reader still applies the same natural page order and cover rules.
+
 Both readers share the server's two-minute cache of validated pages, including JPEG conversions. The server checks the archive location before serving a page and bounds the cache to 64 MiB.
 
 The web reader reuses resolved page orders for mapped chapters, reviewed archives, and saved release layouts. Each page request checks current Library access and mapping state before reusing a window. Outdated mappings prompt the reader to reload the current page order.

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
+using SharpCompress.Archives.Rar;
 using SharpCompress.Crypto;
 
 namespace MangaOrganizer.Server;
@@ -266,11 +267,11 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
     private static IReadOnlyList<ArchivePage>? BuildManifest(ComicArchive archive, CancellationToken cancellationToken)
     {
         var entries = ArchivePages.Entries(archive).ToArray();
-        return BuildManifest(entries, CoverArt.ArchiveCoverCandidates(archive, entries), cancellationToken);
+        return BuildManifest(archive, entries, CoverArt.ArchiveCoverCandidates(archive, entries), cancellationToken);
     }
 
-    internal static IReadOnlyList<ArchivePage>? BuildManifest(IReadOnlyList<ComicEntry> entries, IEnumerable<ComicEntry> covers,
-        CancellationToken cancellationToken)
+    internal static IReadOnlyList<ArchivePage>? BuildManifest(ComicArchive archive, IReadOnlyList<ComicEntry> entries,
+        IEnumerable<ComicEntry> covers, CancellationToken cancellationToken)
     {
         var coverCandidates = covers
             .Distinct().Select((entry, rank) => (entry.FullName, Rank: rank))
@@ -285,7 +286,16 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
             if (entry.Length > ArchivePages.MaxPageBytes) continue;
             totalBytes += entry.Length;
             if (totalBytes > MaxDecodedArchiveBytes) return null;
-            if (ArchivePages.ReadPageSize(entry, ArchivePages.MaxPageBytes) is not { } size) continue;
+        }
+
+        var solidSizes = archive.SolidRar is { } solid && archive.SequentialDecodedBytes <= MaxDecodedArchiveBytes
+            ? ReadSolidPageSizes(solid, entries, cancellationToken) : null;
+        foreach (var entry in entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var dimensions = solidSizes is null ? ArchivePages.ReadPageSize(entry, ArchivePages.MaxPageBytes) :
+                solidSizes.TryGetValue(entry.FullName, out var indexed) ? indexed : ((int Width, int Height)?)null;
+            if (dimensions is not { } size) continue;
             if (coverCandidates.TryGetValue(entry.FullName, out var rank) && rank < coverRank)
             {
                 coverIndex = pages.Count;
@@ -301,5 +311,27 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
             pages.Insert(0, cover);
         }
         return pages.Count > 0 ? pages : null;
+    }
+
+    private static Dictionary<string, (int Width, int Height)>? ReadSolidPageSizes(RarArchive rar,
+        IReadOnlyList<ComicEntry> entries, CancellationToken cancellationToken)
+    {
+        var remaining = entries.Where(entry => entry.Length is >= 2 and <= ArchivePages.MaxPageBytes)
+            .ToDictionary(entry => entry.FullName, entry => entry.Length, StringComparer.Ordinal);
+        var sizes = new Dictionary<string, (int Width, int Height)>(StringComparer.Ordinal);
+        if (remaining.Count == 0) return sizes;
+        try
+        {
+            ArchivePages.VisitSolidRar(rar, cancellationToken, (name, length, open) =>
+            {
+                if (!remaining.Remove(name, out var expectedLength) || expectedLength != length) return true;
+                (int Width, int Height)? size;
+                using (var stream = open()) size = RasterImage.ReadPageSize(stream, (int)length);
+                if (size is { } pageSize) sizes.Add(name, pageSize);
+                return remaining.Count > 0;
+            });
+        }
+        catch (Exception error) when (ArchivePages.IsUnreadable(error)) { return null; }
+        return sizes;
     }
 }
