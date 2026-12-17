@@ -671,9 +671,13 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
     const inset = target.page == null ? viewport.padding : (port.clientHeight - bounds.height) / 2;
     jumpTo(port.scrollTop + delta - inset);
     if (target.page != null && document.activeElement !== element) element.focus({ preventScroll: true });
+  }, [port, target, targetIndex, viewport.padding, jumpTo]);
+
+  useLayoutEffect(() => {
     // An unloaded file at the end can only be aligned once its page rows have a height.
     if (targetLoaded && targetIndex >= start && targetIndex < end) setTarget(undefined);
-  }, [port, target, targetIndex, start, end, viewport.padding, jumpTo, targetLoaded]);
+  }, [targetIndex, start, end, targetLoaded]);
+  const cancelJump = () => setTarget(undefined);
 
   const movePreview = useCallback((amount: number) => {
     if (previewIndex == null) return;
@@ -749,6 +753,10 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
           </aside>
           <div ref={setPort} className="min-h-0 overflow-y-auto overscroll-contain p-3 [overflow-anchor:none] sm:p-5"
             aria-label="Source pages"
+            onWheel={cancelJump} onPointerDown={cancelJump}
+            onKeyDown={event => {
+              if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) cancelJump();
+            }}
             onFocusCapture={event => setFocusedRow((event.target as HTMLElement).closest<HTMLElement>('[data-mapping-row]')?.dataset.mappingRow)}
             onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(undefined); }}>
             {!sources.length && <p className="text-muted">There are no readable files for this series.</p>}
