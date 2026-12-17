@@ -4149,8 +4149,11 @@ def verify_series_inventory_defaults(owner, root, path):
                     archive.writestr("02.png", synthetic_png(80 + index, 90 + number, 101))
     owner.scan(root)
 
+    series_keys = {}
+
     def details(title, chapters=None, volumes=None, status=None):
         (series,) = owner.series(root, "?search=" + title.replace(" ", "+"))["items"]
+        series_keys[title] = series["key"]
         endpoint = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}"
         owner.request(endpoint + "/metadata", 200, method="PUT", token=owner.csrf(),
                       body={"kind": "manga", "title": title, "totalChapters": chapters, "totalVolumes": volumes, "status": status})
@@ -4166,7 +4169,28 @@ def verify_series_inventory_defaults(owner, root, path):
     assert details("Elm Shelf", 5, 12)["defaultInventoryView"] == "chapters"
     assert details("Elm Shelf", 5, 5)["defaultInventoryView"] == "chapters"
     assert details("Fir Shelf", 10)["defaultInventoryView"] == "chapters"
-    assert details("Maple Shelf", 10, 2)["defaultInventoryView"] == "files"
+    maple = details("Maple Shelf", 10, 2)
+    assert maple["defaultInventoryView"] == "files" and "initialFiles" not in maple
+
+    def initial_files(title, expected_details, *, open_files=False):
+        key = series_keys[title]
+        endpoint = f"{LIBRARY_ROOTS}/{root}/series/{key}"
+        requested = endpoint + "/details?published=true&filesPageSize=1"
+        payload = json.loads(owner.request(requested + ("&openFiles=true" if open_files else ""), 200))
+        snapshot = payload.pop("initialFiles")
+        assert payload == expected_details
+        assert snapshot == {
+            "page": owner.files(root, "?" + urlencode({"seriesKey": key, "view": "library", "includeCoverage": "true", "limit": 1})),
+            "folders": json.loads(owner.request(endpoint + "/release-folders?view=library", 200)),
+            "releaseLayouts": json.loads(owner.request(endpoint + "/release-layouts", 200)),
+        }
+
+    initial_files("Maple Shelf", maple)
+    for title, expected in (("Birch Shelf", birch), ("Cedar Shelf", cedar)):
+        endpoint = f"{LIBRARY_ROOTS}/{root}/series/{series_keys[title]}/details?published=true"
+        assert json.loads(owner.request(endpoint + "&filesPageSize=1", 200)) == expected
+        owner.request(endpoint + "&filesPageSize=501", 400)
+    initial_files("Cedar Shelf", cedar, open_files=True)
     reading = owner.series(root, "?view=library&includeReading=true&search=Birch+Shelf")["items"][0]["readingProgress"]
     assert reading == {"status": "unstarted", "unit": "volumes", "read": 0, "total": 2, "scope": "volume-progress"}
     reading = owner.series(root, "?view=library&includeReading=true&search=Cedar+Shelf")["items"][0]["readingProgress"]

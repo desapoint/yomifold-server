@@ -5,10 +5,12 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
-    public IReadOnlyList<ReleaseLayoutSummary>? ReadReleaseLayouts(Guid root, string series)
+    public IReadOnlyList<ReleaseLayoutSummary>? ReadReleaseLayouts(Guid root, string series, SqliteTransaction? snapshot = null)
     {
-        using var database = OpenDatabase();
-        using var transaction = database.BeginTransaction(deferred: true);
+        using var ownedDatabase = snapshot is null ? OpenDatabase() : null;
+        var database = snapshot?.Connection ?? ownedDatabase!;
+        using var ownedTransaction = snapshot is null ? database.BeginTransaction(deferred: true) : null;
+        var transaction = snapshot ?? ownedTransaction!;
         using var command = GroupCommand(database, transaction, root, series, published: true);
         if (ReleaseLayoutWork(command, root) is not { } work) return null;
         command.CommandText = """

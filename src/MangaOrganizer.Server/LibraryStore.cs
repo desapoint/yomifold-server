@@ -145,16 +145,18 @@ internal sealed partial class LibraryStore
 
     public CatalogPage<CatalogEntry> ReadFiles(Guid id, int offset, int limit, string? seriesKey, string search, string? volume, string? view,
         bool includeCoverage = false, bool suggestCoverage = false, string[]? fileIds = null, string? sort = null, SeriesFilters? relatedSeries = null,
-        LibraryFilters? advanced = null, Guid? owner = null, bool includeCoverageReview = false)
+        LibraryFilters? advanced = null, Guid? owner = null, bool includeCoverageReview = false, SqliteTransaction? snapshot = null)
     {
         includeCoverage |= suggestCoverage || includeCoverageReview;
-        using var database = OpenCoverDatabase();
+        using var ownedDatabase = snapshot is null ? OpenCoverDatabase() : null;
+        var database = snapshot?.Connection ?? ownedDatabase!;
         RegisterTitleSearch(database);
         var readingCache = relatedSeries is not null && advanced?.Reading is not null && owner is { } reader
             ? new CoverReadingCache(database, reader) : null;
         var availabilityCache = relatedSeries is not null && advanced is { NeedsCoverage: true }
             ? new ChapterAvailabilityCache(database) : null;
-        using var transaction = database.BeginTransaction(deferred: true);
+        using var ownedTransaction = snapshot is null ? database.BeginTransaction(deferred: true) : null;
+        var transaction = snapshot ?? ownedTransaction!;
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$root", id);
@@ -359,7 +361,7 @@ internal sealed partial class LibraryStore
                 intakePublicationReleaseColumn < 0 ? null : ReadText(rows, intakePublicationReleaseColumn)));
         }
         rows.Close();
-        SaveListingCaches(transaction, readingCache, availabilityCache);
+        if (snapshot is null) SaveListingCaches(transaction, readingCache, availabilityCache);
         return new(total, items);
     }
 

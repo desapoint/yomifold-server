@@ -176,10 +176,13 @@ internal sealed partial class LibraryStore
         return (long)command.ExecuteScalar()! != 0;
     }
 
-    public IReadOnlyList<ReleaseFolder> ReadReleaseFolders(Guid root, string series, string? view, string? volume)
+    public IReadOnlyList<ReleaseFolder> ReadReleaseFolders(Guid root, string series, string? view, string? volume,
+        SqliteTransaction? snapshot = null)
     {
-        using var database = OpenCoverDatabase();
-        using var transaction = database.BeginTransaction(deferred: true);
+        using var ownedDatabase = snapshot is null ? OpenCoverDatabase() : null;
+        var database = snapshot?.Connection ?? ownedDatabase!;
+        using var ownedTransaction = snapshot is null ? database.BeginTransaction(deferred: true) : null;
+        var transaction = snapshot ?? ownedTransaction!;
         using var command = GroupCommand(database, transaction, root, series, published: view == "library");
         var scope = " WHERE f.root_id = $root AND " + GroupSeriesKeys + CatalogVisibility(view);
         var coverage = "";

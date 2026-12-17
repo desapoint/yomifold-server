@@ -141,7 +141,7 @@ type FileSort = typeof fileSortOptions[number]['value'];
 type IntakeFileSort = typeof intakeFileSortOptions[number]['value'];
 
 export function useInventoryPage<T>(url: string, version: string, onSignedOut: () => void,
-  query?: Record<string, string> | URLSearchParams, pageScope?: string) {
+  query?: Record<string, string> | URLSearchParams, pageScope?: string, firstPage?: Page<T>) {
   const { offset, setOffset, pageSize } = usePageOffset(pageScope);
   const [stored, setStored] = useState<{ url: string; page: Page<T> } | null>(null);
   const [error, setError] = useState(false);
@@ -151,9 +151,10 @@ export function useInventoryPage<T>(url: string, version: string, onSignedOut: (
   params.set('offset', String(offset));
   params.set('limit', String(pageSize));
   const pageUrl = url ? `${url}?${params}` : '';
+  const initial = offset === 0 ? firstPage : undefined;
 
   useEffect(() => {
-    if (!pageUrl) return;
+    if (!pageUrl || initial) return;
     const request = new AbortController();
     setError(false);
 
@@ -176,11 +177,11 @@ export function useInventoryPage<T>(url: string, version: string, onSignedOut: (
       if (!request.signal.aborted) setSettled({ url: pageUrl, version, attempt });
     });
     return () => request.abort();
-  }, [pageUrl, version, offset, pageSize, setOffset, attempt, onSignedOut]);
+  }, [pageUrl, version, offset, pageSize, setOffset, attempt, onSignedOut, initial]);
 
-  const page = stored?.url === pageUrl ? stored.page : null;
-  const loading = !!pageUrl && (settled?.url !== pageUrl || settled.version !== version || settled.attempt !== attempt);
-  return { page, error, loading, offset, setOffset, pageSize, retry: () => setAttempt(value => value + 1) };
+  const page = initial ?? (stored?.url === pageUrl ? stored.page : null);
+  const loading = !initial && !!pageUrl && (settled?.url !== pageUrl || settled.version !== version || settled.attempt !== attempt);
+  return { page, error: !initial && error, loading, offset, setOffset, pageSize, retry: () => setAttempt(value => value + 1) };
 }
 
 export function PageControls({ label, offset, count, total, onChange }: {
@@ -483,6 +484,12 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
 }
 
 type ReleaseFolder = { directory: string; fileIds: string[] };
+type ReleaseLayoutOption = { id: string; name: string };
+export type SeriesFilesSnapshot = {
+  page: Page<CatalogEntry>;
+  folders: ReleaseFolder[];
+  releaseLayouts: ReleaseLayoutOption[] | null;
+};
 
 function useReleaseFolders(url: string, version: string, onSignedOut: () => void) {
   const [result, setResult] = useState<{ url: string; folders?: ReleaseFolder[] }>();
@@ -503,7 +510,7 @@ function useReleaseFolders(url: string, version: string, onSignedOut: () => void
 const selectionIconClass = 'size-11 px-0 py-0';
 
 export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut, management, onInspect, search = '', catalogView = 'all',
-  onReady,
+  onReady, initialFiles,
   onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading, rootPath, previewReading = false, knownVolumes = [], onMapFile }: InventoryProps & {
   seriesKey?: string; volume?: string; management?: FileManagement; onInspect?: Inspect; search?: string; catalogView?: CatalogView;
   onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
@@ -511,7 +518,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   sort?: FileSort | IntakeFileSort;
   filters?: CatalogFilterValues;
   reading?: ReadingStatus; rootPath?: string; previewReading?: boolean; knownVolumes?: string[]; onMapFile?: (file: CatalogEntry, release?: string) => void;
-  onReady?: () => void;
+  onReady?: () => void; initialFiles?: SeriesFilesSnapshot;
 }) {
   const bulkCoverage = useBulkFileCoverage(rootId, catalogView === 'library', onSignedOut, () => {
     selection.stop();
@@ -521,25 +528,27 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
     ? `${ROOTS_URL}/${rootId}/series/${seriesKey}/release-layouts` : '';
   const [releases, setReleases] = useState<{ endpoint: string; options: { value: string; label: string }[] }>();
   const [releaseChoice, setReleaseChoice] = useState<{ endpoint: string; id: string }>();
-  const releaseOptions = releases?.endpoint === releaseEndpoint ? releases.options : [];
+  const initialLayouts = initialFiles?.releaseLayouts;
+  const releaseOptions = initialLayouts?.map(item => ({ value: item.id, label: item.name }))
+    ?? (releases?.endpoint === releaseEndpoint ? releases.options : []);
   const releaseId = releaseOptions.find(option => releaseChoice?.endpoint === releaseEndpoint && option.value === releaseChoice.id)?.value
     ?? releaseOptions[0]?.value;
   const coverageEndpoint = releaseId && releaseEndpoint ? `${releaseEndpoint}/${releaseId}/file-coverage` : '';
   const [mappedFiles, setMappedFiles] = useState<{ endpoint: string; version: string; labels: Record<string, string> }>();
   const [mappingError, setMappingError] = useState('');
   useEffect(() => {
-    if (!releaseEndpoint) return;
+    if (!releaseEndpoint || initialLayouts) return;
     const controller = new AbortController();
     setMappingError('');
     void (async () => {
       const response = await fetch(releaseEndpoint, { signal: controller.signal });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
-      const list = await response.json() as { id: string; name: string }[];
+      const list = await response.json() as ReleaseLayoutOption[];
       setReleases({ endpoint: releaseEndpoint, options: list.map(item => ({ value: item.id, label: item.name })) });
     })().catch(() => { if (!controller.signal.aborted) setMappingError('Could not load release choices.'); });
     return () => controller.abort();
-  }, [releaseEndpoint, version, onSignedOut]);
+  }, [releaseEndpoint, version, onSignedOut, initialLayouts]);
   useEffect(() => {
     if (!coverageEndpoint) return;
     const controller = new AbortController();
@@ -577,7 +586,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   if (volume) params.set('volume', volume);
   if (canEditCoverage || management) params.set('includeCoverage', 'true');
   const { page, offset, setOffset, pageSize, error, retry } = useInventoryPage<CatalogEntry>(
-    `${ROOTS_URL}/${rootId}/files`, version, onSignedOut, params);
+    `${ROOTS_URL}/${rootId}/files`, version, onSignedOut, params, undefined, initialFiles?.page);
   const persistent = !!onInspect && !!management;
   const fileList = useRef<HTMLUListElement>(null);
   const scrollAfterPageChange = useRef(false);
@@ -602,11 +611,11 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   const foldersUrl = (persistent || catalogView === 'library') && seriesKey ? `${ROOTS_URL}/${rootId}/series/${seriesKey}/release-folders?${new URLSearchParams({
     view: catalogView, ...(volume ? { volume } : {}),
   })}` : '';
-  const folderResult = useReleaseFolders(foldersUrl, version, onSignedOut);
+  const folderResult = useReleaseFolders(initialFiles ? '' : foldersUrl, version, onSignedOut);
   useEffect(() => {
-    if (error || page && (!foldersUrl || folderResult)) onReady?.();
-  }, [page, error, foldersUrl, folderResult, onReady]);
-  const folders = folderResult?.folders;
+    if (error || page && (!foldersUrl || initialFiles || folderResult)) onReady?.();
+  }, [page, error, foldersUrl, initialFiles, folderResult, onReady]);
+  const folders = initialFiles?.folders ?? folderResult?.folders;
   const showFolders = !!folders?.length;
   const pageIds = page?.items.flatMap(file => file.contentId ? [file.id] : []) ?? [];
   const seriesFileIds = folders?.flatMap(folder => folder.fileIds);
@@ -914,7 +923,9 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const series = page?.items[0];
   const readingStatus = series?.readingProgress?.status;
   const coverDescription = readingStatus && readingStatus !== 'unstarted' ? readingBadges[readingStatus].label : undefined;
-  const { details, error: detailsError, loading: detailsLoading, retry: retryDetails } = useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published });
+  const pageSize = usePageSize();
+  const { details, initialFiles, error: detailsError, loading: detailsLoading, retry: retryDetails } =
+    useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published, filesPageSize: pageSize, openFiles });
   const metadata = details?.metadata ?? null;
   const reading = details?.reading;
   const title = metadata?.title ?? series?.title ?? 'Series';
@@ -1034,10 +1045,12 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
           {view === 'files' && <>
             <div className="action-row p-3"><ActionLink variant="ghost" href={organizeToolsHref(rootId, seriesKey)}>Organize series in Tools</ActionLink></div>
             {volume && <div className="action-row p-3"><span>Volume {volume}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all files</Button></div>}
-            <FileInventory key={volume ?? 'all-files'} {...catalog} seriesKey={seriesKey} volume={volume ?? undefined} catalogView={catalogView}
+            {(!published || details || !detailsLoading) && <FileInventory key={volume ?? 'all-files'} {...catalog}
+              seriesKey={seriesKey} volume={volume ?? undefined} catalogView={catalogView}
               rootPath={rootPath} onCoverageChanged={onDataChanged} previewReading={!published} onReady={readyInventory}
+              initialFiles={volume === null ? initialFiles : undefined}
               onMapFile={published ? (file, release) => openChapterMap({ view: 'mapping', file: file.id, release }) : undefined}
-              knownVolumes={[...(details?.volumes ?? []), ...Array.from({ length: metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))]} />
+              knownVolumes={[...(details?.volumes ?? []), ...Array.from({ length: metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))]} />}
           </>}
           {view === 'chapters' && <>
             {volume && <div className="action-row p-3"><span>Volume {volume}{selectedVolumePages != null && ` (${pageCountLabel(selectedVolumePages)})`}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all chapters</Button></div>}

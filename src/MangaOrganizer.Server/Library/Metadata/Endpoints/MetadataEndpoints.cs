@@ -39,10 +39,13 @@ internal static class MetadataEndpoints
             LibraryEndpoints.IsSeriesKey(seriesKey) &&
             store.ReadLocalSeriesTitle(root, seriesKey.ToLowerInvariant(), published == true) is { } title
                 ? Results.Ok(new { title }) : Results.NotFound());
-        series.MapGet("/details", (Guid root, string seriesKey, bool? published, LibraryStore store, HttpContext context) =>
+        series.MapGet("/details", (Guid root, string seriesKey, bool? published, int? filesPageSize, bool? openFiles,
+            LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
-            return LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadSeriesDetails(root, seriesKey.ToLowerInvariant(), owner, published == true) is { } details
+            if (!LibraryEndpoints.IsValidPage(null, filesPageSize)) return Results.BadRequest();
+            return LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadSeriesDetails(root, seriesKey.ToLowerInvariant(), owner,
+                published == true, filesPageSize, openFiles == true) is { } details
                 ? Results.Ok(details) : Results.NotFound();
         });
         series.MapGet("/reviewed-chapter-volumes", (Guid root, string seriesKey, bool? published, LibraryStore store) =>
