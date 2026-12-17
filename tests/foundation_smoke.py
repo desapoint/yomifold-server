@@ -2318,7 +2318,7 @@ def verify_same_provider_group(browser, root, path):
     browser.request(urls[1] + "/chapter-progress", 204, method="PUT", token=browser.csrf(), body=progress)
     browser.request(urls[0] + "/metadata", 200, method="PUT", token=browser.csrf(), body=reviewed_provider_values(browser, urls[0], "anilist", 789))
     customized = {"title": "Shared work fixture revised", "summary": "Preserved catalog description", "kind": "manga",
-                  "totalChapters": 4, "totalVolumes": 2}
+                  "totalChapters": 4, "totalVolumes": 2, "alternateTitles": ["Éclat d’archive", "海辺の物語"]}
     saved = json.loads(browser.request(urls[0] + "/metadata", 200, method="PUT", token=browser.csrf(), body=customized))
     attached = json.loads(browser.request(urls[1] + "/metadata", 200, method="PUT", token=browser.csrf(), body=reviewed_provider_values(browser, urls[1], "anilist", 789)))
     assert attached == saved and provider_links(browser, urls[1])["anilist"] == "789"
@@ -2330,6 +2330,11 @@ def verify_same_provider_group(browser, root, path):
     browser.request(f"{LIBRARY_ROOTS}/{root}/series/{card['coverSeriesKey']}/cover", 200)
     for alias in ("Eastern", "Western"):
         assert browser.series(root, "?view=library&search=" + alias)["items"] == [card]
+    for alias in ("eclat+d%27archive", "%E6%B5%B7%E8%BE%BA"):
+        query = f"?view=library&search={alias}&minAvailableChapters=2&limit=1"
+        assert browser.series(root, query) == {"total": 1, "items": [card]}
+        assert browser.series(root, query + "&offset=1") == {"total": 1, "items": []}
+    assert browser.series(root, "?view=library&search=eclat+d%27archive&minAvailableChapters=3") == {"total": 0, "items": []}
     for key, url in zip(keys, urls):
         assert browser.series(root, "?view=library&seriesKey=" + key)["items"] == [card]
         files = browser.files(root, "?view=library&seriesKey=" + key)["items"]
