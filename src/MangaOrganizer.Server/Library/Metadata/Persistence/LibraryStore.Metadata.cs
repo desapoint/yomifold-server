@@ -270,7 +270,7 @@ internal sealed partial class LibraryStore
         SeriesFilesSnapshot? initialFiles = null;
         if (published && filesPageSize is { } limit && (openFiles || defaultView == "files"))
         {
-            CoverCache.Attach(database, dataDirectory, transaction);
+            CoverCache.Attach(database, dataDirectory);
             initialFiles = new(ReadFiles(root, 0, limit, seriesKey, "", null, "library", includeCoverage: true,
                     owner: owner, snapshot: transaction),
                 ReadReleaseFolders(root, seriesKey, "library", null, transaction),

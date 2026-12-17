@@ -23,10 +23,9 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
     private const int PreferredBytes = 512 * 1024;
     private const int MaxCachedBytes = 8 * 1024 * 1024;
 
-    public static void Attach(SqliteConnection database, string dataDirectory, SqliteTransaction? transaction = null)
+    public static void Attach(SqliteConnection database, string dataDirectory)
     {
         using var command = database.CreateCommand();
-        command.Transaction = transaction;
         command.CommandText = "ATTACH DATABASE $path AS artwork;";
         command.Parameters.AddWithValue("$path", Path.Combine(dataDirectory, "cover-cache.sqlite"));
         command.ExecuteNonQuery();
