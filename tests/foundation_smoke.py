@@ -6529,6 +6529,8 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     owner.request(release_url, 204, method="PUT", token=owner.csrf(), body={**tags, "recordEvidence": True})
     assert json.loads(owner.request(release_url, 200))["sourceEvidence"] == observations
     assert not json.loads(owner.request(alternative_url, 200))["decision"]["current"]
+    pending = json.loads(owner.request(f"{queue}?kind=volume&status=pending", 200))
+    assert {item["relativePath"] for item in pending["items"]} == {unassigned.name, alternate.name}
     owner.request(release_url, 409, method="PUT", token=owner.csrf(), body=tags)
     owner.scan(root)
     filtered = json.loads(owner.request(version_series + "?language=en-US&color=full-color&censorship=mixed&edition=digital"
@@ -8525,6 +8527,30 @@ def verify_archive_chapter_folders(executable, fixture):
         assert fallback == [{"contentId": invalid["contentId"], "title": "Volume 2 · Chapter 1", "chapter": None}], fallback
         full = f"/api/yomi/v1/chapters/{root}/{invalid['contentId']}"
         assert json.loads(owner.request(full, 200))["pageCount"] > 1
+
+        inferred_peer = "Folder Chapters - Volume_01 [Alternate].cbz"
+        with ZipFile(series_folder / inferred_peer, "w") as archive:
+            for chapter in (2, 3):
+                archive.writestr(f"Vol.1 Ch.{chapter} - Alternate/001.png", synthetic_png(55, chapter, 40))
+        owner.scan(root)
+        queue = f"/api/file-operations/duplicates/{root}/series/{key}/queue"
+        inferred_paths = {f"Folder Chapters/{name}" for name in (volume_name, inferred_peer)}
+        series_files = owner.files(root, f"?seriesKey={key}&includeCoverage=true")["items"]
+        assert next(entry for entry in series_files if entry["relativePath"].endswith(inferred_peer))["coverage"]["chapters"] == ["2", "3"]
+        overlaps = json.loads(owner.request(f"{queue}?status=pending&kind=chapter", 200))
+        assert overlaps["total"] == 2
+        assert {item["relativePath"]: item["reasons"] for item in overlaps["items"]} == {
+            path: ["chapter"] for path in inferred_paths
+        }
+        assert json.loads(owner.request(f"{queue}?status=pending&kind=volume", 200)) == {"total": 0, "items": []}
+
+        unknown = "Folder Chapters - Volume_01 [Unassigned].cbz"
+        with ZipFile(series_folder / unknown, "w") as archive:
+            archive.writestr("001.png", synthetic_png(56, 30, 40))
+        owner.scan(root)
+        volumes = json.loads(owner.request(f"{queue}?status=pending&kind=volume", 200))
+        assert volumes["total"] == 3
+        assert {item["relativePath"] for item in volumes["items"]} == inferred_paths | {f"Folder Chapters/{unknown}"}
 
 
 def verify_existing_intake_match(executable, fixture):
