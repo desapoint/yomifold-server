@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, ChevronRight, Eye, EyeOff, FileArchive, Folder, ListOrdered, Pencil, Settings2, X } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { isReadableArchive } from './library';
@@ -9,13 +9,15 @@ import { Select } from './Select';
 import type { MapFile } from './seriesStructure';
 import type { Layout, LayoutItem } from './ReleaseLayoutEditor';
 import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
+import { useMappingPreviewWindow, useMappingViewport } from './useMappingPreviewWindow';
+import { previewRows } from './mappingPreviewRows';
+import type { FolderRange, PreviewRow } from './mappingPreviewRows';
 
 type SourceFile = MapFile & { extension?: string; volume?: string | null; chapter?: string | null };
 type Mark = { index: number; chapter?: string | null; chapterEnd?: number | null; extrasEnd?: number | null; hidden?: boolean; restoreExtras?: boolean };
 type Review = { revision: string; manifest: string; marks: Mark[] };
 type Span = { chapter: string; firstPage: number; lastPage?: number };
 type Archive = { review: Review; paths: string[]; spans: Span[]; starts?: Span[]; roles: Record<string, string> };
-type FolderRange = { id: string; name: string; first: number; last: number; children: FolderRange[] };
 type FileTree = { folders: Map<string, FileTree>; files: SourceFile[] };
 type RenameMode = 'single' | 'shift';
 type MappingStart = { node: string; position: number; file: string; index: number; manifest: string; chapter: string; absolute: string; relative?: string; end?: number | null };
@@ -34,7 +36,6 @@ type ChapterRename = {
 type ChapterInsertion = {
   file: SourceFile; index: number; last?: number; controlId: string; label: string; mode: RenameMode; error?: string;
 };
-const batchSize = 36;
 const scopeOptions = [{ value: 'all', label: 'All files' }, { value: 'one', label: 'Selected file' }] as const;
 const previewColumnsKey = 'yomifold-page-mapping-preview-columns';
 const previewColumnOptions = [{ value: 'auto', label: 'Auto' }, ...Array.from({ length: 8 }, (_, index) => ({
@@ -240,27 +241,23 @@ function PageVisibilityButton({ index, hidden, disabled, labeled = false, onTogg
   </Button>;
 }
 
-function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selected, pending, disabled,
-  chapterLabels, joinedStarts, outlines, continuation, onAttach, onSave, onStart, onRename, onLoad, onPreview }: {
-  file: SourceFile; archive?: Archive; folders: ReturnType<typeof folderRanges>; endpoint: string; scope: HTMLElement | null; columns: string;
-  selected?: number; pending: boolean; disabled: boolean;
+function ArchiveGrid({ file, archive, folders, endpoint, columns, rows, top, height, measureRow, pending, error, disabled,
+  chapterLabels, joinedStarts, outlines, continuation, onAttach, onSave, onStart, onRename, onRetry, onPreview }: {
+  file: SourceFile; archive?: Archive; folders: ReturnType<typeof folderRanges>; endpoint: string; columns: number;
+  rows: { row: PreviewRow; offset: number }[]; top: number; height: number;
+  measureRow: (element: HTMLDivElement | null) => void | (() => void);
+  pending: boolean; error?: string; disabled: boolean;
   chapterLabels: Map<number, string>; joinedStarts: Map<number, MappingJoin>; outlines?: ChapterOutline[]; continuation?: string;
   onAttach?: () => void;
   onSave: (index: number, change: Partial<Mark>) => void;
   onStart: (index: number, last: number | undefined, controlId: string) => void;
   onRename: (index: number, label: string, controlId: string) => void;
-  onLoad: () => void; onPreview: (index: number) => void;
+  onRetry: () => void; onPreview: (index: number) => void;
 }) {
-  const [limit, setLimit] = useState(batchSize);
-  const [edge, setEdge] = useState<HTMLDivElement | null>(null);
-  const marks = useMemo(() => {
-    return new Map((archive?.review.marks ?? []).map(mark => [mark.index, mark]));
-  }, [archive?.review.marks]);
-  const spans = useMemo(() => new Map([...(archive?.spans ?? []), ...(archive?.starts ?? [])].map(span => [span.firstPage, span.chapter])), [archive?.spans, archive?.starts]);
+  const marks = useMemo(() => new Map((archive?.review.marks ?? []).map(mark => [mark.index, mark])), [archive?.review.marks]);
+  const spans = useMemo(() => new Map([...(archive?.spans ?? []), ...(archive?.starts ?? [])]
+    .map(span => [span.firstPage, span.chapter])), [archive?.spans, archive?.starts]);
   const lastChapter = [...marks.values()].filter(mark => mark.chapter).at(-1);
-  const gridTemplateColumns = columns === 'auto' ? undefined :
-    `repeat(auto-fill, minmax(min(100%, max(10rem, calc((100% + var(--preview-gap)) / ${columns} - var(--preview-gap) - .01px))), 1fr))`;
-  const visible = Math.max(limit, selected == null ? 0 : selected + batchSize);
   const outlineByPage = useMemo(() => {
     if (!archive) return [];
     const colors: (string | undefined)[] = [];
@@ -269,25 +266,9 @@ function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selecte
       .map((span, index) => ({ first: span.firstPage, count: span.lastPage! - span.firstPage + 1,
         color: chapterOutlines[index % chapterOutlines.length]! }));
     for (const range of saved?.length ? saved : detected)
-      for (let index = range.first; index < Math.min(range.first + range.count, visible); index++) colors[index] = range.color;
+      for (let index = range.first; index < Math.min(range.first + range.count, archive.paths.length); index++) colors[index] = range.color;
     return colors;
-  }, [archive, outlines, visible]);
-
-  useEffect(() => {
-    if (selected != null) setLimit(value => Math.max(value, selected + batchSize));
-  }, [selected]);
-
-  useEffect(() => {
-    if (!scope || !edge) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) {
-        if (archive) setLimit(value => Math.max(value, visible) + batchSize);
-        else onLoad();
-      }
-    }, { root: scope, rootMargin: '45%' });
-    observer.observe(edge);
-    return () => observer.disconnect();
-  }, [archive, edge, onLoad, scope, visible]);
+  }, [archive, outlines]);
 
   function chapterControl(index: number, folder?: FolderRange) {
     const id = folder ? `${chapterControlId(file.id, index)}-folder-${folder.id}` : chapterControlId(file.id, index);
@@ -299,79 +280,91 @@ function ArchiveGrid({ file, archive, folders, endpoint, scope, columns, selecte
       }} />;
   }
 
-  return <section id={`map-file-${file.id}`} aria-label={leaf(file.relativePath)} className="grid min-w-0 gap-3 scroll-mt-3">
-    <div className="min-w-0 border-b border-line pb-2">
-      <h3 className="m-0 text-base wrap-anywhere">{leaf(file.relativePath)}</h3>
-      <p className="m-0 text-sm text-muted wrap-anywhere">{file.relativePath}</p>
-      {continuation && <p className="m-0 text-sm text-accent-readable">Continues Chapter {continuation}</p>}
-      {archive && onAttach && <Button variant="secondary" size="compact" onClick={onAttach}>Add file to layout</Button>}
-    </div>
-    {archive && <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] items-start gap-(--preview-gap) [--preview-gap:0.75rem]"
-      style={{ gridTemplateColumns }}>
-      {archive.paths.slice(0, visible).map((path, index) => {
-        const mark = marks.get(index);
-        const detected = spans.get(index);
-        const joined = joinedStarts.get(index);
-        const endsAtLastPage = mark?.chapterEnd === archive.paths.length - 1;
-        const endsAtNextStart = joined?.start.end === archive.paths.length - 1 && joined.files.length === 1;
-        return <Fragment key={index}>
-          {(folders.starts.get(index) ?? []).map(folder => {
-          const hidden = Array.from({ length: folder.last - index + 1 }, (_, offset) => index + offset)
-            .every(page => marks.get(page)?.hidden);
-          return <header id={`map-folder-${file.id}-${folder.id}`} key={folder.id}
-            className="action-row col-span-full scroll-mt-3 justify-between rounded-lg border border-line bg-page px-3 py-2">
-            <span className="flex min-w-0 items-center gap-2 text-sm font-semibold wrap-anywhere"><Folder size={16} />{folder.name}</span>
-            <span className="action-row">{chapterControl(index, folder)}
-              <Button variant="ghost" size="compact" disabled={disabled} onClick={() =>
-                onSave(index, { extrasEnd: folder.last, restoreExtras: hidden })}>
-                {hidden ? 'Restore folder to reader' : 'Mark folder as extras'}
-              </Button>
-            </span>
-          </header>; })}
-          <article className={`grid min-w-0 gap-2 rounded-lg border border-line bg-panel p-2 ${outlineByPage[index] ? `inset-ring-2 ${outlineByPage[index]}` : ''}`}
-            aria-label={`Page ${index + 1}`}>
-            <button id={pagePreviewId(file.id, index)} type="button" className="group relative grid aspect-[3/4] w-full cursor-pointer place-items-center overflow-hidden rounded border-0 bg-page p-0"
-              aria-label={`Preview page ${index + 1}`} title="Preview page" onClick={() => onPreview(index)}>
-              <img loading="lazy" decoding="async" src={pageUrl(endpoint, archive, file, index, true)} alt=""
-                className={`size-full object-contain ${mark?.hidden ? 'opacity-50' : ''}`}
-                onError={event => {
-                  if (new URL(event.currentTarget.src).searchParams.has('thumbnail'))
-                    event.currentTarget.src = pageUrl(endpoint, archive, file, index);
-                }} />
-              <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 grid size-9 place-items-center rounded-lg border border-control bg-panel text-ink group-hover:bg-elevated">
-                <Eye className="size-4" />
-              </span>
-            </button>
-            <div className="action-row justify-between"><span className="text-sm font-medium">Page {index + 1}</span>
-              <PageVisibilityButton index={index} hidden={mark?.hidden} disabled={disabled}
-                onToggle={() => onSave(index, { hidden: !mark?.hidden })} />
-            </div>
-            {(mark?.hidden || detected || archive.roles[index] === 'front-cover') &&
-              <span className="text-xs text-muted">{[mark?.hidden && 'Hidden', detected && detected !== mark?.chapter && `Detected chapter ${detected}`, archive.roles[index] === 'front-cover' && 'Cover'].filter(Boolean).join(' · ')}</span>}
-            {chapterControl(index)}
-            {chapterLabels.has(index) && chapterLabels.get(index) !== (mark?.chapter ?? detected) &&
-              <span className="text-xs text-muted">Shown as Chapter {chapterLabels.get(index)}</span>}
-            {joined && <span className="text-xs text-muted">{joined.files.length > 1 ? 'Continues into the next file · ' : ''}
-              {joined.visibleCount.toLocaleString()} pages</span>}
-            {lastChapter?.index === index && mark?.chapterEnd == null && !joined &&
-              !archive.spans.some(span => span.firstPage === index && span.chapter === mark?.chapter) &&
-              <span className="text-xs text-muted">End not yet verified</span>}
-            {endsAtNextStart && !endsAtLastPage && <span className="text-xs text-muted">
-              Ends at page {archive.paths.length.toLocaleString()} · Next file starts a new chapter
-            </span>}
-            {lastChapter?.index === index && <Button variant="secondary" size="compact" icon={endsAtLastPage ? X : undefined}
-              disabled={disabled} title={endsAtLastPage ? 'Clear chapter end' : undefined}
-              aria-label={endsAtLastPage ? `Clear end for Chapter ${lastChapter.chapter}` : undefined}
-              onClick={() => onSave(index, { chapterEnd: endsAtLastPage ? null : archive.paths.length - 1 })}>
-              {endsAtLastPage ? `Ends at page ${archive.paths.length.toLocaleString()}` : endsAtNextStart ? 'Keep this ending' : 'End at last page'}
-            </Button>}
-          </article>
-        </Fragment>;
-      })}
-    </div>}
-    {(!archive || visible < archive.paths.length) && <div ref={setEdge} className={archive ? 'min-h-4' : 'min-h-52'}>
-      {pending && <p role="status" className="m-0 text-sm text-muted">Loading archive pages…</p>}
-    </div>}
+  function renderFolder(folder: FolderRange) {
+    const index = folder.first;
+    const hidden = Array.from({ length: folder.last - index + 1 }, (_, offset) => index + offset)
+      .every(page => marks.get(page)?.hidden);
+    return <header id={`map-folder-${file.id}-${folder.id}`} key={folder.id}
+      className="action-row justify-between rounded-lg border border-line bg-page px-3 py-2">
+      <span className="flex min-w-0 items-center gap-2 text-sm font-semibold wrap-anywhere"><Folder size={16} />{folder.name}</span>
+      <span className="action-row">{chapterControl(index, folder)}
+        <Button variant="ghost" size="compact" disabled={disabled} onClick={() =>
+          onSave(index, { extrasEnd: folder.last, restoreExtras: hidden })}>
+          {hidden ? 'Restore folder to reader' : 'Mark folder as extras'}
+        </Button>
+      </span>
+    </header>;
+  }
+
+  function renderPage(index: number) {
+    if (!archive) return null;
+    const mark = marks.get(index);
+    const detected = spans.get(index);
+    const joined = joinedStarts.get(index);
+    const endsAtLastPage = mark?.chapterEnd === archive.paths.length - 1;
+    const endsAtNextStart = joined?.start.end === archive.paths.length - 1 && joined.files.length === 1;
+    return <article key={index} className={`grid min-w-0 gap-2 rounded-lg border border-line bg-panel p-2 ${outlineByPage[index] ? `inset-ring-2 ${outlineByPage[index]}` : ''}`}
+      aria-label={`Page ${index + 1}`}>
+      <button id={pagePreviewId(file.id, index)} type="button" className="group relative grid aspect-[3/4] w-full cursor-pointer place-items-center overflow-hidden rounded border-0 bg-page p-0"
+        aria-label={`Preview page ${index + 1}`} title="Preview page" onClick={() => onPreview(index)}>
+        <img loading="lazy" decoding="async" src={pageUrl(endpoint, archive, file, index, true)} alt=""
+          className={`size-full object-contain ${mark?.hidden ? 'opacity-50' : ''}`}
+          onError={event => {
+            if (new URL(event.currentTarget.src).searchParams.has('thumbnail'))
+              event.currentTarget.src = pageUrl(endpoint, archive, file, index);
+          }} />
+        <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 grid size-9 place-items-center rounded-lg border border-control bg-panel text-ink group-hover:bg-elevated">
+          <Eye className="size-4" />
+        </span>
+      </button>
+      <div className="action-row justify-between"><span className="text-sm font-medium">Page {index + 1}</span>
+        <PageVisibilityButton index={index} hidden={mark?.hidden} disabled={disabled}
+          onToggle={() => onSave(index, { hidden: !mark?.hidden })} />
+      </div>
+      {(mark?.hidden || detected || archive.roles[index] === 'front-cover') &&
+        <span className="text-xs text-muted">{[mark?.hidden && 'Hidden', detected && detected !== mark?.chapter && `Detected chapter ${detected}`, archive.roles[index] === 'front-cover' && 'Cover'].filter(Boolean).join(' · ')}</span>}
+      {chapterControl(index)}
+      {chapterLabels.has(index) && chapterLabels.get(index) !== (mark?.chapter ?? detected) &&
+        <span className="text-xs text-muted">Shown as Chapter {chapterLabels.get(index)}</span>}
+      {joined && <span className="text-xs text-muted">{joined.files.length > 1 ? 'Continues into the next file · ' : ''}
+        {joined.visibleCount.toLocaleString()} pages</span>}
+      {lastChapter?.index === index && mark?.chapterEnd == null && !joined &&
+        !archive.spans.some(span => span.firstPage === index && span.chapter === mark?.chapter) &&
+        <span className="text-xs text-muted">End not yet verified</span>}
+      {endsAtNextStart && !endsAtLastPage && <span className="text-xs text-muted">
+        Ends at page {archive.paths.length.toLocaleString()} · Next file starts a new chapter
+      </span>}
+      {lastChapter?.index === index && <Button variant="secondary" size="compact" icon={endsAtLastPage ? X : undefined}
+        disabled={disabled} title={endsAtLastPage ? 'Clear chapter end' : undefined}
+        aria-label={endsAtLastPage ? `Clear end for Chapter ${lastChapter.chapter}` : undefined}
+        onClick={() => onSave(index, { chapterEnd: endsAtLastPage ? null : archive.paths.length - 1 })}>
+        {endsAtLastPage ? `Ends at page ${archive.paths.length.toLocaleString()}` : endsAtNextStart ? 'Keep this ending' : 'End at last page'}
+      </Button>}
+    </article>;
+  }
+
+  return <section id={`map-file-${file.id}`} aria-label={leaf(file.relativePath)}
+    className="absolute inset-x-0 min-w-0" style={{ top, height }}>
+    {rows.map(({ row, offset }) => <div key={row.key} ref={measureRow} data-mapping-row={row.key}
+      className="absolute inset-x-0 min-w-0" style={{ top: offset }}>
+      {row.kind === 'file' && <div className="min-w-0 border-b border-line pb-2">
+        <h3 className="m-0 text-base wrap-anywhere">{leaf(file.relativePath)}</h3>
+        <p className="m-0 text-sm text-muted wrap-anywhere">{file.relativePath}</p>
+        {continuation && <p className="m-0 text-sm text-accent-readable">Continues Chapter {continuation}</p>}
+        {archive && onAttach && <Button variant="secondary" size="compact" onClick={onAttach}>Add file to layout</Button>}
+      </div>}
+      {row.kind === 'loading' && <div className="min-h-52">
+        {pending && <p role="status" className="m-0 text-sm text-muted">Loading archive pages…</p>}
+        {error && <div className="action-row"><p role="alert" className="m-0 text-sm text-danger">{error}</p>
+          <Button variant="ghost" onClick={onRetry}>Retry</Button></div>}
+      </div>}
+      {row.kind === 'folder' && renderFolder(row.folder)}
+      {row.kind === 'pages' && <div className="grid items-start gap-3"
+        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+        {Array.from({ length: row.end - row.first }, (_, offset) => row.first + offset)
+          .map(index => renderPage(index))}
+      </div>}
+    </div>)}
   </section>;
 }
 
@@ -422,6 +415,7 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
   const [insertion, setInsertion] = useState<ChapterInsertion | null>(null);
   const [previewTarget, setPreview] = useState<{ file: SourceFile; index: number } | null>(null);
   const [target, setTarget] = useState<{ id: string; folder?: FolderRange; page?: number }>();
+  const [focusedRow, setFocusedRow] = useState<string>();
   const requests = useRef(new Map<string, AbortController>());
   const groups = useMemo(() => {
     const result = new Map<string, SourceFile[]>();
@@ -467,18 +461,6 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
   useEffect(() => {
     if (!active || !sources.some(file => file.id === active)) setActive(firstFile?.id);
   }, [active, firstFile?.id, sources]);
-
-  useEffect(() => {
-    if (!target) return;
-    const key = target.page != null ? pagePreviewId(target.id, target.page)
-      : target.folder ? `map-folder-${target.id}-${target.folder.id}` : `map-file-${target.id}`;
-    const element = document.getElementById(key);
-    if (element) {
-      if (target.page != null) element.focus({ preventScroll: true });
-      element.scrollIntoView({ block: target.page == null ? 'start' : 'center', inline: 'nearest' });
-      setTarget(undefined);
-    }
-  }, [target, scope, archives]);
 
   const load = useCallback((file: SourceFile, retry = false) => {
     if (archives[file.id] || !retry && errors[file.id] || requests.current.has(file.id)) return;
@@ -638,8 +620,61 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
   const previewMark = preview && previewArchive?.review.marks.find(mark => mark.index === preview.index);
   const previewControlId = preview ? `${chapterControlId(preview.file.id, preview.index)}-preview` : '';
   const editsDisabled = !!saving || busy;
-  const folderTrees = useMemo(() => Object.fromEntries(Object.entries(archives).map(([id, archive]) =>
-    [id, folderRanges(archive.paths)])), [archives]);
+  const folderTrees = useMemo(() => Object.fromEntries(Object.entries(sourceArchives).map(([id, archive]) =>
+    [id, folderRanges(archive.paths)])), [sourceArchives]);
+  const viewport = useMappingViewport(port);
+  const gap = .75 * viewport.rem;
+  const fittingColumns = Math.max(1, Math.floor((viewport.width + gap) / (10 * viewport.rem + gap)));
+  const columnCount = columns === 'auto' ? fittingColumns : Math.min(Number(columns), fittingColumns);
+  const shownSources = useMemo(() => scope === 'all' ? sources : sources.filter(file => file.id === active), [scope, sources, active]);
+  const { rows, fileRanges } = useMemo(() => previewRows(shownSources, sourceArchives, folderTrees,
+    columnCount, viewport.width, viewport.rem), [shownSources, sourceArchives, folderTrees, columnCount, viewport.width, viewport.rem]);
+  const { offsets, start, end, measureRow, jumpTo } = useMappingPreviewWindow(port, rows, viewport, columnCount);
+  const windowRows = useMemo(() => rows.slice(start, end), [rows, start, end]);
+  useEffect(() => {
+    for (const row of windowRows) {
+      if (row.kind === 'loading') {
+        const file = sourceById.get(row.file);
+        if (file) load(file);
+      }
+    }
+  }, [windowRows, sourceById, load]);
+
+  const targetIndex = target ? rows.findIndex(row => row.file === target.id && (target.page != null
+    ? row.kind === 'pages' && row.first <= target.page && row.end > target.page
+    : target.folder ? row.kind === 'folder' && row.folder.id === target.folder.id : row.kind === 'file')) : -1;
+  const focusIndex = focusedRow ? rows.findIndex(row => row.key === focusedRow) : -1;
+  // Keep the jump destination and the focused control available while the scroll window moves.
+  const mountedIndices = new Set(windowRows.map((_, index) => start + index));
+  if (targetIndex >= 0) mountedIndices.add(targetIndex);
+  if (focusIndex >= 0) {
+    for (let index = Math.max(0, focusIndex - 1); index <= Math.min(rows.length - 1, focusIndex + 1); index++)
+      mountedIndices.add(index);
+  }
+  const visibleFiles = new Map<string, { row: PreviewRow; offset: number }[]>();
+  for (const index of [...mountedIndices].sort((a, b) => a - b)) {
+    const row = rows[index]!;
+    const group = visibleFiles.get(row.file) ?? [];
+    group.push({ row, offset: offsets[index]! - offsets[fileRanges.get(row.file)!.start]! });
+    visibleFiles.set(row.file, group);
+  }
+
+  const targetLoaded = !!target && (!!sourceArchives[target.id] || !!errors[target.id]);
+  useLayoutEffect(() => {
+    if (!port || !target || targetIndex < 0) return;
+    const id = target.page != null ? pagePreviewId(target.id, target.page)
+      : target.folder ? `map-folder-${target.id}-${target.folder.id}` : `map-file-${target.id}`;
+    const element = document.getElementById(id);
+    if (!element) return;
+    const bounds = element.getBoundingClientRect();
+    const delta = bounds.top - port.getBoundingClientRect().top;
+    const inset = target.page == null ? viewport.padding : (port.clientHeight - bounds.height) / 2;
+    jumpTo(port.scrollTop + delta - inset);
+    if (target.page != null && document.activeElement !== element) element.focus({ preventScroll: true });
+    // An unloaded file at the end can only be aligned once its page rows have a height.
+    if (targetLoaded && targetIndex >= start && targetIndex < end) setTarget(undefined);
+  }, [port, target, targetIndex, start, end, viewport.padding, jumpTo, targetLoaded]);
+
   const movePreview = useCallback((amount: number) => {
     if (previewIndex == null) return;
     const index = previewIndex + amount;
@@ -712,25 +747,29 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
               <SourceTree tree={tree} render={renderSource} />
             </details>)}
           </aside>
-          <div ref={setPort} className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5" aria-label="Source pages">
-            <div className="grid gap-6">
-              {!sources.length && <p className="text-muted">There are no readable files for this series.</p>}
-              {(scope === 'all' ? sources : sources.filter(file => file.id === active)).map(file => <div key={file.id} className="min-w-0">
-                <ArchiveGrid file={file} archive={archives[file.id]} folders={folderTrees[file.id] ?? emptyFolders}
-                  endpoint={endpoint} scope={port} columns={columns} pending={loading.has(file.id)}
-                  selected={target?.id === file.id ? target.page ?? target.folder?.first : undefined} disabled={editsDisabled || !mapping.mapped.has(file.contentId!)}
+          <div ref={setPort} className="min-h-0 overflow-y-auto overscroll-contain p-3 [overflow-anchor:none] sm:p-5"
+            aria-label="Source pages"
+            onFocusCapture={event => setFocusedRow((event.target as HTMLElement).closest<HTMLElement>('[data-mapping-row]')?.dataset.mappingRow)}
+            onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(undefined); }}>
+            {!sources.length && <p className="text-muted">There are no readable files for this series.</p>}
+            <div className="relative min-w-0" style={{ height: offsets.at(-1) }}>
+              {[...visibleFiles].map(([fileId, visibleRows]) => {
+                const file = sourceById.get(fileId)!;
+                const range = fileRanges.get(fileId)!;
+                const top = offsets[range.start]!;
+                return <ArchiveGrid key={fileId} file={file} archive={archives[fileId]} folders={folderTrees[fileId] ?? emptyFolders}
+                  endpoint={endpoint} columns={columnCount} rows={visibleRows} top={top} height={offsets[range.end]! - top} measureRow={measureRow}
+                  pending={loading.has(fileId)} error={errors[fileId]} disabled={editsDisabled || !mapping.mapped.has(file.contentId!)}
                   onAttach={!editsDisabled && !mapping.mapped.has(file.contentId!) ? () => void edit(file, 0, 'attach') : undefined}
-                  chapterLabels={labelsByFile.get(file.id) ?? new Map()}
-                  joinedStarts={new Map(mapping.joins.filter(join => join.start.file === file.id).map(join => [join.start.index, join]))}
-                  outlines={outlinesByFile.get(file.id)}
-                  continuation={mapping.joins.find(join => join.start.file !== file.id && join.files.includes(file.id))?.start.absolute}
-                  onLoad={() => load(file)} onSave={(index, change) => void save(file, index, change)}
+                  chapterLabels={labelsByFile.get(fileId) ?? new Map()}
+                  joinedStarts={new Map(mapping.joins.filter(join => join.start.file === fileId).map(join => [join.start.index, join]))}
+                  outlines={outlinesByFile.get(fileId)}
+                  continuation={mapping.joins.find(join => join.start.file !== fileId && join.files.includes(fileId))?.start.absolute}
+                  onRetry={() => load(file, true)} onSave={(index, change) => void save(file, index, change)}
                   onStart={(index, last, controlId) => startChapter(file, index, last, controlId)}
                   onRename={(index, label, controlId) => reviewRename(file, index, label, controlId)}
-                  onPreview={index => setPreview({ file, index })} />
-                {errors[file.id] && <div className="action-row"><p role="alert" className="text-sm text-danger">{errors[file.id]}</p>
-                  <Button variant="ghost" onClick={() => load(file, true)}>Retry</Button></div>}
-              </div>)}
+                  onPreview={index => setPreview({ file, index })} />;
+              })}
             </div>
           </div>
         </div>
