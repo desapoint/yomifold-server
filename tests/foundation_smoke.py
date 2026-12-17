@@ -5858,6 +5858,10 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         first.request("/api/server", 401)
         appearance_url = "/api/appearance"
         default_appearance = {"theme": "yomi", "accent": "default"}
+        assert json.loads(first.request("/healthz", 200)) == {"status": "ok"}
+        assert first.headers["Cache-Control"] == "no-store"
+        appearance_revision = first.headers["X-Yomifold-Appearance-Revision"]
+        assert appearance_revision
         assert json.loads(first.request(appearance_url, 200)) == default_appearance
         first.request(appearance_url, 401, method="PUT", body={"theme": "ink"})
         first.request("/api/updates", 401)
@@ -5890,13 +5894,23 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         first.request(appearance_url, 400, method="PUT", body={"theme": "ink"})
         for invalid in ({}, {"theme": "unknown"}, {"theme": "paper", "accent": "unknown"}):
             first.request(appearance_url, 400, method="PUT", token=first.csrf(), body=invalid)
+        first.request("/healthz", 200)
+        assert first.headers["X-Yomifold-Appearance-Revision"] == appearance_revision
         assert json.loads(second.request(appearance_url, 200)) == default_appearance
         got = first.request(appearance_url, 200, method="PUT", token=first.csrf(), body={"theme": "paper"})
         assert json.loads(got) == {"theme": "paper", "accent": "default"}
+        second.request("/healthz", 200)
+        theme_revision = second.headers["X-Yomifold-Appearance-Revision"]
+        assert theme_revision and theme_revision != appearance_revision
         got = second.request(appearance_url, 200, method="PUT", token=second.csrf(), body={"accent": "mint"})
         saved_appearance = {"theme": "paper", "accent": "mint"}
         assert json.loads(got) == saved_appearance
         assert json.loads(first.request(appearance_url, 200)) == saved_appearance
+        first.request("/healthz", 200)
+        accent_revision = first.headers["X-Yomifold-Appearance-Revision"]
+        assert accent_revision and accent_revision != theme_revision
+        second.request("/healthz", 200)
+        assert second.headers["X-Yomifold-Appearance-Revision"] == accent_revision
         verify_appearance_contention(first, second, data_directory)
         scan_library(first, media)
         verify_file_identity(first, media)
