@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
@@ -37,12 +38,27 @@ internal sealed partial class LibraryStore
     {
         using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published: true);
         command.Parameters.AddWithValue("$file", source.FileId);
-        command.Parameters.AddWithValue("$owner", owner);
         command.CommandText = $$"""
             SELECT EXISTS(SELECT 1 FROM library_file f WHERE f.root_id = $root AND f.id = $file AND {{GroupSeriesKeys}}{{SeriesVisibility(true)}});
             """;
         if (Convert.ToInt64(command.ExecuteScalar()) != 1) return [];
-        AddWorkKey(command, source.RootId);
+        return ReadContinuityAssets(command, source.RootId, owner);
+    }
+
+    public IReadOnlyList<ContinuityAsset> ReadYomiContinuityAssets(Guid root, string series)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        // Projection sources are checked separately. Sibling candidates use the usual path ordering.
+        command.Parameters.AddWithValue("$file", DBNull.Value);
+        return ReadContinuityAssets(command, root, Guid.Empty);
+    }
+
+    private static IReadOnlyList<ContinuityAsset> ReadContinuityAssets(SqliteCommand command, Guid root, Guid owner)
+    {
+        command.Parameters.AddWithValue("$owner", owner);
+        AddWorkKey(command, root);
         command.CommandText = "WITH coverage AS MATERIALIZED (" + ScopedGroupCoverage(true) + "), covered AS (SELECT * FROM coverage), "
             + "volume_archives AS (" + GroupVolumeArchives + "), " + ChapterStateQueries + ", " + ChapterAssets + $$"""
             , memberships AS (
@@ -86,13 +102,32 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.Parameters.AddWithValue("$content", content);
+        return ReadChapterAlignments(command, "(chapter_content_id = $content OR release_content_id = $content)");
+    }
+
+    public ILookup<string, ChapterAlignment> ReadYomiChapterAlignments(IEnumerable<string> contents)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$contents", JsonSerializer.Serialize(contents));
+        var alignments = ReadChapterAlignments(command, """
+            (chapter_content_id IN (SELECT value FROM json_each($contents))
+                OR release_content_id IN (SELECT value FROM json_each($contents)))
+            """);
+        return alignments.SelectMany(alignment => new[] { alignment.ChapterContentId, alignment.ReleaseContentId }
+                .Distinct(StringComparer.Ordinal).Select(content => (Content: content, Alignment: alignment)))
+            .ToLookup(item => item.Content, item => item.Alignment, StringComparer.Ordinal);
+    }
+
+    private static IReadOnlyList<ChapterAlignment> ReadChapterAlignments(SqliteCommand command, string scope)
+    {
         command.Parameters.AddWithValue("$revision", BookReader.PageRevision);
         command.CommandText = """
             SELECT chapter_id, chapter_content_id, release_content_id, chapter_pages, release_pages, first_page, chapter_manifest, release_manifest
             FROM reader_chapter_alignment
             WHERE page_revision = $revision AND chapter_manifest IS NOT NULL AND release_manifest IS NOT NULL
-                AND (chapter_content_id = $content OR release_content_id = $content);
-            """;
+                AND
+            """ + " " + scope + ";";
         var result = new List<ChapterAlignment>();
         using var rows = command.ExecuteReader();
         while (rows.Read())

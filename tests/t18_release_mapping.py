@@ -786,6 +786,7 @@ def verify_mobile_volume_catalog(executable, fixture):
     primary.mkdir(parents=True)
     for volume in (1, 2, 10):
         write_archive(primary / f"Mobile Order Vol.{volume:02}.cbz", [(f"{page:02}.png", volume * 10 + page) for page in range(4)])
+    write_archive(primary / "Other Mobile Series Vol.01.cbz", [("01.png", 99)])
     password = uuid4().hex
     data = fixture / "data"
     with start_app(executable, data, primary.parent, password) as url:
@@ -794,7 +795,9 @@ def verify_mobile_volume_catalog(executable, fixture):
         owner.sign_in(password)
         root = owner.roots()[0]["id"]
         owner.scan(root)
-        first, middle, last = sorted(owner.files(root, "?view=all")["items"], key=lambda file: file["relativePath"])
+        files = owner.files(root, "?view=all")["items"]
+        other, = (file for file in files if file["relativePath"].startswith("Other"))
+        first, middle, last = sorted((file for file in files if file != other), key=lambda file: file["relativePath"])
         series = first["seriesKey"]
         base = f"{LIBRARY_ROOTS}/{root}/series/{series}"
         catalog = f"/api/yomi/v1/series/{root}/{series}"
@@ -836,7 +839,19 @@ def verify_mobile_volume_catalog(executable, fixture):
         review(first, starts)
         partial = entries([last_title, "Volume 2", "Volume 1 · Chapters 1–2"])
         assert partial[-1]["chapter"] is None and reader(partial[-1]) == (full_count, original_route)
+
+        unrelated = other["seriesKey"]
+        write(f"{LIBRARY_ROOTS}/{root}/series/{unrelated}/metadata", {"title": "Other Mobile Series", "kind": "manga"})
+        unrelated_url = f"/api/yomi/v1/series/{root}/{unrelated}"
+        unrelated_catalog = mobile.request(unrelated_url, 200, bearer=token)
+        entries([last_title, "Volume 2", "Volume 1 · Chapters 1–2"])
         review(first, [starts[0], {**starts[1], "chapterEnd": 3}])
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("""
+                SELECT projection.series_key FROM yomi_catalog_projection projection, yomi_catalog_epoch epoch
+                WHERE projection.generation = epoch.generation - epoch.review_generation
+                """).fetchall() == [(unrelated,)]
+        assert mobile.request(unrelated_url, 200, bearer=token) == unrelated_catalog
         first_titles = ["Volume 1 · Chapter 2", "Volume 1 · Chapter 1"]
         complete_titles = [last_title, "Volume 2", *first_titles]
         complete = entries(complete_titles)

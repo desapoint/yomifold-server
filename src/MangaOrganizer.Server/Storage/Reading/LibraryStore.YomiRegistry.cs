@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
-    private const int YomiCatalogVersion = 3;
+    private const int YomiCatalogVersion = 4;
 
     internal static void CreateYomiCatalogTriggers(SqliteCommand command)
     {
@@ -55,7 +55,7 @@ internal sealed partial class LibraryStore
         command.CommandText = """
             SELECT epoch.generation, projection.chapters, mapping.revision FROM yomi_catalog_epoch epoch
             LEFT JOIN yomi_catalog_projection projection ON projection.root_id = $root AND projection.series_key = $series
-                AND projection.generation = epoch.generation AND projection.page_policy = $policy
+                AND projection.generation = epoch.generation - epoch.review_generation AND projection.page_policy = $policy
                 AND projection.catalog_version = $catalogVersion
             LEFT JOIN simple_chapter_mapping mapping ON mapping.root_id = $root AND mapping.series_key = $series AND NOT mapping.dirty
             WHERE epoch.id = 1;
@@ -76,7 +76,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$catalogVersion", YomiCatalogVersion);
         command.CommandText = """
             SELECT 1 FROM yomi_catalog_projection projection JOIN yomi_catalog_epoch epoch ON epoch.id = 1
-                AND projection.generation = epoch.generation
+                AND projection.generation = epoch.generation - epoch.review_generation
             WHERE projection.root_id = $root AND projection.series_key = $series AND projection.page_policy = $policy
                 AND projection.catalog_version = $catalogVersion;
             """;
@@ -127,7 +127,6 @@ internal sealed partial class LibraryStore
         var assigned = MatchVirtualChapters(work, series, spans, previous, oldLinks);
 
         command.Parameters.AddWithValue("$assigned", JsonSerializer.Serialize(assigned.Values));
-        command.Parameters.AddWithValue("$generation", snapshot.Generation);
         var chapters = YomiCatalogOrder.Sort(rows, assigned);
         command.Parameters.AddWithValue("$chapters", JsonSerializer.Serialize(chapters));
         command.CommandText = """
@@ -144,10 +143,15 @@ internal sealed partial class LibraryStore
                 page_revision = excluded.page_revision, legacy_unversioned = excluded.legacy_unversioned, active = 1,
                 sequence_revision = excluded.sequence_revision;
             INSERT INTO yomi_catalog_projection(root_id, series_key, generation, page_policy, chapters, catalog_version)
-            VALUES ($root, $series, $generation, $policy, $chapters, $catalogVersion)
+            SELECT $root, $series, generation - review_generation, $policy, $chapters, $catalogVersion
+                FROM yomi_catalog_epoch WHERE id = 1
             ON CONFLICT(root_id, series_key) DO UPDATE SET generation = excluded.generation,
                 page_policy = excluded.page_policy, chapters = excluded.chapters, catalog_version = excluded.catalog_version;
-            """;
+            DELETE FROM yomi_catalog_projection_content WHERE root_id = $root AND series_key = $series;
+            INSERT INTO yomi_catalog_projection_content(root_id, series_key, content_id)
+            SELECT DISTINCT $root, $series, f.content_id FROM library_file f
+                WHERE f.root_id = $root AND f.content_id IS NOT NULL AND
+            """ + " " + GroupSeriesKeys + LibraryVisibility + ";";
         command.ExecuteNonQuery();
         transaction.Commit();
         return chapters;

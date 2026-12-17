@@ -81,23 +81,28 @@ internal sealed partial class BookReader
         var volumeChapters = archives.Where(pair => pair.Value.Volume is not null).ToDictionary(pair => pair.Key,
             pair => (pair.Value.File.Coverage is { Reviewed: true } coverage ? coverage.Chapters : []).ToHashSet(StringComparer.Ordinal),
             StringComparer.Ordinal);
+        var alignmentIndex = store.ReadYomiChapterAlignments(archives.Keys);
+        var candidates = archives.Where(pair => reviewedSources.Contains(pair.Key) || pair.Value.File.Coverage?.Chapters.Length > 0 ||
+            continued.Contains(pair.Key) || alignmentIndex[pair.Key].Any(item => item.ReleaseContentId == pair.Key)).ToArray();
+        var sources = store.ReadReleaseAssets(root, series, candidates.Select(pair => pair.Key));
+        IReadOnlyList<ContinuityAsset>? assets = null;
         var indexed = new Dictionary<string, ReaderBook>(StringComparer.Ordinal);
-        foreach (var (file, volume) in archives.Values)
+        foreach (var (content, (file, volume)) in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var content = file.ContentId!;
-            var alignments = store.ReadChapterAlignments(content);
-            if (!reviewedSources.Contains(content) && file.Coverage?.Chapters.Length is not > 0 &&
-                !continued.Contains(content) &&
-                !alignments.Any(item => item.ReleaseContentId == content)) continue;
+            var alignments = alignmentIndex[content].ToArray();
             // An older database may need to index this archive once. Routine projections use the persisted manifest.
-            var book = ReadIndexedBook(content, file.Id, root) ?? Open(content, cancellationToken, file.Id, root, file.SeriesKey, root);
+            var sourceFile = sources[content].FirstOrDefault(source => source.FileId == file.Id);
+            var book = sourceFile is not null && IndexedManifest(content) is { } manifest
+                ? new ReaderBook(Path.GetFileName(sourceFile.RelativePath), manifest, sourceFile)
+                : Open(content, cancellationToken, file.Id, root, file.SeriesKey, root);
             if (book?.Source.FileId != file.Id) continue;
             indexed[content] = book;
+            assets ??= store.ReadYomiContinuityAssets(root, series);
             var automatic = volume is not null && !reviewedSources.Contains(content) && store.ReadManualChapterStarts(content, book.Manifest).Count == 0
-                ? WholeVolumeChapters(book, content, volume, alignments, standalone, cancellationToken) : [];
+                ? WholeVolumeChapters(book, content, volume, assets, alignments, standalone, cancellationToken) : [];
             var spans = automatic.Count > 0 ? automatic.Select(item => item.Span).ToArray()
-                : ReadLayoutSourceSpans(book, content, cancellationToken);
+                : ReadLayoutSourceSpans(book, content, cancellationToken, assets, indexedAlignments: alignments);
             var starts = mappedByContent[content].Where(start => start.Manifest == book.Manifest.Fingerprint && start.Index < book.Pages.Count).ToArray();
             if (volumeChapters.TryGetValue(content, out var known))
                 known.UnionWith(starts.Where(start => start.Volume == volume).Select(start => start.Absolute));

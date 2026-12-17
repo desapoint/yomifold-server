@@ -113,6 +113,15 @@ def drop_simple_chapter_mapping_schema(database):
 
 def drop_reader_visibility_schema(database):
     drop_simple_chapter_mapping_schema(database)
+    if any(row[1] == "review_generation" for row in database.execute("PRAGMA table_info(yomi_catalog_epoch)")):
+        for action in ("INSERT", "UPDATE", "DELETE"):
+            trigger = "yomi_catalog_epoch_page_review_" + action.lower()
+            database.execute(f"DROP TRIGGER {trigger}")
+            database.execute(f"CREATE TRIGGER {trigger} AFTER {action} ON reader_page_review "
+                             "BEGIN UPDATE yomi_catalog_epoch SET generation = generation + 1 WHERE id = 1; END")
+        database.execute("DROP TRIGGER yomi_catalog_projection_delete")
+        database.execute("DROP TABLE yomi_catalog_projection_content")
+        database.execute("ALTER TABLE yomi_catalog_epoch DROP COLUMN review_generation")
     if any(row[1] == "catalog_version" for row in database.execute("PRAGMA table_info(yomi_catalog_projection)")):
         database.execute("ALTER TABLE yomi_catalog_projection DROP COLUMN catalog_version")
     database.execute("DROP VIEW IF EXISTS active_reader_review_chapters")
