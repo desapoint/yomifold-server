@@ -6388,13 +6388,20 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     assert listed == {"total": 1, "items": [{
         "rootId": root, "seriesKey": series["key"], "title": "Safety Fixture", "candidateFiles": 4,
     }]}
+    assert json.loads(owner.request(f"{index}?search=Safety+Fixture&kind=bytes&limit=1&offset=1", 200)) == {
+        "total": 1, "items": [],
+    }
     assert json.loads(owner.request(f"{index}?search=Safety+Fixture&kind=volume", 200)) == {"total": 0, "items": []}
     owner.request(f"{index}?kind=unknown", 400)
     queue = f"{operations}/duplicates/{root}/series/{series['key']}/queue"
     first = json.loads(owner.request(f"{queue}?limit=2", 200))
     second = json.loads(owner.request(f"{queue}?limit=2&offset=2", 200))
     assert first["total"] == second["total"] == 4
-    assert {item["relativePath"] for item in first["items"] + second["items"]} == {volume.name, chapter.name, copy.name, alias.name}
+    assert [item["relativePath"] for item in first["items"] + second["items"]] == sorted(
+        (volume.name, chapter.name, copy.name, alias.name))
+    assert all(item["reasons"] == ["bytes", "chapter"] for item in first["items"] + second["items"])
+    assert json.loads(owner.request(f"{queue}?limit=2&offset=4", 200)) == {"total": 4, "items": []}
+    assert json.loads(owner.request(f"{queue}?kind=volume", 200)) == {"total": 0, "items": []}
     group_url = queue.removesuffix("/queue") + "/group"
     comparison_group = json.loads(owner.request(group_url, 200))
     assert {item["relativePath"] for item in comparison_group} == {volume.name, chapter.name, copy.name, alias.name}
@@ -6637,6 +6644,7 @@ def verify_duplicate_decisions(owner, root, series, chapter):
     assert json.loads(owner.request(index + "&status=deferred&kind=bytes", 200))["total"] == 1
     page = json.loads(owner.request(api + "/queue?status=kept&limit=1", 200))
     assert page["total"] == 4 and page["items"][0]["reasons"] == ["chapter"]
+    assert json.loads(owner.request(api + "/queue?status=kept&limit=1&offset=4", 200)) == {"total": 4, "items": []}
     owner.request(index + "&status=other", 400)
 
     before = summary()

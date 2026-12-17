@@ -91,8 +91,8 @@ internal sealed partial class LibraryStore
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = DuplicateQueueCommand(database, transaction, root, null, kind, offset, limit, status);
         command.Parameters.AddWithValue("$search", search);
-        const string filter = """
-            , grouped AS (
+        command.CommandText = DuplicateQueue(status) + """
+            , grouped AS MATERIALIZED (
                 SELECT f.root_id, f.series_key, MIN(COALESCE(m.title, f.series_title, f.relative_path)) AS title, COUNT(*) AS files
                 FROM scoped f JOIN matching USING (id)
                 LEFT JOIN series_metadata_binding binding ON binding.root_id = f.root_id AND binding.series_key = f.series_key
@@ -101,19 +101,24 @@ internal sealed partial class LibraryStore
                 WHERE $search = '' OR title_contains(COALESCE(m.title, f.series_title, f.relative_path), $search)
                     OR title_contains(COALESCE(f.series_title, ''), $search)
                 GROUP BY f.root_id, f.series_key
-            )
+            ), series_page AS (
+                SELECT * FROM grouped
+                ORDER BY title COLLATE NOCASE, root_id, series_key LIMIT $limit OFFSET $offset
+            ), series_total AS (SELECT COUNT(*) AS total FROM grouped)
+            SELECT page.root_id, page.series_key, page.title, page.files, series_total.total
+            FROM series_total LEFT JOIN series_page page ON 1
+            ORDER BY page.title COLLATE NOCASE, page.root_id, page.series_key;
             """;
-        var queue = DuplicateQueue(status);
-        command.CommandText = queue + filter + " SELECT COUNT(*) FROM grouped;";
-        var total = (long)command.ExecuteScalar()!;
-        command.CommandText = queue + filter + """
-
-            SELECT root_id, series_key, title, files FROM grouped
-            ORDER BY title COLLATE NOCASE, root_id, series_key LIMIT $limit OFFSET $offset;
-            """;
+        // The total is present even when the requested page is empty.
+        long total = 0;
         var rows = new List<DuplicateSeries>(limit);
         using var result = command.ExecuteReader();
-        while (result.Read()) rows.Add(new(result.GetGuid(0), result.GetString(1), result.GetString(2), result.GetInt64(3)));
+        while (result.Read())
+        {
+            total = result.GetInt64(4);
+            if (result.IsDBNull(0)) break;
+            rows.Add(new(result.GetGuid(0), result.GetString(1), result.GetString(2), result.GetInt64(3)));
+        }
         return new(total, rows);
     }
 
@@ -122,19 +127,26 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = DuplicateQueueCommand(database, transaction, root, series, kind, offset, limit, status);
-        var queue = DuplicateQueue(status);
-        command.CommandText = queue + " SELECT COUNT(*) FROM matching;";
-        var total = (long)command.ExecuteScalar()!;
         var matchingReasons = status is null ? "reasons" : "status_reasons";
-        command.CommandText = queue + $"""
-
-            SELECT f.id, f.relative_path, (SELECT group_concat(reason) FROM {matchingReasons} WHERE id = f.id)
-            FROM scoped f JOIN matching USING (id)
-            ORDER BY f.relative_path, f.id LIMIT $limit OFFSET $offset;
+        command.CommandText = DuplicateQueue(status) + $"""
+            , file_page AS (
+                SELECT f.id, f.relative_path FROM scoped f JOIN matching USING (id)
+                ORDER BY f.relative_path, f.id LIMIT $limit OFFSET $offset
+            ), file_total AS (SELECT COUNT(*) AS total FROM matching)
+            SELECT page.id, page.relative_path, (SELECT group_concat(reason) FROM {matchingReasons} WHERE id = page.id),
+                file_total.total
+            FROM file_total LEFT JOIN file_page page ON 1
+            ORDER BY page.relative_path, page.id;
             """;
+        long total = 0;
         var rows = new List<DuplicateQueueFile>(limit);
         using var result = command.ExecuteReader();
-        while (result.Read()) rows.Add(new(result.GetString(0), result.GetString(1), result.GetString(2).Split(',')));
+        while (result.Read())
+        {
+            total = result.GetInt64(3);
+            if (result.IsDBNull(0)) break;
+            rows.Add(new(result.GetString(0), result.GetString(1), result.GetString(2).Split(',')));
+        }
         return new(total, rows);
     }
 
