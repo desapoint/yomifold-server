@@ -141,9 +141,11 @@ type FileSort = typeof fileSortOptions[number]['value'];
 type IntakeFileSort = typeof intakeFileSortOptions[number]['value'];
 
 export function useInventoryPage<T>(url: string, version: string, onSignedOut: () => void,
-  query?: Record<string, string> | URLSearchParams, pageScope?: string, firstPage?: Page<T>) {
-  const { offset, setOffset, pageSize } = usePageOffset(pageScope);
+  query?: Record<string, string> | URLSearchParams,
+  { scope, firstPage, revalidate = false }: { scope?: string; firstPage?: Page<T>; revalidate?: boolean } = {}) {
+  const { offset, setOffset, pageSize } = usePageOffset(scope);
   const [stored, setStored] = useState<{ url: string; page: Page<T> } | null>(null);
+  const validator = useRef<{ url: string; tag: string } | undefined>(undefined);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [settled, setSettled] = useState<{ url: string; version: string; attempt: number }>();
@@ -159,14 +161,22 @@ export function useInventoryPage<T>(url: string, version: string, onSignedOut: (
     setError(false);
 
     async function load() {
-      const response = await fetch(pageUrl, { signal: request.signal });
+      const cached = validator.current;
+      const response = await fetch(pageUrl, revalidate ? {
+        signal: request.signal, cache: 'no-store',
+        headers: cached?.url === pageUrl ? { 'If-None-Match': cached.tag } : undefined,
+      } : { signal: request.signal });
       if (response.status === 401) return onSignedOut();
+      if (revalidate && response.status === 304) return;
       if (!response.ok) throw new Error();
       const page = await response.json() as Page<T>;
       if (request.signal.aborted) return;
       if (offset > 0 && offset >= page.total) {
+        validator.current = undefined;
         setOffset(Math.max(0, Math.floor((page.total - 1) / pageSize) * pageSize));
       } else {
+        const tag = response.headers.get('ETag');
+        validator.current = revalidate && tag ? { url: pageUrl, tag } : undefined;
         setStored({ url: pageUrl, page });
       }
     }
@@ -177,7 +187,7 @@ export function useInventoryPage<T>(url: string, version: string, onSignedOut: (
       if (!request.signal.aborted) setSettled({ url: pageUrl, version, attempt });
     });
     return () => request.abort();
-  }, [pageUrl, version, offset, pageSize, setOffset, attempt, onSignedOut, initial]);
+  }, [pageUrl, version, offset, pageSize, setOffset, attempt, onSignedOut, initial, revalidate]);
 
   const page = initial ?? (stored?.url === pageUrl ? stored.page : null);
   const loading = !initial && !!pageUrl && (settled?.url !== pageUrl || settled.version !== version || settled.attempt !== attempt);
@@ -586,7 +596,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   if (volume) params.set('volume', volume);
   if (canEditCoverage || management) params.set('includeCoverage', 'true');
   const { page, offset, setOffset, pageSize, error, retry } = useInventoryPage<CatalogEntry>(
-    `${ROOTS_URL}/${rootId}/files`, version, onSignedOut, params, undefined, initialFiles?.page);
+    `${ROOTS_URL}/${rootId}/files`, version, onSignedOut, params, { firstPage: initialFiles?.page });
   const persistent = !!onInspect && !!management;
   const fileList = useRef<HTMLUListElement>(null);
   const scrollAfterPageChange = useRef(false);
@@ -1240,7 +1250,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   if (coverGrid && catalogView === 'library') params.set('includeReading', 'true');
   if (focusSeriesKey) params.set('seriesKey', focusSeriesKey);
   const { page, offset, setOffset, error, loading, retry } = useInventoryPage<Series>(`${ROOTS_URL}/${rootId}/series`,
-    `${version}:${lookupRevision}`, onSignedOut, params, pageScope);
+    `${version}:${lookupRevision}`, onSignedOut, params, { scope: pageScope });
   const queued = Boolean(onInspect && (page?.lookupQueued || page?.items.some(item => item.lookupQueued)));
   useEffect(() => {
     if (!queued || loading) return;
