@@ -51,11 +51,14 @@ internal sealed partial class LibraryStore
             UNION
             SELECT a.id FROM resolved_chapters a JOIN resolved_chapters b USING (root_id, series_key, canonical_id)
             WHERE a.id <> b.id
+        ), files_with_chapter_labels AS MATERIALIZED (
+            SELECT DISTINCT id FROM chapter_labels
         ), repeated_volumes AS (
-            SELECT root_id, series_key, volume_hint FROM scoped f
-            WHERE volume_hint IS NOT NULL AND chapter_hint IS NULL
-            GROUP BY root_id, series_key, volume_hint HAVING COUNT(*) > 1
-                AND MAX(NOT EXISTS(SELECT 1 FROM chapter_labels label WHERE label.id = f.id))
+            SELECT f.root_id, f.series_key, f.volume_hint FROM scoped f
+            LEFT JOIN files_with_chapter_labels labels ON labels.id = f.id
+            WHERE f.volume_hint IS NOT NULL AND f.chapter_hint IS NULL
+            GROUP BY f.root_id, f.series_key, f.volume_hint HAVING COUNT(*) > 1
+                AND MAX(labels.id IS NULL)
         ), reasons AS (
             SELECT f.id, 'bytes' AS reason FROM scoped f WHERE EXISTS(
                 SELECT 1 FROM library_file copy JOIN library_folder folder ON folder.root_id = copy.root_id
@@ -75,7 +78,8 @@ internal sealed partial class LibraryStore
         : DuplicateReviewStatuses + """
           , status_reasons AS (
               SELECT r.id, r.reason FROM reasons r JOIN scoped f ON f.id = r.id
-              JOIN review_status s ON s.root_id = f.root_id AND s.series_key = f.series_key AND s.reason = r.reason
+              -- Look up each finding's status by its full group key on the inner side of the join.
+              CROSS JOIN review_status s ON s.root_id = f.root_id AND s.series_key = f.series_key AND s.reason = r.reason
           WHERE s.status = $status
               AND ($status <> 'pending' OR r.reason = 'bytes' OR NOT EXISTS (
                   SELECT 1 FROM release_alternative a WHERE a.content_id = f.content_id AND
