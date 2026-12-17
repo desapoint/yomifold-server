@@ -43,6 +43,8 @@ try
         DROP TABLE publication_release_assignment;
         DROP TABLE import_publication_release_draft;
         DROP INDEX library_file_mobile_source;
+        DROP TRIGGER yomi_catalog_projection_delete;
+        DROP TABLE yomi_catalog_projection_content;
         DROP TABLE yomi_catalog_projection;
         DROP TABLE yomi_virtual_chapter;
         DROP TABLE yomi_catalog_epoch;
