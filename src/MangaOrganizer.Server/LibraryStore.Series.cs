@@ -193,6 +193,7 @@ internal sealed partial class LibraryStore
         bool includeReading = false, bool includeCoverRevision = false, YomiCatalogFilters? readerFilters = null)
     {
         var published = view == "library";
+        var searchPublished = published && filters.Search.Length > 0;
         includeCoverRevision = includeCoverRevision && published;
         using var database = includeCoverRevision || view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
         RegisterTitleSearch(database);
@@ -213,14 +214,14 @@ internal sealed partial class LibraryStore
                 WHERE i.collection_id = $collection AND i.root_id = candidate.root_id AND i.series_key = candidate.series_key))
             """;
         var selection = " WHERE " + SeriesTagFilter + (published ? """
-                 AND ($search = '' OR EXISTS(SELECT 1 FROM published_members candidate_member
-                    WHERE candidate_member.root_id = candidate.root_id AND candidate_member.library_key = candidate.series_key AND
-                """ + " " + TitleMatch("candidate_member") + """
-                ))
                  AND ($collection IS NULL OR EXISTS (SELECT 1 FROM series_collection_item i JOIN published_members member
                     ON member.root_id = i.root_id AND member.series_key = i.series_key
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
+        if (searchPublished)
+            selection += """
+                 AND (candidate.root_id, candidate.series_key) IN (SELECT root_id, library_key FROM matching_title_groups)
+                """;
         var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
             + selection + BindAdvancedFilter(command, advanced, owner);
         var includeMatches = IsIntakeView(view);
@@ -231,6 +232,14 @@ internal sealed partial class LibraryStore
         filter += BindYomiCatalogFilters(command, readerFilters);
         var seriesQuery = SeriesQuery(view, review: includeMatches,
             sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort);
+        if (searchPublished)
+        {
+            // Any member can match the published group. Build the set once instead of probing the root for each result.
+            seriesQuery += """
+                , matching_title_groups AS (
+                    SELECT member.root_id, member.library_key FROM published_members member WHERE
+                """ + " " + TitleMatch("member") + ")";
+        }
         var query = seriesQuery + SeriesCoverageFilter(advanced, selection);
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
         command.Parameters.AddWithValue("$seriesKey", (object?)seriesKey ?? DBNull.Value);
