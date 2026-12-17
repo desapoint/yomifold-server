@@ -126,6 +126,7 @@ internal static class DatabaseMigrations
         new("0112-reader-window-revisions"),
         new("0113-scope-mobile-page-review"),
         new("0114-import-draft-polling"),
+        new("0115-metadata-queue-polling", (_, command, _) => CreateMetadataQueueRevisionTriggers(command)),
     ];
 
     public static int Apply(string dataDirectory)
@@ -221,6 +222,43 @@ internal static class DatabaseMigrations
 
         command.CommandText = "CREATE INDEX IF NOT EXISTS library_file_content ON library_file(content_id, root_id);";
         command.ExecuteNonQuery();
+    }
+
+    private static void CreateMetadataQueueRevisionTriggers(SqliteCommand command)
+    {
+        // Dependencies of the queue listing and the Library matching it performs.
+        (string Table, string Columns)[] dependencies =
+        [
+            ("metadata_suggestion", "series_key, queued, revision, candidates, message, priority, lookup_failed, lookup_state"),
+            ("library_file", "id, root_id, series_key, series_title, content_id, relative_path, extension, size, modified_at"),
+            ("library_folder", "root_id, kind, import_revision"),
+            ("library_settings", "singleton, metadata_providers"),
+            ("import_series_draft", "root_id, series_key, revision"),
+            ("series_metadata", "id, series_key, title, kind, alternate_title, alternate_titles"),
+            ("series_metadata_binding", "root_id, series_key, metadata_id"),
+            ("series_metadata_provider", "series_id, provider, external_id"),
+            ("content_metadata", "content_id, metadata_id, reviewed_locations_only"),
+            ("file_association_review", "file_id, content_id"),
+            ("catalog_work_alias", "work_key, work_id"),
+            ("library_series_cover", "root_id, series_key"),
+            ("series_cover_preference", "series_id"),
+        ];
+        command.CommandText = string.Join('\n', dependencies.SelectMany(dependency =>
+        {
+            var (table, columns) = dependency;
+            var changed = string.Join(" OR ", columns.Split(", ").Select(column => $"OLD.{column} IS NOT NEW.{column}"));
+            return new[]
+            {
+                Trigger(table, "insert", "INSERT"),
+                Trigger(table, "update", $"UPDATE OF {columns}", $"WHEN {changed}"),
+                Trigger(table, "delete", "DELETE"),
+            };
+        }));
+        command.ExecuteNonQuery();
+
+        static string Trigger(string table, string name, string action, string condition = "") =>
+            $"CREATE TRIGGER metadata_queue_poll_{table}_{name} AFTER {action} ON {table} {condition} " +
+            "BEGIN UPDATE metadata_queue_revision SET generation = generation + 1 WHERE id = 1; END;";
     }
 
     private static void CreateReadingSummaryTriggers(SqliteCommand command)

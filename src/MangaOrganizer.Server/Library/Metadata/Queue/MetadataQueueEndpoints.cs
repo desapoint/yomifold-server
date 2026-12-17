@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
+using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace MangaOrganizer.Server;
 
@@ -15,10 +18,18 @@ internal static class MetadataQueueEndpoints
     public static void MapMetadataQueue(this RouteGroupBuilder api)
     {
         var queue = api.MapGroup("/metadata-suggestions").RequireAuthorization();
-        queue.MapGet("", (Guid? root, string? search, int? offset, int? limit, LibraryStore store) =>
-            LibraryEndpoints.IsValidPage(offset, limit) && (search?.Length ?? 0) <= 160
-                ? Results.Ok(store.ReadMetadataQueue(root, search?.Trim() ?? "", offset ?? 0, limit ?? 50))
-                : Results.BadRequest());
+        queue.MapGet("", (Guid? root, string? search, int? offset, int? limit, LibraryStore store, HttpContext context,
+            IOptions<HttpJsonOptions> json) =>
+        {
+            if (!LibraryEndpoints.IsValidPage(offset, limit) || (search?.Length ?? 0) > 160) return Results.BadRequest();
+            var page = store.ReadMetadataQueue(root, search?.Trim() ?? "", offset ?? 0, limit ?? 50, json.Value.SerializerOptions);
+            context.Response.Headers.CacheControl = "private, no-cache";
+            context.Response.GetTypedHeaders().ETag = page.Tag;
+            return context.Request.GetTypedHeaders().IfNoneMatch.Any(tag =>
+                tag == EntityTagHeaderValue.Any || tag.Compare(page.Tag, useStrongComparison: false))
+                ? Results.StatusCode(StatusCodes.Status304NotModified)
+                : Results.Bytes(page.Body, "application/json; charset=utf-8");
+        });
 
         queue.MapPost("/refresh", async (MetadataQueueRefresh request, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
         {

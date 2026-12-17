@@ -1,7 +1,10 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Net.Http.Headers;
 
 namespace MangaOrganizer.Server;
 
@@ -53,9 +56,12 @@ internal sealed record MetadataSuggestionScope(Guid RootId, string Title, string
 internal sealed record MetadataWork(string SeriesKey, string Title, string Revision, bool RequestedByOwner,
     Dictionary<string, MetadataLookupState> State, MetadataProposal[] Candidates);
 internal sealed record MetadataQueueLocation(Guid RootId, string SeriesKey, bool AlreadyQueued = false);
+internal sealed record MetadataQueuePage(byte[] Body, EntityTagHeaderValue Tag);
 
 internal sealed partial class LibraryStore
 {
+    private readonly MemoryCache metadataQueuePages = new(new MemoryCacheOptions { SizeLimit = 16 * 1024 * 1024 });
+
     // The database holds the jobs. Keep just one wake-up when several commits arrive together.
     private readonly Channel<bool> metadataSuggestionWake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     {
@@ -236,15 +242,35 @@ internal sealed partial class LibraryStore
         }
     }
 
-    public CatalogPage<MetadataQueueItem> ReadMetadataQueue(Guid? root, string search, int offset, int limit)
+    public MetadataQueuePage ReadMetadataQueue(Guid? root, string search, int offset, int limit, JsonSerializerOptions json)
     {
-        var configuration = ReadMetadataProviderConfiguration();
-        var preferences = configuration.Providers;
         using var database = OpenDatabase();
-        RegisterTitleSearch(database);
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
+        command.CommandText = "SELECT generation FROM metadata_queue_revision WHERE id = 1;";
+        var key = (Generation: (long)command.ExecuteScalar()!, Root: root, Search: search, Offset: offset, Limit: limit);
+        if (metadataQueuePages.TryGetValue<MetadataQueuePage>(key, out var cached) && cached is not null) return cached;
+
+        var page = ReadMetadataQueue(database, transaction, command, root, search, offset, limit);
+        transaction.Commit();
+        var body = JsonSerializer.SerializeToUtf8Bytes(page, json);
+        var tag = new EntityTagHeaderValue($"\"metadata-queue-{Convert.ToHexString(SHA256.HashData(body))}\"", isWeak: true);
+        var result = new MetadataQueuePage(body, tag);
+        metadataQueuePages.Set(key, result, new MemoryCacheEntryOptions
+        {
+            Size = body.LongLength + 1024,
+            AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(2),
+        });
+        return result;
+    }
+
+    private static CatalogPage<MetadataQueueItem> ReadMetadataQueue(SqliteConnection database, SqliteTransaction transaction,
+        SqliteCommand command, Guid? root, string search, int offset, int limit)
+    {
+        var configuration = ReadMetadataProviderConfiguration(database, transaction);
+        var preferences = configuration.Providers;
+        RegisterTitleSearch(database);
         command.Parameters.AddWithValue("$queueRoot", (object?)root ?? DBNull.Value);
         command.Parameters.AddWithValue("$queueSeries", DBNull.Value);
         command.Parameters.AddWithValue("$search", search);

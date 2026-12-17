@@ -111,18 +111,20 @@ def drop_simple_chapter_mapping_schema(database):
             database.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
 
-def drop_import_draft_poll_schema(database):
+def drop_metadata_polling_schema(database):
     triggers = database.execute(
-        "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'import_draft_poll_*'"
+        """SELECT name FROM sqlite_schema WHERE type = 'trigger'
+            AND (name GLOB 'import_draft_poll_*' OR name GLOB 'metadata_queue_poll_*')"""
     ).fetchall()
     for (trigger,) in triggers:
         database.execute(f'DROP TRIGGER "{trigger}"')
+    database.execute("DROP TABLE IF EXISTS metadata_queue_revision")
     if any(row[1] == "import_draft_revision" for row in database.execute("PRAGMA table_info(library_folder)")):
         database.execute("ALTER TABLE library_folder DROP COLUMN import_draft_revision")
 
 
 def drop_reader_visibility_schema(database):
-    drop_import_draft_poll_schema(database)
+    drop_metadata_polling_schema(database)
     drop_simple_chapter_mapping_schema(database)
     if any(row[1] == "review_generation" for row in database.execute("PRAGMA table_info(yomi_catalog_epoch)")):
         for action in ("INSERT", "UPDATE", "DELETE"):
@@ -6978,10 +6980,15 @@ def verify_metadata_queue(executable, fixture):
                 assert file["relativePath"] == old_path and file["lookupTitle"] == "Lantern Evening"
                 (row,) = json.loads(browser.request(queue + "?search=Lantern+Evening", 200))["items"]
                 assert row["lookupTitle"] == "Lantern Evening" and not row.get("metadataSuggestions")
+                lantern_etag = browser.headers["ETag"]
+                assert not browser.request(queue + "?search=Lantern+Evening", 304, headers={"If-None-Match": lantern_etag})
                 browser.request(queue + "/refresh", 202, method="POST", token=browser.csrf(),
                                 body={"items": [{"rootId": root, "seriesKey": old_key}]})
                 legacy_result = settled(browser, 10)[old_title]
                 assert legacy_result["metadataSuggestions"][0]["members"][0]["id"] == "25"
+                (updated,) = json.loads(browser.request(queue + "?search=Lantern+Evening", 200,
+                    headers={"If-None-Match": lantern_etag}))["items"]
+                assert updated == legacy_result and browser.headers["ETag"] != lantern_etag
                 assert [name for name, _ in calls[before:]] == ["Lantern Evening"]
                 browser.request(f"{queue}/{root}/{old_key}", 200, method="POST", token=browser.csrf(),
                                 body={"revision": legacy_result["revision"], "lead": {"provider": "anilist", "id": "25"}, "mode": "single", "candidates": []})
@@ -8667,10 +8674,26 @@ def verify_existing_intake_match(executable, fixture):
         assert alias["libraryMatches"][0]["id"] == work and alias["libraryMatches"][0]["preferred"], alias
         assert alias["libraryMatches"][0]["rootId"] == root
         assert owner.files(archive_root, "?view=library")["total"] == 0
-        queued = json.loads(owner.request(f"/api/metadata-suggestions?root={archive_root}", 200))
+        queue_url = f"/api/metadata-suggestions?root={archive_root}"
+        queued = json.loads(owner.request(queue_url, 200))
         (queued_alias,) = [item for item in queued["items"] if item["seriesKey"] == alias["key"]]
         assert queued_alias["libraryMatches"][0]["id"] == work
         assert not queued_alias["queued"], queued_alias
+        tag = owner.headers["ETag"]
+        assert not owner.request(queue_url, 304, headers={"If-None-Match": tag})
+        assert owner.headers["ETag"] == tag
+        Browser(url).request(queue_url, 401, headers={"If-None-Match": tag})
+        filtered = json.loads(owner.request(queue_url + "&search=unrelated-filter", 200, headers={"If-None-Match": tag}))
+        assert filtered["total"] == 0
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
+            database.execute("UPDATE series_metadata SET title = 'Revised Library Title' WHERE id = ?", (work,))
+        (renamed,) = json.loads(owner.request(queue_url, 200, headers={"If-None-Match": tag}))["items"]
+        assert renamed["libraryMatches"][0]["title"] == "Revised Library Title"
+        renamed_tag = owner.headers["ETag"]
+        assert renamed_tag != tag and renamed["revision"] == queued_alias["revision"]
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
+            database.execute("UPDATE series_metadata SET title = 'Saved Title' WHERE id = ?", (work,))
+        assert not owner.request(queue_url, 304, headers={"If-None-Match": tag})
         search = json.loads(owner.request("/api/file-associations/series?publishedOnly=true&search=anilist%3A934", 200))
         assert search["total"] == 1 and search["items"][0]["id"] == work, search
 
@@ -8694,6 +8717,8 @@ def verify_existing_intake_match(executable, fixture):
         draft = json.loads(owner.request(draft_url, 200, method="PUT", token=owner.csrf(),
             body={"importRevision": archive_scan["importRevision"],
                   "draft": {"selected": None, "drafts": {}}}))
+        (draft_row,) = json.loads(owner.request(queue_url, 200, headers={"If-None-Match": tag}))["items"]
+        assert draft_row["draftRevision"] == draft["revision"]
         request = {"metadataId": work, "reviewFiles": alias["reviewFiles"][:1],
                    "importRevision": archive_scan["importRevision"], "selectLibraryWork": True}
         endpoint = alias_url + "/association/confirm-match"

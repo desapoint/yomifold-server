@@ -1,6 +1,6 @@
 import { Check, RefreshCw } from 'lucide-react';
 import { useToast } from './Toast';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import type { FormEvent } from 'react';
 import { cachedGroupMetadata } from './MetadataSearch';
 import { coverForMetadata } from './SeriesCoverPicker';
@@ -78,14 +78,15 @@ function SuggestionPage({ root, search, version, roots, onSignedOut, onChanged }
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const notify = useToast();
-  const { page, error, offset, setOffset, retry } = useInventoryPage<QueueRow>(endpoint, `${version}:${revision}`,
-    onSignedOut, root ? { root, search } : { search });
+  const { page, error, loading, offset, setOffset, retry } = useInventoryPage<QueueRow>(endpoint, `${version}:${revision}`,
+    onSignedOut, root ? { root, search } : { search }, { revalidate: true });
   const queued = !!page?.items.some(item => item.queued && !item.conflictingMetadata);
   const refreshable = page?.items.filter(item => !item.conflictingMetadata && !item.pagePriority) ?? [];
   const reload = () => setRevision(value => value + 1);
+  const poll = useEffectEvent(() => { if (!loading) reload(); });
   useEffect(() => {
     if (!queued) return;
-    const timer = window.setInterval(() => setRevision(value => value + 1), 3000);
+    const timer = window.setInterval(poll, 3000);
     return () => window.clearInterval(timer);
   }, [queued]);
 
