@@ -169,7 +169,12 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 
-app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/healthz", (HttpContext context, LibraryStore store) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers["X-Yomifold-Appearance-Revision"] = store.AppearanceRevision;
+    return Results.Ok(new { status = "ok" });
+});
 var api = app.MapGroup("/api");
 api.MapGet("/csrf", (HttpContext context, IAntiforgery antiforgery) =>
     Results.Ok(new { token = antiforgery.GetAndStoreTokens(context).RequestToken }));

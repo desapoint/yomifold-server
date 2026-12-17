@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAppearance } from './appearance';
 import { clearCsrfToken, csrfFetch, csrfSessionChanged } from './api';
+import { monitorConnection } from './connectionMonitor';
 import { installProviderPresentation, type ProviderPresentation } from './providerPresentation';
 import { migrateHashBookmark, navigate, useWebLocation, webPath } from './navigation';
 import { PageSizeProvider } from './PageSize';
@@ -56,6 +57,7 @@ function App() {
   const [connection, setConnection] = useState<Connection>('checking');
   const [serverUnavailable, setServerUnavailable] = useState<boolean>();
   const [connectionAttempt, setConnectionAttempt] = useState(0);
+  const [appearanceRefresh, setAppearanceRefresh] = useState<{ revision: string | null }>({ revision: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const notify = useToast();
@@ -64,55 +66,40 @@ function App() {
     setConnection('signed-out');
   }, []);
   const signedIn = typeof connection === 'object' && 'id' in connection;
-  const { appearance, saving: appearanceSaving, refreshAppearance, saveAppearance } = useAppearance(signedIn, returnToSignIn);
+  const { appearance, saving: appearanceSaving, saveAppearance } = useAppearance(signedIn, appearanceRefresh, returnToSignIn);
   usePersistentToast('server-connection', 'error', serverUnavailable === false ? null : serverUnavailable && 'Could not reach the server. Retrying…');
 
-  const probeServer = useEffectEvent(async (signal: AbortSignal) => {
-    if (connection === 'checking' || connection === 'unavailable') {
-      const [next, reachable] = await Promise.all([loadServer(signal), refreshAppearance(signal)]);
-      if (signal.aborted || next === 'unavailable' || !reachable) return false;
-      setConnection(next);
-      return true;
+  const probeServer = useEffectEvent(async (signal: AbortSignal, reconnecting: boolean) => {
+    let next: Connection | undefined;
+    if (connection === 'checking' || connection === 'unavailable' ||
+      (typeof connection === 'object' && 'libraryConfigured' in connection)) {
+      next = await loadServer(signal);
+      if (signal.aborted || next === 'unavailable') return false;
+      if (typeof next === 'object' && 'libraryConfigured' in next) {
+        // The setup process exposes health only after handing off to the configured server.
+        setConnection(next);
+        return true;
+      }
     }
 
-    // Appearance is public, so this also checks reachability while signed out.
-    return refreshAppearance(signal);
+    const health = await fetch('/healthz', { cache: 'no-store', signal });
+    if (!health.ok) return false;
+    const { status } = await health.json() as { status?: string };
+    if (signal.aborted || status !== 'ok') return false;
+    const revision = health.headers.get('X-Yomifold-Appearance-Revision');
+    // An upstream proxy may omit the revision. Keep refreshing appearance on successful probes in that case.
+    setAppearanceRefresh(current => revision && revision === current.revision && !reconnecting ? current : { revision });
+    if (next !== undefined) setConnection(next);
+    return true;
   });
 
-  useEffect(() => {
-    const request = new AbortController();
-    let timer: number | undefined;
-    let checking = false;
-
-    async function checkConnection() {
-      if (checking || request.signal.aborted) return;
-      checking = true;
-      window.clearTimeout(timer);
-      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]);
-      const reachable = await probeServer(signal).catch(() => false);
-      if (request.signal.aborted) return;
+  useEffect(() => monitorConnection(
+    (signal, reconnecting) => probeServer(signal, reconnecting),
+    reachable => {
       setServerUnavailable(!reachable);
       if (!reachable) setConnection(current => current === 'checking' ? 'unavailable' : current);
-      checking = false;
-      timer = window.setTimeout(checkConnection, reachable ? 5_000 : 2_000);
-    }
-
-    function checkVisibleTab() {
-      if (document.visibilityState === 'visible') void checkConnection();
-    }
-
-    void checkConnection();
-    window.addEventListener('offline', checkConnection);
-    window.addEventListener('online', checkConnection);
-    document.addEventListener('visibilitychange', checkVisibleTab);
-    return () => {
-      request.abort();
-      window.clearTimeout(timer);
-      window.removeEventListener('offline', checkConnection);
-      window.removeEventListener('online', checkConnection);
-      document.removeEventListener('visibilitychange', checkVisibleTab);
-    };
-  }, [connectionAttempt]);
+    },
+  ), [connectionAttempt]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

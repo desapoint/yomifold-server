@@ -10,6 +10,10 @@ internal sealed record AppearanceChange(string? Theme, string? Accent);
 
 internal sealed partial class LibraryStore
 {
+    private string appearanceRevision = Guid.NewGuid().ToString("N");
+
+    public string AppearanceRevision => Volatile.Read(ref appearanceRevision);
+
     public ServerAppearance ReadAppearance()
     {
         using var database = OpenDatabase();
@@ -48,6 +52,7 @@ internal sealed partial class LibraryStore
             saved = new(row.GetString(0), row.GetString(1));
         }
         transaction.Commit();
+        Volatile.Write(ref appearanceRevision, Guid.NewGuid().ToString("N"));
         return saved;
     }
 
