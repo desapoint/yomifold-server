@@ -111,7 +111,18 @@ def drop_simple_chapter_mapping_schema(database):
             database.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
 
+def drop_import_draft_poll_schema(database):
+    triggers = database.execute(
+        "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'import_draft_poll_*'"
+    ).fetchall()
+    for (trigger,) in triggers:
+        database.execute(f'DROP TRIGGER "{trigger}"')
+    if any(row[1] == "import_draft_revision" for row in database.execute("PRAGMA table_info(library_folder)")):
+        database.execute("ALTER TABLE library_folder DROP COLUMN import_draft_revision")
+
+
 def drop_reader_visibility_schema(database):
+    drop_import_draft_poll_schema(database)
     drop_simple_chapter_mapping_schema(database)
     if any(row[1] == "review_generation" for row in database.execute("PRAGMA table_info(yomi_catalog_epoch)")):
         for action in ("INSERT", "UPDATE", "DELETE"):
@@ -3619,8 +3630,17 @@ def verify_grouped_provider_drafts(owner, root, path, database_path, provider_id
         selected = {"providerReview": proof, "values": values, "reviewFiles": north["reviewFiles"], "cover": cover,
                     "snapshot": {"linkEdits": [link], "fieldReviews": {"genres": [proof]}}}
         document = {"selected": key, "cover": cover, "drafts": {key: selected}}
+        owner.request(drafts, 200)
+        before = owner.headers["ETag"]
+        assert not owner.request(drafts, 304, headers={"If-None-Match": before})
         source = json.loads(owner.request(drafts + "/" + north["key"], 200, method="PUT", token=owner.csrf(),
                                           body={"importRevision": import_revision(), "draft": document}))
+        listing = json.loads(owner.request(drafts, 200, headers={"If-None-Match": before}))
+        tag = owner.headers["ETag"]
+        assert tag != before and listing[north["key"]] == source
+        owner.request(drafts + "/" + north["key"], 409, method="PUT", token=owner.csrf(),
+                      body={"importRevision": import_revision(), "revision": "0" * 32, "draft": document})
+        assert not owner.request(drafts, 304, headers={"If-None-Match": tag})
         request = {"seriesKeys": [north["key"], south["key"]], "title": title, "numbering": [],
                    "reviewFiles": [{"seriesKey": item["key"], **file} for item in (north, south) for file in item["reviewFiles"]]}
         if index == 2:
@@ -3640,7 +3660,11 @@ def verify_grouped_provider_drafts(owner, root, path, database_path, provider_id
             with closing(sqlite3.connect(database_path)) as database, database:
                 database.execute("UPDATE import_series_draft SET draft = ? WHERE series_key = ?",
                                  (json.dumps(document), group["key"]))
-        saved = json.loads(owner.request(drafts, 200))[group["key"]]
+        listing = json.loads(owner.request(drafts, 200, headers={"If-None-Match": tag}))
+        assert north["key"] not in listing and south["key"] not in listing
+        if index == 1:
+            assert owner.headers["ETag"] is None  # The legacy review was repaired after the read snapshot.
+        saved = listing[group["key"]]
         assert saved["draft"]["cover"] == cover and saved["draft"]["selected"] == key
         chosen = saved["draft"]["drafts"][key]
         assert {tuple(sorted(item.items())) for item in chosen["reviewFiles"]} == {

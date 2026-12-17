@@ -224,6 +224,7 @@ export type IntakeMetadataDraft = {
 };
 export type IntakeDraftProps = {
   importRevision?: number; draftRevision?: string; intakeDraft?: IntakeMetadataDraft;
+  readDraftRevision?: () => string | undefined;
   onIntakeDraft?: (draft: IntakeMetadataDraft) => void | Promise<boolean>;
   selectionCleared?: boolean;
   onClearIntakeSelection?: () => void | Promise<boolean>;
@@ -877,7 +878,7 @@ export function MetadataDialogAction({ actionLabel = 'Edit metadata', iconOnly, 
       className="justify-self-start" onClick={() => { if (!props.onCoverDraftChange) cover.onCoverDraftChange(undefined); setDraft(props); }}>
       {!iconOnly && actionLabel}
     </Button>
-    {draft && <MetadataDraftDialog {...draft} {...cover} draftRevision={props.draftRevision} onIntakeDraft={props.onIntakeDraft} onClose={() => setDraft(null)} />}
+    {draft && <MetadataDraftDialog {...draft} {...(draft.intake ? {} : cover)} onClose={() => setDraft(null)} />}
   </>;
 }
 
@@ -885,18 +886,30 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
   onClose: () => void; suggestion?: Metadata; linkSuggestion?: boolean;
 }) {
   const notify = useToast();
-  const cover = useCoverReview(props);
+  const [opened] = useState(() => props);
+  const [intakeCover, setIntakeCover] = useState(opened.coverDraft);
+  const edit = props.intake ? opened : props;
+  const defaultCover = useCoverReview(edit);
+  const cover = edit.intake && edit.onCoverDraftChange ? {
+    coverDraft: intakeCover,
+    onCoverDraftChange: async (choice: CoverChoice | undefined) => {
+      if (await edit.onCoverDraftChange?.(choice) === false) return false;
+      setIntakeCover(choice);
+      return true;
+    },
+  } : defaultCover;
   return <Modal title="Edit series metadata" wide onClose={onClose}>
-    <SeriesMetadataForm context={{ ...props, ...cover, onIntakeDraft: props.onIntakeDraft && (async draft => {
-      const saved = await props.onIntakeDraft?.(draft);
+    <SeriesMetadataForm context={{ ...edit, ...cover, onIntakeDraft: edit.onIntakeDraft && (async draft => {
+      const saved = await edit.onIntakeDraft?.(draft);
       if (saved !== false) onClose();
       return saved !== false;
-    }) }} metadata={props.metadata} suggestion={suggestion} linkSuggestion={linkSuggestion}
+    }) }} metadata={edit.metadata} suggestion={suggestion} linkSuggestion={linkSuggestion}
       save={async values => {
-        const saved = await saveMetadata({ ...props, reviewFiles: props.intakeDraft?.reviewFiles ?? props.reviewFiles }, values);
-        notify('success', props.intake ? `Confirmed metadata for ${saved.title}.` : 'Series metadata saved.',
-          props.intake ? linkedSeriesAction(props.rootId, props.seriesKey) : undefined);
-        if (!props.onCoverDraftChange) cover.onCoverDraftChange(undefined);
+        const draftRevision = edit.intake && edit.readDraftRevision ? edit.readDraftRevision() ?? '' : edit.draftRevision;
+        const saved = await saveMetadata({ ...edit, draftRevision, reviewFiles: edit.intakeDraft?.reviewFiles ?? edit.reviewFiles }, values);
+        notify('success', edit.intake ? `Confirmed metadata for ${saved.title}.` : 'Series metadata saved.',
+          edit.intake ? linkedSeriesAction(edit.rootId, edit.seriesKey) : undefined);
+        if (!edit.onCoverDraftChange) cover.onCoverDraftChange(undefined);
         onClose();
         props.onChange();
       }} />

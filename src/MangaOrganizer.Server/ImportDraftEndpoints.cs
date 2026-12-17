@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
+using Microsoft.Net.Http.Headers;
 
 namespace MangaOrganizer.Server;
 
@@ -13,7 +14,13 @@ internal static class ImportDraftEndpoints
     public static void MapImportDrafts(this RouteGroupBuilder library)
     {
         var drafts = library.MapGroup("/{root:guid}/import-drafts");
-        drafts.MapGet("", (Guid root, LibraryStore store) => Results.Ok(store.ReadImportDrafts(root)));
+        drafts.MapGet("", (Guid root, LibraryStore store, HttpContext context) =>
+        {
+            var (tag, entries) = store.ReadImportDrafts(root, context.Request.GetTypedHeaders().IfNoneMatch);
+            context.Response.Headers.CacheControl = "private, no-cache";
+            if (tag is not null) context.Response.GetTypedHeaders().ETag = tag;
+            return entries is null ? Results.StatusCode(StatusCodes.Status304NotModified) : Results.Ok(entries);
+        });
         drafts.MapPut("/{series}", async (Guid root, string series, ImportDraftChange change, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>
         {
@@ -32,11 +39,22 @@ internal static class ImportDraftEndpoints
 
 internal sealed partial class LibraryStore
 {
-    public Dictionary<string, ImportSeriesDraft> ReadImportDrafts(Guid root)
+    public (EntityTagHeaderValue? Tag, Dictionary<string, ImportSeriesDraft>? Drafts) ReadImportDrafts(
+        Guid root, IList<EntityTagHeaderValue> known)
     {
         using var database = OpenDatabase();
+        using var snapshot = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
+        command.Transaction = snapshot;
         command.Parameters.AddWithValue("$root", root);
+        command.CommandText = """
+            SELECT import_draft_revision FROM library_folder WHERE root_id = $root AND kind IN ('import', 'both');
+            """;
+        var revision = command.ExecuteScalar() as string ?? "outside";
+        EntityTagHeaderValue? tag = new($"\"import-drafts-{revision}\"", isWeak: true);
+        if (known.Any(item => item == EntityTagHeaderValue.Any || item.Compare(tag, useStrongComparison: false)))
+            return (tag, null);
+
         command.CommandText = """
             SELECT draft.series_key, draft.revision, draft.draft, EXISTS (
                 SELECT 1 FROM library_file f JOIN import_file_split split ON split.file_id = f.id AND split.content_id = f.content_id
@@ -55,9 +73,15 @@ internal sealed partial class LibraryStore
                 drafts.Add(series, new(rows.GetString(1), JsonSerializer.Deserialize<JsonElement>(rows.GetString(2))));
                 if (rows.GetBoolean(3)) moved.Add(series);
             }
+        snapshot.Commit();
         foreach (var series in moved)
-            if (RepairMovedImportDraft(database, root, series, drafts[series]) is { } repaired) drafts[series] = repaired;
-        return drafts;
+        {
+            if (RepairMovedImportDraft(database, root, series, drafts[series]) is not { } repaired) continue;
+            drafts[series] = repaired;
+            // Repair writes after the read snapshot. The next poll should obtain a fresh validator.
+            tag = null;
+        }
+        return (tag, drafts);
     }
 
     public ImportSeriesDraft? SaveImportDraft(Guid root, string series, ImportDraftChange change)
@@ -83,9 +107,9 @@ internal sealed partial class LibraryStore
 
     private static bool MatchesDraftRevision(SqliteCommand command, string? revision)
     {
+        // Omitted by older callers. An empty token explicitly expects no saved draft.
         if (revision is null) return true;
-        command.CommandText = "SELECT revision FROM import_series_draft WHERE root_id = $root AND series_key = $series;";
-        return command.ExecuteScalar() as string == revision;
+        return MatchesAttachmentDraftRevision(command, revision);
     }
 
     private static bool IsSavedDraftReview(SqliteCommand command, string? revision, string? providerReview)

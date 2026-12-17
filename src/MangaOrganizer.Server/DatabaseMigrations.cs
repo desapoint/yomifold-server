@@ -125,6 +125,7 @@ internal static class DatabaseMigrations
         new("0111-retain-provider-listings"),
         new("0112-reader-window-revisions"),
         new("0113-scope-mobile-page-review"),
+        new("0114-import-draft-polling"),
     ];
 
     public static int Apply(string dataDirectory)
