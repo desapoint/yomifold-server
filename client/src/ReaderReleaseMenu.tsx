@@ -1,7 +1,7 @@
 import { Check, Layers } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { pageCountLabel, ROOTS_URL, seriesReaderHref } from './library';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import type { ReaderReleaseContext } from './library';
 import { releaseTagLabels } from './ReleaseTagsEditor';
 import type { ReleaseTags } from './ReleaseTagsEditor';
@@ -146,8 +146,8 @@ export function ReaderReleaseMenu({ url, source, contentId, fileId, manifest, pr
 
   async function savePreference(policy: ReleasePolicy) {
     if (!list) return false;
-    const response = await fetch(`${ROOTS_URL}/${list.rootId}/series/${list.seriesKey}/release-policy`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    const response = await csrfFetch(`${ROOTS_URL}/${list.rootId}/series/${list.seriesKey}/release-policy`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(policy),
     });
     if (response.status === 401) { onSignedOut(); return false; }

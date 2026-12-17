@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { ROOTS_URL } from './library';
 import { providerNames, type ProviderIdentity } from './MetadataSearch';
 import { SeriesCover } from './SeriesCover';
@@ -27,8 +27,8 @@ export function libraryCover(match?: SavedSeriesMatch) {
 
 export async function attachExistingSeries(scope: { rootId: string; seriesKey: string; onSignedOut: () => void },
   confirmation: ExistingSeriesConfirmation) {
-  const response = await fetch(ROOTS_URL + '/' + scope.rootId + '/series/' + scope.seriesKey + '/association/confirm-match', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+  const response = await csrfFetch(ROOTS_URL + '/' + scope.rootId + '/series/' + scope.seriesKey + '/association/confirm-match', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(confirmation),
   });
   if (response.status === 401) { scope.onSignedOut(); return false; }

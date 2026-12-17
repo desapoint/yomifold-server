@@ -1,6 +1,6 @@
 import { BookOpen, Image } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { ROOTS_URL, seriesReaderHref } from './library';
 import { PagePickerDialog } from './PagePickerDialog';
 import { useToast } from './Toast';
@@ -67,8 +67,8 @@ export function ChapterStartDialog({ rootId, seriesKey, fileId, contentId, path,
     setError('');
     setSaving(true);
     try {
-      const response = await fetch(endpoint, { method: 'PUT', headers: {
-        'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+      const response = await csrfFetch(endpoint, { method: 'PUT', headers: {
+        'Content-Type': 'application/json',
       }, body: JSON.stringify({ revision: review.revision, starts }) });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {

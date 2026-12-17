@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, GripVertical, Save, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent } from 'react';
-import { getCsrfToken, metadataProviderRoutes } from './api';
+import { csrfFetch, metadataProviderRoutes } from './api';
 import { GalleryMetadataDialog } from './ProviderReferenceDialogs';
 import { providerLabel } from './providerPresentation';
 import { Button, SectionHeader } from './ui';
@@ -104,9 +104,9 @@ export function MetadataProviderSettings({ onSignedOut }: { onSignedOut: () => v
     setError('');
     setSaved(false);
     try {
-      const response = await fetch(endpoint, {
+      const response = await csrfFetch(endpoint, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ providers: providers.map(({ id, usage }) => ({ id, usage })), mode, combineLists, titleOrder }),
       });
       if (response.status === 401) return onSignedOut();

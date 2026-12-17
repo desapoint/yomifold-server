@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { Select } from './Select';
 import { useToast } from './Toast';
 
@@ -39,8 +39,8 @@ export function PageSizeProvider({ children, onSignedOut }: { children: ReactNod
     if (saving || !ready || count === pageSize) return;
     setSaving(true);
     try {
-      const response = await fetch(preferencesUrl, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(preferencesUrl, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pageSize: count }),
       });
       if (response.status === 401) return onSignedOut();

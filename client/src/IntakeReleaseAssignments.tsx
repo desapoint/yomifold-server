@@ -1,6 +1,6 @@
 import { Layers } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { ROOTS_URL } from './library';
 import { Select } from './Select';
 import { Button, Modal, ModalFooter } from './ui';
@@ -90,8 +90,8 @@ function IntakeReleaseDialog({ rootId, seriesKey, sources, metadataId, onSignedO
           : value && value !== defaultRelease ? { fileId, contentId, choice: 'existing', releaseId: value }
           : { fileId, contentId, choice: defaultRelease };
       });
-      const response = await fetch(endpoint, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(endpoint, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ metadataId, choices }),
       });
       if (response.status === 401) return onSignedOut();

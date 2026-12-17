@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { useToast } from './Toast';
 
 export type Appearance = { theme: 'yomi' | 'ink' | 'paper'; accent: 'default' | 'mint' | 'coral' };
@@ -38,8 +38,8 @@ export function useAppearance(signedIn: boolean, onSignedOut: () => void) {
     saveRevision.current += 1;
     setSaving(true);
     try {
-      const response = await fetch(url, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(url, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(change),
       });
       if (response.status === 401) return onSignedOut();

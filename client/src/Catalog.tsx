@@ -1,7 +1,7 @@
 import { FolderCog, Pause, Play, ScanSearch, Square } from 'lucide-react';
 import { lazy, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { IntakeTransfer } from './BatchOrganizer';
 import { CatalogInventory, SeriesPage } from './CatalogInventory';
 import { availableIntakeDestinations, hasPendingScanLookups, organizeToolsHref, ROOTS_URL, scanIsActive } from './library';
@@ -124,8 +124,8 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
     setScanPending(true);
     try {
       const suffix = action === 'quick' || action === 'full' ? `?full=${action === 'full'}` : '/' + action;
-      const response = await fetch(`${ROOTS_URL}/${rootId}/scan${suffix}`, {
-        method: 'POST', headers: { 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(`${ROOTS_URL}/${rootId}/scan${suffix}`, {
+        method: 'POST',
       });
       if (response.status === 401) return onSignedOut();
       setRefresh(value => value + 1);

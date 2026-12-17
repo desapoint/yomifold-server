@@ -1,7 +1,7 @@
 import { ClipboardCheck } from 'lucide-react';
 import { useToast } from './Toast';
 import { useEffect, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import type { SeriesLocation } from './library';
 import { Button, Modal } from './ui';
 
@@ -64,8 +64,8 @@ function DecisionDialog({ rootId, seriesKey, version, onSignedOut, onChanged, on
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(`${url}/${finding.kind}`, { method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(`${url}/${finding.kind}`, { method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fingerprint: finding.fingerprint, latest: finding.latest, decision, note }),
       });
       if (response.status === 401) return onSignedOut();

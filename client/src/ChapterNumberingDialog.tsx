@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
 
@@ -50,8 +50,8 @@ export function ChapterNumberingDialog({ endpoint, onClose, onSignedOut }: {
     if (!preview?.revision || busy) return;
     setBusy(true);
     try {
-      const response = await fetch(endpoint, { method: 'PUT', headers: {
-        'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+      const response = await csrfFetch(endpoint, { method: 'PUT', headers: {
+        'Content-Type': 'application/json',
       }, body: JSON.stringify({ revision: preview.revision, scheme, operationId: preview.operationId }) });
       if (response.status === 401) { onSignedOut(); return; }
       if (response.status === 409) {

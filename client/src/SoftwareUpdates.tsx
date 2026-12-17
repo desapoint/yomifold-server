@@ -2,7 +2,7 @@ import { Download, ExternalLink, FileText, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import Markdown from 'markdown-to-jsx';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { Select } from './Select';
 import { usePersistentToast, useToast } from './Toast';
 import { ActionLink, Button, Modal, ModalFooter, SectionHeader } from './ui';
@@ -145,9 +145,9 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
     if (!configuration) return;
     setActivity('saving');
     try {
-      const response = await fetch(url + '/channel', {
+      const response = await csrfFetch(url + '/channel', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ channel }),
       });
       if (response.status === 401) return onSignedOut();
@@ -187,9 +187,9 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
     updateRequest.current = request;
     setActivity('installing');
     try {
-      const response = await fetch(url + '/install', {
+      const response = await csrfFetch(url + '/install', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tag }),
         signal: request.signal,
       });

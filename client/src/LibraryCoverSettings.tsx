@@ -1,7 +1,7 @@
 import { Check, Eye, Hourglass, LayoutGrid } from 'lucide-react';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { useToast } from './Toast';
 import { RangeSlider } from './ui';
 
@@ -48,13 +48,12 @@ export function CoverDensity({ columns, visible, onChange, onSignedOut }: {
     if (saving.current) return;
     saving.current = true;
     try {
-      const token = await getCsrfToken();
       while (requested.current !== null) {
         const coverColumns = requested.current;
         requested.current = null;
-        const response = await fetch(preferencesUrl, {
+        const response = await csrfFetch(preferencesUrl, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ coverColumns }),
           keepalive: true,
         });

@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Copy, Focus, GripVertical, Image, Maximize2, Minimize2, Pencil, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { SelectionCheckbox, selectionBetween } from './InventorySelection';
 import { itemLabel, SourceTree, StructureTree } from './ReleaseMappingTrees';
 import { seriesReaderHref } from './library';
@@ -332,8 +332,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const checkedRanges = sourceRanges(selectedFile, [...checkedSourcePages].map(Number).sort((a, b) => a - b));
   const placementRanges = checkedRanges.length ? checkedRanges : validRange ? [sourceRange] : [];
 
-  async function request<T>(path: string, init?: RequestInit) {
-    const response = await fetch(path, init);
+  async function request<T>(path: string, mutation?: RequestInit & { method: string }) {
+    const response = mutation ? await csrfFetch(path, mutation) : await fetch(path);
     if (response.status === 401) onSignedOut();
     if (!response.ok) {
       const failure = await response.json().catch(() => null) as { message?: string } | null;
@@ -601,7 +601,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     setError('');
     try {
       const coverage = await request<ReleaseOverview>(`${url}/${selected}/overview`, { method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ revision, layout }) });
       setDraftReport({ layout, overview: coverage });
     } catch (failure) { failed(failure); } finally { setCheckingDraft(false); }
@@ -820,7 +820,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
         return { ...range, contentId: file.contentId, manifest: books[range.fileId]?.manifestFingerprint };
       });
       const result = await request<MappingResult>(`${url}/auto-map`, { method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ layout, sources, destination: operation.destination, reviewed }) });
       setAutoMapResult(result);
       if (!reviewed && result.issues.some(issue => issue.canReview)) {
@@ -927,7 +927,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     setError('');
     try {
       const editions = await request<Edition[]>(url, { method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(changed.map(([id, draft]) => ({ id, layout: draft.current, revision: draft.revision }))) });
       setDrafts(current => {
         const next = { ...current };
@@ -986,8 +986,8 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     setSaving(true);
     setError('');
     try {
-      const response = await fetch(url + '/mihon', { method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(url + '/mihon', { method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ export: mihon.releaseId ? mihon : null }) });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {

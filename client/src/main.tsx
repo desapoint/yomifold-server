@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAppearance } from './appearance';
-import { getCsrfToken } from './api';
+import { clearCsrfToken, csrfFetch, csrfSessionChanged } from './api';
 import { installProviderPresentation, type ProviderPresentation } from './providerPresentation';
 import { migrateHashBookmark, navigate, useWebLocation, webPath } from './navigation';
 import { PageSizeProvider } from './PageSize';
@@ -42,14 +42,13 @@ function leaveSetup() {
 }
 
 async function changeSession(method: 'POST' | 'DELETE', password?: string) {
-  const headers = new Headers({ 'X-CSRF-Token': await getCsrfToken() });
-  if (method === 'POST') headers.set('Content-Type', 'application/json');
-
-  return fetch('/api/session', {
+  const response = await csrfFetch('/api/session', {
     method,
-    headers,
+    headers: method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
     body: method === 'POST' ? JSON.stringify({ password }) : undefined,
   });
+  if (response.ok) csrfSessionChanged();
+  return response;
 }
 
 function App() {
@@ -60,7 +59,10 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const notify = useToast();
-  const returnToSignIn = useCallback(() => setConnection('signed-out'), []);
+  const returnToSignIn = useCallback(() => {
+    clearCsrfToken();
+    setConnection('signed-out');
+  }, []);
   const signedIn = typeof connection === 'object' && 'id' in connection;
   const { appearance, saving: appearanceSaving, refreshAppearance, saveAppearance } = useAppearance(signedIn, returnToSignIn);
   usePersistentToast('server-connection', 'error', serverUnavailable === false ? null : serverUnavailable && 'Could not reach the server. Retrying…');
@@ -144,7 +146,7 @@ function App() {
     try {
       const response = await changeSession('DELETE');
       if (response.ok || response.status === 401) {
-        setConnection('signed-out');
+        returnToSignIn();
       } else {
         notify('error', 'The server could not sign you out. Try again.');
       }

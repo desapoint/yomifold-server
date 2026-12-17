@@ -1,6 +1,6 @@
 import { ExternalLink, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { ROOTS_URL } from './library';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { reviewProviderLinks } from './MetadataSearch';
@@ -32,8 +32,8 @@ export function SeriesProviderLinks({ rootId, seriesKey, title, onSignedOut, onC
   }, [url, onSignedOut, readOnly]);
 
   async function applyEdits(edits: ProviderLinkEdit[]) {
-    const response = await fetch(url, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    const response = await csrfFetch(url, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ edits }),
     });
     if (response.status === 401) return onSignedOut();

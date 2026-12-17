@@ -130,6 +130,8 @@ Windows: installer/portable proposal, AppData config, chosen roots, loopback def
 
 ## Safety
 
+The WebUI keeps the antiforgery request token in memory and shares one pending token request within a tab. Sign-in and sign-out clear the token across open tabs on the same origin. A validation or authorization rejection clears its token for the next action. The server validates each protected request, and retries remain explicit user actions.
+
 Preview adoption and rename, opt in each managed root, and verify staging before no-clobber publication. Protect hardlinks and page provenance with durable jobs. Reject traversal, oversized resources and symlink escapes. Missing and unexpectedly empty mounts fence mutations. Require consistent database, config and identity backups and rehearsal for incompatible upgrades. Run non-root where supported, use scoped auth and CSRF/host validation, protect secrets, mask logs, validate outbound URLs and enforce source limits. Review licenses before using external data, models or code. [Upgrade recovery](UPGRADE-RECOVERY.md)
 
 ## Pass 7 packaging constraints

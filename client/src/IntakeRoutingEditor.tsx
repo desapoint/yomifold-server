@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, Plus, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { intakeTargetFor, ROOTS_URL } from './library';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
@@ -62,8 +62,8 @@ export function IntakeRoutingEditor({ source, folders, onSignedOut, onClose, onS
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(url, { method: 'PUT', headers: {
-        'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+      const response = await csrfFetch(url, { method: 'PUT', headers: {
+        'Content-Type': 'application/json',
       }, body: JSON.stringify({ rules: rules.map(({ field, value, destination }) => ({ field, value, destination })) }) });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {

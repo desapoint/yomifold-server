@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { ROOTS_URL } from './library';
 import { coverageChange, coverageLabels, coverageTarget } from './fileCoverage';
 import type { CoverageChange, CoverageFields, CoverageFile } from './fileCoverage';
@@ -8,8 +8,8 @@ import { Button, Modal, ModalFooter } from './ui';
 
 export async function saveCoverageChanges(rootId: string, published: boolean, changes: CoverageChange[],
   onSignedOut: () => void) {
-  const response = await fetch(`${ROOTS_URL}/${rootId}/file-coverage?published=${published}`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+  const response = await csrfFetch(`${ROOTS_URL}/${rootId}/file-coverage?published=${published}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ changes }),
   });
   if (response.status === 401) { onSignedOut(); return false; }

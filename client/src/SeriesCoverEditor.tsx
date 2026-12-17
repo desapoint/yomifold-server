@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useToast } from './Toast';
 import { FileUpload } from './FileUpload';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { SeriesCoverPicker } from './SeriesCoverPicker';
 import type { CoverPickerProps } from './SeriesCoverPicker';
 import { Button, ModalFooter } from './ui';
@@ -22,8 +22,7 @@ export function SeriesCoverEditor({ allowUpload = true, pinActions = false, ...p
   async function uploadCover(image: File) {
     setBusy(true);
     try {
-      const headers = { 'X-CSRF-Token': await getCsrfToken() };
-      const response = await fetch(url + '/cover-upload' + scope, { method: 'PUT', headers, body: image });
+      const response = await csrfFetch(url + '/cover-upload' + scope, { method: 'PUT', body: image });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;

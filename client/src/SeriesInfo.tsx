@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import { IntakeReleaseButton } from './IntakeReleaseAssignments';
 import type { ComparisonFile } from './MetadataComparison';
-import { getCsrfToken, metadataProviderRoutes } from './api';
+import { csrfFetch, metadataProviderRoutes } from './api';
 import { attachExistingSeries, SavedSeriesRows, searchSavedSeries } from './LibraryAssociation';
 import type { SavedSeriesMatch, SavedSeriesPage } from './LibraryAssociation';
 import { usePageSize } from './PageSize';
@@ -366,8 +366,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     const request = new AbortController();
     const validate = async () => {
       try {
-        const response = await fetch(url + '/provider-links/validate?published=' + published, {
-          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        const response = await csrfFetch(url + '/provider-links/validate?published=' + published, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: validationKey, signal: request.signal,
         });
         if (response.status === 401) { onValidationSignedOut(); return; }
@@ -1150,8 +1150,8 @@ async function metadataResponse(response: Response, onSignedOut: () => void, fal
 export async function saveMetadata(props: Pick<EditorProps, 'rootId' | 'seriesKey' | 'onSignedOut' | 'published' | 'reviewFiles' | 'importRevision' | 'draftRevision'> & {
   releaseBatch?: string;
 }, body: object) {
-  const response = await fetch(metadataUrl(props) + '/metadata' + (props.published ? '?published=true' : ''), {
-    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+  const response = await csrfFetch(metadataUrl(props) + '/metadata' + (props.published ? '?published=true' : ''), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...body, reviewFiles: props.reviewFiles, importRevision: props.importRevision, draftRevision: props.draftRevision,
       releaseBatch: props.releaseBatch }),
   });

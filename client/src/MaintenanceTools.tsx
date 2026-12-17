@@ -1,7 +1,7 @@
 import { Image, RotateCcw, ScanSearch } from 'lucide-react';
 import { useToast } from './Toast';
 import { useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { formatSize, scanIsActive } from './library';
 import type { LibraryRoot } from './library';
 import { MaintenanceResets } from './MaintenanceResets';
@@ -33,8 +33,8 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
   const scanActive = roots?.some(scanIsActive);
 
   async function request<T>(suffix: string, body: object) {
-    const response = await fetch('/api/maintenance/' + suffix, { method: 'POST', headers: {
-      'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+    const response = await csrfFetch('/api/maintenance/' + suffix, { method: 'POST', headers: {
+      'Content-Type': 'application/json',
     }, body: JSON.stringify(body) });
     if (response.status === 401) {
       onSignedOut();

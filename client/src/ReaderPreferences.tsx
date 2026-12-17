@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { Select } from './Select';
 import { Button, RangeSlider, SectionHeader, SegmentedControl } from './ui';
@@ -109,9 +109,9 @@ function withoutZoom({ zoom: _legacyZoom, ...settings }: ReaderSettings & { zoom
 
 export function putReaderPreferences(url: string, body: ReaderSettings | { settings: ReaderSettings | null; profile?: ReaderProfileChoice }) {
   const preferences = 'settings' in body ? { ...body, settings: body.settings && withoutZoom(body.settings) } : withoutZoom(body);
-  return getCsrfToken().then(token => fetch(url, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify(preferences),
-  }));
+  return csrfFetch(url, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(preferences),
+  });
 }
 
 export function ReaderPreferenceFields({ settings, onChange, disabled = false }: {

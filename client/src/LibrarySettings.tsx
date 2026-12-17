@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { FolderField } from './FolderField';
 import { IntakeNamingEditor } from './IntakeNamingEditor';
 import { IntakeRoutingEditor } from './IntakeRoutingEditor';
@@ -45,9 +45,9 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(id ? `${ROOTS_URL}/${id}` : ROOTS_URL, {
+      const response = await csrfFetch(id ? `${ROOTS_URL}/${id}` : ROOTS_URL, {
         method,
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: body && JSON.stringify(body),
       });
       if (response.status === 401) return onSignedOut();
@@ -77,9 +77,9 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(`${ROOTS_URL}/${routing.id}/intake-target`, {
+      const response = await csrfFetch(`${ROOTS_URL}/${routing.id}/intake-target`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ targetRoot: targetRoot || null }),
       });
       if (response.status === 401) return onSignedOut();

@@ -5,7 +5,7 @@ import type { FormEvent } from 'react';
 import { cachedGroupMetadata } from './MetadataSearch';
 import { coverForMetadata } from './SeriesCoverPicker';
 import type { CoverChoice } from './SeriesCoverPicker';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { attachExistingSeries, SavedSeriesRows, type SavedSeriesMatch } from './LibraryAssociation';
 import { FileInventory, PageControls, useInventoryPage } from './CatalogInventory';
 import type { LibraryRoot } from './library';
@@ -214,8 +214,8 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
 }
 
 async function post<T>(url: string, body: object, onSignedOut: () => void) {
-  const response = await fetch(url, { method: 'POST', headers: {
-    'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+  const response = await csrfFetch(url, { method: 'POST', headers: {
+    'Content-Type': 'application/json',
   }, body: JSON.stringify(body) });
   if (response.status === 401) {
     onSignedOut();

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { Select } from './Select';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
@@ -58,8 +58,8 @@ function AlternativeDialog({ rootId, fileId, onSignedOut, onChanged, close }: Pr
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(url, { method: 'PUT', headers: {
-        'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+      const response = await csrfFetch(url, { method: 'PUT', headers: {
+        'Content-Type': 'application/json',
       }, body: JSON.stringify({ revision: review.revision, reason: keep ? reason : null, note: keep ? note.trim() : null }) });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
