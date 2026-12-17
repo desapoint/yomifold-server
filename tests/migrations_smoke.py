@@ -523,6 +523,11 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
         ("root-file", root_a, "Kaiju No. 8.cbz", "cbz", None, None, None),
         ("bad", root_a, "../unresolved.cbz", "cbz", None, None, None),
     ]
+    preserved_queries = {table: f"SELECT * FROM {table} ORDER BY 1"
+                         for table in ("library_file", "library_content", "library_root", "file_association_review")}
+    preserved_queries["library_folder"] = """
+        SELECT root_id, path, name, kind, managed, allow_deletion, import_revision FROM library_folder ORDER BY root_id
+        """
     with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
           closing(sqlite3.connect(data / "organizer.sqlite")) as db):
         source.backup(db)
@@ -557,8 +562,7 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
             VALUES ('manual', '3', '7', 'Saved chapter title', 'Saved chapter summary');
             """)
         db.commit()
-        preserved = {table: db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
-                     for table in ("library_file", "library_content", "library_root", "library_folder", "file_association_review")}
+        preserved = {table: db.execute(query).fetchall() for table, query in preserved_queries.items()}
 
     run_migrations(app, data)
     backup = verified_snapshot(data, 84, target_version)
@@ -567,7 +571,7 @@ def verify_structure_source_upgrade(app, fresh, data, target_version):
     with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
         db.execute("PRAGMA foreign_keys = ON")
         for table, rows in preserved.items():
-            assert db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall() == rows, table
+            assert db.execute(preserved_queries[table]).fetchall() == rows, table
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("""
             SELECT id, total_volumes, json_extract(field_origins, '$.volumes.Source'), json_extract(provider_details, '$.FinalVolumeLabel')
