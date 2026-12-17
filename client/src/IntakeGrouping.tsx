@@ -1,6 +1,6 @@
 import { Group } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import type { Series } from './CatalogInventory';
 import { CoverageFieldInputs, CoverageHelp } from './FileCoverageEditor';
 import { coverageValues } from './fileCoverage';
@@ -51,8 +51,8 @@ export function IntakeChanges({ rootId, version, onSignedOut }: {
   async function dismiss(change: IntakeChange) {
     setPending(change.id);
     try {
-      const response = await fetch(`${url}/${change.id}?state=${change.state}`, {
-        method: 'DELETE', headers: { 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(`${url}/${change.id}?state=${change.state}`, {
+        method: 'DELETE',
       });
       if (response.status === 401) return onSignedOut();
       if (response.status === 409) {
@@ -143,7 +143,6 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
     setBusy(true);
     try {
       const manualTags = confirm && !target && !libraryTarget ? tagsFromDraft(tags) : [];
-      const token = await getCsrfToken();
       const group = { seriesKeys: series.map(item => item.key), reviewFiles: reviewed, title: libraryTarget?.title ?? title.trim(), kind,
         targetSeriesKey: target?.key, libraryWorkId: libraryTarget?.id, confirm: publish,
         draftSource: draftSource ? { seriesKey: draftSource.seriesKey, revision: draftSource.revision } : undefined,
@@ -151,9 +150,9 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, libraryTa
           revision: pendingMatch.cachedSuggestion.revision, reference: pendingMatch.references[0] } : undefined,
         tags: manualTags.length > 0 ? manualTags : undefined };
       const send = async (options: { previewNumbering?: true; numbering?: NumberingEdit[] }) => {
-        const response = await fetch(ROOTS_URL + '/' + rootId + '/group-series', {
+        const response = await csrfFetch(ROOTS_URL + '/' + rootId + '/group-series', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...group, ...options }),
         });
         if (response.status === 401) { onSignedOut(); return null; }

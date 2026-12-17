@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken, metadataProviderRoutes } from './api';
+import { csrfFetch, metadataProviderRoutes } from './api';
 import { Button, Modal, SearchField } from './ui';
 
 type DialogProps = { provider: { id: string; label: string }; onSignedOut: () => void; onClose: () => void };
@@ -20,9 +20,9 @@ export function GalleryMetadataDialog({ provider, onSignedOut, onClose }: Dialog
     setError('');
     setGallery(undefined);
     try {
-      const response = await fetch(metadataProviderRoutes.gallery(provider.id), {
+      const response = await csrfFetch(metadataProviderRoutes.gallery(provider.id), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: url.trim() }),
       });
       if (response.status === 401) return onSignedOut();

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, SectionHeader } from './ui';
 
@@ -28,7 +28,7 @@ export function ReaderAccessSettings({ onSignedOut }: { onSignedOut: () => void 
   async function update(method: 'POST' | 'DELETE') {
     setBusy(true);
     try {
-      const response = await fetch(tokenUrl, { method, headers: { 'X-CSRF-Token': await getCsrfToken() } });
+      const response = await csrfFetch(tokenUrl, { method });
       if (response.status === 401) return onSignedOut();
       if (response.status === 409) {
         setConfigured(true);

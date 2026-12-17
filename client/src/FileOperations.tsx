@@ -1,7 +1,7 @@
 import { ArrowRightLeft, History } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { formatSize, seriesHref } from './library';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
@@ -18,7 +18,7 @@ const stateLabel: Record<Operation['state'], string> = {
 };
 
 export async function postFileOperation<T = Operation>(path: string, onSignedOut: () => void, body?: object) {
-  const response = await fetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+  const response = await csrfFetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined });
   if (response.status === 401) {
     onSignedOut();

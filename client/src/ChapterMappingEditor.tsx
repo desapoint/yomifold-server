@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { ROOTS_URL, seriesReaderHref } from './library';
 import { useToast } from './Toast';
@@ -34,8 +34,8 @@ export function ChapterIdentityReview({ rootId, seriesKey, published, version, o
   const currentVersion = `${version}:${revision}`;
 
   async function send(endpoint: string, method: 'POST' | 'PUT', change: object) {
-    const response = await fetch(endpoint + '?' + new URLSearchParams(query), { method, headers: {
-      'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+    const response = await csrfFetch(endpoint + '?' + new URLSearchParams(query), { method, headers: {
+      'Content-Type': 'application/json',
     }, body: JSON.stringify(change) });
     if (response.status === 401) {
       onSignedOut();

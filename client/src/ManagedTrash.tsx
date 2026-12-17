@@ -1,6 +1,6 @@
 import { History, Shield, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { postFileOperation } from './FileOperations';
 import type { Operation } from './FileOperations';
@@ -123,8 +123,8 @@ function TrashSettings({ entry, close, onSaved, onSignedOut }: {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(`${url}/${entry.id}`, { method: 'PUT', headers: {
-        'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+      const response = await csrfFetch(`${url}/${entry.id}`, { method: 'PUT', headers: {
+        'Content-Type': 'application/json',
       }, body: JSON.stringify({ revision: entry.revision, protected: protectedEntry, retentionDays }) });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {

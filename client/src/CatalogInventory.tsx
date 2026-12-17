@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { BatchOrganizer } from './BatchOrganizer';
 import { BulkCoverageRow, useBulkFileCoverage } from './BulkFileCoverage';
 import type { FileCoverageState } from './BulkFileCoverage';
@@ -261,9 +261,9 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake, in
   async function confirm() {
     setBusy(true);
     try {
-      const response = await fetch(`${ROOTS_URL}/${rootId}/series/${file.seriesKey}/association`, {
+      const response = await csrfFetch(`${ROOTS_URL}/${rootId}/series/${file.seriesKey}/association`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fileId: file.id, contentId: file.contentId }),
       });
       if (response.status === 401) return onSignedOut();
@@ -301,9 +301,9 @@ function SplitIntakeFile({ rootId, file, onSignedOut, onChange }: {
     if (!reviewed) return;
     setBusy(true);
     try {
-      const response = await fetch(`${ROOTS_URL}/${rootId}/series/${reviewed.seriesKey}/split-file`, {
+      const response = await csrfFetch(`${ROOTS_URL}/${rootId}/series/${reviewed.seriesKey}/split-file`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fileId: reviewed.id, contentId: reviewed.contentId }),
       });
       if (response.status === 401) return onSignedOut();
@@ -953,8 +953,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   async function refreshProgress() {
     setRefreshingProgress(true);
     try {
-      const response = await fetch(seriesUrl + '/metadata/refresh-progress?published=' + published,
-        { method: 'POST', headers: { 'X-CSRF-Token': await getCsrfToken() } });
+      const response = await csrfFetch(seriesUrl + '/metadata/refresh-progress?published=' + published, { method: 'POST' });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;
@@ -1158,8 +1157,8 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
     if (importRevision === undefined) return false;
     version.current++;
     try {
-      const response = await fetch(`${url}/${key}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(`${url}/${key}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ importRevision, revision, draft }),
       });
       if (response.status === 401) { onSignedOut(); return false; }

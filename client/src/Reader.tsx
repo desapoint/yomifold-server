@@ -1,6 +1,6 @@
 import { ArrowLeft, BookOpen, Eye, EyeOff, Info, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { formatSize, pageCountLabel, ROOTS_URL, seriesReaderHref } from './library';
 import type { ReaderReleaseContext } from './library';
 import { ReaderCanvas } from './ReaderCanvas';
@@ -597,8 +597,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     current.saving = true;
     if (active.current) redraw();
     try {
-      const response = await fetch(readerEndpoint(current, 'progress'), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(readerEndpoint(current, 'progress'), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...update, expectedManifest: current.book.manifestFingerprint }),
       });
       if (response.status === 401) {

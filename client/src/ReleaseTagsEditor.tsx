@@ -1,7 +1,7 @@
 import { FileSearch, RotateCcw, Tags } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import type { useInventorySelection } from './InventorySelection';
 import { Select } from './Select';
 import { useToast } from './Toast';
@@ -202,10 +202,8 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
-      const token = await getCsrfToken();
-      if (controller.signal.aborted) return;
-      const response = await fetch(`${url}/batch-preview`, { signal: controller.signal, method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token }, body: selection });
+      const response = await csrfFetch(`${url}/batch-preview`, { signal: controller.signal, method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: selection });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error('Could not load the selected files. Reopen the editor to review the current selection.');
       const preview = await response.json() as SelectedRelease[];
@@ -233,9 +231,9 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
     setFindingEvidence(true);
     setError('');
     try {
-      const response = await fetch(`${url}/batch-preview`, { method: 'POST',
+      const response = await csrfFetch(`${url}/batch-preview`, { method: 'POST',
         signal: request.signal,
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fileIds, includeEvidence: true }) });
       if (response.status === 401) return onSignedOut();
       if (response.status === 409) setStale(true);
@@ -274,8 +272,8 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(`${url}/batch`, { method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(`${url}/batch`, { method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ changes, recordEvidence: !!evidence?.some(file => file.evidence?.length), targets: files.map(({ fileId, contentId, relativePath, tags }) =>
           ({ fileId, contentId, relativePath, revision: tags.revision })) }) });
       if (response.status === 401) return onSignedOut();
@@ -426,8 +424,8 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(url, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(url, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...release.tags, contentId: release.contentId, recordEvidence: !!evidence?.length }),
       });
       if (response.status === 401) return onSignedOut();

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { formatSize } from './library';
 import { Button, SectionHeader } from './ui';
 import { useToast } from './Toast';
@@ -23,10 +23,12 @@ export function MaintenanceStorage({ onSignedOut }: { onSignedOut: () => void })
     setPending(true);
     setFailed(false);
     try {
-      const response = await fetch('/api/maintenance/' + (save ? 'backup-retention' : 'storage'), save ? {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ keepDays: Number(days) }),
-      } : undefined);
+      const response = save
+        ? await csrfFetch('/api/maintenance/backup-retention', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ keepDays: Number(days) }),
+        })
+        : await fetch('/api/maintenance/storage');
       if (response.status === 401) { onSignedOut(); return; }
       if (!response.ok) throw new Error('Could not read or save maintenance storage.');
       const report = await response.json() as Storage;

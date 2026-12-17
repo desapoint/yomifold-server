@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, ChevronRight, Eye, EyeOff, FileArchive, Folder, ListOrdered, Pencil, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { isReadableArchive } from './library';
 import { planPageInsertion, planPageRenumbering } from './pageReviewNumbering';
 import { canonicalNumericLabel, comparePublicationLabels } from './publicationLabelOrder';
@@ -525,8 +525,8 @@ export function SimplePageMapping({ url, release, layout, files, initialFile, in
     setSaving(file.id);
     setErrors(prior => ({ ...prior, save: '' }));
     try {
-      const response = await fetch(`${url}/${release}/simple-edit`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': await getCsrfToken() },
+      const response = await csrfFetch(`${url}/${release}/simple-edit`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ layout: draft, file: file.id, content: file.contentId, manifest: archive.review.manifest,
           index, action, last, label, volume: volumeOf(file) }),
       });

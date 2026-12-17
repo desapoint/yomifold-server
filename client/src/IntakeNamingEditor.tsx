@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { ROOTS_URL } from './library';
 import { Select } from './Select';
 import { useToast } from './Toast';
@@ -107,8 +107,8 @@ export function IntakeNamingEditor({ rootId, title, onSignedOut, onClose, onSave
     setError('');
     setBusy(true);
     try {
-      const response = await fetch(url, { method: 'PUT', headers: {
-        'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+      const response = await csrfFetch(url, { method: 'PUT', headers: {
+        'Content-Type': 'application/json',
       }, body: JSON.stringify({ blocks: draft.map(item => item.block) }) });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error(await namingError(response, 'Could not save the naming pattern.'));

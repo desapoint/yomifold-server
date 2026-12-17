@@ -1,7 +1,7 @@
 import { Link2, Search } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { linkedSeriesAction } from './library';
 import { SavedSeriesRows, type SavedSeriesMatch } from './LibraryAssociation';
@@ -132,7 +132,7 @@ function AssociationMatches({ search, busy, onSignedOut, onChoose }: {
 }
 
 async function write(url: string, method: 'POST' | 'PUT', body: object) {
-  return await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() }, body: JSON.stringify(body) });
+  return await csrfFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
 
 async function ensureSuccess(response: Response) {

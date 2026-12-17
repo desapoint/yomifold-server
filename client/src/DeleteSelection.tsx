@@ -1,6 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { formatSize } from './library';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
@@ -42,10 +42,8 @@ export function DeleteSelectionDialog({ rootId, selection, title, onSignedOut, o
   useEffect(() => {
     const abort = new AbortController();
     async function load() {
-      const token = await getCsrfToken();
-      if (abort.signal.aborted) return;
-      const response = await fetch(url + '/preview', {
-        method: 'POST', signal: abort.signal, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token }, body,
+      const response = await csrfFetch(url + '/preview', {
+        method: 'POST', signal: abort.signal, headers: { 'Content-Type': 'application/json' }, body,
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
@@ -66,8 +64,8 @@ export function DeleteSelectionDialog({ rootId, selection, title, onSignedOut, o
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(url + '/apply', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(url + '/apply', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...selection, revision: preview.revision }),
       });
       if (response.status === 401) return onSignedOut();

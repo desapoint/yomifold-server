@@ -1,6 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { formatSize } from './library';
 import { Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
@@ -42,8 +42,8 @@ export function ReleaseDeletionDialog({ endpoint, revision, onClose, onSignedOut
     if (!preview || !canDelete || busy) return;
     setBusy(true);
     try {
-      const response = await fetch(endpoint, { method: 'POST', headers: {
-        'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+      const response = await csrfFetch(endpoint, { method: 'POST', headers: {
+        'Content-Type': 'application/json',
       }, body: JSON.stringify({ token: preview.token, removeFiles: mode === 'files' }) });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {

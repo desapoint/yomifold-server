@@ -1,4 +1,4 @@
-import { getCsrfToken, metadataProviderRoutes } from './api';
+import { csrfFetch, metadataProviderRoutes } from './api';
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
@@ -275,8 +275,8 @@ export async function prepareProviderReview(url: string, published: boolean, can
   const references = candidates.map(({ provider, id }) => ({ provider, id }));
   const lead = references[0];
   if (!lead) throw new Error('Choose a metadata source.');
-  const response = await fetch(url + '/metadata/compose?published=' + published + (display ? '&display=true' : ''), {
-    method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+  const response = await csrfFetch(url + '/metadata/compose?published=' + published + (display ? '&display=true' : ''), {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ lead, candidates: references, mode, combineLists, ordered,
       suggestionRevision: cached?.revision, automaticOnly: cached?.automaticOnly, ...extension }),
   });
@@ -295,9 +295,9 @@ export async function prepareProviderReview(url: string, published: boolean, can
 export async function readProviderValues(url: string, published: boolean, link: ProviderIdentity, onSignedOut: () => void,
   refresh = false, signal?: AbortSignal): Promise<ProviderReview | null> {
   const listing = `${url}/metadata/provider-values/${encodeURIComponent(link.provider)}/${encodeURIComponent(link.id)}`;
-  const response = await fetch(`${listing}${refresh ? '/refresh' : ''}?published=${published}`, refresh ? {
-    method: 'POST', signal, headers: { 'X-CSRF-Token': await getCsrfToken() },
-  } : { signal });
+  const response = refresh
+    ? await csrfFetch(`${listing}/refresh?published=${published}`, { method: 'POST', signal })
+    : await fetch(`${listing}?published=${published}`, { signal });
   if (response.status === 401) { onSignedOut(); return null; }
   if (response.status === 204) return null;
   if (!response.ok) {
@@ -308,8 +308,8 @@ export async function readProviderValues(url: string, published: boolean, link: 
 }
 
 export async function reviewProviderLinks(url: string, published: boolean, lead: MetadataCandidate, candidates: ProviderIdentity[], onSignedOut: () => void) {
-  const response = await fetch(`${url}/metadata/review-provider-links?published=${published}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+  const response = await csrfFetch(`${url}/metadata/review-provider-links?published=${published}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ lead: { provider: lead.provider, id: lead.id }, candidates }),
   });
   if (response.status === 401) { onSignedOut(); return null; }

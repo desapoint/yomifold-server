@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { MetadataCandidateReview } from './MetadataCandidateReview';
 import type { CandidateReview } from './MetadataCandidateReview';
 import { MetadataSuggestionMenu } from './MetadataSuggestionMenu';
-import { getCsrfToken, metadataProviderRoutes } from './api';
+import { metadataProviderRoutes } from './api';
 import { attachExistingSeries, libraryCover, libraryMetadata, type SavedSeriesMatch } from './LibraryAssociation';
 import type { Series } from './CatalogInventory';
 import { cachedGroupMetadata, prepareProviderReview, providerNames } from './MetadataSearch';
@@ -457,7 +457,6 @@ export function IntakeCoverActions({ series, reviewFor, onSignedOut, onSaved, on
 
   async function apply(source: IntakeCoverSource) {
     onChangeActive(source);
-    let token: string | undefined;
     let applied = 0;
     let saved = 0;
     const errors: string[] = [];
@@ -479,8 +478,7 @@ export function IntakeCoverActions({ series, reviewFor, onSignedOut, onSaved, on
             if (await onCoverDraftChange(item.key, choice) !== false) applied++;
             continue;
           }
-          token ??= await getCsrfToken();
-          const response = await saveSeriesCoverPreference(seriesCoverUrl(item.rootId, item.key), choice, token, true);
+          const response = await saveSeriesCoverPreference(seriesCoverUrl(item.rootId, item.key), choice, true);
           if (response.status === 401) { onSignedOut(); break; }
           if (!response.ok) {
             const failure = await response.json().catch(() => null) as { message?: string } | null;

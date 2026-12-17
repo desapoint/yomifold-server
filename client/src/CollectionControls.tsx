@@ -1,7 +1,7 @@
 import { Plus, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { Select } from './Select';
 import { TagPicker } from './TagPicker';
 import { Button, Modal, ModalFooter, SearchField } from './ui';
@@ -14,8 +14,8 @@ export type Collection = { id: string; name: string; filters: CollectionFilters 
 export const emptyFilters: CollectionFilters = { search: '', coverOnly: false, includeTags: [], excludeTags: [] };
 
 export async function collectionRequest(url: string, method: string, onSignedOut: () => void, data?: object) {
-  const response = await fetch(url, { method, headers: {
-    'X-CSRF-Token': await getCsrfToken(), 'Content-Type': 'application/json',
+  const response = await csrfFetch(url, { method, headers: {
+    'Content-Type': 'application/json',
   }, body: data === undefined ? undefined : JSON.stringify(data) });
   if (response.status === 401) onSignedOut();
   if (!response.ok) {

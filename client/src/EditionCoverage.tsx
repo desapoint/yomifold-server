@@ -1,7 +1,7 @@
 import { BookOpen, Check, Files, Layers, Link2, ListOrdered, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { comparePublicationLabels } from './publicationLabelOrder.ts';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { DeleteSelectionAction } from './DeleteSelection';
@@ -106,8 +106,8 @@ function useSeriesList<T>(url: string, version: string, onSignedOut: () => void)
 }
 
 async function saveSeries(url: string, data: object, onSignedOut: () => void) {
-  const response = await fetch(url, { method: 'PUT', headers: {
-    'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+  const response = await csrfFetch(url, { method: 'PUT', headers: {
+    'Content-Type': 'application/json',
   }, body: JSON.stringify(data) });
   if (response.status === 401) onSignedOut();
   if (!response.ok) {
@@ -506,8 +506,8 @@ function ChapterDeclarationEditor({ url, onSignedOut, onChange, onClose, initial
         await saveSeries(url + '/chapter-declaration', { ...target, revision: preview.revision }, onSignedOut);
         onChange(); onClose();
       } else {
-        const response = await fetch(url + '/chapter-declaration/preview', { method: 'POST', headers: {
-          'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken(),
+        const response = await csrfFetch(url + '/chapter-declaration/preview', { method: 'POST', headers: {
+          'Content-Type': 'application/json',
         }, body: JSON.stringify(target) });
         if (response.status === 401) { onSignedOut(); return; }
         if (!response.ok) {
@@ -846,8 +846,8 @@ export function EditionCoverage({ url, version, onSignedOut, onChange, onBrowse,
     setRemoveError('');
     try {
       const params = new URLSearchParams({ revision: item.revision, published: String(!!published) });
-      const response = await fetch(`${endpoint}/${item.id}?${params}`, {
-        method: 'DELETE', headers: { 'X-CSRF-Token': await getCsrfToken() },
+      const response = await csrfFetch(`${endpoint}/${item.id}?${params}`, {
+        method: 'DELETE',
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {

@@ -1,7 +1,7 @@
 import { ImageIcon, RefreshCw } from 'lucide-react';
 import { useToast } from './Toast';
 import { useEffect, useRef, useState } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import { ROOTS_URL } from './library';
 import { providerNames, useProviderArtwork } from './MetadataSearch';
 import { usePageOffset } from './PageSize';
@@ -37,16 +37,16 @@ const card = 'grid min-w-0 auto-rows-min content-start justify-items-center gap-
 
 export const seriesCoverUrl = (rootId: string, seriesKey: string) => `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
 
-export function saveSeriesCoverPreference(url: string, choice: CoverChoice, token: string, published = false) {
-  const headers = { 'X-CSRF-Token': token };
+export function saveSeriesCoverPreference(url: string, choice: CoverChoice, published = false) {
+  const headers = { 'Content-Type': 'application/json' };
   if (choice.kind === 'provider') throw new Error('Save the metadata review to apply this cover.');
-  if (choice.kind === 'remote') return fetch(url + '/provider-covers', { method: 'PUT',
-    headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({provider: choice.source, id: choice.id}) });
-  return fetch(url + '/cover-preference?published=' + published, choice.kind === 'automatic'
-    ? { method: 'DELETE', headers }
+  if (choice.kind === 'remote') return csrfFetch(url + '/provider-covers', { method: 'PUT',
+    headers, body: JSON.stringify({provider: choice.source, id: choice.id}) });
+  return csrfFetch(url + '/cover-preference?published=' + published, choice.kind === 'automatic'
+    ? { method: 'DELETE' }
     : {
         method: 'PUT',
-        headers: { ...headers, 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ candidateId: choice.candidateId }),
       });
 }
@@ -199,8 +199,8 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     coverRequest.current = request;
     setChecking(true);
     try {
-      const response = await fetch(url + '/provider-covers/refresh',
-        {method: 'POST', headers: {'X-CSRF-Token': await getCsrfToken()}, signal: request.signal});
+      const response = await csrfFetch(url + '/provider-covers/refresh',
+        {method: 'POST', signal: request.signal});
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error('Could not check for updated covers.');
       const result = await response.json() as CoverCheck;
@@ -234,11 +234,10 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         notify('info', 'Cover choice saved to this review.');
         return;
       }
-      const token = await getCsrfToken();
       const response = reviewedRemote
-        ? await fetch(refreshUrl(reviewedRemote.cover.provider, reviewedRemote.cover.id), { method: 'PUT', headers: {'X-CSRF-Token': token, 'Content-Type': 'application/json'},
+        ? await csrfFetch(refreshUrl(reviewedRemote.cover.provider, reviewedRemote.cover.id), { method: 'PUT', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({revision: reviewedRemote.revision, digest: reviewedRemote.digest}) })
-        : await saveSeriesCoverPreference(url, selection, token, published);
+        : await saveSeriesCoverPreference(url, selection, published);
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;

@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
-import { getCsrfToken } from './api';
+import { csrfFetch } from './api';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
 import { Button, FormGroup, Modal, ModalFooter, SectionHeader } from './ui';
@@ -51,9 +51,9 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
   }, [onSignedOut]);
 
   async function post<T>(path: string, body: object) {
-    const response = await fetch(endpoint + path, {
+    const response = await csrfFetch(endpoint + path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (response.status === 401) {

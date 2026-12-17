@@ -1,6 +1,6 @@
 import { ArrowLeft, ChevronDown, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
-import { getCsrfToken, metadataProviderRoutes } from './api';
+import { csrfFetch, metadataProviderRoutes } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import { CoverImage, CoverPreview } from './SeriesCover';
@@ -126,8 +126,8 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     setSending(true);
     setError('');
     try {
-      const response = await fetch(url + path, { method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() }, body: JSON.stringify(data) });
+      const response = await csrfFetch(url + path, { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const issue = await response.json().catch(() => null) as { message?: string } | null;
