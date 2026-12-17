@@ -69,7 +69,7 @@ internal sealed partial class LibraryStore
     private static bool MatchesAttachmentDraftRevision(SqliteCommand command, string? revision)
     {
         command.CommandText = "SELECT revision FROM import_series_draft WHERE root_id = $root AND series_key = $series;";
-        return command.ExecuteScalar() as string == revision;
+        return command.ExecuteScalar() as string == (string.IsNullOrEmpty(revision) ? null : revision);
     }
 
     private static string? ValidateAttachmentFiles(SqliteCommand command, string metadataId, SeriesFileReview[]? files)

@@ -1110,22 +1110,33 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
   const [reviews, setReviews] = useState<IntakeReviewState>({});
   const [refresh, setRefresh] = useState(0);
   const version = useRef(0);
+  const draftTag = useRef<{ url: string; value: string } | undefined>(undefined);
   const notify = useToast();
   const url = `${ROOTS_URL}/${rootId}/import-drafts`;
 
   useEffect(() => {
     if (importRevision === undefined) return;
     const controller = new AbortController();
+    let polling = false;
     async function reload() {
+      if (polling) return;
+      polling = true;
       const current = version.current;
       try {
-        const response = await fetch(url, { signal: controller.signal });
+        const tag = draftTag.current;
+        const response = await fetch(url, { signal: controller.signal, cache: 'no-store',
+          headers: tag?.url === url ? { 'If-None-Match': tag.value } : undefined });
         if (response.status === 401) return onSignedOut();
-        if (!response.ok) return;
+        if (response.status === 304 || !response.ok) return;
         const next = await response.json() as IntakeReviewState;
-        if (!controller.signal.aborted && current === version.current) setReviews(next);
+        if (controller.signal.aborted || current !== version.current) return;
+        const value = response.headers.get('ETag');
+        draftTag.current = value ? { url, value } : undefined;
+        setReviews(next);
       } catch {
         // Keep the last server response until the next refresh.
+      } finally {
+        polling = false;
       }
     }
     void reload();
@@ -1133,13 +1144,13 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [url, importRevision, onSignedOut, refresh]);
 
-  async function persist(key: string, draft: IntakeReviewDraft) {
+  async function persist(key: string, draft: IntakeReviewDraft, revision: string | undefined) {
     if (importRevision === undefined) return false;
     version.current++;
     try {
       const response = await fetch(`${url}/${key}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ importRevision, revision: reviews[key]?.revision, draft }),
+        body: JSON.stringify({ importRevision, revision, draft }),
       });
       if (response.status === 401) { onSignedOut(); return false; }
       if (!response.ok) {
@@ -1148,24 +1159,29 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
       }
       const saved = await response.json() as IntakeReviewState[string];
       version.current++;
+      draftTag.current = undefined;
       setReviews(current => ({ ...current, [key]: saved }));
-      return true;
+      return saved;
     } catch (reason) {
       notify('error', reason instanceof Error ? reason.message : 'Could not save the Import draft.');
       return false;
     }
   }
 
-  function setCover(key: string, cover: CoverChoice | undefined) {
-    const state = reviews[key]?.draft;
+  function coverChoice(state: IntakeReviewDraft | undefined, cover: CoverChoice | undefined): IntakeReviewDraft {
     const selected = state?.selected;
     const draft = selected ? state.drafts?.[selected] : undefined;
-    return persist(key, { ...state, cover,
-      drafts: selected && draft ? { ...state.drafts, [selected]: { ...draft, cover } } : state?.drafts });
+    return { ...state, cover, drafts: selected && draft ? { ...state.drafts, [selected]: { ...draft, cover } } : state?.drafts };
+  }
+
+  async function setCover(key: string, cover: CoverChoice | undefined) {
+    const review = reviews[key];
+    return !!await persist(key, coverChoice(review?.draft, cover), review?.revision);
   }
 
   function clear(key: string) {
     version.current++;
+    draftTag.current = undefined;
     setReviews(current => {
       const next = { ...current };
       delete next[key];
@@ -1174,20 +1190,30 @@ function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision
   }
 
   function props(key: string): IntakeDraftProps & CoverDraftProps {
-    const state = reviews[key]?.draft;
+    // Callbacks held by an open editor advance only on an acknowledged save from that editor.
+    let review: IntakeReviewState[string] | undefined = reviews[key];
+    const state = review?.draft;
     const intakeDraft = state?.selected ? state.drafts?.[state.selected] : undefined;
+    async function save(draft: IntakeReviewDraft) {
+      const saved = await persist(key, draft, review?.revision);
+      if (!saved) return false;
+      review = saved;
+      return true;
+    }
     return {
-      importRevision, intakeDraft, draftRevision: reviews[key]?.revision,
+      importRevision, intakeDraft, draftRevision: review?.revision,
+      readDraftRevision: () => review?.revision,
       coverDraft: state?.cover,
-      onCoverDraftChange: cover => setCover(key, cover),
+      onCoverDraftChange: cover => save(coverChoice(review?.draft, cover)),
       selectionCleared: state?.selectionCleared,
-      onClearIntakeSelection: () => persist(key, { ...state, selected: undefined, selectionCleared: true }),
+      onClearIntakeSelection: () => save({ ...review?.draft, selected: undefined, selectionCleared: true }),
       readIntakeDraft: id => state?.drafts?.[id?.toString() ?? 'local'],
       onIntakeDraft: draft => {
+        const state = review?.draft;
         const id = draft.libraryMatch ? librarySourceKey(draft.libraryMatch) : draft.pendingProvider ? `pending/${draft.pendingProvider.provider}/${draft.pendingProvider.id}` : draft.candidate?.sourceKey ?? 'local';
         const drafts = { ...state?.drafts, [id]: draft };
         if (state?.selected && state.selected !== id && state.drafts?.[state.selected]?.pendingProvider) delete drafts[state.selected];
-        return persist(key, { selected: id, cover: draft.cover, drafts });
+        return save({ selected: id, cover: draft.cover, drafts });
       },
     };
   }

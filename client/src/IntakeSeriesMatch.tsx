@@ -112,7 +112,7 @@ function LocalIntakeEditor({ version, ...editor }: React.ComponentProps<typeof M
   return <MetadataDraftDialog {...editor} metadata={details.metadata} />;
 }
 
-export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevision, intakeDraft, onIntakeDraft, readIntakeDraft, onClearIntakeSelection, selectionCleared,
+export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevision, readDraftRevision, intakeDraft, onIntakeDraft, readIntakeDraft, onClearIntakeSelection, selectionCleared,
   onSignedOut, onSaved, disabled = false, coverVersion, ...draft }: Props & CoverDraftProps & IntakeDraftProps & {
   metadata?: Metadata; disabled?: boolean; coverVersion: string;
 }) {
@@ -151,7 +151,7 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
   const saving = busy || assigning;
   const referenceArtwork = preferredMatchArtwork(visible);
   const context = { rootId: series.rootId, seriesKey: series.key, title: series.title, lookupTitle: series.lookupTitle, intake: true,
-    importRevision, draftRevision, reviewFiles: series.reviewFiles, onSignedOut, onChange: onSaved };
+    importRevision, draftRevision, readDraftRevision, reviewFiles: series.reviewFiles, onSignedOut, onChange: onSaved };
 
   async function reviewProvider(item: Metadata, add = false, cover?: CoverChoice) {
     setBusy(true);
@@ -335,9 +335,9 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevis
       intakeDraft={composed} providerReview={composed.providerReview} reviewOrigins={composed.reviewOrigins}
       onCoverDraftChange={choice => setComposed(current => current ? { ...current, cover: choice } : current)}
       onIntakeDraft={onIntakeDraft} onClose={() => setComposed(undefined)} />}
-    {candidateEditor?.sourceKey && intakeDraft && <MetadataDraftDialog {...context} {...draft}
-      metadata={null} suggestion={candidateEditor} linkSuggestion intakeDraft={intakeDraft} providerReview={intakeDraft.providerReview}
-      reviewOrigins={intakeDraft.reviewOrigins} onIntakeDraft={onIntakeDraft} onClose={() => setCandidateEditor(null)} />}
+    {candidateEditor?.sourceKey && <MetadataDraftDialog {...context} {...draft}
+      metadata={null} suggestion={candidateEditor} linkSuggestion intakeDraft={intakeDraft} providerReview={intakeDraft?.providerReview}
+      reviewOrigins={intakeDraft?.reviewOrigins} onIntakeDraft={onIntakeDraft} onClose={() => setCandidateEditor(null)} />}
     {editorOpen && <LocalIntakeEditor {...context} {...draft} version={coverVersion} metadata={null} intakeDraft={intakeDraft?.pendingProvider ? intakeDraft : readIntakeDraft?.(null)}
       onIntakeDraft={onIntakeDraft} onClose={() => setEditorOpen(false)} />}
     {preview && <MetadataCandidateReview {...context} {...draft} review={preview} matches={matches}

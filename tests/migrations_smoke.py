@@ -12,7 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, drop_chapter_availability_schema, drop_published_cover_schema, drop_reading_summary_schema, drop_structure_source_schema, start_app, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, drop_chapter_availability_schema, drop_import_draft_poll_schema, drop_published_cover_schema, drop_reading_summary_schema, drop_structure_source_schema, start_app, wait_for_server
 
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "src" / "MangaOrganizer.Server" / "Migrations"
@@ -69,6 +69,7 @@ def restore_tuple_reading_schema(database):
 
 
 def drop_work_crosswalk_schema(database):
+    drop_import_draft_poll_schema(database)
     restore_tuple_reading_schema(database)
     database.execute("DROP TABLE import_release_draft")
     database.execute("DROP TABLE import_file_coverage")
