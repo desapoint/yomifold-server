@@ -62,37 +62,6 @@ internal sealed partial class LibraryStore
         return sources;
     }
 
-    public bool WasReaderPageDelivered(string contentId, int revision, int index)
-    {
-        using var database = OpenDatabase();
-        using var command = ReaderPageDeliveryCommand(database, contentId, revision, index);
-        command.CommandText = """
-            SELECT 1 FROM reader_page_delivery
-            WHERE content_id = $content AND revision = $revision AND page_index = $index;
-            """;
-        return command.ExecuteScalar() is not null;
-    }
-
-    public void RecordReaderPageDelivery(string contentId, int revision, int index)
-    {
-        using var database = OpenDatabase();
-        using var command = ReaderPageDeliveryCommand(database, contentId, revision, index);
-        command.CommandText = """
-            INSERT OR IGNORE INTO reader_page_delivery (content_id, revision, page_index)
-            SELECT id, $revision, $index FROM library_content WHERE id = $content;
-            """;
-        command.ExecuteNonQuery();
-    }
-
-    private static SqliteCommand ReaderPageDeliveryCommand(SqliteConnection database, string contentId, int revision, int index)
-    {
-        var command = database.CreateCommand();
-        command.Parameters.AddWithValue("$content", contentId);
-        command.Parameters.AddWithValue("$revision", revision);
-        command.Parameters.AddWithValue("$index", index);
-        return command;
-    }
-
     public ReaderSeries? ReadReaderSeries(ReaderSource source, string contentId, Guid owner)
     {
         using var database = OpenDatabase();

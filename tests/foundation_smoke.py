@@ -2744,6 +2744,121 @@ def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
         owner.scan(root_id)
 
 
+def verify_reader_delivery_restart(executable, fixture):
+    work = fixture / "reader-delivery"
+    media = work / "media"
+    primary = media / "primary"
+    primary.mkdir(parents=True)
+    (media / "archive").mkdir()
+    data = work / "data"
+    database_path = data / "organizer.sqlite"
+    release = primary / "Delivery Restart Ch.01.cbz"
+    password = uuid4().hex
+    valid = (synthetic_png(91, 42, 12, 40, 63), synthetic_png(51, 74, 23, 43, 69))
+    damaged = synthetic_png(12, 42, 91, 42, 77)[:-12] + b"x" * 1024
+
+    def write_archive(path, comment):
+        with ZipFile(path, "w") as archive:
+            for index, image in enumerate((*valid, damaged)):
+                archive.writestr(f"{index + 1:03}.png", image)
+            archive.comment = comment
+
+    def connect_owner(address):
+        wait_for_server(address)
+        owner = Browser(address)
+        owner.sign_in(password)
+        return owner
+
+    def delivered_pages(database):
+        return database.execute("""
+            SELECT page_index FROM reader_page_delivery
+            WHERE content_id = ? AND revision = ? ORDER BY page_index
+            """, (content_id, revision)).fetchall()
+
+    def page(index):
+        return f"/pages/{index}?revision={revision}"
+
+    def assert_cached(owner, reader, index, etag, status):
+        headers = {"If-None-Match": etag}
+        web_body = owner.request(web + page(index), status, headers=headers)
+        mobile_body = reader.request(mobile + page(index), status, bearer=bearer, headers=headers)
+        if status == 304:
+            assert web_body == mobile_body == b""
+
+    write_archive(release, b"original")
+    original_bytes = release.read_bytes()
+    with ThreadPoolExecutor(max_workers=1) as calls, start_app(executable, data, media, password) as address:
+        owner, reader = connect_owner(address), Browser(address)
+        root = next(entry["id"] for entry in owner.roots() if Path(entry["path"]) == primary)
+        owner.scan(root)
+        (entry,) = owner.files(root, "?view=all")["items"]
+        owner.request(f"{LIBRARY_ROOTS}/{root}/series/{entry['seriesKey']}/metadata", 200, method="PUT",
+                      token=owner.csrf(), body={"title": "Delivery Restart", "kind": "manga"})
+        content_id = entry["contentId"]
+        web = f"/api/reader/{content_id}"
+        mobile = f"/api/yomi/v1/chapters/{root}/{content_id}"
+        bearer = json.loads(owner.request("/api/yomi/reader-token", 200, method="POST", token=owner.csrf()))["token"]
+        manifest = json.loads(owner.request(web, 200))
+        assert manifest["pageCount"] == 3
+        revision = manifest["pageRevision"]
+
+        with closing(sqlite3.connect(database_path)) as blocker:
+            assert blocker.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+            blocker.execute("BEGIN")
+            assert delivered_pages(blocker) == []
+            try:
+                # A read snapshot prevents SQLite from committing the delivery until the barrier is released.
+                response = calls.submit(owner.request, web + page(0), 200)
+                assert response.result(timeout=5) == valid[0]
+                saved_etag = owner.headers["ETag"]
+                assert reader.request(mobile + page(0), 200, bearer=bearer) == valid[0]
+                assert_cached(owner, reader, 0, saved_etag, 304)
+                owner.request(web + page(2), 422, headers={"If-None-Match": "*"})
+                owner.request(web + page(3), 404, headers={"If-None-Match": "*"})
+                assert delivered_pages(blocker) == []
+            finally:
+                blocker.rollback()
+            deadline = time.monotonic() + 8
+            while delivered_pages(blocker) != [(0,)]:
+                assert time.monotonic() < deadline, "Queued delivery was not saved when the snapshot ended"
+                time.sleep(0.05)
+
+    with closing(sqlite3.connect(database_path)) as blocker:
+        with start_app(executable, data, media, None) as address:
+            owner, reader = connect_owner(address), Browser(address)
+            assert_cached(owner, reader, 0, saved_etag, 304)
+            assert owner.request(web + page(0), 200) == valid[0]
+            blocker.execute("BEGIN")
+            assert delivered_pages(blocker) == [(0,)]
+            assert reader.request(mobile + page(1), 200, bearer=bearer) == valid[1]
+            pending_etag = reader.headers["ETag"]
+            assert_cached(owner, reader, 1, pending_etag, 304)
+        blocker.rollback()
+        assert delivered_pages(blocker) == [(0,)], "A second delivery persisted despite the open read snapshot"
+
+    # Replace just the archive comment, leaving both requested images, the file size, and its mtime intact.
+    original = release.stat()
+    replacement = primary / "replacement.tmp"
+    write_archive(replacement, b"modified")
+    os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert replacement.stat().st_size == original.st_size
+    os.replace(replacement, release)
+    with start_app(executable, data, media, None) as address:
+        owner, reader = connect_owner(address), Browser(address)
+        assert_cached(owner, reader, 0, saved_etag, 422)
+        assert_cached(owner, reader, 1, pending_etag, 422)
+
+        # Restoring the indexed archive also verifies the successful fallback for the missing receipt.
+        replacement.write_bytes(original_bytes)
+        os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+        os.replace(replacement, release)
+        assert_cached(owner, reader, 1, pending_etag, 304)
+        assert owner.request(web + page(1), 200) == valid[1]
+        assert reader.request(mobile + page(1), 200, bearer=bearer) == valid[1]
+        owner.request(web + page(2), 422, headers={"If-None-Match": "*"})
+        reader.request(mobile + page(2), 422, bearer=bearer, headers={"If-None-Match": "*"})
+
+
 def solid_7z(entries):
     def number(value):
         for count in range(8):
@@ -8648,6 +8763,7 @@ def main():
             timed_check("verify_metadata_providers", verify_metadata_providers, executable, Path(fixture))
             timed_check("verify_reviewed_series_structure", verify_reviewed_series_structure, executable, Path(fixture))
             timed_check("verify_exact_reader_alignment", verify_exact_reader_alignment, executable, Path(fixture))
+            timed_check("verify_reader_delivery_restart", verify_reader_delivery_restart, executable, Path(fixture))
             timed_check("verify_archive_chapter_folders", verify_archive_chapter_folders, executable, Path(fixture))
             timed_check("verify_existing_intake_match", verify_existing_intake_match, executable, Path(fixture))
             timed_check("verify_metadata_queue", verify_metadata_queue, executable, Path(fixture))
