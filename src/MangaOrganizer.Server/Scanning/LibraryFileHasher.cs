@@ -10,7 +10,7 @@ internal sealed record IndexedDigest(byte[] Digest, string? Stamp, string? Chapt
     public ArchiveExtractionEvidence? Extraction { get; init; }
 }
 
-internal sealed class ScanSourceChangedException() : IOException("A source file changed during the scan.");
+internal sealed class ScanSourceChangedException(string message = "A source file changed during the scan.") : IOException(message);
 
 internal static class LibraryFileHasher
 {
