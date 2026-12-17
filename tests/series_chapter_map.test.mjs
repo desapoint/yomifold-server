@@ -5,6 +5,7 @@ import { comparePublicationLabels } from '../client/src/publicationLabelOrder.ts
 import { planPageInsertion, planPageRenumbering } from '../client/src/pageReviewNumbering.ts';
 import { buildSeriesStructure } from '../client/src/seriesStructure.ts';
 import { canPreviewChapters, chapterRange } from '../client/src/provisionalChapters.ts';
+import { anchoredMappingScrollTop, mappingRowWindow, previewRows } from '../client/src/mappingPreviewRows.ts';
 
 const structure = (options = {}) => buildSeriesStructure({ reviewed: [], editions: [], files: [], indexedVolumes: [], totalVolumes: null, ...options });
 const file = (id, chapters, volume = null, multipleVolumes = false) => ({
@@ -126,4 +127,49 @@ test('exact decimal and part order agrees across structure and duplicate display
   assert.deepEqual(chapterCoverage([], expected).map(row => row.chapter), ordered);
   assert.deepEqual(volumeCoverage([], ['6.5', '6.05', '6.1', '7'].map(volume => ({ volume, chapter: '1' }))).map(row => row.volume),
     ['6.05', '6.1', '6.5', '7']);
+});
+
+test('preview rows split around nested folder headings and keep distinct file ranges', () => {
+    const parent = { id: '3-0', name: 'Folder', first: 3, last: 6, children: [] };
+    const child = { id: '3-1', name: 'Child', first: 3, last: 4, children: [] };
+    parent.children = [child];
+    const { rows, fileRanges } = previewRows([{ id: 'a' }, { id: 'b' }],
+        { a: { paths: Array.from({ length: 7 }, (_, index) => `p${index}.jpg`) } },
+        { a: { starts: new Map([[3, [parent, child]]]) } }, 2, 440, 16);
+    assert.deepEqual(rows.map(row => row.kind === 'pages' ? [row.first, row.end] : row.key),
+        ['a', [0, 2], [2, 3], 'a:folder:3-0', 'a:folder:3-1', [3, 5], [5, 7], 'b', 'b:loading']);
+    assert.deepEqual([...fileRanges], [['a', { start: 0, end: 7 }], ['b', { start: 7, end: 9 }]]);
+});
+
+test('preview window remains bounded anywhere in a long combined release', () => {
+    const offsets = Array.from({ length: 10001 }, (_, index) => index * 250);
+    for (const top of [0, 250, 1250000, 2499250]) {
+        const { start, end } = mappingRowWindow(offsets, top, 750);
+        assert.ok(start <= top / 250 && end >= top / 250 + 3);
+        assert.ok(end - start <= 8);
+    }
+    assert.deepEqual(mappingRowWindow([0], 0, 750), { start: 0, end: 0 });
+});
+
+test('a jump remains anchored to its file when archives above it finish loading', () => {
+    const first = { key: 'a', file: 'a' };
+    const last = { key: 'b', file: 'b' };
+    const previous = { rows: [first, { key: 'a:loading', file: 'a' }, last], offsets: [0, 64, 300, 364] };
+    const next = { rows: [first, { key: 'a:pages:0-4', file: 'a', first: 0, end: 4 }, last],
+        offsets: [0, 64, 420, 484] };
+    assert.equal(anchoredMappingScrollTop(previous, next, 300), 420);
+    assert.equal(anchoredMappingScrollTop(previous, next, 299.75), 420);
+});
+
+test('the anchor follows the same page when a narrower grid repartitions the rows', () => {
+    const header = { key: 'a', file: 'a' };
+    const previous = {
+        rows: [header, { key: 'a:pages:4-8', file: 'a', first: 4, end: 8 }],
+        offsets: [0, 64, 360],
+    };
+    const next = {
+        rows: [header, { key: 'a:pages:3-6', file: 'a', first: 3, end: 6 }],
+        offsets: [0, 70, 400],
+    };
+    assert.equal(anchoredMappingScrollTop(previous, next, 80), 86);
 });
