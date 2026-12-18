@@ -396,16 +396,17 @@ internal sealed partial class LibraryStore
     {
         try
         {
-            RefreshAttempt(root, scan, resume, cancellationToken);
+            RefreshAttempt(root, scan, resume, retryReplacement: !resume, cancellationToken);
         }
         catch (ScanSourceChangedException)
         {
             scan.RestartDiscovery();
-            RefreshAttempt(root, scan, resume: false, cancellationToken);
+            RefreshAttempt(root, scan, resume: false, retryReplacement: false, cancellationToken);
         }
     }
 
-    private void RefreshAttempt(LibraryRoot root, ScanProgress scan, bool resume, CancellationToken cancellationToken)
+    private void RefreshAttempt(LibraryRoot root, ScanProgress scan, bool resume, bool retryReplacement,
+        CancellationToken cancellationToken)
     {
         using var database = OpenCoverDatabase();
         using var command = database.CreateCommand();
@@ -433,7 +434,8 @@ internal sealed partial class LibraryStore
                 detected_chapters TEXT,
                 chapter_source TEXT,
                 stamp TEXT,
-                observation_stamp TEXT
+                observation_stamp TEXT,
+                reused INTEGER NOT NULL
             );
             CREATE TEMP TABLE scan_archive_extraction (
                 sha256 BLOB PRIMARY KEY,
@@ -474,9 +476,8 @@ internal sealed partial class LibraryStore
             if (count > 0)
             {
                 StageHashes(database, root, scan, resume, loosePageDigests, cancellationToken);
-                StageYearQualifiedChapters(database, root);
-                StageKnownSeries(database, root.Id);
-                StageIntakeSplits(database, root.Id);
+                if (retryReplacement) SavePathGroups(database);
+                StageScanGroups(database, root);
             }
             do
             {
@@ -486,7 +487,19 @@ internal sealed partial class LibraryStore
                     StageCovers(database, artwork, root, scan, cancellationToken);
                 }
                 LibraryScanner.RequireRoot(root.Path);
-                VerifyStagedSources(database, root, loosePageDigests, cancellationToken);
+                try
+                {
+                    VerifyStagedSources(database, root, loosePageDigests, cancellationToken);
+                }
+                catch (ScanSourceChangedException change) when (retryReplacement && change.RelativePath is not null)
+                {
+                    retryReplacement = false;
+                    RetryChangedArchive(database, root, scan, change.RelativePath, loosePageDigests, cancellationToken);
+                    using (var artwork = OpenCoverDatabase())
+                        StageCovers(database, artwork, root, scan, cancellationToken, retryGroupsOnly: true);
+                    VerifyScanMembership(database, root, skippedLinks, cancellationToken);
+                    VerifyStagedSources(database, root, loosePageDigests, cancellationToken);
+                }
                 cancellationToken.ThrowIfCancellationRequested();
                 scan.StartPhase("publishing");
             } while (!PublishScan(database, root.Id, count, skippedLinks, scan, cancellationToken));

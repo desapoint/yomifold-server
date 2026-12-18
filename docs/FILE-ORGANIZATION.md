@@ -18,6 +18,8 @@ Scans run one at a time. The server skips symbolic links and Windows reparse poi
 
 During a scan, the WebUI shows files discovered, bytes read while verifying hashes, groups checked for covers and the publishing stage. Both views of a dual-purpose folder observe the same progress. Live counters use a lightweight status request. The WebUI refreshes folder details when a scan changes state or publishes an inventory and checks for other folder and metadata changes at its usual slower intervals. The last published inventory remains available until the new scan completes.
 
+A scan that detects one replaced archive during final verification can rehash that file and rebuild the affected group artwork. It retains the other staged work, checks the file list for additions and removals, and verifies all sources again before publication. A membership change, a second source change, or a source that cannot be verified restarts discovery through the full scan path.
+
 Library coverage filters reuse a saved summary for each published series group. A filter rebuilds missing summaries together from one database snapshot. Changes to a series' coverage invalidate its summary and any other group that depends on the same evidence. If the database changes during a rebuild, the response still uses its original snapshot and the server discards the rebuilt cache entries.
 
 When a Library series opens on Files, its details response includes the first page of files, folder groups, and release layout choices from one catalog read transaction. Pagination and edited file coverage continue through the series inventory routes.
