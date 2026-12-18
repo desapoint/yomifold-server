@@ -160,6 +160,8 @@ def verify_scan_archive_evidence(executable, fixture):
         os.replace(replacement, renamed)
         finished = wait_for(lambda item: item["state"] not in {"queued", "scanning"})
         assert finished["state"] == "complete" and finished["lastScan"]["processedFiles"] == 4, finished
+        first_total = finished["lastScan"]["totalBytes"]
+        assert finished["lastScan"]["bytesRead"] == first_total + renamed.stat().st_size, finished
         new, = observations(new_digest)
         assert json.loads(new[3])["Folders"][0]["Path"] == "Ch.3"
         new_path, = paths(new_digest)
@@ -169,6 +171,32 @@ def verify_scan_archive_evidence(executable, fixture):
             "Ch.3/001.png", "Ch.3/002.png"
         ]
         assert [row[0] for row in paths(digest)] == [copy.name]
+        assert read("SELECT archive_entry FROM library_series_cover WHERE relative_path = ?",
+                    (renamed.relative_to(primary).as_posix(),)) == [("Ch.3/001.png",)]
+
+        # An arrival outside the changed archive's group requires a fresh discovery.
+        replacement = fixture / "replacement-with-arrival.cbz"
+        fallback_digest = write_bundle(replacement, 0)
+        old = renamed.stat()
+        replacement_size = replacement.stat().st_size
+        os.utime(replacement, ns=(old.st_atime_ns, old.st_mtime_ns))
+        arrival = fixture / "new-arrival.cbz"
+        arrival_digest = write_bundle(arrival, 7)
+        arrival_size = arrival.stat().st_size
+        owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
+        still_published = wait_for(lambda item: (item["scanProgress"] or {}).get("phase") == "hashing"
+                                   and item["scanProgress"].get("currentPath") == slow.name)
+        assert still_published["fileCount"] == 4, still_published
+        os.replace(arrival, primary / arrival.name)
+        os.replace(replacement, renamed)
+        finished = wait_for(lambda item: item["state"] not in {"queued", "scanning"})
+        assert finished["state"] == "complete" and finished["lastScan"]["processedFiles"] == 5, finished
+        final_total = first_total - old.st_size + replacement_size + arrival_size
+        assert finished["lastScan"]["bytesRead"] == first_total + replacement_size + final_total, finished
+        assert [row[0] for row in paths(fallback_digest)] == [renamed.relative_to(primary).as_posix()]
+        assert [row[0] for row in paths(arrival_digest)] == [arrival.name]
+        assert read("SELECT archive_entry FROM library_series_cover WHERE relative_path = ?",
+                    (renamed.relative_to(primary).as_posix(),)) == [("Ch.0/001.png",)]
 
         # An archive already hashed by the scan loses its cached evidence while it reads a later file.
         import_only = intake / "Concurrent Cache Reset Ch.05.cbz"

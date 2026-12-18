@@ -138,27 +138,36 @@ internal sealed partial class LibraryStore
     }
 
     private static void StageCovers(SqliteConnection database, SqliteConnection artwork, LibraryRoot root, ScanProgress scan,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool retryGroupsOnly = false)
     {
         using var snapshot = database.CreateCommand();
-        snapshot.CommandText = $$"""
+        var clearStaged = retryGroupsOnly ? """
+            DELETE FROM scan_cover WHERE series_key IN (SELECT series_key FROM scan_retry_cover_group);
+            DELETE FROM scan_sidecar WHERE series_key IN (SELECT series_key FROM scan_retry_cover_group);
+            """ : """
             DELETE FROM scan_cover;
             DELETE FROM scan_sidecar;
             DELETE FROM scan_archive_pages;
+            """;
+        var scope = retryGroupsOnly ? "WHERE f.series_key IN (SELECT series_key FROM scan_retry_cover_group)" : "";
+        snapshot.CommandText = clearStaged + "\n" + $$"""
             CREATE TEMP TABLE scan_cover_input AS
             WITH directories AS (
                 SELECT directory, COUNT(DISTINCT series_key) = 1 AS unambiguous FROM scan_file GROUP BY directory
             )
             SELECT f.series_key, f.directory, d.unambiguous, f.relative_path, f.extension, f.size, f.modified_at,
                 h.sha256 AS archive_sha, f.series_title, h.stamp, cover.entry, image.sha256 AS image_sha,
-                no_pages.archive_sha IS NOT NULL AS without_pages, content.archive_page_count,
+                no_pages.archive_sha IS NOT NULL AS without_pages,
+                COALESCE(staged.page_count, content.archive_page_count) AS archive_page_count,
                 f.volume_hint, f.chapter_hint, content.manual_volume, {{ArchiveCoverHints("content.id", "h.detected_chapters")}}, h.observation_stamp
             FROM scan_file f JOIN directories d USING(directory)
             LEFT JOIN scan_hash h ON h.relative_path = f.relative_path
             LEFT JOIN library_content content ON content.sha256 = h.sha256
+            LEFT JOIN scan_archive_pages staged ON staged.archive_sha = h.sha256
             LEFT JOIN artwork.archive_cover cover ON cover.archive_sha = h.sha256 AND cover.codec_version = $codec
             LEFT JOIN artwork.image image ON image.sha256 = cover.image_sha AND {{CoverCache.CurrentImageEncoding}}
-            LEFT JOIN artwork.archive_without_pages no_pages ON no_pages.archive_sha = h.sha256 AND no_pages.codec_version = $codec;
+            LEFT JOIN artwork.archive_without_pages no_pages ON no_pages.archive_sha = h.sha256 AND no_pages.codec_version = $codec
+            {{scope}};
             """;
         snapshot.Parameters.AddWithValue("$codec", CoverCache.ArchiveCodecVersion);
         snapshot.Parameters.AddWithValue("$imageEncoderVersion", CoverCache.ImageEncoderVersion);
@@ -169,7 +178,17 @@ internal sealed partial class LibraryStore
         using var query = database.CreateCommand();
         query.Transaction = transaction;
         query.CommandText = "SELECT COUNT(DISTINCT series_key) FROM scan_file;";
-        scan.BeginCovers((long)query.ExecuteScalar()!);
+        var groups = (long)query.ExecuteScalar()!;
+        if (retryGroupsOnly)
+        {
+            query.CommandText = """
+                SELECT (SELECT COUNT(DISTINCT series_key) FROM scan_cover_input), (SELECT COUNT(*) FROM scan_cover);
+                """;
+            using var counts = query.ExecuteReader();
+            counts.Read();
+            scan.BeginCovers(groups, groups - counts.GetInt64(0), counts.GetInt64(1));
+        }
+        else scan.BeginCovers(groups);
         query.CommandText = """
             SELECT series_key, directory, unambiguous, relative_path, extension, size, modified_at, archive_sha, series_title,
                 stamp, entry, image_sha, without_pages, archive_page_count, volume_hint, chapter_hint, manual_volume,

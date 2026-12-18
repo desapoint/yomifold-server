@@ -90,15 +90,26 @@ internal sealed class ScanProgress(bool full, ScanSnapshot? previous = null)
         }
     }
 
-    public void BeginCovers(long groups)
+    public void RetryFile(long sizeChange, bool wasReused)
+    {
+        lock (gate)
+        {
+            totalBytes += sizeChange;
+            processedFiles--;
+            verifiedFiles--;
+            if (wasReused) reusedFiles--;
+        }
+    }
+
+    public void BeginCovers(long groups, long alreadyChecked = 0, long alreadyFound = 0)
     {
         lock (gate)
         {
             phase = "covers";
             currentPath = null;
             seriesTotal = groups;
-            seriesChecked = 0;
-            coversFound = 0;
+            seriesChecked = alreadyChecked;
+            coversFound = alreadyFound;
         }
     }
 
