@@ -16,6 +16,21 @@ from foundation_smoke import (Browser, LIBRARY_ROOTS, start_app, stored_rar, sup
                               verify_reader_loads_pages_on_demand, wait_for_server)
 
 
+def wait_for_scan(owner, root, predicate):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        row = next(item for item in owner.roots() if item["id"] == root)
+        if predicate(row):
+            return row
+        time.sleep(0.01)
+    raise AssertionError(row)
+
+
+def wait_for_hashing_path(owner, root, path):
+    return wait_for_scan(owner, root, lambda row: (progress := row["scanProgress"]) is not None
+                         and progress["phase"] == "hashing" and progress["currentPath"] == path.name)
+
+
 def write_bundle(path, first_chapter):
     with ZipFile(path, "w") as archive:
         for chapter in (first_chapter, 4):
@@ -146,19 +161,9 @@ def verify_scan_archive_evidence(executable, fixture):
             stream.truncate(384 * 1024 ** 2)
         owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
 
-        def wait_for(predicate):
-            deadline = time.monotonic() + 45
-            while time.monotonic() < deadline:
-                current = next(item for item in owner.roots() if item["id"] == root)
-                if predicate(current):
-                    return current
-                time.sleep(0.01)
-            raise AssertionError(current)
-
-        wait_for(lambda item: (item["scanProgress"] or {}).get("phase") == "hashing"
-                 and item["scanProgress"].get("currentPath") == slow.name)
+        wait_for_hashing_path(owner, root, slow)
         os.replace(replacement, renamed)
-        finished = wait_for(lambda item: item["state"] not in {"queued", "scanning"})
+        finished = wait_for_scan(owner, root, lambda item: item["state"] not in {"queued", "scanning"})
         assert finished["state"] == "complete" and finished["lastScan"]["processedFiles"] == 4, finished
         first_total = finished["lastScan"]["totalBytes"]
         assert finished["lastScan"]["bytesRead"] == first_total + renamed.stat().st_size, finished
@@ -184,12 +189,11 @@ def verify_scan_archive_evidence(executable, fixture):
         arrival_digest = write_bundle(arrival, 7)
         arrival_size = arrival.stat().st_size
         owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
-        still_published = wait_for(lambda item: (item["scanProgress"] or {}).get("phase") == "hashing"
-                                   and item["scanProgress"].get("currentPath") == slow.name)
+        still_published = wait_for_hashing_path(owner, root, slow)
         assert still_published["fileCount"] == 4, still_published
         os.replace(arrival, primary / arrival.name)
         os.replace(replacement, renamed)
-        finished = wait_for(lambda item: item["state"] not in {"queued", "scanning"})
+        finished = wait_for_scan(owner, root, lambda item: item["state"] not in {"queued", "scanning"})
         assert finished["state"] == "complete" and finished["lastScan"]["processedFiles"] == 5, finished
         final_total = first_total - old.st_size + replacement_size + arrival_size
         assert finished["lastScan"]["bytesRead"] == first_total + replacement_size + final_total, finished
@@ -205,13 +209,12 @@ def verify_scan_archive_evidence(executable, fixture):
         assert len(observations(reset_digest)) == 1
         copyfile(import_only, primary / import_only.name)
         owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
-        wait_for(lambda item: (item["scanProgress"] or {}).get("phase") == "hashing"
-                 and item["scanProgress"].get("currentPath") == slow.name)
+        wait_for_hashing_path(owner, root, slow)
         with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
             result = db.execute("""DELETE FROM structure_archive_extraction
                 WHERE content_id = (SELECT id FROM library_content WHERE sha256 = ?)""", (reset_digest,))
             assert result.rowcount == 1
-        finished = wait_for(lambda item: item["state"] not in {"queued", "scanning"})
+        finished = wait_for_scan(owner, root, lambda item: item["state"] not in {"queued", "scanning"})
         assert finished["state"] == "complete", finished
         assert len(observations(reset_digest)) == 1 and len(paths(reset_digest)) == 2
         assert read("PRAGMA foreign_key_check") == []
@@ -236,15 +239,6 @@ def verify_archive_pair_checkpoint(executable, fixture):
     replacement = stored_rar([("1.png", synthetic_png(7, 8, 9))], rar5=True, solid=True).ljust(len(archive), b"\0")
     password = uuid4().hex
 
-    def wait_for(predicate):
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            current = next(item for item in owner.roots() if item["id"] == root)
-            if predicate(current):
-                return current
-            time.sleep(0.01)
-        raise AssertionError(current)
-
     def hashing_pair(item):
         progress = item["scanProgress"] or {}
         return progress.get("phase") == "hashing" and progress["processedFiles"] >= 3 and progress["bytesRead"] >= 64 * 1024 ** 2
@@ -264,9 +258,9 @@ def verify_archive_pair_checkpoint(executable, fixture):
             file.truncate(1024 ** 3)
         token = owner.csrf()
         owner.request(route + "?full=true", 202, method="POST", token=token)
-        wait_for(hashing_pair)
+        wait_for_scan(owner, root, hashing_pair)
         owner.request(route + "/pause", 202, method="POST", token=token)
-        paused = wait_for(lambda item: item["state"] == "paused")
+        paused = wait_for_scan(owner, root, lambda item: item["state"] == "paused")
         assert paused["fileCount"] == 1 and paused["scanProgress"]["processedFiles"] >= 3, paused
 
     stamp = changed.stat()
@@ -280,9 +274,9 @@ def verify_archive_pair_checkpoint(executable, fixture):
         wait_for_server(address)
         owner = Browser(address)
         owner.sign_in(password)
-        assert wait_for(lambda item: item["state"] == "paused")["scanProgress"] == paused["scanProgress"]
+        assert wait_for_scan(owner, root, lambda item: item["state"] == "paused")["scanProgress"] == paused["scanProgress"]
         owner.request(route + "/resume", 202, method="POST", token=owner.csrf())
-        result = wait_for(lambda item: item["state"] == "complete")
+        result = wait_for_scan(owner, root, lambda item: item["state"] == "complete")
         assert result["fileCount"] == 5 and result["lastScan"]["processedFiles"] == 5, result
         if supports_quick_scan(primary):
             assert result["lastScan"]["reusedFiles"] >= 3, result
@@ -297,6 +291,69 @@ def verify_archive_pair_checkpoint(executable, fixture):
     print("P10 passed: duplicate archive evidence, pause and restart, and changed-file revalidation.", flush=True)
 
 
+def verify_retry_cover_groups(executable, fixture):
+    media, data = fixture / "cover-groups-media", fixture / "cover-groups-data"
+    primary = media / "primary"
+    (primary / "Atlas").mkdir(parents=True)
+    (primary / "Boreal").mkdir()
+    (media / "archive").mkdir()
+    first, remaining, source = (primary / path for path in (
+        "Atlas/Atlas Vol.01.cbz", "Atlas/Atlas Vol.02.cbz", "Boreal/Boreal Vol.02.cbz"))
+    (primary / "Atlas" / "cover.png").write_bytes(synthetic_png(90, 30, 10))
+    for chapter, path in enumerate((first, remaining, source), 1):
+        write_bundle(path, chapter)
+    password = uuid4().hex
+
+    def covers():
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as db:
+            return dict(db.execute("SELECT series_key, relative_path FROM library_series_cover"))
+
+    def relative(path):
+        return path.relative_to(primary).as_posix()
+
+    with start_app(executable, data, media, password) as address:
+        wait_for_server(address)
+        owner = Browser(address)
+        owner.sign_in(password)
+        root = next(row["id"] for row in owner.roots() if Path(row["path"]).name == "primary")
+
+        def files():
+            return {row["relativePath"]: row for row in owner.files(root, "?view=all")["items"]}
+
+        owner.scan(root)
+        before = files()
+        atlas, boreal = (before[relative(path)]["seriesKey"] for path in (first, source))
+        assert atlas != boreal
+        for key, title in ((atlas, "Atlas"), (boreal, "Boreal")):
+            owner.request(f"{LIBRARY_ROOTS}/{root}/series/{key}/metadata", 200, method="PUT", token=owner.csrf(),
+                          body={"title": title, "kind": "manga"})
+        assert covers()[atlas] == "Atlas/cover.png"
+
+        incoming = fixture / "rewrite.cbz"
+        copyfile(source, incoming)
+        old = first.stat()
+        os.utime(incoming, ns=(old.st_atime_ns, old.st_mtime_ns))
+        slow = primary / "z-late.pdf"
+        with slow.open("wb") as stream:
+            stream.truncate(384 * 1024 ** 2)
+        owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
+        wait_for_hashing_path(owner, root, slow)
+        os.replace(incoming, first)
+        scan = wait_for_scan(owner, root, lambda row: row["state"] not in {"queued", "scanning"})
+        assert scan["state"] == "complete", scan
+        assert scan["lastScan"]["bytesRead"] == scan["lastScan"]["totalBytes"] + old.st_size, scan
+        after = files()
+        assert after[relative(first)]["seriesKey"] == boreal
+        assert after[relative(first)]["contentId"] == after[relative(source)]["contentId"]
+        assert after[relative(remaining)]["seriesKey"] == atlas
+        repaired = covers()
+        assert repaired[atlas] == relative(remaining), repaired
+        owner.scan(root, full=True)
+        assert files()[relative(first)]["seriesKey"] == boreal
+        assert covers() == repaired
+    print("P11 passed: both affected covers and the group move match a fresh full scan.", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", required=True, type=Path)
@@ -304,3 +361,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         verify_scan_archive_evidence(str(args.app.resolve()), Path(directory))
         verify_archive_pair_checkpoint(str(args.app.resolve()), Path(directory))
+        verify_retry_cover_groups(str(args.app.resolve()), Path(directory))
