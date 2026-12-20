@@ -1,5 +1,5 @@
 import { Bookmark, Check, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save, Trash2 } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import { IntakeReleaseButton } from './IntakeReleaseAssignments';
@@ -11,7 +11,7 @@ import { usePageSize } from './PageSize';
 import type { SeriesFilesSnapshot } from './CatalogInventory';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
 import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, ProviderSearchProgress, readProviderValues, reviewProviderLinks, searchProviders, useProviderArtwork, useProviderSearchSession } from './MetadataSearch';
-import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
+import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, MetadataSearchSettings, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
 import { MultiValueField } from './MultiValueField';
@@ -955,23 +955,27 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   const searchSession = useProviderSearchSession();
   const lastSearch = useRef<{ query: string; provider: string; exact: boolean } | null>(null);
   const [cachedRevision, setCachedRevision] = useState(props.suggestionRevision);
-  const [preferences, setPreferences] = useState<{ mode: 'single' | 'combined'; combineLists: boolean }>();
+  const [preferences, setPreferences] = useState<MetadataSearchSettings>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [review, setReview] = useState<ProviderReview>();
   const [local, setLocal] = useState(false);
   const notify = useToast();
+  const signOut = useEffectEvent(() => props.onSignedOut());
 
   useEffect(() => {
     const request = new AbortController();
-    void fetch(metadataProviderRoutes.settings, { signal: request.signal }).then(async response => {
-      if (response.status === 401) return props.onSignedOut();
+    void fetch(metadataProviderRoutes.settings, { signal: request.signal, cache: 'no-store' }).then(async response => {
+      if (response.status === 401) {
+        if (!request.signal.aborted) signOut();
+        return;
+      }
       if (!response.ok) throw new Error();
-      const settings = await response.json() as { mode: 'single' | 'combined'; combineLists: boolean };
+      const settings = await response.json() as MetadataSearchSettings;
       if (!request.signal.aborted) setPreferences(settings);
     }).catch(() => { if (!request.signal.aborted) setError('Could not load the saved metadata mode. Reopen the search to retry.'); });
     return () => request.abort();
-  }, [props.onSignedOut]);
+  }, []);
 
   async function search(provider: string, exact: boolean, providersOnly = false, searchQuery = query, retry = false) {
     if (busy) return;
@@ -1088,7 +1092,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   return <Modal title="Find metadata" wide onClose={() => { if (!busy) { searchSession.cancel(); onClose(); } }}>
     {error && <p role="alert">{error}</p>}
       <div className="mb-3"><ProviderSearchForm query={query} setQuery={setQuery} busy={busy} searching={searchSession.searching} onCancel={searchSession.cancel}
-        searchLabel={libraryAllowed ? 'Find matches' : undefined}
+        searchLabel={libraryAllowed ? 'Find matches' : undefined} providers={preferences?.providers ?? null}
         onSubmit={(provider, exact) => void search(provider, exact)} onSignedOut={props.onSignedOut} /></div>
       {libraryAllowed && <section aria-label="Existing Library series" className="grid gap-2">
         <h3 className="m-0 text-sm font-semibold">Existing Library series</h3>

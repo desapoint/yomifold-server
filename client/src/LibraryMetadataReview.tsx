@@ -5,7 +5,7 @@ import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import { CoverImage, CoverPreview } from './SeriesCover';
 import { MetadataResultCard, ProviderSearchForm, ProviderSearchProgress, searchProviders, useProviderSearchSession } from './MetadataSearch';
-import type { MetadataCandidate, ProviderReference } from './MetadataSearch';
+import type { MetadataCandidate, MetadataSearchSettings, ProviderReference } from './MetadataSearch';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter, ProgressBar } from './ui';
 import { creditSourceName } from './SeriesStaffFields';
@@ -101,15 +101,17 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   useEffect(() => {
     if (!open || review || sources !== null) return;
     const request = new AbortController();
-    void fetch(`${url}/sources`, { signal: request.signal }).then(async response => {
-      if (response.status === 401) return onSignedOut();
+    void Promise.all([
+      fetch(`${url}/sources`, { signal: request.signal }),
+      fetch(metadataProviderRoutes.settings, { signal: request.signal, cache: 'no-store' }),
+    ]).then(async ([response, preferenceResponse]) => {
+      if (request.signal.aborted) return;
+      if (response.status === 401 || preferenceResponse.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
-      const available = await response.json() as Source[];
-      const preferenceResponse = await fetch(metadataProviderRoutes.settings, { signal: request.signal });
-      if (preferenceResponse.status === 401) return onSignedOut();
-      const preferences = preferenceResponse.ok ? await preferenceResponse.json() as {
-        mode: 'single' | 'combined'; providers: { id: string; enabled: boolean }[]
-      } : null;
+      const [available, preferences] = await Promise.all([
+        response.json() as Promise<Source[]>,
+        preferenceResponse.ok ? preferenceResponse.json() as Promise<MetadataSearchSettings> : null,
+      ]);
       if (!request.signal.aborted) {
         const enabled = preferences?.providers.filter(provider => provider.enabled) ?? [];
         const ranked = enabled.flatMap(provider => available.filter(source => source.id === provider.id));
@@ -150,6 +152,9 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
 
   function show() {
     setReviewId(null);
+    setSources(null);
+    setAllowed([]);
+    setLead('');
     setIncludeArtwork(false);
     setUnattended(false);
     setRefreshProviders(false);

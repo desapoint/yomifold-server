@@ -19,30 +19,37 @@ export type MetadataGroupPreview = {
 export type MetadataSearchResults = {
   matches: MetadataCandidate[]; groups: { members: MetadataCandidate[] }[]; failures: { provider: string; retryAt?: string | null; kind?: string; deferred?: boolean }[];
 };
+type SearchProvider = { id: string; enabled: boolean; label: string; linkOnly: boolean };
+export type MetadataSearchSettings = { mode: 'single' | 'combined'; combineLists: boolean; providers: SearchProvider[] };
 import { providerNames } from './providerPresentation';
 export { providerNames } from './providerPresentation';
 
-export function ProviderSearchForm({ query, setQuery, busy, searching = false, onCancel, onSubmit, onSignedOut, excluded = '', fixedProvider, searchLabel }: {
+export function ProviderSearchForm({ query, setQuery, busy, searching = false, onCancel, onSubmit, onSignedOut, excluded = '', fixedProvider,
+  searchLabel, providers }: {
   query: string; setQuery: (query: string) => void; busy: boolean; onSubmit: (provider: string, exact: boolean) => void;
   onSignedOut: () => void; excluded?: string; fixedProvider?: string; searchLabel?: string;
+  providers?: SearchProvider[] | null;
   searching?: boolean; onCancel?: () => void;
 }) {
-  const [options, setOptions] = useState<{ value: string; label: string }[]>([]);
+  const [loadedProviders, setLoadedProviders] = useState<SearchProvider[]>([]);
   const [provider, setProvider] = useState('all');
   const [exact, setExact] = useState(false);
+  const loadProviders = !fixedProvider && providers === undefined;
   useEffect(() => {
-    if (fixedProvider) return;
+    if (!loadProviders) return;
     const request = new AbortController();
     void fetch(metadataProviderRoutes.settings, { signal: request.signal }).then(async response => {
       if (response.status === 401) return onSignedOut();
       if (!response.ok) return;
-      const settings = await response.json() as { providers: { id: string; enabled: boolean; label: string; linkOnly: boolean }[] };
-      if (!request.signal.aborted) setOptions(settings.providers.filter(item => item.enabled && !item.linkOnly &&
-        !excluded.split(',').includes(item.id)).map(item => ({ value: item.id, label: item.label })));
+      const settings = await response.json() as MetadataSearchSettings;
+      if (!request.signal.aborted) setLoadedProviders(settings.providers);
     }).catch(() => {});
     return () => request.abort();
-  }, [excluded, fixedProvider, onSignedOut]);
+  }, [loadProviders, onSignedOut]);
 
+  const excludedProviders = excluded.split(',');
+  const options = (loadProviders ? loadedProviders : providers ?? []).filter(item => item.enabled && !item.linkOnly &&
+    !excludedProviders.includes(item.id)).map(item => ({ value: item.id, label: item.label }));
   const selected = fixedProvider ?? (options.some(option => option.value === provider) ? provider : 'all');
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
