@@ -13,7 +13,7 @@ internal sealed partial class LibraryStore
     }
 
     private static void StageHashes(SqliteConnection database, LibraryRoot root, ScanProgress scan, bool resume, MemoryCache loosePageDigests,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? retryPath = null)
     {
         scan.StartPhase("hashing");
         // Keep the file walk on temporary tables so archive reads leave the catalog available for writes.
@@ -44,27 +44,30 @@ internal sealed partial class LibraryStore
                 COALESCE(previous.refresh_import_evidence, 0) AS refresh_evidence, previous.id IS NOT NULL AS already_indexed
             FROM scan_file f
             LEFT JOIN scan_cached_hash saved ON saved.relative_path = f.relative_path
-            LEFT JOIN main.library_file previous ON previous.root_id = $root AND previous.relative_path = f.relative_path;
+            LEFT JOIN main.library_file previous ON previous.root_id = $root AND previous.relative_path = f.relative_path
+            WHERE $path IS NULL OR f.relative_path = $path;
             DROP TABLE temp.scan_cached_hash;
             """;
         snapshot.Parameters.AddWithValue("$root", root.Id);
-        snapshot.Parameters.AddWithValue("$reuse", !scan.Full);
-        snapshot.Parameters.AddWithValue("$checkpoint", resume || !scan.Full);
+        snapshot.Parameters.AddWithValue("$reuse", retryPath is null && !scan.Full);
+        snapshot.Parameters.AddWithValue("$checkpoint", retryPath is null && (resume || !scan.Full));
+        snapshot.Parameters.AddWithValue("$path", (object?)retryPath ?? DBNull.Value);
         snapshot.ExecuteNonQuery();
-        StageReusableArchiveEvidence(database, cancellationToken);
+        if (retryPath is null) StageReusableArchiveEvidence(database, cancellationToken);
         using var transaction = database.BeginTransaction(deferred: true);
         using var query = database.CreateCommand();
         query.Transaction = transaction;
         query.CommandText = "SELECT * FROM temp.scan_hash_input ORDER BY relative_path;";
         using var insert = database.CreateCommand();
         insert.Transaction = transaction;
-        insert.CommandText = "INSERT INTO scan_hash VALUES ($path, $sha256, $chapters, $source, $stamp, $observation);";
+        insert.CommandText = "INSERT INTO scan_hash VALUES ($path, $sha256, $chapters, $source, $stamp, $observation, $reused);";
         var path = insert.Parameters.Add("$path", SqliteType.Text);
         var sha256 = insert.Parameters.Add("$sha256", SqliteType.Blob);
         var chapters = insert.Parameters.Add("$chapters", SqliteType.Text);
         var source = insert.Parameters.Add("$source", SqliteType.Text);
         var stamp = insert.Parameters.Add("$stamp", SqliteType.Text);
         var observation = insert.Parameters.Add("$observation", SqliteType.Text);
+        var reused = insert.Parameters.Add("$reused", SqliteType.Integer);
         insert.Prepare();
 
         using var cachedExtraction = database.CreateCommand();
@@ -92,7 +95,7 @@ internal sealed partial class LibraryStore
         }
 
         var buffer = new byte[64 * 1024];
-        var pairArchives = !resume && Environment.ProcessorCount >= 2;
+        var pairArchives = retryPath is null && !resume && Environment.ProcessorCount >= 2;
         var secondBuffer = pairArchives ? new byte[buffer.Length] : buffer;
         try
         {
@@ -136,6 +139,8 @@ internal sealed partial class LibraryStore
         }
 
         transaction.Commit();
+        snapshot.CommandText = "DROP TABLE temp.scan_hash_input;";
+        snapshot.ExecuteNonQuery();
 
         IndexedDigest? ReadInput(ScanHashInput input, byte[] readBuffer, CancellationToken token, Func<byte[], bool> needsExtraction)
         {
@@ -153,12 +158,14 @@ internal sealed partial class LibraryStore
 
         void Record(ScanHashInput input, IndexedDigest? result)
         {
+            if (retryPath is not null && result is null) throw new ScanSourceChangedException();
             path.Value = input.Path;
             sha256.Value = (object?)result?.Digest ?? DBNull.Value;
             chapters.Value = (object?)result?.Chapters ?? DBNull.Value;
             source.Value = (object?)result?.ChapterSource ?? DBNull.Value;
             stamp.Value = (object?)result?.Stamp ?? DBNull.Value;
             observation.Value = (object?)result?.ObservationStamp ?? DBNull.Value;
+            reused.Value = result?.Reused == true;
             insert.ExecuteNonQuery();
             if (result?.Extraction is { } extraction)
             {
@@ -289,7 +296,8 @@ internal sealed partial class LibraryStore
                 if (archive is null || !currentDigest.AsSpan().SequenceEqual(digest)) throw new ScanSourceChangedException();
             }
             else if (!LibraryFileHasher.MatchesObservation(file, size, modified.UtcDateTime, buffer, cancellationToken,
-                digest, ReadText(rows, 5), ReadText(rows, 6))) throw new ScanSourceChangedException();
+                digest, ReadText(rows, 5), ReadText(rows, 6)))
+                throw new ScanSourceChangedException(relativePath: relative);
         }
     }
 }
