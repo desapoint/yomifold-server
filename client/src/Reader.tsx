@@ -754,6 +754,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
           <ReaderReleaseMenu url={url + '/releases'} source={release?.query ?? ''} contentId={release?.contentId ?? contentId} fileId={book.file.id}
             manifest={book.manifestFingerprint}
             positionUrl={book.mapping && release ? readerEndpoint(release, 'position/' + page) : undefined}
+            releaseReviewUrl={book.mapping && release ? readerEndpoint(release, 'release-switch/' + page) : undefined}
             preview={intake} doNotTrack={doNotTrack} context={activeReleaseContext} page={page} revision={releaseRevision} className={headerButton} onSignedOut={onSignedOut} />
           <EditReleaseTags rootId={book.file.rootId} fileId={book.file.id} iconOnly className={headerButton}
             onSignedOut={onSignedOut} onSaved={() => setReleaseRevision(value => value + 1)} />

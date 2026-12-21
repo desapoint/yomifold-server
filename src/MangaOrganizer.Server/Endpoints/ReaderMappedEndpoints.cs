@@ -40,6 +40,28 @@ internal static class ReaderMappedEndpoints
                 ? Results.NotFound() : Results.Ok(current.Window.Pages[index].Physical);
         });
 
+        mapped.MapGet("/release-switch/{index:int}", ([AsParameters] ReaderMappedQuery query, int index, string target,
+            HttpContext context, LibraryStore store, BookReader books, CancellationToken cancellation) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!ReleaseLayout.IsId(target, 32)) return Results.BadRequest();
+            var scope = query.Scope();
+            if (!Valid(query, scope, out var content) || !store.IsLayoutSource(query.Root, query.Series, query.File, content))
+                return Changed();
+
+            // Verify the published archive as in the physical release-switch route, then resolve the displayed window.
+            if (books.Open(content, cancellation, query.File, query.Root, query.Series, query.Root) is not { } book ||
+                book.Source.FileId != query.File) return Results.NotFound();
+            if (books.ResolveReaderWindow(book, content, scope, cancellation) is not { } window ||
+                window.Revision != query.MappingRevision) return Changed();
+            if (index < 0 || index >= window.Pages.Length) return Results.NotFound();
+
+            var review = ReaderEndpoints.ReviewReleaseSwitch(owner, book, content, window.Route, window.Pages[index].Physical,
+                target, store, books, cancellation, window);
+            return window.Sequence is { } source &&
+                store.ReadActiveReaderLayoutRevision(source.Root, source.Series, source.Release) != source.Revision ? Changed() : review;
+        });
+
         mapped.MapGet("/ending", ([AsParameters] ReaderMappedQuery query, string? returnRelease, HttpContext context, LibraryStore store,
             BookReader books, CancellationToken cancellation) =>
         {

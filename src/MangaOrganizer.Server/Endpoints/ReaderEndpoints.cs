@@ -271,16 +271,7 @@ internal static class ReaderEndpoints
             if (origin?.IsValid() == false || !store.IsLayoutSource(root, series.ToLowerInvariant(), file, content) ||
                 books.Open(content, cancellation, file, root, series, root) is not { } book || book.Source.FileId != file)
                 return Results.NotFound();
-            var exact = books.FindReleaseMatch(book, content, origin, new(fromContent, fromManifest, fromPage), target, cancellation);
-            if (exact is not null)
-                return Results.Ok(new { Status = exact.ExactIndex.HasValue ? "exact" : "equivalent", exact.Window.Label,
-                    exact.Window.Route.Node, CanResume = store.ReadMappedReading(owner, exact.Window.Id) is { } saved &&
-                        exact.Window.Pages.Any(page => page.Physical == saved.Page.Physical),
-                    Position = exact.ExactIndex is { } index ? exact.Window.Pages[index].Physical : null });
-            return books.ResolveReaderWindow(book, content, new(null, null, target, null), cancellation) is { } start &&
-                books.ReadWindowPages(start, cancellation) is not null
-                ? Results.Ok(new { Status = "unmatched", start.Label, start.Route.Node, CanResume = false, Position = (PhysicalReleasePage?)null })
-                : Results.Conflict(new { message = "The selected release is unavailable." });
+            return ReviewReleaseSwitch(owner, book, content, origin, new(fromContent, fromManifest, fromPage), target, store, books, cancellation);
         });
 
         reader.MapGet("/{contentId}/next", (string contentId, string? file, Guid? root, string? series, bool? preview,
@@ -385,6 +376,22 @@ internal static class ReaderEndpoints
             return store.SaveSeriesReaderProfile(root, seriesKey.ToLowerInvariant(), owner, change.Profile!, change.Settings) is { } preferences
                 ? Results.Ok(preferences) : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
+    }
+
+    internal static IResult ReviewReleaseSwitch(Guid owner, ReaderBook book, string content, ReaderWindowRequest? origin,
+        PhysicalReleasePage position, string target, LibraryStore store, BookReader books, CancellationToken cancellation,
+        ReaderWindow? verifiedOrigin = null)
+    {
+        var exact = books.FindReleaseMatch(book, content, origin, position, target, cancellation, verifiedOrigin);
+        if (exact is not null)
+            return Results.Ok(new { Status = exact.ExactIndex.HasValue ? "exact" : "equivalent", exact.Window.Label,
+                exact.Window.Route.Node, CanResume = store.ReadMappedReading(owner, exact.Window.Id) is { } saved &&
+                    exact.Window.Pages.Any(page => page.Physical == saved.Page.Physical),
+                Position = exact.ExactIndex is { } index ? exact.Window.Pages[index].Physical : null });
+        return books.ResolveReaderWindow(book, content, new(null, null, target, null), cancellation) is { } start &&
+            books.ReadWindowPages(start, cancellation) is not null
+            ? Results.Ok(new { Status = "unmatched", start.Label, start.Route.Node, CanResume = false, Position = (PhysicalReleasePage?)null })
+            : Results.Conflict(new { message = "The selected release is unavailable." });
     }
 
     internal static bool TryOwner(HttpContext context, out Guid owner) =>
