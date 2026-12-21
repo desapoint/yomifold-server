@@ -1,5 +1,5 @@
 import { BookOpen, Check, Files, Layers, Link2, ListOrdered, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { csrfFetch } from './api';
 import { comparePublicationLabels } from './publicationLabelOrder.ts';
@@ -258,7 +258,67 @@ function VolumeReleasePicker({ volume, rootId, seriesKey, url, version, onSigned
   </Modal>;
 }
 
-export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManageVolume, onMapPages, onAssignRange, ...tools }: SeriesTools & {
+type VolumeListItem = {
+  volume: string; reading?: Details['volumeReading'][number]; coverage?: Details['volumeCoverage'][string];
+  owned: boolean; completed: boolean; title?: string;
+};
+
+const VolumeRow = memo(function VolumeRow({ item, rootId, seriesKey, published, canEditDetails, checked, marking, onToggle,
+  onMark, onAttach, onEdit, onChooseRelease, onBrowse, onManageVolume, onMapPages, onAssignRange }: {
+  item: VolumeListItem; rootId: string; seriesKey: string; published?: boolean; canEditDetails: boolean;
+  checked?: boolean; marking: boolean; onToggle: (id: string, extend?: boolean) => void;
+  onMark: (volumes: string[], completed: boolean) => Promise<void>; onAttach: (volume: string) => void;
+  onEdit: (label: ReleaseLabel) => void; onChooseRelease: (volume: string) => void;
+  onBrowse: (kind: 'chapters' | 'files', volume: string) => void; onManageVolume: (volume: string) => void;
+  onMapPages?: (volume: string) => void; onAssignRange?: (volume: string) => void;
+}) {
+  const { volume, reading, coverage, owned, completed, title } = item;
+  const chapterCount = coverage?.chapterCount;
+  const pages = reading?.pageCount ?? coverage?.pageCount;
+  return <li className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+    {...selectionRangeRow(checked !== undefined && !marking ? () => onToggle(volume, true) : undefined)}>
+    <div className="flex min-w-0 items-center gap-3">
+      {checked !== undefined && <SelectionCheckbox label={`Select volume ${volume}`} checked={checked}
+        disabled={marking} onChange={() => onToggle(volume)} onRangeSelect={() => onToggle(volume, true)} />}
+      <div className="grid min-w-0"><strong>Volume {volume}</strong>
+        <span className="text-sm text-muted">
+          {[
+            completed ? 'Read' : 'Unread', owned ? '' : 'Missing local file',
+            chapterCount == null ? '' : `${chapterCount.toLocaleString()} ${chapterCount === 1 ? 'chapter' : 'chapters'}`,
+            pages == null ? '' : pageProgressLabel(pages, reading?.pagesRead),
+          ].filter(Boolean).join(' · ')}
+        </span>
+        {title && <span className="wrap-anywhere text-sm text-muted">{title}</span>}
+      </div>
+    </div>
+    <div className="action-row">
+      {reading && <ActionLink variant="ghost" icon={BookOpen} className={reading.openWholeFile ? undefined : 'size-11 px-0 py-0'}
+        aria-label={`Read volume ${volume}`} title={`Read volume ${volume}`}
+        href={seriesReaderHref(reading.contentId, rootId, seriesKey, published === false, { volume, whole: reading.openWholeFile })}>
+        {reading.openWholeFile && 'Read volume'}
+      </ActionLink>}
+      {published && !reading && <Button variant="secondary" size="compact" onClick={() => onAttach(volume)}
+        aria-label={`Attach file to Volume ${volume}`}>Attach file</Button>}
+      {published && <Button variant="ghost" icon={completed ? undefined : Check} disabled={marking}
+        onClick={() => void onMark([volume], !completed)}>{completed ? 'Mark unread' : 'Mark read'}</Button>}
+      {canEditDetails && <Button variant="ghost" icon={Pencil} aria-label={`Edit volume ${volume} details`}
+        title={`Edit volume ${volume} details`} className="size-11 px-0 py-0" onClick={() => onEdit({ volume })} />}
+      <MoreOptions label={`More options for volume ${volume}`} options={[
+        ...(reading && reading.releaseCount > 1 ? [{
+          label: `Choose release (${reading.releaseCount})`, icon: Layers, onSelect: () => onChooseRelease(volume),
+        }] : []),
+        ...(published && reading ? [{ label: 'Add alternate file', icon: Files, onSelect: () => onAttach(volume) }] : []),
+        { label: 'Verified editions', icon: Layers, onSelect: () => onManageVolume(volume) },
+        ...(onMapPages ? [{ label: 'Refine mapping', icon: ListOrdered, onSelect: () => onMapPages(volume) }] : []),
+        ...(onAssignRange ? [{ label: 'Assign chapter range', icon: ListOrdered, onSelect: () => onAssignRange(volume) }] : []),
+        { label: 'View chapters', icon: ListOrdered, onSelect: () => onBrowse('chapters', volume) },
+        { label: 'View files', icon: Files, onSelect: () => onBrowse('files', volume) },
+      ]} />
+    </div>
+  </li>;
+});
+
+export const SeriesVolumeList = memo(function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManageVolume, onMapPages, onAssignRange, ...tools }: SeriesTools & {
   details: Details; rootId: string; seriesKey: string; onBrowse: (kind: 'chapters' | 'files', volume: string) => void;
   onManageVolume: (volume: string) => void;
   onMapPages?: (volume: string) => void;
@@ -271,95 +331,64 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
   const [editing, setEditing] = useState<ReleaseLabel | null>(null);
   const [marking, setMarking] = useState(false);
   const [error, setError] = useState('');
-  const released = Array.from({ length: details.metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1));
-  const volumes = [...new Set([...details.volumes, ...released])].sort(comparePublicationLabels);
-  const readings = new Map(details.volumeReading.map(item => [item.volume, item]));
-  const ownedVolumes = new Set(details.ownedVolumes);
-  const items = volumes.map(volume => {
-    const reading = readings.get(volume);
-    const coverage = details.volumeCoverage[volume];
-    return { volume, reading, coverage, owned: ownedVolumes.has(volume) || !!reading || !!coverage?.owned,
-      completed: details.volumeStatus[volume] ?? false };
-  }).filter(item => (filters.availability === 'all' || filters.availability === 'owned' && item.owned ||
+  const { url, onSignedOut, onChange, published } = tools;
+  const totalVolumes = details.metadata?.totalVolumes ?? 0;
+  const volumes = useMemo(() => {
+    const released = Array.from({ length: totalVolumes }, (_, index) => String(index + 1));
+    return [...new Set([...details.volumes, ...released])].sort(comparePublicationLabels);
+  }, [details.volumes, totalVolumes]);
+  const volumesWithCoverage = useMemo(() => {
+    const readings = new Map(details.volumeReading.map(item => [item.volume, item]));
+    const ownedVolumes = new Set(details.ownedVolumes);
+    return volumes.map(volume => {
+      const reading = readings.get(volume);
+      const coverage = details.volumeCoverage[volume];
+      return { volume, reading, coverage, owned: ownedVolumes.has(volume) || !!reading || !!coverage?.owned,
+        completed: details.volumeStatus[volume] ?? false, title: details.volumeTitles[volume] };
+    });
+  }, [details, volumes]);
+  const items = useMemo(() => volumesWithCoverage.filter(item =>
+    (filters.availability === 'all' || filters.availability === 'owned' && item.owned ||
     filters.availability === 'missing' && !item.owned || filters.availability === 'multiple' && (item.reading?.releaseCount ?? 0) > 1) &&
-    (filters.reading === 'all' || item.completed === (filters.reading === 'read')));
+    (filters.reading === 'all' || item.completed === (filters.reading === 'read'))), [volumesWithCoverage, filters]);
   const pageOffset = Math.min(offset, Math.max(0, Math.floor((items.length - 1) / pageSize) * pageSize));
-  const pageItems = items.slice(pageOffset, pageOffset + pageSize);
-  const pageIds = pageItems.map(item => item.volume);
-  const selection = useInventorySelection(`${seriesKey}:${filters.availability}:${filters.reading}:${pageOffset}`, pageIds, !!tools.published);
+  const pageItems = useMemo(() => items.slice(pageOffset, pageOffset + pageSize), [items, pageOffset, pageSize]);
+  const pageIds = useMemo(() => pageItems.map(item => item.volume), [pageItems]);
+  const selection = useInventorySelection(`${seriesKey}:${filters.availability}:${filters.reading}:${pageOffset}`, pageIds, !!published);
+  const { stop } = selection;
 
-  async function mark(volumes: string[], completed: boolean, batch = false) {
+  const mark = useCallback(async (volumes: string[], completed: boolean, batch = false) => {
     setMarking(true);
     setError('');
     try {
-      await saveSeries(tools.url + (batch ? '/volume-progress/batch' : '/volume-progress'),
-        batch ? { volumes, completed } : { volume: volumes[0], completed }, tools.onSignedOut);
-      if (batch) selection.stop();
-      tools.onChange();
+      await saveSeries(url + (batch ? '/volume-progress/batch' : '/volume-progress'),
+        batch ? { volumes, completed } : { volume: volumes[0], completed }, onSignedOut);
+      if (batch) stop();
+      onChange();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not save volume progress.');
     } finally {
       setMarking(false);
     }
-  }
+  }, [url, onSignedOut, onChange, stop]);
 
   if (!volumes.length) return <p className="m-0 p-4 text-sm text-muted">No volume numbers are known for this series.</p>;
 
   return <>
-    {tools.published && <div className="flex flex-wrap items-end gap-3 p-4">
+    {published && <div className="flex flex-wrap items-end gap-3 p-4">
       <CoverageFilterControls filters={filters} onChange={next => { setFilters(next); setOffset(0); }} />
     </div>}
-    {tools.published && pageIds.length > 0 && <ReadingSelectionBar kind="volumes" selection={selection} pageIds={pageIds}
+    {published && pageIds.length > 0 && <ReadingSelectionBar kind="volumes" selection={selection} pageIds={pageIds}
       rootId={rootId} seriesKey={seriesKey} onChange={tools.onChange} onSignedOut={tools.onSignedOut}
       allowDeletion={tools.allowDeletion} busy={marking} onMark={completed => void mark([...selection.selected], completed, true)} />}
     {error && <p role="alert" className="px-4 text-danger">{error}</p>}
     {items.length === 0 && <p className="m-0 p-4 text-sm text-muted">No matching volumes.</p>}
     <ul aria-label="Series volumes" role="list" className="m-0 list-none divide-y divide-line p-0">
-      {pageItems.map(({ volume, reading, coverage, owned, completed }) => {
-        const chapterCount = coverage?.chapterCount;
-        const pages = reading?.pageCount ?? coverage?.pageCount;
-        return <li key={volume} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
-          {...selectionRangeRow(selection.enabled && !marking ? () => selection.toggleRow(volume, true) : undefined)}>
-          <div className="flex min-w-0 items-center gap-3">
-            {selection.enabled && <SelectionCheckbox label={`Select volume ${volume}`} checked={selection.selected.has(volume)}
-              disabled={marking} onChange={() => selection.toggleRow(volume)} onRangeSelect={() => selection.toggleRow(volume, true)} />}
-            <div className="grid min-w-0"><strong>Volume {volume}</strong>
-              <span className="text-sm text-muted">
-                {[
-                  completed ? 'Read' : 'Unread', owned ? '' : 'Missing local file',
-                  chapterCount == null ? '' : `${chapterCount.toLocaleString()} ${chapterCount === 1 ? 'chapter' : 'chapters'}`,
-                  pages == null ? '' : pageProgressLabel(pages, reading?.pagesRead),
-                ].filter(Boolean).join(' · ')}
-              </span>
-              {details.volumeTitles[volume] && <span className="wrap-anywhere text-sm text-muted">{details.volumeTitles[volume]}</span>}
-            </div>
-          </div>
-          <div className="action-row">
-            {reading && <ActionLink variant="ghost" icon={BookOpen} className={reading.openWholeFile ? undefined : 'size-11 px-0 py-0'}
-              aria-label={`Read volume ${volume}`} title={`Read volume ${volume}`}
-              href={seriesReaderHref(reading.contentId, rootId, seriesKey, tools.published === false, { volume, whole: reading.openWholeFile })}>
-              {reading.openWholeFile && 'Read volume'}
-            </ActionLink>}
-            {tools.published && !reading && <Button variant="secondary" size="compact" onClick={() => setAttachVolume(volume)}
-              aria-label={`Attach file to Volume ${volume}`}>Attach file</Button>}
-            {tools.published && <Button variant="ghost" icon={completed ? undefined : Check} disabled={marking}
-              onClick={() => void mark([volume], !completed)}>{completed ? 'Mark unread' : 'Mark read'}</Button>}
-            {details.metadata && <Button variant="ghost" icon={Pencil} aria-label={`Edit volume ${volume} details`}
-              title={`Edit volume ${volume} details`} className="size-11 px-0 py-0" onClick={() => setEditing({ volume })} />}
-            <MoreOptions label={`More options for volume ${volume}`} options={[
-              ...(reading && reading.releaseCount > 1 ? [{
-                label: `Choose release (${reading.releaseCount})`, icon: Layers, onSelect: () => setReleaseVolume(volume),
-              }] : []),
-              ...(tools.published && reading ? [{ label: 'Add alternate file', icon: Files, onSelect: () => setAttachVolume(volume) }] : []),
-              { label: 'Verified editions', icon: Layers, onSelect: () => onManageVolume(volume) },
-              ...(onMapPages ? [{ label: 'Refine mapping', icon: ListOrdered, onSelect: () => onMapPages(volume) }] : []),
-              ...(onAssignRange ? [{ label: 'Assign chapter range', icon: ListOrdered, onSelect: () => onAssignRange(volume) }] : []),
-              { label: 'View chapters', icon: ListOrdered, onSelect: () => onBrowse('chapters', volume) },
-              { label: 'View files', icon: Files, onSelect: () => onBrowse('files', volume) },
-            ]} />
-          </div>
-        </li>;
-      })}
+      {pageItems.map(item => <VolumeRow key={item.volume} item={item} rootId={rootId} seriesKey={seriesKey}
+        published={published} canEditDetails={!!details.metadata} checked={selection.enabled ? selection.selected.has(item.volume) : undefined}
+        marking={marking} onToggle={selection.toggleRow} onMark={mark} onAttach={setAttachVolume} onEdit={setEditing}
+        onChooseRelease={setReleaseVolume} onBrowse={onBrowse} onManageVolume={onManageVolume}
+        onMapPages={onMapPages} onAssignRange={onAssignRange} />)}
     </ul>
     <div className="px-4"><PageControls label="Volume pages" offset={pageOffset}
       count={pageItems.length} total={items.length} onChange={setOffset} /></div>
@@ -369,7 +398,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, onManag
       version={tools.version} onSignedOut={tools.onSignedOut} onSaved={tools.onChange} onClose={() => setAttachVolume(null)} />}
     {editing && <ReleaseMetadataDialog {...tools} label={editing} onClose={() => setEditing(null)} />}
   </>;
-}
+});
 
 function ReleasePicker({ chapter, rootId, seriesKey, url, version, onSignedOut, onChange, onClose, published }: SeriesTools & {
   chapter: Chapter; rootId: string; seriesKey: string; onClose: () => void;
@@ -598,7 +627,62 @@ function ProvisionalNumberEditor({ chapter, url, onSignedOut, onChange, onClose 
   </Modal>;
 }
 
-export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onSignedOut, onChange, published, canEditDetails, allowDeletion,
+const ChapterRow = memo(function ChapterRow({ chapter, id, rootId, seriesKey, published, relative, canEditDetails,
+  checked, busy, onToggle, onMark, onChoose, onRename, onEdit, onAssignChapters }: {
+  chapter: Chapter; id: string; rootId: string; seriesKey: string; published?: boolean; relative: boolean; canEditDetails: boolean;
+  checked?: boolean; busy: boolean; onToggle: (id: string, extend?: boolean) => void;
+  onMark: (chapters: Chapter[], completed: boolean) => Promise<void>; onChoose: (chapter: Chapter) => void;
+  onRename: (chapter: Chapter) => void; onEdit: (label: ReleaseLabel) => void;
+  onAssignChapters: (assignment: ChapterVolumeSelection) => void;
+}) {
+  return <li
+    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+    {...selectionRangeRow(checked !== undefined && !busy ? () => onToggle(id, true) : undefined)}>
+    <div className="flex min-w-0 items-center gap-3">
+      {checked !== undefined && <SelectionCheckbox label={`Select ${releaseLabel(chapter)}`}
+        checked={checked} disabled={busy}
+        onChange={() => onToggle(id)}
+        onRangeSelect={() => onToggle(id, true)} />}
+      <div className="grid min-w-0"><strong>{/^\d/.test(chapter.chapter)
+        ? `Chapter ${(relative ? chapter.volumeChapter : null) ?? chapter.absoluteChapter ?? chapter.chapter}` : chapter.chapter}</strong>
+        {chapter.title && <span className="wrap-anywhere">{chapter.title}</span>}
+        {chapter.provisional ? <span className="text-sm text-muted">Provisional · {chapter.completed ? 'Read' : 'Unread'}</span> : <span className="text-sm text-muted">
+          {chapter.volume || chapter.fromVolumeArchive ? <>
+            {chapter.volume ? `Volume ${chapter.volume}` : 'Bundle'}
+            {chapter.fromVolumeArchive && chapter.pageCount != null && ` (${pageCountLabel(chapter.pageCount)})`}{' · '}
+          </> : null}
+          {chapter.completed ? 'Read' : 'Unread'}
+          {!chapter.fromVolumeArchive && chapter.pageCount != null && ` · ${pageProgressLabel(chapter.pageCount, chapter.pagesRead)}`}
+          {chapter.missing ? ' · Missing local file' : chapter.readableFiles === 0 && ' · No readable file'}
+        </span>}
+      </div>
+    </div>
+    <div className="action-row">
+      {!chapter.provisional && <>
+      {chapter.preferredContentId && chapter.readableFiles > 1 && <ActionLink icon={BookOpen} variant="secondary"
+        href={seriesReaderHref(chapter.preferredContentId, rootId, seriesKey, published === false, chapter)}>Read preferred</ActionLink>}
+      {chapter.mapped || chapter.readableFiles > 1 ? <Button variant="secondary" onClick={() => onChoose(chapter)}>
+        {chapter.mapped ? 'Choose release' : `Choose release (${chapter.readableFiles})`}
+      </Button> :
+        chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey, published === false, chapter)}>
+          {published === false ? 'Read file' : 'Read chapter'}</ActionLink>}
+      </>}
+      <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
+        onClick={() => void onMark([chapter], !chapter.completed)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>
+      {chapter.provisional && <Button variant="ghost" icon={Pencil} disabled={busy}
+        aria-label={'Renumber ' + releaseLabel(chapter)} title="Renumber chapter" onClick={() => onRename(chapter)} />}
+      {published && canAssignChapterVolume(chapter) && <Button variant="ghost" icon={Link2}
+        aria-label={chapter.volumeLinked ? `Change volume for chapter ${chapter.chapter}` : `Assign ${releaseLabel(chapter)} to a volume`}
+        title={chapter.volumeLinked ? 'Change volume' : 'Assign to volume'}
+        onClick={() => onAssignChapters({ chapters: [chapter], batch: false })} />}
+      {canEditDetails && !chapter.provisional && <Button variant="ghost" icon={Pencil} aria-label={`Edit ${releaseLabel(chapter)} details`} onClick={() => onEdit(chapter)} />}
+    </div>
+  </li>;
+});
+
+const noChapters: Chapter[] = [];
+
+export const SeriesChapterList = memo(function SeriesChapterList({ volume, rootId, seriesKey, url, version, onSignedOut, onChange, published, canEditDetails, allowDeletion,
   onAssignChapters, onBrowseFiles, reportedTotal, onReady }: SeriesTools & {
   volume: string | null; rootId: string; seriesKey: string; canEditDetails: boolean;
   onAssignChapters: (assignment: ChapterVolumeSelection) => void; onBrowseFiles?: () => void;
@@ -623,9 +707,10 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
   const ready = query.page !== null || query.error;
   useEffect(() => { if (ready) onReady?.(); }, [ready, onReady]);
 
-  const pageItems = query.page?.items ?? [];
-  const pageIds = pageItems.map(chapterSelectionId);
+  const pageItems = query.page?.items ?? noChapters;
+  const pageIds = useMemo(() => pageItems.map(chapterSelectionId), [pageItems]);
   const selection = useInventorySelection(`${seriesKey}:${params}:${query.offset}`, pageIds, !!published);
+  const { stop } = selection;
   const selectedChapters = pageItems.filter(chapter => selection.selected.has(chapterSelectionId(chapter)));
   const provisionalSelected = selectedChapters.some(chapter => chapter.provisional);
 
@@ -635,10 +720,10 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
       return;
     }
     setError('');
-    onAssignChapters({ chapters: selectedChapters, batch: true, onApplied: selection.stop });
+    onAssignChapters({ chapters: selectedChapters, batch: true, onApplied: stop });
   }
 
-  async function mark(chapters: Chapter[], completed: boolean, batch = false) {
+  const mark = useCallback(async (chapters: Chapter[], completed: boolean, batch = false) => {
     setBusy(true);
     setError('');
     try {
@@ -651,14 +736,14 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
         await saveSeries(url + (batch ? '/chapter-progress/batch' : '/chapter-progress' + (published ? '?published=true' : '')),
           batch ? { chapters: targets, completed } : { ...targets[0], completed }, onSignedOut);
       }
-      if (batch) selection.stop();
+      if (batch) stop();
       onChange();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not save chapter progress.');
     } finally {
       setBusy(false);
     }
-  }
+  }, [url, published, onSignedOut, onChange, stop]);
 
   return <>
     <div className="flex flex-wrap items-end gap-3 p-4">
@@ -688,49 +773,14 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
       <Button variant="secondary" onClick={query.retry}>Retry</Button></div>}
     {!query.page && !query.error && <p role="status" className="p-4">Loading chapters…</p>}
     {query.page?.items.length ? <ul aria-label="Series chapters" role="list" className="m-0 list-none divide-y divide-line p-0">
-      {pageItems.map(chapter => <li key={chapterSelectionId(chapter)}
-        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
-        {...selectionRangeRow(selection.enabled && !busy ? () => selection.toggleRow(chapterSelectionId(chapter), true) : undefined)}>
-        <div className="flex min-w-0 items-center gap-3">
-          {selection.enabled && <SelectionCheckbox label={`Select ${releaseLabel(chapter)}`}
-            checked={selection.selected.has(chapterSelectionId(chapter))} disabled={busy}
-            onChange={() => selection.toggleRow(chapterSelectionId(chapter))}
-            onRangeSelect={() => selection.toggleRow(chapterSelectionId(chapter), true)} />}
-          <div className="grid min-w-0"><strong>{/^\d/.test(chapter.chapter)
-            ? `Chapter ${(relative ? chapter.volumeChapter : null) ?? chapter.absoluteChapter ?? chapter.chapter}` : chapter.chapter}</strong>
-            {chapter.title && <span className="wrap-anywhere">{chapter.title}</span>}
-            {chapter.provisional ? <span className="text-sm text-muted">Provisional · {chapter.completed ? 'Read' : 'Unread'}</span> : <span className="text-sm text-muted">
-              {chapter.volume || chapter.fromVolumeArchive ? <>
-                {chapter.volume ? `Volume ${chapter.volume}` : 'Bundle'}
-                {chapter.fromVolumeArchive && chapter.pageCount != null && ` (${pageCountLabel(chapter.pageCount)})`}{' · '}
-              </> : null}
-              {chapter.completed ? 'Read' : 'Unread'}
-              {!chapter.fromVolumeArchive && chapter.pageCount != null && ` · ${pageProgressLabel(chapter.pageCount, chapter.pagesRead)}`}
-              {chapter.missing ? ' · Missing local file' : chapter.readableFiles === 0 && ' · No readable file'}
-            </span>}
-          </div>
-        </div>
-        <div className="action-row">
-          {!chapter.provisional && <>
-          {chapter.preferredContentId && chapter.readableFiles > 1 && <ActionLink icon={BookOpen} variant="secondary"
-            href={seriesReaderHref(chapter.preferredContentId, rootId, seriesKey, published === false, chapter)}>Read preferred</ActionLink>}
-          {chapter.mapped || chapter.readableFiles > 1 ? <Button variant="secondary" onClick={() => setChosen(chapter)}>
-            {chapter.mapped ? 'Choose release' : `Choose release (${chapter.readableFiles})`}
-          </Button> :
-            chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey, published === false, chapter)}>
-              {published === false ? 'Read file' : 'Read chapter'}</ActionLink>}
-          </>}
-          <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
-            onClick={() => void mark([chapter], !chapter.completed)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>
-          {chapter.provisional && <Button variant="ghost" icon={Pencil} disabled={busy}
-            aria-label={'Renumber ' + releaseLabel(chapter)} title="Renumber chapter" onClick={() => setRenaming(chapter)} />}
-          {published && canAssignChapterVolume(chapter) && <Button variant="ghost" icon={Link2}
-            aria-label={chapter.volumeLinked ? `Change volume for chapter ${chapter.chapter}` : `Assign ${releaseLabel(chapter)} to a volume`}
-            title={chapter.volumeLinked ? 'Change volume' : 'Assign to volume'}
-            onClick={() => onAssignChapters({ chapters: [chapter], batch: false })} />}
-          {canEditDetails && !chapter.provisional && <Button variant="ghost" icon={Pencil} aria-label={`Edit ${releaseLabel(chapter)} details`} onClick={() => setEditing(chapter)} />}
-        </div>
-      </li>)}
+      {pageItems.map(chapter => {
+        const id = chapterSelectionId(chapter);
+        return <ChapterRow key={id} id={id} chapter={chapter} rootId={rootId} seriesKey={seriesKey}
+          published={published} relative={relative} canEditDetails={canEditDetails}
+          checked={selection.enabled ? selection.selected.has(id) : undefined} busy={busy}
+          onToggle={selection.toggleRow} onMark={mark} onChoose={setChosen} onRename={setRenaming} onEdit={setEditing}
+          onAssignChapters={onAssignChapters} />;
+      })}
     </ul> : query.page && <div className="action-row p-4">
       <p className="m-0 text-sm text-muted">{filter || volume || filters !== defaultCoverageFilters
         ? 'No matching chapters.'
@@ -745,7 +795,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
     {chosen && <ReleasePicker chapter={chosen} rootId={rootId} seriesKey={seriesKey} url={url} published={published}
       version={version} onSignedOut={onSignedOut} onChange={onChange} onClose={() => setChosen(null)} />}
   </>;
-}
+});
 
 const states = { complete: 'Complete', partial: 'Partial', missing: 'Missing', unknown: 'Unknown' } as const;
 const statusClasses = {

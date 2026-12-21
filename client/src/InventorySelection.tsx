@@ -24,19 +24,26 @@ export function useInventorySelection(scope: string, eligibleIds: string[], pers
     else ids.forEach(id => current.add(id));
   }), [update]);
 
+  const stop = useCallback(() => setStored(null), []);
+  const toggleRow = useCallback((id: string, extend = false) => {
+    setStored(previous => {
+      const current = previous?.scope === scope ? previous : undefined;
+      const ids = new Set(current?.ids);
+      const range = extend ? selectionBetween(eligibleIds, current?.anchor, id, value => value) : undefined;
+      if (range) range.forEach(value => ids.add(value));
+      else if (!ids.delete(id)) ids.add(id);
+      return { scope, ids, anchor: ids.size ? (range ? current?.anchor : id) : undefined };
+    });
+  }, [eligibleIds, scope]);
+
   return {
     enabled, selected,
     start: () => setStored({ scope, ids: new Set() }),
     clear: () => update(ids => ids.clear()),
-    stop: () => setStored(null),
+    stop,
     select: (ids: string[]) => update(current => ids.forEach(id => current.add(id))),
     remove: (id: string) => { if (selected.has(id)) update(current => current.delete(id)); },
-    toggleRow: (id: string, extend = false) => {
-      const range = extend && stored?.scope === scope
-        ? selectionBetween(eligibleIds, stored.anchor, id, value => value) : undefined;
-      if (range) update(current => range.forEach(value => current.add(value)));
-      else update(current => { if (!current.delete(id)) current.add(id); }, id);
-    },
+    toggleRow,
     toggle,
   };
 }

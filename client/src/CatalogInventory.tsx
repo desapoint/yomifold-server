@@ -41,6 +41,7 @@ import type { IntakeDraftProps, IntakeMetadataDraft, Metadata, ReviewedFile } fr
 import { MetadataSearchAction, RankedMetadataSearchDialog, MetadataDialogAction, MetadataDraftDialog,
   publicationType, SeriesInfo, SeriesMetadataDialog, useSeriesDetails } from './SeriesInfo';
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
+import type { ChapterVolumeSelection } from './EditionCoverage';
 import { CoverPreview, FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
 import { SeriesReaderProfile } from './SeriesReaderProfile';
@@ -918,10 +919,10 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const [progressReview, setProgressReview] = useState<string>();
   const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'metadata-refresh' | 'metadata-search' | 'chapter-volume-map' | 'provider-links' | 'reader-profile' | 'delete' | null>(null);
   const [mapContext, setMapContext] = useState<ChapterMapContext>({ view: 'structure' });
-  function openChapterMap(context: ChapterMapContext = { view: 'structure' }) {
+  const openChapterMap = useCallback((context: ChapterMapContext = { view: 'structure' }) => {
     setMapContext(context);
     setDialog('chapter-volume-map');
-  }
+  }, []);
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
   const [inventoryReady, setInventoryReady] = useState(false);
@@ -930,10 +931,10 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const readyInventory = useCallback(() => setInventoryReady(true), []);
   const readyEditions = useCallback(() => setEditionsReady(true), []);
   const catalog = { ...inventory, version: `${inventory.version}:${revision}` };
-  const onDataChanged = () => {
+  const onDataChanged = useCallback(() => {
     setRevision(value => value + 1);
     onInventoryChanged();
-  };
+  }, [onInventoryChanged]);
   const { rootId, version, onSignedOut } = catalog;
   const published = !intakePreview;
   const catalogView = published ? 'library' : 'all';
@@ -954,6 +955,20 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published, allowDeletion };
   const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged };
   const reportedChapters = details?.chapterSummary?.reportedChapterCount ?? metadata?.totalChapters;
+  const browseVolume = useCallback((kind: 'chapters' | 'files', number: string) => {
+    setVolume(number);
+    setView(kind);
+  }, []);
+  const browseFiles = useCallback(() => setView('files'), []);
+  const assignChapters = useCallback((assignment: ChapterVolumeSelection) => {
+    setView('chapters');
+    openChapterMap({ view: 'structure', assignment });
+  }, [openChapterMap]);
+  const assignVolumeRange = useCallback((number: string) => openChapterMap({ view: 'structure',
+    assignment: { chapters: [], batch: true, reportedTotal: reportedChapters ?? undefined, targetVolume: number } }),
+    [openChapterMap, reportedChapters]);
+  const manageVolume = useCallback((number: string) => openChapterMap({ view: 'editions', volume: number }), [openChapterMap]);
+  const mapVolume = useCallback((number: string) => openChapterMap({ view: 'mapping', volume: number }), [openChapterMap]);
   const view = selectedView ?? details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files');
   const layoutReady = !!page && (!series || !detailsLoading && editionsReady && (view === 'volumes' || inventoryReady));
   useEffect(() => { if (layoutReady) setPresented(true); }, [layoutReady]);
@@ -1074,14 +1089,12 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             {volume && <div className="action-row p-3"><span>Volume {volume}{selectedVolumePages != null && ` (${pageCountLabel(selectedVolumePages)})`}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all chapters</Button></div>}
             <SeriesChapterList key={volume ?? 'all-chapters'} {...seriesTools} rootId={rootId} seriesKey={seriesKey} volume={volume}
               canEditDetails={!!details?.metadata} reportedTotal={reportedChapters} onReady={readyInventory}
-              onBrowseFiles={() => setView('files')}
-              onAssignChapters={assignment => { setView('chapters'); openChapterMap({ view: 'structure', assignment }); }} />
+              onBrowseFiles={browseFiles} onAssignChapters={assignChapters} />
           </>}
           {view === 'volumes' && details && <SeriesVolumeList {...seriesTools} details={details} rootId={rootId} seriesKey={seriesKey}
-            onMapPages={published ? volume => openChapterMap({ view: 'mapping', volume }) : undefined}
-            onAssignRange={published && canPreviewChapters(reportedChapters) ? volume => openChapterMap({ view: 'structure',
-              assignment: { chapters: [], batch: true, reportedTotal: reportedChapters, targetVolume: volume } }) : undefined}
-            onManageVolume={volume => openChapterMap({ view: 'editions', volume })} onBrowse={(kind, number) => { setVolume(number); setView(kind); }} />}
+            onMapPages={published ? mapVolume : undefined}
+            onAssignRange={published && canPreviewChapters(reportedChapters) ? assignVolumeRange : undefined}
+            onManageVolume={manageVolume} onBrowse={browseVolume} />}
         </div>
       </section>}
       {series && published && <SeriesCollectionMembership rootId={rootId} seriesKey={seriesKey} onSignedOut={onSignedOut} />}

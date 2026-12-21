@@ -1,5 +1,5 @@
 import { FolderCog, Pause, Play, ScanSearch, Square } from 'lucide-react';
-import { lazy, useEffect, useState } from 'react';
+import { lazy, useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { csrfFetch } from './api';
 import { IntakeTransfer } from './BatchOrganizer';
@@ -27,6 +27,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   const [liveScans, setLiveScans] = useState<LibraryRootScanStatus[] | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const refreshInventory = useCallback(() => setRefresh(value => value + 1), []);
   const [scanPending, setScanPending] = useState(false);
   const [rootsStatus, setRootsStatus] = useState<'ready' | 'failed' | 'paused-failure'>();
   const [linkedResult, setLinkedResult] = useState<{ key: string; series: SeriesLocation | null; error?: boolean } | null>(null);
@@ -152,7 +153,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
     return <SeriesPage key={`${location.rootId}/${location.seriesKey}:${intakePreview}:${!!linkedKey}`} {...location} onSignedOut={onSignedOut}
       intakePreview={intakePreview} openFiles={!!linkedKey} version={seriesVersion} coverVersion={seriesVersion}
       rootPath={seriesRoot?.path} allowDeletion={seriesRoot?.allowDeletion}
-      onInventoryChanged={() => setRefresh(value => value + 1)} />;
+      onInventoryChanged={refreshInventory} />;
   }
 
   if (tools) return <WorkspacePanel loading="Loading Tools…"><ToolsHub route={tools} roots={roots}
@@ -227,7 +228,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
             managedFolders={selected.managed && view === 'import' ? [selected] : []}
             intakeDestinations={view === 'import' && roots ? availableIntakeDestinations(selected, roots) : undefined}
             onQuickScan={view === 'import' && !scanPending && !scanActive && !paused ? () => void scanRequest('quick') : undefined}
-            onInventoryChanged={() => setRefresh(value => value + 1)} />
+            onInventoryChanged={refreshInventory} />
         </>
       )}
     </section>
