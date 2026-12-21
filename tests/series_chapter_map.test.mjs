@@ -6,6 +6,7 @@ import { planPageInsertion, planPageRenumbering } from '../client/src/pageReview
 import { buildSeriesStructure } from '../client/src/seriesStructure.ts';
 import { canPreviewChapters, chapterRange } from '../client/src/provisionalChapters.ts';
 import { anchoredMappingScrollTop, mappingRowWindow, previewRows } from '../client/src/mappingPreviewRows.ts';
+import { releaseLayoutHasChanges } from '../client/src/releaseLayoutChanges.ts';
 
 const structure = (options = {}) => buildSeriesStructure({ reviewed: [], editions: [], files: [], indexedVolumes: [], totalVolumes: null, ...options });
 const file = (id, chapters, volume = null, multipleVolumes = false) => ({
@@ -172,4 +173,33 @@ test('the anchor follows the same page when a narrower grid repartitions the row
         offsets: [0, 70, 400],
     };
     assert.equal(anchoredMappingScrollTop(previous, next, 80), 86);
+});
+
+
+test('release draft comparisons reuse snapshots and respect a new saved baseline', () => {
+  let serialized = 0;
+  function snapshot(items) {
+    return { name: 'Default', items, toJSON() {
+      serialized++;
+      return { name: this.name, items: this.items };
+    } };
+  }
+  const saved = snapshot(['first', 'second']);
+  const edited = snapshot(['second', 'first']);
+  const equivalent = snapshot(['first', 'second']);
+
+  assert.equal(releaseLayoutHasChanges(saved, null), true);
+  assert.equal(releaseLayoutHasChanges(saved, saved), false);
+  assert.equal(serialized, 0);
+  assert.equal(releaseLayoutHasChanges(edited, saved), true);
+  assert.equal(releaseLayoutHasChanges(equivalent, saved), false);
+  assert.equal(serialized, 3);
+
+  // Undo and redo can reuse the same snapshot objects. A save changes the baseline.
+  assert.equal(releaseLayoutHasChanges(equivalent, saved), false);
+  assert.equal(releaseLayoutHasChanges(edited, saved), true);
+  assert.equal(serialized, 3);
+  assert.equal(releaseLayoutHasChanges(edited, edited), false);
+  assert.equal(releaseLayoutHasChanges(equivalent, edited), true);
+  assert.equal(serialized, 5);
 });
