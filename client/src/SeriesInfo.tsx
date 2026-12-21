@@ -1,5 +1,5 @@
 import { Bookmark, Check, ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save, Trash2 } from 'lucide-react';
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { SeriesChapterMapDialog } from './SeriesChapterMapDialog';
 import { IntakeReleaseButton } from './IntakeReleaseAssignments';
@@ -279,6 +279,19 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [staff, setStaff] = useState<StaffDraft[]>(() => snapshot?.staff ??
     (stored?.staff?.map(credit => ({ ...credit, origin: { source: 'manual' } })) ?? staffCredits(initial)).map((credit, id) => ({ ...credit, id })));
   const [staffEdited, setStaffEdited] = useState(snapshot?.staffEdited ?? !!stored?.staff);
+  const changeStaffCredit = useCallback((row: StaffDraft) => {
+    setStaffEdited(true);
+    setStaff(current => current.map(item => item.id === row.id ? row : item));
+  }, []);
+  const addStaffCredit = useCallback(() => {
+    const row: StaffDraft = { id: --nextStaffId.current, name: '', role: null, origin: { source: 'manual' } };
+    setStaffEdited(true);
+    setStaff(current => [...current, row]);
+  }, []);
+  const removeStaffCredit = useCallback((id: number) => {
+    setStaffEdited(true);
+    setStaff(current => current.filter(row => row.id !== id));
+  }, []);
   const [hasKind, setHasKind] = useState(snapshot?.hasKind ?? (initial !== null));
   const [searchOpen, setSearchOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -719,14 +732,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           titleVariants: current.titleVariants.filter(item => metadataValueKey(item.title) !== metadataValueKey(title)) }))}
         disabled={busy} fieldAction={fieldPicker('alternateTitles', 'Alternate titles')} />
       <div className="flex items-start gap-2"><div className="min-w-0 flex-1">
-      <SeriesStaffFields rows={staff} disabled={busy}
-        onChange={row => { setStaffEdited(true); setStaff(current => current.map(item => item.id === row.id ? row : item)); }}
-        onAdd={() => {
-          const row: StaffDraft = { id: --nextStaffId.current, name: '', role: null, origin: { source: 'manual' } };
-          setStaffEdited(true);
-          setStaff(current => [...current, row]);
-        }}
-        onRemove={id => { setStaffEdited(true); setStaff(current => current.filter(row => row.id !== id)); }} />
+      <SeriesStaffFields rows={staff} disabled={busy} onChange={changeStaffCredit} onAdd={addStaffCredit} onRemove={removeStaffCredit} />
       </div><div className="mt-3">{fieldPicker('staff', 'Staff credits')}</div></div>
       <div className="grid items-end gap-3 sm:grid-cols-3">
         <div className="flex items-end gap-2"><div className="min-w-0 flex-1"><Select label="Publication type" value={fields.kind}
