@@ -4998,6 +4998,8 @@ def verify_provisional_chapter_mapping(owner, root, path):
     assert state["reading"]["hasFinishedFile"] is False
     assert get(listing + "&reading=read")["total"] == 5
     assert get(listing + "&reading=unread")["total"] == 120
+    assert get(listing + "&reading=read&offset=5&limit=1") == {"total": 5, "items": []}
+    assert get(listing + "&reading=unread&offset=120&limit=1") == {"total": 120, "items": []}
 
     def numbers(query):
         return [(row["chapter"], row.get("provisionalSlot"), row["completed"]) for row in get(listing + query)["items"]]
@@ -5046,6 +5048,7 @@ def verify_provisional_chapter_mapping(owner, root, path):
         "99997", "99998", "99999", "100000", "Extra: Afterword"]
     report(None)
     assert get(listing)["total"] == 10
+    assert get(listing + "&offset=10&limit=1") == {"total": 10, "items": []}
 
     report(125)
     rename(10, "10", "9.5", True)
