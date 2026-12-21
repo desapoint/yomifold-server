@@ -1,5 +1,5 @@
 import { Check, ListChecks, ListX, Minus } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { Button } from './ui';
 
@@ -10,14 +10,19 @@ export function useInventorySelection(scope: string, eligibleIds: string[], pers
   const eligible = new Set(eligibleIds);
   const selected = new Set(stored?.scope === scope ? [...stored.ids].filter(id => retainOffPage || eligible.has(id)) : []);
 
-  function update(change: (ids: Set<string>) => void, anchor?: string) {
+  const update = useCallback((change: (ids: Set<string>) => void, anchor?: string) => {
     setStored(previous => {
       const current = previous?.scope === scope ? previous : undefined;
       const ids = new Set(current?.ids);
       change(ids);
       return { scope, ids, anchor: ids.size ? anchor ?? current?.anchor : undefined };
     });
-  }
+  }, [scope]);
+
+  const toggle = useCallback((ids: string[]) => update(current => {
+    if (ids.every(id => current.has(id))) ids.forEach(id => current.delete(id));
+    else ids.forEach(id => current.add(id));
+  }), [update]);
 
   return {
     enabled, selected,
@@ -32,10 +37,7 @@ export function useInventorySelection(scope: string, eligibleIds: string[], pers
       if (range) update(current => range.forEach(value => current.add(value)));
       else update(current => { if (!current.delete(id)) current.add(id); }, id);
     },
-    toggle: (ids: string[]) => update(current => {
-      if (ids.every(id => current.has(id))) ids.forEach(id => current.delete(id));
-      else ids.forEach(id => current.add(id));
-    }),
+    toggle,
   };
 }
 
