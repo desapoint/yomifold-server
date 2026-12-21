@@ -6,11 +6,11 @@ internal sealed record ReaderCanonicalPosition(string Chapter, string Content, s
 internal sealed partial class BookReader
 {
     public ReaderReleaseMatch? FindReleaseMatch(ReaderBook anchor, string content, ReaderWindowRequest? origin,
-        PhysicalReleasePage position, string release, CancellationToken cancellationToken)
+        PhysicalReleasePage position, string release, CancellationToken cancellationToken, ReaderWindow? verifiedOrigin = null)
     {
         if (ReadReaderLayoutPlan(anchor.Source, release) is not { } target) return null;
         var sharedPage = Array.FindIndex(target.Pages, page => page.Physical == position);
-        var canonical = ReadCanonicalSwitchPosition(anchor, content, origin, position, cancellationToken);
+        var canonical = ReadCanonicalSwitchPosition(anchor, content, origin, position, cancellationToken, verifiedOrigin);
         var verified = canonical is null ? [] : ReadVerifiedReleasePortions(anchor.Source, target.Edition, cancellationToken);
         var candidates = verified.Where(portion => portion.ChapterId == canonical?.Chapter).ToArray();
         if (canonical?.Index is { } index)
@@ -96,13 +96,13 @@ internal sealed partial class BookReader
     }
 
     private ReaderCanonicalPosition? ReadCanonicalSwitchPosition(ReaderBook anchor, string content,
-        ReaderWindowRequest? origin, PhysicalReleasePage position, CancellationToken cancellationToken)
+        ReaderWindowRequest? origin, PhysicalReleasePage position, CancellationToken cancellationToken, ReaderWindow? verifiedOrigin)
     {
         if (origin?.Release is { } release)
         {
-            if (ResolveReaderWindow(anchor, content, origin, cancellationToken) is not { } window ||
+            if ((verifiedOrigin ?? ResolveReaderWindow(anchor, content, origin, cancellationToken)) is not { } window ||
                 window.Pages.FirstOrDefault(page => page.Physical == position)?.Occurrence is not { } occurrence ||
-                ReadReaderLayoutPlan(anchor.Source, release) is not { } plan) return null;
+                ReadReaderLayoutPlan(anchor.Source, release) is not { } plan || plan.Edition.Revision != window.Sequence?.Revision) return null;
             var portion = plan.Edition.Layout.Correspondence?.FirstOrDefault(item => item.Node == window.Segment &&
                 item.Occurrences.Contains(occurrence, StringComparer.Ordinal));
             if (portion is null || !ReadVerifiedReleasePortions(anchor.Source, plan.Edition, cancellationToken)

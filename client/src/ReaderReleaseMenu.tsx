@@ -20,9 +20,9 @@ type PendingSwitch = { id: string; name: string; status: 'exact' | 'equivalent' 
   node: string; position?: Position | null; canResume: boolean };
 type SwitchScope = 'chapter' | 'session' | 'series';
 
-export function ReaderReleaseMenu({ url, source, contentId, fileId, manifest, preview, doNotTrack, context, page, positionUrl, revision, className, onSignedOut }: {
+export function ReaderReleaseMenu({ url, source, contentId, fileId, manifest, preview, doNotTrack, context, page, positionUrl, releaseReviewUrl, revision, className, onSignedOut }: {
   url: string; source: string; contentId: string; fileId: string; preview: boolean; doNotTrack: boolean; context: ReaderReleaseContext; page: number; revision: number;
-  manifest?: string; positionUrl?: string; className: string; onSignedOut: () => void;
+  manifest?: string; positionUrl?: string; releaseReviewUrl?: string; className: string; onSignedOut: () => void;
 }) {
   const query = new URLSearchParams(source);
   query.set('preview', String(preview));
@@ -119,22 +119,27 @@ export function ReaderReleaseMenu({ url, source, contentId, fileId, manifest, pr
     setOpeningFile(true);
     hoverOnly.current = false;
     try {
-      let position = manifest ? { contentId, manifest, index: page } : undefined;
-      if (positionUrl) {
-        const response = await fetch(positionUrl);
-        if (response.status === 401) return onSignedOut();
-        if (!response.ok) throw new Error('Could not verify the current page.');
-        position = await response.json() as Position;
+      let reviewUrl: URL;
+      if (releaseReviewUrl) {
+        reviewUrl = new URL(releaseReviewUrl, window.location.origin);
+        reviewUrl.searchParams.set('target', id);
+      } else {
+        if (!manifest) throw new Error('Could not verify the current page.');
+        const query = new URLSearchParams({ root: list.rootId, series: list.seriesKey, file: fileId, target: id,
+          fromContent: contentId, fromManifest: manifest, fromPage: String(page) });
+        if (context.release) query.set('release', context.release);
+        if (context.node) query.set('node', context.node);
+        if (context.chapter) query.set('chapter', context.chapter);
+        if (context.volume) query.set('volume', context.volume);
+        reviewUrl = new URL(`/api/reader/${contentId}/release-switch?${query}`, window.location.origin);
       }
-      if (!position) throw new Error('Could not verify the current page.');
-      const query = new URLSearchParams({ root: list.rootId, series: list.seriesKey, file: fileId, target: id,
-        fromContent: position.contentId, fromManifest: position.manifest, fromPage: String(position.index) });
-      if (context.release) query.set('release', context.release);
-      if (context.node) query.set('node', context.node);
-      if (context.chapter) query.set('chapter', context.chapter);
-      if (context.volume) query.set('volume', context.volume);
-      const response = await fetch(`/api/reader/${contentId}/release-switch?${query}`);
+      const response = await fetch(reviewUrl);
       if (response.status === 401) return onSignedOut();
+      if (releaseReviewUrl && response.status === 404) throw new Error('Could not verify the current page.');
+      if (releaseReviewUrl && response.status === 409) {
+        const failure = await response.json().catch(() => null) as { mappingChanged?: boolean } | null;
+        if (failure?.mappingChanged) throw new Error('The page mapping changed. Reopen the chapter and try again.');
+      }
       if (!response.ok) throw new Error('The selected release is unavailable.');
       const details = await response.json() as Omit<PendingSwitch, 'id' | 'name'>;
       if (!panel.current?.matches(':popover-open')) return;

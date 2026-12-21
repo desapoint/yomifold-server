@@ -547,6 +547,21 @@ def verify_ordered_releases(executable, fixture):
         match = get(switching)
         assert match["status"] == "exact" and match["node"] == translated["id"]
         assert match["position"]["contentId"] == second["contentId"] and match["position"]["index"] == 0
+        origin_book = get(anchor + "?" + anchor_query + "&node=" + part["id"])
+        mapped_switch = window_path(origin_book, "release-switch/0") + "&target=" + target
+        assert get(mapped_switch) == match
+        assert get(anchor + "?" + anchor_query + "&node=" + part["id"])["progress"] == origin_book["progress"]
+        Browser(url).request(mapped_switch, 401)
+        for offset in (-1, origin_book["pageCount"]):
+            owner.request(window_path(origin_book, f"release-switch/{offset}") + "&target=" + target, 404)
+        owner.request(window_path(origin_book, "release-switch/0") + "&target=invalid", 400)
+        owner.request(window_path(origin_book, "release-switch/0") + "&target=" + uuid4().hex, 409)
+        displaced = first_path.with_suffix(".displaced")
+        first_path.rename(displaced)
+        try:
+            owner.request(mapped_switch, 404)
+        finally:
+            displaced.rename(first_path)
         part_entry = next(entry for entry in native if entry["title"] == "Chapter 1")
         native_switch = "/api/yomi/v1/" + part_entry["path"] + "/switch"
         native_match_query = "?" + urlencode({"target": target, "page": 0, "revision": part_entry["pageRevision"]})
@@ -556,9 +571,18 @@ def verify_ordered_releases(executable, fixture):
         owner.request(layout_reader, 204, method="PUT", token=owner.csrf(), body={"releaseId": target})
         assert get(policy)["releaseId"] == target
         owner.request(layout_reader, 204, method="PUT", token=owner.csrf(), body={"releaseId": saved["id"]})
-        translated_reader = get(anchor + "?" + urlencode({"file": first["id"], "root": root, "series": series,
+        confirmed_switch = anchor + "?" + urlencode({"file": first["id"], "root": root, "series": series,
             "release": target, "node": translated["id"], "fromContent": match["position"]["contentId"],
-            "fromManifest": match["position"]["manifest"], "fromPage": 0}))
+            "fromManifest": match["position"]["manifest"], "fromPage": match["position"]["index"]})
+        translated_reader = get(confirmed_switch)
+        assert translated_reader["mapping"]["release"] == target
+        assert owner.request(window_path(translated_reader, "pages/0"), 200) == synthetic_png(90, 30, 40)
+        displaced = second_path.with_suffix(".displaced")
+        second_path.rename(displaced)
+        try:
+            assert get(confirmed_switch)["mappingFallback"]
+        finally:
+            displaced.rename(second_path)
         boundary = get(window_path(translated_reader, "ending") + "&returnRelease=" + saved["id"])
         assert boundary["next"]["node"] == part["id"] and boundary["next"]["position"]["index"] == 2
         assert get(policy)["releaseId"] == saved["id"]
@@ -686,6 +710,7 @@ def verify_ordered_releases(executable, fixture):
         changed = {**layout, "items": [{**item, **changes.get(item["id"], {})} for item in layout["items"]]}
         assert save(alternate, 1, changed)["revision"] == 2
         owner.request(window_path(web, "pages/0"), 409)
+        assert json.loads(owner.request(mapped_switch, 409))["mappingChanged"]
         relocated = get(web_chapter)
         assert relocated["mapping"]["id"] == web["mapping"]["id"] and len(relocated["pageSizes"]) == 2
         assert relocated["progress"]["pageIndex"] == 0 and relocated["progress"]["scrollOffset"] == 170
