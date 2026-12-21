@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Copy, Focus, GripVertical, Image, Maximize2, Minimize2, Pencil, Plus, Redo2, Tag, Trash2, Undo2 } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Copy, Focus, Image, Maximize2, Minimize2, Pencil, Plus, Redo2, Trash2, Undo2 } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { csrfFetch } from './api';
 import { SelectionCheckbox, selectionBetween } from './InventorySelection';
 import { itemLabel, SourceTree, StructureTree } from './ReleaseMappingTrees';
@@ -8,8 +8,9 @@ import { PagePickerDialog } from './PagePickerDialog';
 import { canonicalNumericLabel, comparePublicationLabels } from './publicationLabelOrder';
 import { chapterRange } from './provisionalChapters';
 import { Select } from './Select';
+import { MappedReleasePages, mappedPageLimit, type MappedPageActions } from './MappedReleasePages';
+import { releaseLayoutHasChanges } from './releaseLayoutChanges';
 import { SimplePageMapping } from './SimplePageMapping';
-import { pageRoles } from './ReleaseCorrespondenceEditor';
 import type { ReleaseOverview, ReleasePortion, SourceSpan } from './ReleaseCorrespondenceEditor';
 import { ReleaseCorrespondenceView } from './ReleaseCorrespondenceView';
 import { ReleaseDeletionDialog } from './ReleaseDeletionDialog';
@@ -33,7 +34,7 @@ type Revision = { revision: number; savedAt: string };
 type MihonExport = { releaseId: string; order: 'layout' | 'number'; numbering: 'release' | 'sequential' };
 type Draft = { baseline: Layout | null; revision: number; current: Layout; defaultSources?: DefaultSources };
 type Edit = { before: Record<string, Layout>; after: Record<string, Layout> };
-const visibleLimit = 80;
+const emptyMappedItems: LayoutItem[] = [];
 const assignmentModes = [{ value: 'add', label: 'Add' }, { value: 'move', label: 'Move' }] as const;
 const archiveOrder = new Intl.Collator(undefined, { numeric: true });
 
@@ -63,7 +64,7 @@ function emptyDraft(layout: Layout, revision: number, newRelease = false): Draft
 }
 
 function dirty(draft: Draft) {
-  return JSON.stringify(draft.current) !== JSON.stringify(draft.baseline);
+  return releaseLayoutHasChanges(draft.current, draft.baseline);
 }
 
 export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles, initialFile, initialVolume, initialView = 'mapping', initialRelease, initialSimple = false, reportedTotal,
@@ -83,6 +84,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   const [dragged, setDragged] = useState<string | null>(null);
   const [mappedSelection, setMappedSelection] = useState<ReadonlySet<string>>(new Set());
   const mappedSelectionAnchor = useRef<string>(undefined);
+  const mappedPageActions = useRef<MappedPageActions>(null);
   const mappedBranchAnchor = useRef<string>(undefined);
   const [editingNode, setEditingNode] = useState<string>();
   const [rolePage, setRolePage] = useState<string | null>(null);
@@ -165,7 +167,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     : `/api/reader/${cover.contentId}/pages/${cover.index}`);
   const nodes = useMemo(() => layout?.items.filter(item => item.kind !== 'page') ?? [], [layout]);
   const nodesById = useMemo(() => new Map(nodes.map(item => [item.id, item])), [nodes]);
-  const filesByContent = new Map(files.map(file => [file.contentId, file.relativePath]));
+  const filesByContent = useMemo(() => new Map(files.map(file => [file.contentId, file.relativePath])), [files]);
   const source = filesById.get(selectedFile);
   const book = books[selectedFile] ?? null;
   const batchSize = checkedFiles.size;
@@ -205,8 +207,19 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     return groups;
   }, [layout?.items]);
   const items = itemsByDestination.get(mappedDestination(parent, extras)) ?? [];
-  const selectedPages = (layout?.items ?? []).filter(item => item.page && mappedSelection.has(item.id));
-  const selectedIds = new Set(selectedPages.map(item => item.id));
+  const selectedPages = useMemo(() => (layout?.items ?? []).filter(item => item.page && mappedSelection.has(item.id)),
+    [layout?.items, mappedSelection]);
+  const selectedIds = useMemo(() => new Set(selectedPages.map(item => item.id)), [selectedPages]);
+  const selectionByDestination = useMemo(() => {
+    const groups = new Map<string, LayoutItem[]>();
+    for (const page of selectedPages) {
+      const key = mappedDestination(page.parentId, !!page.extra);
+      const group = groups.get(key);
+      if (group) group.push(page);
+      else groups.set(key, [page]);
+    }
+    return groups;
+  }, [selectedPages]);
   const branchPageIds = useMemo(() => {
     const groups = new Map<string, string[]>();
     function add(key: string, id: string) {
@@ -228,9 +241,9 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
   }, [layout?.items, nodesById]);
   const activeChapter = parent && nodesById.get(parent)?.kind === 'chapter' && !extras ? nodesById.get(parent) : undefined;
   const chapterStatus = currentCoverage?.chapterDetails.find(chapter => chapter.id === activeChapter?.id);
-  const changed = Object.entries(drafts).filter(([, value]) => dirty(value));
+  const changed = useMemo(() => Object.entries(drafts).filter(([, value]) => dirty(value)), [drafts]);
   const canSave = changed.length > 0 && changed.length <= 50 && changed.every(([, value]) => !!value.current.name.trim());
-  const parentsWithChildren = new Set(layout?.items.map(item => item.parentId) ?? []);
+  const parentsWithChildren = useMemo(() => new Set(layout?.items.map(item => item.parentId) ?? []), [layout?.items]);
   const locations = useMemo(() => {
     if (!source?.contentId || !book) return [];
     const result = book.assignments.filter(item => !drafts[item.releaseId] && item.manifest === book.manifestFingerprint);
@@ -442,7 +455,7 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     if (!revealMapped || destination === null) return;
     const entries = itemsByDestination.get(destination) ?? [];
     const index = entries.filter(item => item.page).findIndex(item => item.id === revealMapped);
-    const offset = index < 0 ? 0 : Math.floor(index / visibleLimit) * visibleLimit;
+    const offset = index < 0 ? 0 : Math.floor(index / mappedPageLimit) * mappedPageLimit;
     if ((mappedOffsets[destination] ?? 0) !== offset) {
       setMappedOffsets(current => ({ ...current, [destination]: offset }));
       return;
@@ -1043,88 +1056,49 @@ export function ReleaseLayoutEditor({ url, rootId, seriesKey, files: sourceFiles
     </>;
   }
 
+  // Memoized page panels read the current editor commands only from their event handlers.
+  useLayoutEffect(() => {
+    mappedPageActions.current = {
+      select(item, pages, extend) {
+        const range = selectedIds.size && extend
+          ? selectionBetween(pages, mappedSelectionAnchor.current, item.id, entry => entry.id) : undefined;
+        if (!range) mappedSelectionAnchor.current = item.id;
+        toggleMappedPages(range ? range.map(entry => entry.id) : [item.id], !!range);
+      },
+      startDrag: setDragged,
+      endDrag: () => setDragged(null),
+      isDragging: () => !!(dragged || sourceDrag),
+      drop(item, target, extra, after) {
+        const source = layout?.items.find(entry => entry.id === dragged);
+        if (source && sameDestination(source, target, extra)) move(source, item, after);
+        else if (source?.page) relocatePages(selectedIds.has(source.id) ? selectedPages : [source], target, extra, { id: item.id, after });
+        else if (sourceDrag) dropSource(target, extra, { id: item.id, after });
+        setDragged(null);
+      },
+      changeRole(item, role) {
+        editItem(item, { role: role || undefined });
+        setRolePage(null);
+      },
+      toggleRole: id => setRolePage(current => current === id ? null : id),
+      locate: locateSource,
+      move,
+      remove: id => removeMappedEntries(new Set([id])),
+      showPage(target, extra, offset) {
+        setRevealMapped(null);
+        const key = mappedDestination(target, extra);
+        setMappedOffsets(current => ({ ...current, [key]: offset }));
+      },
+    };
+  });
+
   function renderMappedEntries(target: string | null, extra: boolean) {
     const key = mappedDestination(target, extra);
-    const entries = itemsByDestination.get(key) ?? [];
-    const mappedPages = entries.filter(item => item.page);
-    const lastOffset = Math.max(0, Math.ceil(mappedPages.length / visibleLimit) - 1) * visibleLimit;
-    const pageOffset = Math.min(mappedOffsets[key] ?? 0, lastOffset);
-    const positions = new Map(entries.map((item, index) => [item.id, index]));
-    const selectedHere = entries.filter(item => selectedIds.has(item.id));
-    function showPage(offset: number) {
-      setRevealMapped(null);
-      setMappedOffsets(current => ({ ...current, [key]: offset }));
-    }
-    return <>
-      {mappedPages.length === 0 ? <p className="m-0 text-sm text-muted">No pages mapped here.</p> :
-        <ul className="m-0 grid list-none content-start gap-1 p-0" aria-label="Mapped pages">
-          {mappedPages.slice(pageOffset, pageOffset + visibleLimit).map((item, row) => {
-            const number = pageOffset + row + 1;
-            const label = `${extra ? 'Extra' : 'Reading page'} ${number}`;
-            const page = item.page!;
-            const selectedPage = selectedIds.has(item.id);
-            const firstSelected = selectedPage ? selectedHere[0]! : item;
-            const lastSelected = selectedPage ? selectedHere.at(-1)! : item;
-            const before = positions.get(firstSelected.id)! - 1;
-            const after = positions.get(lastSelected.id)! + 1;
-            function selectPage(extend: boolean) {
-              const range = selectedIds.size && extend
-                ? selectionBetween(mappedPages, mappedSelectionAnchor.current, item.id, entry => entry.id) : undefined;
-              if (!range) mappedSelectionAnchor.current = item.id;
-              toggleMappedPages(range ? range.map(entry => entry.id) : [item.id], !!range);
-            }
-            return <li key={item.id} draggable id={'mapped-' + item.id} tabIndex={-1}
-              onDragStart={event => {
-                setDragged(item.id);
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', item.id);
-              }}
-              onDragEnd={() => setDragged(null)}
-              onDragOver={event => { if (dragged || sourceDrag) event.preventDefault(); }}
-              onDrop={event => {
-                event.preventDefault();
-                const source = layout?.items.find(entry => entry.id === dragged);
-                const bounds = event.currentTarget.getBoundingClientRect();
-                const after = event.clientY > (bounds.top + bounds.bottom) / 2;
-                if (source && sameDestination(source, target, extra)) move(source, item, after);
-                else if (source?.page) relocatePages(selectedIds.has(source.id) ? selectedPages : [source], target, extra, { id: item.id, after });
-                else if (sourceDrag) dropSource(target, extra, { id: item.id, after });
-                setDragged(null);
-              }}
-              className={`grid min-w-0 gap-1 rounded-lg border border-line p-2 ${selectedPage || revealMapped === item.id ? 'bg-accent/10' : ''}`}>
-              <div className="flex min-w-0 items-center gap-1">
-                <span draggable aria-hidden="true" title="Drag page" className="hidden shrink-0 cursor-grab p-1 active:cursor-grabbing lg:block">
-                  <GripVertical className="size-4 text-muted" />
-                </span>
-                <SelectionCheckbox label={`Select ${label.toLowerCase()}`} checked={selectedPage}
-                  onChange={() => selectPage(false)} onRangeSelect={() => selectPage(true)} />
-                <span className="min-w-0 text-sm wrap-anywhere">{label} · Source page {page.index + 1} · {filesByContent.get(page.contentId) ?? 'Unavailable source'}
-                  {item.role && <span className="text-muted"> · {pageRoles.find(role => role.value === item.role)?.label}</span>}</span>
-              </div>
-              {rolePage === item.id && <Select label="Page role" value={item.role ?? ''} options={pageRoles}
-                onChange={role => { editItem(item, { role: role || undefined }); setRolePage(null); }} />}
-              <div className="action-row">
-                <Button icon={Focus} variant="ghost" size="compact" title="Locate source" aria-label="Locate source" onClick={() => locateSource(item)} />
-                <Button icon={Tag} variant="ghost" size="compact" aria-expanded={rolePage === item.id}
-                  title="Page role" aria-label="Page role" onClick={() => setRolePage(rolePage === item.id ? null : item.id)} />
-                <Button icon={ArrowUp} variant="ghost" size="compact" aria-label="Move up" disabled={before < 0}
-                  onClick={() => move(item, entries[before])} />
-                <Button icon={ArrowDown} variant="ghost" size="compact" aria-label="Move down" disabled={after >= entries.length}
-                  onClick={() => move(item, entries[after], true)} />
-                <Button icon={Trash2} variant="ghost" size="compact" aria-label="Remove assignment"
-                  onClick={() => removeMappedEntries(new Set([item.id]))} />
-              </div>
-            </li>;
-          })}
-        </ul>}
-      {mappedPages.length > visibleLimit && <div className="action-row">
-        <Button variant="secondary" size="compact" disabled={pageOffset === 0}
-          onClick={() => showPage(pageOffset - visibleLimit)}>Previous pages</Button>
-        <span className="text-sm text-muted">{pageOffset + 1}–{Math.min(pageOffset + visibleLimit, mappedPages.length)} of {mappedPages.length}</span>
-        <Button variant="secondary" size="compact" disabled={pageOffset + visibleLimit >= mappedPages.length}
-          onClick={() => showPage(pageOffset + visibleLimit)}>Next pages</Button>
-      </div>}
-    </>;
+    const entries = itemsByDestination.get(key) ?? emptyMappedItems;
+    return <MappedReleasePages target={target} extra={extra} entries={entries}
+      selection={selectionByDestination.get(key) ?? emptyMappedItems} offset={mappedOffsets[key] ?? 0}
+      rolePage={rolePage && entries.some(item => item.id === rolePage) ? rolePage : null}
+      revealMapped={revealMapped && entries.some(item => item.id === revealMapped) ? revealMapped : null}
+      filesByContent={filesByContent} actions={mappedPageActions} />;
   }
 
   const releasePicker = releases.length > 0 && <Select label="Release" value={selected} onChange={select}
