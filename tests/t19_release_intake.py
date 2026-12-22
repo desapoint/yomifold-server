@@ -117,6 +117,22 @@ def verify(app, workspace):
         assert len({row["seriesKey"] for row in (first, second, third, unknown, fourth)}) == 1, initial
         assert unknown["chapter"] is None and unknown["volume"] is None
         confirm(first, "Northbound", [first])
+
+        def pending_page(offset):
+            return owner.series(root_id, f"?view=pending&search=bound&sort=title&limit=1&offset={offset}")
+
+        first_page, second_page, empty_page = (pending_page(offset) for offset in range(3))
+        assert [page["total"] for page in (first_page, second_page, empty_page)] == [2, 2, 2]
+        north, = first_page["items"]
+        south, = second_page["items"]
+        assert (north["key"], south["key"]) == (first["seriesKey"], other["seriesKey"])
+        assert empty_page["items"] == []
+        pending_files = sorted((review(file) for file in (second, third, unknown, fourth)), key=lambda file: file["fileId"])
+        assert north["fileCount"] == len(pending_files)
+        assert north["reviewFiles"] == north["pendingMatchFiles"] == pending_files
+        assert north["savedMetadata"]["title"] == "Northbound" and north["existingMatchId"]
+        assert north["sourceFolders"] == ["Northbound"] and south["reviewFiles"] == [review(other)]
+
         custom_id = uuid4().hex
         first_manifest = get(f"/api/reader/{first['contentId']}")["manifestFingerprint"]
         archived = {"name": "Chronological", "items": [
