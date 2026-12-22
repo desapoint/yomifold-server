@@ -22,14 +22,18 @@ internal sealed record ReleaseChapterPortion(string Id, string Node, string Chap
         Occurrences.SequenceEqual(previous.Occurrences);
 }
 
-internal sealed class ReleaseChapterPages(ReleaseLayout layout)
+internal sealed class ReleaseChapterPages
 {
-    private readonly ILookup<string?, ReleaseLayoutItem> chapters = layout.Items
-        .Where(item => item.Page is not null && !item.Extra).ToLookup(item => item.ParentId, StringComparer.Ordinal);
-    private readonly Dictionary<string, int> offsets = layout.Items.Where(item => item.Page is not null && !item.Extra)
-        .GroupBy(item => item.ParentId, StringComparer.Ordinal)
-        .SelectMany(items => items.Select((item, index) => (item.Id, Index: index)))
-        .ToDictionary(item => item.Id, item => item.Index, StringComparer.Ordinal);
+    private readonly ILookup<string?, ReleaseLayoutItem> chapters;
+    private readonly Dictionary<string, int> offsets;
+
+    public ReleaseChapterPages(ReleaseLayout layout, string? node = null)
+    {
+        chapters = layout.Items.Where(item => item.Page is not null && !item.Extra && (node is null || item.ParentId == node))
+            .ToLookup(item => item.ParentId, StringComparer.Ordinal);
+        offsets = chapters.SelectMany(items => items.Select((item, index) => (item.Id, Index: index)))
+            .ToDictionary(item => item.Id, item => item.Index, StringComparer.Ordinal);
+    }
 
     public IEnumerable<ReleaseLayoutItem> In(string? node) => chapters[node];
 

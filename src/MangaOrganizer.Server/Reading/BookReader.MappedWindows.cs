@@ -195,16 +195,22 @@ internal sealed partial class BookReader
         return result;
     }
 
-    internal string[] WindowCompletions(ReaderWindow window, CancellationToken cancellationToken)
+    internal string[]? ReadVerifiedWindowCompletions(ReaderWindow window, CancellationToken cancellationToken)
     {
+        if (ReadWindowPages(window, cancellationToken) is null) return null;
         if (window.Canonical is { } canonical) return [canonical];
         if (window.Sequence is not { } key || window.Segment is null || ReadReaderLayoutPlan(window.Source, key.Release) is not { } plan ||
             plan.Edition.Revision != key.Revision) return [];
-        var portions = plan.Edition.Layout.Correspondence?.Where(item => item.Node == window.Segment).ToArray() ?? [];
+        var layout = plan.Edition.Layout;
+        var portions = layout.Correspondence?.Where(item => item.Node == window.Segment).ToArray() ?? [];
         if (portions.Length == 0) return [];
-        var overview = ReadReleaseOverview(key.Root, key.Series, plan.Edition, cancellationToken);
-        var verified = overview.Correspondence.Where(item => item.Verified).Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
-        return portions.Where(item => verified.Contains(item.Id))
+
+        // The window check already verified the displayed occurrences. Only resolve the canonical sources claimed by this chapter.
+        var occurrences = window.Pages.Select(page => page.Occurrence).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var pages = new ReleaseChapterPages(layout, window.Segment);
+        var assets = store.ReadReleaseAssets(key.Root, key.Series, portions.Select(portion => portion.ContentId));
+        var spans = ReadCorrespondenceSpans(portions, assets, verify: false, cancellationToken);
+        return portions.Where(portion => CorrespondenceFailure(portion, pages, VerifiedSpan(portion, spans), occurrences) is null)
             .GroupBy(item => item.ChapterId, StringComparer.Ordinal)
             .Where(chapter => chapter.GroupBy(item => (item.ContentId, item.Manifest, item.SpanFirst, item.SpanLast)).Any(CoversSpan))
             .Select(chapter => chapter.Key).ToArray();

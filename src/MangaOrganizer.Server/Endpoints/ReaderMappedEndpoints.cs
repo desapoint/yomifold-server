@@ -116,9 +116,8 @@ internal static class ReaderMappedEndpoints
                 var visible = ProjectPosition(window, physical.Progress);
                 return physical.Conflict ? Results.Conflict(visible) : Results.Ok(visible);
             }
-            var completed = change.Completed == true;
-            if (completed && books.ReadWindowPages(window, cancellation) is null) return ReaderEndpoints.Unavailable();
-            var canonical = completed ? books.WindowCompletions(window, cancellation) : [];
+            var canonical = change.Completed == true ? books.ReadVerifiedWindowCompletions(window, cancellation) : [];
+            if (canonical is null) return ReaderEndpoints.Unavailable();
             var result = store.SaveMappedReading(owner, window, change, LegacyWindowProgress(store, owner, window, book), canonical);
             return result.Conflict ? Results.Conflict(result.Progress) : Results.Ok(result.Progress);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));

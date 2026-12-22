@@ -55,11 +55,8 @@ internal sealed partial class BookReader
         var reviews = new List<ReleasePortionReview>(portions.Length);
         foreach (var portion in portions)
         {
-            var binding = pages.Bind(portion);
             var span = VerifiedSpan(portion, spans);
-            var reason = binding is null || portion.Binding is not null && portion.Binding != binding ? "Release pages changed"
-                : span is null ? "Canonical source or chapter span changed"
-                : !portion.Occurrences.All(id => availableOccurrences.Contains(id)) ? "Release pages unavailable" : null;
+            var reason = CorrespondenceFailure(portion, pages, span, availableOccurrences);
             if (reason is null) valid.Add(portion);
             reviews.Add(new(portion.Id, reason is null, reason, span?.Chapter, span?.Volume, portion.Node,
                 reason is null ? new(portion.ChapterId, portion.ContentId, portion.Manifest, portion.SpanFirst,
@@ -109,6 +106,15 @@ internal sealed partial class BookReader
 
     private static ChapterSpan? VerifiedSpan(ReleaseChapterPortion portion, Dictionary<(string, string), ChapterSpan[]> spans) =>
         spans.TryGetValue((portion.ContentId, portion.Manifest), out var candidates) ? candidates.FirstOrDefault(portion.Matches) : null;
+
+    private static string? CorrespondenceFailure(ReleaseChapterPortion portion, ReleaseChapterPages pages, ChapterSpan? span,
+        HashSet<string> availableOccurrences)
+    {
+        var binding = pages.Bind(portion);
+        return binding is null || portion.Binding is not null && portion.Binding != binding ? "Release pages changed"
+            : span is null ? "Canonical source or chapter span changed"
+            : !portion.Occurrences.All(availableOccurrences.Contains) ? "Release pages unavailable" : null;
+    }
 
     private static bool CoversSpan(IEnumerable<ReleaseChapterPortion> portions)
     {

@@ -517,6 +517,52 @@ def verify_ordered_releases(executable, fixture):
         assert get(anchor + "?" + preferred_query)["mapping"]["node"] == part["id"]
         assert get(anchor)["mapping"] is None  # Existing physical links remain explicit unless the client enables preferences.
 
+        # A partial correspondence must not complete the canonical chapter even after the mapped section is read.
+        partial_portion = {**portions[0], "last": 0, "occurrences": [part_pages[0]["id"]]}
+        incomplete = save(layouts + "/" + uuid4().hex, 0, {**layout, "name": "Partial chapter",
+                          "correspondence": [partial_portion]})
+        partial_query = urlencode({"file": first["id"], "root": root, "series": series,
+                                   "release": incomplete["id"], "node": part["id"]})
+        partial = get(anchor + "?" + partial_query)
+        finish_part = {"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1, "completed": True, "finishBoundary": True}
+        csrf = owner.csrf()
+        partial_result = json.loads(owner.request(window_path(partial, "progress"), 200, method="PUT", token=csrf, body=finish_part))
+        assert partial_result["completed"]
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            assert database.execute("SELECT chapter_id FROM canonical_chapter_state WHERE completed = 1").fetchall() == []
+
+        full_portion = {**portions[0], "last": portions[0]["spanLast"]}
+        full_url = layouts + "/" + uuid4().hex
+        full = save(full_url, 0, {**layout, "name": "Complete chapter", "correspondence": [full_portion, *portions[1:]]})
+        part_query = urlencode({"file": first["id"], "root": root, "series": series, "release": full["id"], "node": part["id"]})
+        part_book = get(anchor + "?" + part_query)
+        part_progress = window_path(part_book, "progress")
+        finish_part = {**finish_part, "updateId": str(uuid4())}
+        owner.request(part_progress, 400, method="PUT", token=csrf, body={**finish_part, "pageIndex": 0})
+        hidden_current = first_path.with_suffix(".hidden")
+        first_path.rename(hidden_current)
+        try:
+            owner.request(part_progress, 422, method="PUT", token=csrf, body=finish_part)
+        finally:
+            hidden_current.rename(first_path)
+        assert get(anchor + "?" + part_query)["progress"] == part_book["progress"]
+
+        hidden_unrelated = second_path.with_suffix(".hidden")
+        second_path.rename(hidden_unrelated)
+        try:
+            completed_part = json.loads(owner.request(part_progress, 200, method="PUT", token=csrf, body=finish_part))
+        finally:
+            hidden_unrelated.rename(second_path)
+        assert completed_part["completed"] and completed_part["revision"] == 1
+        assert json.loads(owner.request(part_progress, 200, method="PUT", token=csrf, body=finish_part)) == completed_part
+        owner.request(part_progress, 409, method="PUT", token=csrf, body={**finish_part, "updateId": str(uuid4())})
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+            completed = database.execute("SELECT chapter_id FROM canonical_chapter_state WHERE completed = 1").fetchall()
+            assert completed == [(portions[0]["chapterId"],)], (completed, portions[0])
+        assert save(full_url, 1, {**full["layout"], "name": "Updated complete chapter"})["revision"] == 2
+        stale = owner.request(part_progress, 409, method="PUT", token=csrf, body={**finish_part, "baseRevision": 1})
+        assert json.loads(stale)["mappingChanged"]
+
         native_series = f"/api/yomi/v1/series/{root}/{series}"
         native = get(native_series + "?nativeLayouts=true")["nativeChapters"]
         assert [entry["title"] for entry in reversed(native)] == ["Additional pages", "Chapter 1", "Chapter 2", "Chapter 99"]
