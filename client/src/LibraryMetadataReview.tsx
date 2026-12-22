@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronDown, RefreshCw, RotateCcw, Search } from 'lucide-react';
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { csrfFetch, metadataProviderRoutes } from './api';
 import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
@@ -15,6 +15,7 @@ import type { CreditOrigin, StaffCredit } from './SeriesStaffFields';
 
 type Mode = 'missing' | 'all';
 type Source = { id: string; label: string; description: string; canLink: boolean; canRefresh: boolean };
+type Column = Pick<Source, 'id' | 'label' | 'canRefresh'>;
 type Artwork = { thumbnail: string; large?: string; width?: number; height?: number; localFile?: string; selection?: string };
 type Value = { text: string | null; origin: CreditOrigin; artwork?: Artwork; staff?: StaffCredit[] };
 type Field = { key: string; label: string; current: Value; candidates: Record<string, Value>; recommended: string; needsReview: boolean };
@@ -26,6 +27,7 @@ type Batch = { id: string; mode: Mode; state: 'checking' | 'ready' | 'applying' 
   sources: Source[]; matchSources: Source[]; rows: Row[]; error?: string;
   progress?: { stage: 'scan' | 'match' | 'source' | 'apply'; processed: number; total: number } };
 type Choices = Record<string, Record<string, string>>;
+type FieldSelection = { row: Row; field: Field };
 const currentValue = 'current';
 
 function selectedSource(choices: Choices, row: Row, field: Field) {
@@ -55,14 +57,14 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   const review = batch && batch.id === reviewId ? batch : null;
   const reviewing = review?.state === 'ready';
   const complete = review?.state === 'complete' || review?.state === 'failed';
-  const pending = reviewing ? review.rows.flatMap(row => {
+  const pending = useMemo(() => reviewing ? review.rows.flatMap(row => {
     const fields = Object.fromEntries(row.fields.flatMap(field => {
       const source = selectedSource(choices, row, field);
       return source !== currentValue && field.candidates[source] ? [[field.key, source]] : [];
     }));
     const link = !!row.links?.some(match => match.pending);
     return Object.keys(fields).length || link ? [{seriesKey: row.seriesKey, fields, link}] : [];
-  }) : [];
+  }) : [], [review, reviewing, choices]);
   const fieldCount = pending.reduce((sum, row) => sum + Object.keys(row.fields).length, 0);
   const linkCount = reviewing ? review.rows.reduce((sum, row) => sum + (row.links?.filter(match => match.pending).length ?? 0), 0) : 0;
   const refreshDone = useEffectEvent((status: Batch) => {
@@ -124,7 +126,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     return () => request.abort();
   }, [open, review, sources, url, onSignedOut]);
 
-  async function send(path: string, data: object, target?: {key: string; source: string}, refreshedSource?: string) {
+  const send = useCallback(async (path: string, data: object, target?: {key: string; source: string}, refreshedSource?: string) => {
     setSending(true);
     setError('');
     try {
@@ -148,7 +150,10 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     } finally {
       setSending(false);
     }
-  }
+  }, [url, onSignedOut]);
+  const matchProvider = useCallback((row: Row, reference: ProviderReference) => {
+    if (reviewId) void send(`/${reviewId}/series/${row.seriesKey}/match`, reference, {key: row.seriesKey, source: reference.provider});
+  }, [reviewId, send]);
 
   function show() {
     setReviewId(null);
@@ -213,18 +218,13 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         {batch && (active || finished) && <Button variant="ghost" className="mt-1 justify-self-start" onClick={() => setReviewId(batch.id)}>
           {active ? 'View running update' : 'View last results'}
         </Button>}
-      </fieldset> : reviewing ? <>
-        <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
-          <p role="status" className="m-0 text-sm text-muted">{review.rows.length} series · {fieldCount} field {fieldCount === 1 ? 'change' : 'changes'}
-            {linkCount > 0 && ` · ${linkCount} pending ${linkCount === 1 ? 'link' : 'links'}`}</p>
-          {reviewCount > 0 && <Button size="compact" variant={reviewOnly ? 'secondary' : 'ghost'}
-            aria-pressed={reviewOnly} onClick={() => setReviewOnly(value => !value)}>Needs review ({reviewCount})</Button>}
-        </div>
-        <MetadataComparison key={`${review.id}/${reviewOnly}`} batch={review} choices={choices} onChoose={setChoices}
-          reviewOnly={reviewOnly} locked={sending} onSignedOut={onSignedOut}
+      </fieldset> : reviewing ?
+        <MetadataComparison key={review.id} batch={review} choices={choices} onChoose={setChoices}
+          fieldCount={fieldCount} linkCount={linkCount} reviewCount={reviewCount}
+          reviewOnly={reviewOnly} onToggleReview={() => setReviewOnly(value => !value)} locked={sending} onSignedOut={onSignedOut}
           onRefresh={source => void send(`/${review.id}/sources/${source}/refresh`, {}, undefined, source)}
-          onMatch={(row, reference) => void send(`/${review.id}/series/${row.seriesKey}/match`, reference, {key: row.seriesKey, source: reference.provider})} />
-      </> : complete ? <MetadataResults batch={review} /> : <MetadataProgress batch={review} />}
+          onMatch={matchProvider} />
+        : complete ? <MetadataResults batch={review} /> : <MetadataProgress batch={review} />}
       <ModalFooter>
         <Button variant="ghost" disabled={sending || batch?.state === 'applying' && !action} onClick={close}>Close</Button>
         {!review ? <>
@@ -294,27 +294,32 @@ function MetadataResults({ batch }: { batch: Batch }) {
   </div>;
 }
 
-function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSignedOut, onMatch, onRefresh }: {
+function MetadataComparison({ batch, choices, onChoose, fieldCount, linkCount, reviewCount, reviewOnly, onToggleReview, locked, onSignedOut, onMatch, onRefresh }: {
   batch: Batch; choices: Choices; onChoose: (update: (previous: Choices) => Choices) => void;
-  reviewOnly: boolean; locked: boolean; onSignedOut: () => void; onMatch: (row: Row, reference: ProviderReference) => void;
+  fieldCount: number; linkCount: number; reviewCount: number; reviewOnly: boolean; onToggleReview: () => void;
+  locked: boolean; onSignedOut: () => void; onMatch: (row: Row, reference: ProviderReference) => void;
   onRefresh: (source: string) => void;
 }) {
   const [expanded, setExpanded] = useState<{ title: string; value: Value } | null>(null);
   const [page, setPage] = useState(0);
   const [matchSearch, setMatchSearch] = useState<{ row: Row; source: Source }>();
-  const columns = [{id: currentValue, label: 'Current value', canRefresh: false}, ...batch.sources];
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const columns = useMemo<Column[]>(() => [{id: currentValue, label: 'Current value', canRefresh: false}, ...batch.sources], [batch.sources]);
   const rows = reviewOnly ? batch.rows.filter(row => row.links?.some(match => match.pending) || row.fields.some(field => field.needsReview)) : batch.rows;
   const fieldsFor = (row: Row) => reviewOnly ? row.fields.filter(field => field.needsReview) : row.fields;
   const visible = rows.flatMap(row => fieldsFor(row).map(field => ({row, field})));
   const pageSize = 12;
   const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
   const pageNumber = Math.min(page, lastPage);
-  function matchingSources(column: string) {
-    if (column === 'combined' && batch.sources.length === 1) return batch.matchSources;
-    return batch.matchSources.filter(source => source.id === column);
+  function toggleReview() {
+    setPage(0);
+    setExpanded(null);
+    setMatchSearch(undefined);
+    scrollArea.current?.scrollTo(0, 0);
+    onToggleReview();
   }
 
-  function choose(source: string, updates: {row: Row; field: Field}[], clear = false) {
+  const choose = useCallback((source: string, updates: FieldSelection[], clear = false) => {
     onChoose(previous => {
       const next = {...previous};
       for (const {row, field} of updates) {
@@ -322,15 +327,21 @@ function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSi
       }
       return next;
     });
-  }
+  }, [onChoose]);
 
   return <>
+    <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
+      <p role="status" className="m-0 text-sm text-muted">{batch.rows.length} series · {fieldCount} field {fieldCount === 1 ? 'change' : 'changes'}
+        {linkCount > 0 && ` · ${linkCount} pending ${linkCount === 1 ? 'link' : 'links'}`}</p>
+      {reviewCount > 0 && <Button size="compact" variant={reviewOnly ? 'secondary' : 'ghost'}
+        aria-pressed={reviewOnly} onClick={toggleReview}>Needs review ({reviewCount})</Button>}
+    </div>
     {lastPage > 0 && <nav aria-label="Metadata review pages" className="mb-2 flex shrink-0 flex-wrap items-center justify-end gap-2 text-sm">
       <span className="mr-auto text-muted">{pageNumber * pageSize + 1}–{Math.min((pageNumber + 1) * pageSize, rows.length)} of {rows.length} series</span>
       <Button size="compact" variant="secondary" disabled={pageNumber === 0} onClick={() => setPage(pageNumber - 1)}>Previous</Button>
       <Button size="compact" variant="secondary" disabled={pageNumber === lastPage} onClick={() => setPage(pageNumber + 1)}>Next</Button>
     </nav>}
-    <div className="metadata-comparison-scrollbar min-h-0 max-w-full flex-auto contain-paint overflow-scroll overscroll-contain rounded-lg border border-line"
+    <div ref={scrollArea} className="metadata-comparison-scrollbar min-h-0 max-w-full flex-auto contain-paint overflow-scroll overscroll-contain rounded-lg border border-line"
       tabIndex={0} role="region" aria-label="Metadata comparison table">
       <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{minWidth: `${9 + columns.length * 14}rem`}}>
         <colgroup><col className="w-36" />{columns.map(column => <col key={column.id} className="w-56" />)}</colgroup>
@@ -354,74 +365,11 @@ function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSi
           </tr>
         </thead>
         {rows.slice(pageNumber * pageSize, (pageNumber + 1) * pageSize).map(row => <tbody key={row.seriesKey}>
-          <tr className="bg-nav-active/75">
-            <th scope="rowgroup" className="sticky start-0 z-1 border-e border-b border-line bg-nav-active px-3 py-2 text-start align-top">
-              <strong className="wrap-anywhere">{row.title ?? 'Series unavailable'}</strong>
-              <span className="block text-xs font-normal text-muted" role={row.status === 'failed' ? 'status' : undefined}>
-                {row.message ?? (row.fields.length ? `${row.fields.length} fields to compare` : 'No field differences')}
-              </span>
-            </th>
-            {columns.map(column => <td key={column.id} className="border-b border-s border-line px-2 py-1.5 align-top">
-              {row.links && <div className="grid gap-1">
-                {matchingSources(column.id).map(source => {
-                  const match = row.links?.find(item => item.provider === source.id);
-                  return <div key={source.id} className="flex gap-1">
-                    <Button variant="secondary" className="min-w-0 flex-1 justify-start gap-2 px-2 text-start" disabled={locked}
-                      aria-label={`Find ${source.label} match for ${row.title ?? 'series'}`} onClick={() => setMatchSearch({row, source})}>
-                      {match ? <CoverImage src={match.artwork?.thumbnail} fallbackSrc={match.artwork?.large} className="h-9 w-6 shrink-0 rounded" />
-                        : <Search className="size-4 shrink-0 text-muted" aria-hidden="true" />}
-                      <span className="grid min-w-0 flex-1 text-xs">
-                        <span className="truncate">{match?.title ?? 'Find match'}</span>
-                        <span className="truncate font-normal text-muted">{match?.pending ? `${source.label} · Link on apply`
-                          : match ? `Linked to ${source.label}` : source.label}</span>
-                      </span>
-                      {match && <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden="true" />}
-                    </Button>
-                    {match?.pending && <Button icon={RotateCcw} variant="ghost" size="icon"
-                      aria-label={`Undo ${source.label} match for ${row.title}`} title="Undo match change" disabled={locked}
-                      onClick={() => onMatch(row, {provider: source.id, id: null})} />}
-                  </div>;
-                })}
-              </div>}
-            </td>)}
-          </tr>
-          {fieldsFor(row).map(field => <tr key={field.key} className="bg-panel hover:bg-inset/70">
-            <th scope="row" className="sticky start-0 z-1 border-e border-b border-line bg-panel px-3 py-2 text-start align-top">
-              {field.label}{field.needsReview && <span className="block text-xs font-normal text-warning">Needs review</span>}
-            </th>
-            {columns.map(column => {
-              const value = column.id === currentValue ? field.current : field.candidates[column.id];
-              const selected = selectedSource(choices, row, field) === column.id;
-              return <td key={column.id} className={`border-b border-s border-line px-2 py-1 align-top ${selected ? 'bg-nav-active/45' : ''}`}>
-                {value ? <div className="flex items-start gap-2">
-                  <SelectionCheckbox label={`${row.title} · ${field.label} · ${column.label}`} checked={selected} disabled={locked}
-                    onChange={() => choose(column.id, [{row, field}])} className="grid size-8 shrink-0 place-items-center" />
-                  <div className="grid min-w-0 flex-1 gap-1 py-1">
-                    {value.artwork ? <>
-                      <CoverPreview title={row.title ?? field.label} source={column.label} src={value.artwork.thumbnail}
-                        largeSrc={value.artwork.large} className="h-16 w-11 rounded" />
-                      {value.artwork.localFile && <span className="text-xs text-muted wrap-anywhere">Local file · {value.artwork.localFile}</span>}
-                      {value.artwork.selection && <span className="text-xs text-muted">{value.artwork.selection}</span>}
-                      {value.artwork.width && value.artwork.height && <span className="text-xs text-muted">
-                        {value.artwork.width} × {value.artwork.height}
-                      </span>}
-                    </>
-                      : value.staff?.length ? <ul className="m-0 grid gap-1.5 p-0">
-                        {value.staff.slice(0, 2).map((credit, index) => <li key={index}>
-                          <span className="wrap-anywhere">{credit.role ? `${credit.name} (${credit.role})` : credit.name}</span>
-                          <ValueOrigin origin={credit.origin} sources={batch.sources} />
-                        </li>)}
-                      </ul> : <span className="line-clamp-3 wrap-anywhere">{value.text ?? 'Empty'}</span>}
-                    {!value.artwork && ((value.staff?.length ?? 0) > 0 || (value.text?.length ?? 0) > 30 ||
-                      (value.origin.items?.length ?? 0) > 0) && <Button variant="ghost" size="compact" className="justify-self-start px-1"
-                      onClick={() => setExpanded({ title: `${field.label} · ${column.label}`, value })}>View full value</Button>}
-                    {!value.staff?.length && (value.text || value.artwork || value.origin.source === 'manual') &&
-                      <ValueOrigin origin={value.origin} sources={batch.sources} />}
-                  </div>
-                </div> : <span className="block px-1 py-2 text-xs text-muted">Unavailable</span>}
-              </td>;
-            })}
-          </tr>)}
+          <MetadataSeriesHeading row={row} columns={columns} matchSources={batch.matchSources}
+            locked={locked} onSearch={setMatchSearch} onMatch={onMatch} />
+          {fieldsFor(row).map(field => <MetadataFieldRow key={field.key} row={row} field={field}
+            source={selectedSource(choices, row, field)} columns={columns} sources={batch.sources} locked={locked}
+            onChoose={choose} onExpand={setExpanded} />)}
         </tbody>)}
       </table>
     </div>
@@ -442,6 +390,91 @@ function MetadataComparison({ batch, choices, onChoose, reviewOnly, locked, onSi
     </Modal>}
   </>;
 }
+
+const MetadataSeriesHeading = memo(function MetadataSeriesHeading({ row, columns, matchSources, locked, onSearch, onMatch }: {
+  row: Row; columns: Column[]; matchSources: Source[]; locked: boolean;
+  onSearch: (target: {row: Row; source: Source}) => void; onMatch: (row: Row, reference: ProviderReference) => void;
+}) {
+  function matchingSources(column: string) {
+    if (column === 'combined' && columns.length === 2) return matchSources;
+    return matchSources.filter(source => source.id === column);
+  }
+
+  return <tr className="bg-nav-active/75">
+    <th scope="rowgroup" className="sticky start-0 z-1 border-e border-b border-line bg-nav-active px-3 py-2 text-start align-top">
+      <strong className="wrap-anywhere">{row.title ?? 'Series unavailable'}</strong>
+      <span className="block text-xs font-normal text-muted" role={row.status === 'failed' ? 'status' : undefined}>
+        {row.message ?? (row.fields.length ? `${row.fields.length} fields to compare` : 'No field differences')}
+      </span>
+    </th>
+    {columns.map(column => <td key={column.id} className="border-b border-s border-line px-2 py-1.5 align-top">
+      {row.links && <div className="grid gap-1">
+        {matchingSources(column.id).map(source => {
+          const match = row.links?.find(item => item.provider === source.id);
+          return <div key={source.id} className="flex gap-1">
+            <Button variant="secondary" className="min-w-0 flex-1 justify-start gap-2 px-2 text-start" disabled={locked}
+              aria-label={`Find ${source.label} match for ${row.title ?? 'series'}`} onClick={() => onSearch({row, source})}>
+              {match ? <CoverImage src={match.artwork?.thumbnail} fallbackSrc={match.artwork?.large} className="h-9 w-6 shrink-0 rounded" />
+                : <Search className="size-4 shrink-0 text-muted" aria-hidden="true" />}
+              <span className="grid min-w-0 flex-1 text-xs">
+                <span className="truncate">{match?.title ?? 'Find match'}</span>
+                <span className="truncate font-normal text-muted">{match?.pending ? `${source.label} · Link on apply`
+                  : match ? `Linked to ${source.label}` : source.label}</span>
+              </span>
+              {match && <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden="true" />}
+            </Button>
+            {match?.pending && <Button icon={RotateCcw} variant="ghost" size="icon"
+              aria-label={`Undo ${source.label} match for ${row.title}`} title="Undo match change" disabled={locked}
+              onClick={() => onMatch(row, {provider: source.id, id: null})} />}
+          </div>;
+        })}
+      </div>}
+    </td>)}
+  </tr>;
+});
+
+const MetadataFieldRow = memo(function MetadataFieldRow({ row, field, source, columns, sources, locked, onChoose, onExpand }: {
+  row: Row; field: Field; source: string; columns: Column[]; sources: Source[]; locked: boolean;
+  onChoose: (source: string, updates: FieldSelection[]) => void; onExpand: (value: {title: string; value: Value}) => void;
+}) {
+  return <tr className="bg-panel hover:bg-inset/70">
+    <th scope="row" className="sticky start-0 z-1 border-e border-b border-line bg-panel px-3 py-2 text-start align-top">
+      {field.label}{field.needsReview && <span className="block text-xs font-normal text-warning">Needs review</span>}
+    </th>
+    {columns.map(column => {
+      const value = column.id === currentValue ? field.current : field.candidates[column.id];
+      const selected = source === column.id;
+      return <td key={column.id} className={`border-b border-s border-line px-2 py-1 align-top ${selected ? 'bg-nav-active/45' : ''}`}>
+        {value ? <div className="flex items-start gap-2">
+          <SelectionCheckbox label={`${row.title} · ${field.label} · ${column.label}`} checked={selected} disabled={locked}
+            onChange={() => onChoose(column.id, [{row, field}])} className="grid size-8 shrink-0 place-items-center" />
+          <div className="grid min-w-0 flex-1 gap-1 py-1">
+            {value.artwork ? <>
+              <CoverPreview title={row.title ?? field.label} source={column.label} src={value.artwork.thumbnail}
+                largeSrc={value.artwork.large} className="h-16 w-11 rounded" />
+              {value.artwork.localFile && <span className="text-xs text-muted wrap-anywhere">Local file · {value.artwork.localFile}</span>}
+              {value.artwork.selection && <span className="text-xs text-muted">{value.artwork.selection}</span>}
+              {value.artwork.width && value.artwork.height && <span className="text-xs text-muted">
+                {value.artwork.width} × {value.artwork.height}
+              </span>}
+            </>
+              : value.staff?.length ? <ul className="m-0 grid gap-1.5 p-0">
+                {value.staff.slice(0, 2).map((credit, index) => <li key={index}>
+                  <span className="wrap-anywhere">{credit.role ? `${credit.name} (${credit.role})` : credit.name}</span>
+                  <ValueOrigin origin={credit.origin} sources={sources} />
+                </li>)}
+              </ul> : <span className="line-clamp-3 wrap-anywhere">{value.text ?? 'Empty'}</span>}
+            {!value.artwork && ((value.staff?.length ?? 0) > 0 || (value.text?.length ?? 0) > 30 ||
+              (value.origin.items?.length ?? 0) > 0) && <Button variant="ghost" size="compact" className="justify-self-start px-1"
+              onClick={() => onExpand({ title: `${field.label} · ${column.label}`, value })}>View full value</Button>}
+            {!value.staff?.length && (value.text || value.artwork || value.origin.source === 'manual') &&
+              <ValueOrigin origin={value.origin} sources={sources} />}
+          </div>
+        </div> : <span className="block px-1 py-2 text-xs text-muted">Unavailable</span>}
+      </td>;
+    })}
+  </tr>;
+});
 
 function ValueOrigin({ origin, sources }: { origin: CreditOrigin; sources: Source[] }) {
   const name = sources.find(source => source.id === origin.source)?.label ??
