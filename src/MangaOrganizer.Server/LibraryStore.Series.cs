@@ -109,7 +109,7 @@ internal sealed partial class LibraryStore
         LEFT JOIN series_metadata linked ON linked.id = cm.metadata_id AND
         """ + " " + LinkedSeriesScope("f", "linked");
 
-    private static string SeriesQuery(string? view = null, string? sort = null)
+    private static string SeriesQuery(string? view = null, string? sort = null, bool scopeToFolder = false)
     {
         var published = view == "library";
         var firstAdded = sort == "first-added";
@@ -131,6 +131,8 @@ internal sealed partial class LibraryStore
             (SELECT lower(hex(cover.sha256)) FROM library_series_cover cover
                 WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key)
             """;
+        // Give a folder-specific Import request a root index lookup.
+        var folderFilter = scopeToFolder ? "f.root_id = $id" : "(f.root_id = $id OR $id IS NULL AND folder.kind IN ('library', 'both'))";
         var groups = $$"""
         WITH file_groups AS (
             SELECT f.root_id, f.series_key, MIN(COALESCE(f.series_title, f.relative_path)) AS path_title, COUNT(*) AS file_count,
@@ -140,9 +142,9 @@ internal sealed partial class LibraryStore
             + ", " + additionDate + " AS addition_date" + """
 
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
-        """ + " " + SeriesFileMetadataJoins + """
+        """ + " " + SeriesFileMetadataJoins + $$"""
 
-            WHERE (f.root_id = $id OR $id IS NULL AND folder.kind IN ('library', 'both'))
+            WHERE {{folderFilter}}
         """ + (published ? "" : " AND ($seriesKey IS NULL OR f.series_key = $seriesKey)") + CatalogVisibility(view) + """
 
             GROUP BY f.root_id, f.series_key
@@ -240,7 +242,8 @@ internal sealed partial class LibraryStore
         if (view == "close") RegisterCloseMetadataSearch(database, preferences);
         filter += BindYomiCatalogFilters(command, readerFilters);
         var seriesQuery = SeriesQuery(view,
-            sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort);
+            sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort,
+            scopeToFolder: includeMatches && id.HasValue);
         if (searchPublished)
         {
             // Any member can match the published group. Build the set once instead of probing the root for each result.
