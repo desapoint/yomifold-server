@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
@@ -8,12 +9,15 @@ internal sealed record LibraryMatchCandidate(string Id, string Title, string Kin
 
 internal sealed partial class LibraryStore
 {
+    private sealed record LibraryMatchInput(string LocalKey, string Title, CatalogMetadataMatch[] Evidence, bool LocalEvidencePending);
+
     private sealed class LibraryMatchIndex
     {
         internal readonly Dictionary<string, AssociationSeries> Works = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, (Guid Root, string Key, bool HasCover)> Locations = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, HashSet<string>> Titles = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, HashSet<string>> Canonical = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, string> LocalCanonical = new(StringComparer.Ordinal);
         internal readonly Dictionary<ProviderIdentity, string> Owners = new();
 
         internal void AddTitle(string? title, string id)
@@ -40,66 +44,170 @@ internal sealed partial class LibraryStore
         }
     }
 
-    // Build once for a catalog page or queue transaction, not once per title.
+    private const string LibraryMatchWorks = "SELECT m.id, m.title, m.alternate_title, m.kind, " + AssociationProviderLinks +
+        ", m.alternate_titles, alias.work_id FROM series_metadata m LEFT JOIN catalog_work_alias alias ON alias.work_key = m.id";
+
+    private static string LibraryMatchLocations(string from) => $$"""
+        SELECT cm.metadata_id, f.root_id, f.series_key, MIN(f.series_title),
+            EXISTS(SELECT 1 FROM series_cover_preference p WHERE p.series_id = cm.metadata_id)
+            OR EXISTS(SELECT 1 FROM library_series_cover c WHERE c.root_id = f.root_id AND c.series_key = f.series_key) AS has_cover
+        FROM {{from}} WHERE 1 {{LibraryVisibility}}
+        GROUP BY cm.metadata_id, f.root_id, f.series_key
+        ORDER BY has_cover DESC, f.root_id, f.series_key;
+        """;
+
+    // Queue processing can reuse the full index across its unresolved series.
     private static LibraryMatchIndex ReadLibraryMatchIndex(SqliteConnection database, SqliteTransaction transaction)
     {
         var index = new LibraryMatchIndex();
         using var lookup = database.CreateCommand();
         lookup.Transaction = transaction;
-        lookup.CommandText = "SELECT m.id, m.title, m.alternate_title, m.kind, " + AssociationProviderLinks +
-            ", m.alternate_titles, alias.work_id FROM series_metadata m LEFT JOIN catalog_work_alias alias ON alias.work_key = m.id WHERE m.id IN (" + PublishedAssociationWorks + ");";
-        using (var rows = lookup.ExecuteReader())
-        {
-            while (rows.Read())
-            {
-                var work = ReadAssociationSeries(rows);
-                index.Works.Add(work.Id, work);
-                index.AddTitle(work.Title, work.Id);
-                index.AddTitle(work.AlternateTitle, work.Id);
-                foreach (var title in work.AlternateTitles) index.AddTitle(title, work.Id);
-                if (ReadText(rows, 6) is { } canonical)
-                {
-                    if (!index.Canonical.TryGetValue(canonical, out var ids)) index.Canonical[canonical] = ids = new(StringComparer.Ordinal);
-                    ids.Add(work.Id);
-                }
-            }
-        }
-        lookup.CommandText = """
-            SELECT cm.metadata_id, f.root_id, f.series_key, MIN(f.series_title),
-                EXISTS(SELECT 1 FROM series_cover_preference p WHERE p.series_id = cm.metadata_id)
-                OR EXISTS(SELECT 1 FROM library_series_cover c WHERE c.root_id = f.root_id AND c.series_key = f.series_key) AS has_cover
-            FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id WHERE 1
-            """ + LibraryVisibility + """
-             GROUP BY cm.metadata_id, f.root_id, f.series_key
-             ORDER BY has_cover DESC, f.root_id, f.series_key;
-            """;
-        using (var rows = lookup.ExecuteReader())
-            while (rows.Read())
-            {
-                var id = rows.GetString(0);
-                index.Locations.TryAdd(id, (rows.GetGuid(1), rows.GetString(2), rows.GetBoolean(4)));
-                var title = ReadText(rows, 3);
-                index.AddTitle(title, id);
-                if (title is not null) index.AddTitle(DoujinFilename.LookupOverride(title), id);
-            }
+        lookup.CommandText = LibraryMatchWorks + " WHERE m.id IN (" + PublishedAssociationWorks + ");";
+        ReadLibraryMatchWorks(lookup, index);
+        lookup.CommandText = LibraryMatchLocations("library_file f JOIN content_metadata cm ON cm.content_id = f.content_id");
+        ReadLibraryMatchLocations(lookup, index);
         // Keep ownership of unpublished works too: a title match must not hide a
         // contradictory identity that is already assigned elsewhere.
         lookup.CommandText = "SELECT provider, external_id, series_id FROM series_metadata_provider;";
-        using (var rows = lookup.ExecuteReader())
-            while (rows.Read()) index.Owners[new(rows.GetString(0), rows.GetString(1))] = rows.GetString(2);
+        ReadLibraryMatchOwners(lookup, index);
         return index;
     }
+
+    private static LibraryMatchIndex ReadPageLibraryMatchIndex(SqliteConnection database, SqliteTransaction transaction, LibraryMatchInput[] page)
+    {
+        var index = new LibraryMatchIndex();
+        if (page.Length == 0) return index;
+        using var lookup = database.CreateCommand();
+        lookup.Transaction = transaction;
+        lookup.Parameters.AddWithValue("$localKeys", JsonSerializer.Serialize(page.Select(input => input.LocalKey).Distinct()));
+        lookup.CommandText = """
+            SELECT alias.work_key, alias.work_id FROM json_each($localKeys) requested
+            CROSS JOIN catalog_work_alias alias ON alias.work_key = requested.value;
+            """;
+        using (var rows = lookup.ExecuteReader())
+            while (rows.Read()) index.LocalCanonical.Add(rows.GetString(0), rows.GetString(1));
+
+        var evidence = page.SelectMany(input => input.Evidence).ToArray();
+        var providerIds = evidence.Where(item => !MetadataProviderCapabilities.IsEmbedded(item.Provider))
+            .SelectMany(MetadataCandidateGroups.Identities).Distinct();
+        lookup.Parameters.AddWithValue("$providerIds", JsonSerializer.Serialize(providerIds));
+        lookup.CommandText = """
+            SELECT link.provider, link.external_id, link.series_id FROM json_each($providerIds) requested
+            CROSS JOIN series_metadata_provider link
+                ON link.provider = (requested.value ->> '$.Provider') AND link.external_id = (requested.value ->> '$.Id');
+            """;
+        ReadLibraryMatchOwners(lookup, index);
+
+        // Embedded titles also participate in the resolver's contradiction check.
+        var titles = page.Select(input => DoujinFilename.LookupOverride(input.Title) ?? input.Title)
+            .Concat(evidence.Where(item => MetadataProviderCapabilities.IsEmbedded(item.Provider))
+                .SelectMany(item => item.Metadata.AlternateTitles.Prepend(item.Metadata.Title)))
+            .Select(SeriesSuggestions.Normalize).Where(title => title.Length > 0).ToHashSet(StringComparer.Ordinal);
+        var titleHits = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var fileTitleHits = new Dictionary<string, bool>(StringComparer.Ordinal);
+        bool TitleHit(string? title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return false;
+            if (!titleHits.TryGetValue(title, out var hit)) titleHits[title] = hit = titles.Contains(SeriesSuggestions.Normalize(title));
+            return hit;
+        }
+        bool FileTitleHit(string? title)
+        {
+            if (title is null) return false;
+            if (!fileTitleHits.TryGetValue(title, out var hit)) fileTitleHits[title] = hit = TitleHit(title) || TitleHit(DoujinFilename.LookupOverride(title));
+            return hit;
+        }
+        database.CreateFunction<string?, bool>("library_match_title", TitleHit, isDeterministic: true);
+        database.CreateFunction<string?, bool>("library_match_file_title", FileTitleHit, isDeterministic: true);
+        lookup.Parameters.AddWithValue("$canonicalIds", JsonSerializer.Serialize(index.LocalCanonical.Values.Distinct()));
+        lookup.Parameters.AddWithValue("$linkedWorks", JsonSerializer.Serialize(index.Owners.Values.Distinct()));
+        // File titles are a prefilter. The published-location query below still
+        // computes the original grouped title across every file for each candidate.
+        lookup.CommandText = """
+            SELECT m.id FROM series_metadata m WHERE library_match_title(m.title) OR library_match_title(m.alternate_title)
+                OR EXISTS(SELECT 1 FROM json_each(m.alternate_titles) alias WHERE library_match_title(alias.value))
+            UNION
+            SELECT cm.metadata_id FROM library_file f CROSS JOIN content_metadata cm ON cm.content_id = f.content_id
+                WHERE f.content_id IS NOT NULL AND library_match_file_title(f.series_title)
+            UNION
+            SELECT alias.work_key FROM json_each($canonicalIds) requested
+                CROSS JOIN catalog_work_alias alias ON alias.work_id = requested.value
+            UNION
+            SELECT value FROM json_each($linkedWorks);
+            """;
+        var candidateIds = new List<string>();
+        using (var rows = lookup.ExecuteReader())
+            while (rows.Read()) candidateIds.Add(rows.GetString(0));
+        if (candidateIds.Count == 0) return index;
+
+        lookup.Parameters.AddWithValue("$candidateIds", JsonSerializer.Serialize(candidateIds));
+        lookup.CommandText = LibraryMatchLocations("""
+            json_each($candidateIds) candidate
+            CROSS JOIN content_metadata cm ON cm.metadata_id = candidate.value
+            CROSS JOIN library_file f ON f.content_id = cm.content_id
+            """);
+        ReadLibraryMatchLocations(lookup, index);
+        lookup.Parameters.AddWithValue("$publishedIds", JsonSerializer.Serialize(index.Locations.Keys));
+        lookup.CommandText = LibraryMatchWorks + " WHERE m.id IN (SELECT value FROM json_each($publishedIds));";
+        ReadLibraryMatchWorks(lookup, index);
+        return index;
+    }
+
+    private static void ReadLibraryMatchOwners(SqliteCommand lookup, LibraryMatchIndex index)
+    {
+        using var rows = lookup.ExecuteReader();
+        while (rows.Read()) index.Owners[new(rows.GetString(0), rows.GetString(1))] = rows.GetString(2);
+    }
+
+    private static void ReadLibraryMatchWorks(SqliteCommand lookup, LibraryMatchIndex index)
+    {
+        using var rows = lookup.ExecuteReader();
+        while (rows.Read())
+        {
+            var work = ReadAssociationSeries(rows);
+            index.Works.Add(work.Id, work);
+            index.AddTitle(work.Title, work.Id);
+            index.AddTitle(work.AlternateTitle, work.Id);
+            foreach (var title in work.AlternateTitles) index.AddTitle(title, work.Id);
+            if (ReadText(rows, 6) is { } canonical)
+            {
+                if (!index.Canonical.TryGetValue(canonical, out var ids)) index.Canonical[canonical] = ids = new(StringComparer.Ordinal);
+                ids.Add(work.Id);
+            }
+        }
+    }
+
+    private static void ReadLibraryMatchLocations(SqliteCommand lookup, LibraryMatchIndex index)
+    {
+        using var rows = lookup.ExecuteReader();
+        while (rows.Read())
+        {
+            var id = rows.GetString(0);
+            index.Locations.TryAdd(id, (rows.GetGuid(1), rows.GetString(2), rows.GetBoolean(4)));
+            var title = ReadText(rows, 3);
+            index.AddTitle(title, id);
+            if (title is not null) index.AddTitle(DoujinFilename.LookupOverride(title), id);
+        }
+    }
+
+    private static string LibraryMatchLocalKey(Guid root, string key) => root.ToString("D").ToLowerInvariant() + "/" + key;
 
     private static LibraryMatchCandidate[] ResolveLibraryMatches(SqliteConnection database, SqliteTransaction transaction,
         LibraryMatchIndex index, Guid root, string key, string title, CatalogMetadataMatch[] evidence, bool localEvidencePending = false)
     {
         if (index.Works.Count == 0) return [];
-        var titleIds = index.MatchTitle(DoujinFilename.LookupOverride(title) ?? title);
         using var lookup = database.CreateCommand();
         lookup.Transaction = transaction;
-        lookup.Parameters.AddWithValue("$local", root.ToString("D").ToLowerInvariant() + "/" + key);
+        lookup.Parameters.AddWithValue("$local", LibraryMatchLocalKey(root, key));
         lookup.CommandText = "SELECT work_id FROM catalog_work_alias WHERE work_key = $local;";
-        var canonical = lookup.ExecuteScalar() as string;
+        return ResolveLibraryMatches(index, lookup.ExecuteScalar() as string, title, evidence, localEvidencePending);
+    }
+
+    private static LibraryMatchCandidate[] ResolveLibraryMatches(LibraryMatchIndex index, string? canonical,
+        string title, CatalogMetadataMatch[] evidence, bool localEvidencePending)
+    {
+        if (index.Works.Count == 0) return [];
+        var titleIds = index.MatchTitle(DoujinFilename.LookupOverride(title) ?? title);
         HashSet<string> canonicalIds = canonical is not null && index.Canonical.TryGetValue(canonical, out var canonicalWorks) ? canonicalWorks : [];
         var exactGroups = MetadataCandidateGroups.Group(evidence.Where(item => !MetadataProviderCapabilities.IsEmbedded(item.Provider) &&
             MetadataProposal.MatchTitle(item.Metadata, title) is not null).ToArray());
