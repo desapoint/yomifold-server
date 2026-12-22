@@ -43,6 +43,7 @@ type Update = ReadingPosition & { updateId: string; baseRevision: number; comple
 type ReaderRelease = {
   id: string; contentId: string; book: Book; query: string; context: ReaderReleaseContext; href: string;
   ending: ReaderEnding | null; endingFailed: boolean; followingFailed: boolean;
+  endingPrefetchFinished?: boolean;
   chapterEntryPage?: number;
   progress: Progress; qualified: ReadingPosition | null; conflict: Progress | null; retry: Update | null;
   saving: boolean; finishing: boolean; finishWanted: boolean; serial: Promise<void>;
@@ -108,6 +109,7 @@ function readerPageUrl(current: ReaderRelease, page: number) {
 }
 
 const headerButton = 'size-11 shrink-0 px-0 py-0';
+const endingPrefetchDelayMs = 100;
 
 function chosenProfile(preferences: ReaderPreferences): ReaderProfileChoice {
   return preferences.series ? 'custom' : preferences.profile ?? 'automatic';
@@ -212,6 +214,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const controlDirection = mode === 'vertical' ? 'ltr' : direction;
   const forwardOnLeft = controlDirection === 'rtl';
   const atEnd = !!book && last + 1 === book.pageCount;
+  const endingPrefetchFinished = release?.endingPrefetchFinished ?? false;
+  const nearStandaloneEnding = !!book && !intake && !continuous && !book.mapping && !book.mappingFallback &&
+    series?.chapters.length === 1 && !series.volumeArchive && pageStatus === 'ready' && last + 2 === book.pageCount;
   const continuation = ending?.next;
   const nextLabel = atEnding && continuation
     ? ending?.gap ? 'Skip gap' : continuation.volumeArchive ? 'Next volume'
@@ -382,7 +387,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     }
   }
 
-  async function checkEnding(current: ReaderRelease, preload: boolean) {
+  async function checkEnding(current: ReaderRelease, preload: boolean, prefetch = false) {
     if (current.endingFailed) return;
     const key = `ending:${current.id}`;
     if (!current.ending) {
@@ -401,21 +406,31 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         if (request.signal.aborted) return;
         current.ending = details;
       } catch {
-        if (!request.signal.aborted) current.endingFailed = true;
+        if (!request.signal.aborted && !prefetch) current.endingFailed = true;
       } finally {
         if (requests.current.get(key) === request) requests.current.delete(key);
-        if (!request.signal.aborted) redraw();
+        if (!request.signal.aborted) {
+          if (prefetch) current.endingPrefetchFinished = true;
+          redraw();
+        }
       }
     }
     if (preload && current.ending?.next && !current.ending.gap) await loadFollowing(current, current.ending.next);
   }
 
-  const checkVisibleEnding = useEffectEvent(() => {
-    if (release) void checkEnding(release, continuous);
+  const checkVisibleEnding = useEffectEvent((prefetch = false) => {
+    if (release) void checkEnding(release, continuous, prefetch);
   });
   useEffect(() => {
-    if (atEnd || atEnding) checkVisibleEnding();
-  }, [atEnd, atEnding, continuous, visibleRelease]);
+    if (atEnd || atEnding) {
+      checkVisibleEnding();
+      return;
+    }
+    if (!nearStandaloneEnding || endingPrefetchFinished) return;
+    // A quick turn should let the last page initiate the normal lookup.
+    const timer = window.setTimeout(() => checkVisibleEnding(true), endingPrefetchDelayMs);
+    return () => window.clearTimeout(timer);
+  }, [atEnd, atEnding, continuous, endingPrefetchFinished, nearStandaloneEnding, visibleRelease]);
 
   const seriesProfileUrl = book ? `${ROOTS_URL}/${book.file.rootId}/series/${book.file.seriesKey}/reader-profile` : '';
 
