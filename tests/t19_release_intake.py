@@ -118,6 +118,19 @@ def verify(app, workspace):
         assert unknown["chapter"] is None and unknown["volume"] is None
         confirm(first, "Northbound", [first])
 
+        other_intake = workspace / "media" / "other-intake"
+        other_intake.mkdir()
+        write_archive(other_intake / seed.name, [("cover.png", 201)])
+        other_root = json.loads(owner.request(LIBRARY_ROOTS, 200, method="POST", token=owner.csrf(),
+                                             body={"path": str(other_intake), "kind": "import"}))["id"]
+        owner.scan(other_root)
+        # The same series key in another Import folder must stay on that folder's page.
+        other_page = owner.series(other_root, "?view=pending&search=bound&limit=1")
+        assert other_page["total"] == 1
+        (other_north,) = other_page["items"]
+        assert other_north["key"] == first["seriesKey"] and other_north["rootId"] == other_root
+        assert other_north["reviewFiles"][0]["fileId"] != first["id"]
+
         def pending_page(offset):
             return owner.series(root_id, f"?view=pending&search=bound&sort=title&limit=1&offset={offset}")
 
