@@ -104,7 +104,12 @@ internal sealed partial class LibraryStore
              WHERE cover.root_id = candidate.root_id AND cover.series_key = candidate.series_key))
         """;
 
-    private static string SeriesQuery(string? view = null, bool review = false, string? sort = null)
+    private static string SeriesFileMetadataJoins => """
+        LEFT JOIN content_metadata cm ON cm.content_id = f.content_id
+        LEFT JOIN series_metadata linked ON linked.id = cm.metadata_id AND
+        """ + " " + LinkedSeriesScope("f", "linked");
+
+    private static string SeriesQuery(string? view = null, string? sort = null)
     {
         var published = view == "library";
         var firstAdded = sort == "first-added";
@@ -118,13 +123,6 @@ internal sealed partial class LibraryStore
         var cohortAddition = firstAdded
             ? "CASE WHEN COUNT(addition_date) OVER cohort = COUNT(*) OVER cohort THEN MIN(addition_date) OVER cohort END"
             : "MAX(addition_date) OVER cohort";
-        var files = review ? """
-            , json_group_array(DISTINCT release_directory(f.relative_path) ORDER BY release_directory(f.relative_path)) AS source_folders,
-              json_group_array(json_object('FileId', f.id, 'ContentId', f.content_id) ORDER BY f.id)
-                  FILTER (WHERE f.content_id IS NOT NULL) AS review_files,
-              json_group_array(json_object('FileId', f.id, 'ContentId', f.content_id) ORDER BY f.id)
-                  FILTER (WHERE f.content_id IS NOT NULL AND (cm.metadata_id IS NULL OR linked.id IS NOT NULL) AND NOT (
-            """ + ConfirmedSeries + ")) AS pending_match_files" : "";
         var localCoverId = published ? """
             (SELECT lower(hex(winner.sha256)) FROM published_series_cover member JOIN published_series_cover winner
                 ON winner.root_id = member.root_id AND winner.series_key = member.canonical_key
@@ -139,12 +137,10 @@ internal sealed partial class LibraryStore
                 MAX(f.series_title IS NOT NULL) AS suggested, MAX(f.modified_at) AS latest,
                 {{localCoverId}} AS local_cover_id,
         """ + " " + SharedSeriesId + " AS linked_metadata"
-            + ", " + additionDate + " AS addition_date" + files + """
+            + ", " + additionDate + " AS addition_date" + """
 
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
-            LEFT JOIN content_metadata cm ON cm.content_id = f.content_id
-            LEFT JOIN series_metadata linked ON linked.id = cm.metadata_id AND
-        """ + " " + LinkedSeriesScope("f", "linked") + """
+        """ + " " + SeriesFileMetadataJoins + """
 
             WHERE (f.root_id = $id OR $id IS NULL AND folder.kind IN ('library', 'both'))
         """ + (published ? "" : " AND ($seriesKey IS NULL OR f.series_key = $seriesKey)") + CatalogVisibility(view) + """
@@ -159,11 +155,7 @@ internal sealed partial class LibraryStore
                 ) AS has_cover, m.id IS NOT NULL AS has_metadata,
                 m.kind, m.summary, m.summary_markup, m.status, m.total_chapters, m.total_volumes,
                 g.linked_metadata AS shared_work,
-                m.id AS work_key,
-                binding.metadata_id IS NULL AND NOT EXISTS (
-                    SELECT 1 FROM library_file peer JOIN content_metadata linked ON linked.content_id = peer.content_id
-                    WHERE peer.root_id = g.root_id AND peer.series_key = g.series_key) AS can_confirm_match
-        """ + (review ? ", g.review_files, g.pending_match_files, g.source_folders" : "") + """
+                m.id AS work_key
             FROM file_groups g LEFT JOIN series_metadata_binding binding ON binding.root_id = g.root_id AND binding.series_key = g.series_key
             LEFT JOIN series_metadata m ON m.id = COALESCE(binding.metadata_id, g.linked_metadata)
         )
@@ -187,6 +179,22 @@ internal sealed partial class LibraryStore
             )
             """ : ", folder_series AS (SELECT *, NULL AS cover_key FROM local_series)");
     }
+
+    private static string IntakePageReview(string? view) => $$"""
+        , page_review AS (
+            SELECT f.root_id, f.series_key,
+                json_group_array(DISTINCT release_directory(f.relative_path) ORDER BY release_directory(f.relative_path)) AS source_folders,
+                json_group_array(json_object('FileId', f.id, 'ContentId', f.content_id) ORDER BY f.id)
+                    FILTER (WHERE f.content_id IS NOT NULL) AS review_files,
+                json_group_array(json_object('FileId', f.id, 'ContentId', f.content_id) ORDER BY f.id)
+                    FILTER (WHERE f.content_id IS NOT NULL AND (cm.metadata_id IS NULL OR linked.id IS NOT NULL)
+                        AND NOT ({{ConfirmedSeries}})) AS pending_match_files
+            FROM series_page page CROSS JOIN library_file f ON f.root_id = page.root_id AND f.series_key = page.series_key
+            {{SeriesFileMetadataJoins}}
+            WHERE 1 {{CatalogVisibility(view)}}
+            GROUP BY f.root_id, f.series_key
+        )
+        """;
 
     public CatalogPage<CatalogSeries> ReadSeries(Guid? id, int offset, int limit, SeriesFilters filters, string? sort = null,
         string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null, Guid? owner = null,
@@ -225,12 +233,13 @@ internal sealed partial class LibraryStore
         var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
             + selection + BindAdvancedFilter(command, advanced, owner);
         var includeMatches = IsIntakeView(view);
+        var shareSeriesPage = published || includeMatches;
         if (includeMatches) database.CreateFunction<string, string>("release_directory", ReleaseDirectory, isDeterministic: true);
         var configuration = includeMatches ? ReadMetadataProviderConfiguration(database, transaction) : new([]);
         var preferences = configuration.Providers;
         if (view == "close") RegisterCloseMetadataSearch(database, preferences);
         filter += BindYomiCatalogFilters(command, readerFilters);
-        var seriesQuery = SeriesQuery(view, review: includeMatches,
+        var seriesQuery = SeriesQuery(view,
             sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort);
         if (searchPublished)
         {
@@ -253,7 +262,7 @@ internal sealed partial class LibraryStore
             filter = readingCache.BindStatusFilter(command, query, filter, advanced?.Reading);
         }
         long total = 0;
-        if (!published)
+        if (!shareSeriesPage)
         {
             command.CommandText = query + " SELECT COUNT(*)" + filter;
             total = (long)command.ExecuteScalar()!;
@@ -281,33 +290,39 @@ internal sealed partial class LibraryStore
         };
         var ordered = order + "title COLLATE NOCASE" + (sort == "title-desc" ? " DESC" : "") +
             ", candidate.series_key, candidate.root_id";
-        var matchFields = """
+        var matchFields = includeMatches ? $$"""
             , (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 (SELECT candidates FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0),
-                can_confirm_match, review_files, has_local_cover, local_cover_id, candidate.work_key,
+                {{CanConfirmIntakeProposal("candidate")}},
+                review.review_files, has_local_cover, local_cover_id, candidate.work_key,
                 COALESCE((SELECT lookup_failed FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0),
-                pending_match_files,
+                review.pending_match_files,
                 (SELECT lookup_state FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
-            """ + " " + SuggestionArchiveEvidence.Replace("groups.", "candidate.", StringComparison.Ordinal) + ", candidate.source_folders";
+                {{SuggestionArchiveEvidence.Replace("groups.", "candidate.", StringComparison.Ordinal)}}, review.source_folders
+            """ : "";
         var readingFields = includeReading ? ", " + CoverReadingResultFields : "";
         var coverRevision = includeCoverRevision ? ", " + PublishedCoverRevision : "";
-        const string selectRows = " SELECT candidate.root_id, candidate.series_key, title, file_count, suggested, has_cover, has_metadata, cover_key";
-        if (published)
+        const string seriesFields = "candidate.root_id, candidate.series_key, title, file_count, suggested, has_cover, has_metadata, cover_key";
+        const string selectRows = " SELECT " + seriesFields;
+        if (shareSeriesPage)
         {
             // A left join keeps the count visible even when the requested page has no rows.
+            var filteredFields = includeMatches ? seriesFields + ", latest, addition_date, has_local_cover, local_cover_id, work_key" : "candidate.*";
             var pageQuery = $$"""
-                , filtered_series AS MATERIALIZED (SELECT candidate.* {{filter}}),
+                , filtered_series AS MATERIALIZED (SELECT {{filteredFields}} {{filter}}),
                 series_page AS (SELECT * FROM filtered_series candidate ORDER BY {{ordered}} LIMIT $limit OFFSET $offset),
                 series_total AS (SELECT COUNT(*) AS total FROM filtered_series)
                 """;
-            command.CommandText = query + pageQuery + selectRows + readingFields + coverRevision +
+            command.CommandText = query + pageQuery + (includeMatches ? IntakePageReview(view) : "") +
+                selectRows + matchFields + readingFields + coverRevision +
                 ", series_total.total FROM series_total LEFT JOIN series_page candidate ON 1 " +
+                (includeMatches ? " LEFT JOIN page_review review ON review.root_id = candidate.root_id AND review.series_key = candidate.series_key" : "") +
                 (includeReading ? CoverReadingJoin : "") + " ORDER BY " + ordered + ";";
         }
         else
         {
-            command.CommandText = query + selectRows + (includeMatches ? matchFields : "") + filter +
+            command.CommandText = query + selectRows + filter +
                 " ORDER BY " + ordered + " LIMIT $limit OFFSET $offset;";
         }
         command.Parameters.AddWithValue("$limit", limit);
@@ -320,7 +335,7 @@ internal sealed partial class LibraryStore
         var sourceFolders = includeMatches ? rows.GetOrdinal("source_folders") : -1;
         while (rows.Read())
         {
-            if (published) total = rows.GetInt64(rows.FieldCount - 1);
+            if (shareSeriesPage) total = rows.GetInt64(rows.FieldCount - 1);
             if (rows.IsDBNull(0)) break;
             var title = rows.GetString(2);
             var proposals = includeMatches && rows.GetBoolean(11) ? ReadMetadataProposals(ReadText(rows, 9)) : null;

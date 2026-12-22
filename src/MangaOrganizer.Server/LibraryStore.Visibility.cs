@@ -49,10 +49,10 @@ internal sealed partial class LibraryStore
             WHERE content.id = f.content_id)
         """;
 
-    private const string CanConfirmIntakeProposal = """
-        NOT EXISTS(SELECT 1 FROM series_metadata_binding binding WHERE binding.root_id = f.root_id AND binding.series_key = f.series_key)
+    private static string CanConfirmIntakeProposal(string file) => $$"""
+        NOT EXISTS(SELECT 1 FROM series_metadata_binding binding WHERE binding.root_id = {{file}}.root_id AND binding.series_key = {{file}}.series_key)
         AND NOT EXISTS(SELECT 1 FROM library_file peer JOIN content_metadata linked ON linked.content_id = peer.content_id
-            WHERE peer.root_id = f.root_id AND peer.series_key = f.series_key)
+            WHERE peer.root_id = {{file}}.root_id AND peer.series_key = {{file}}.series_key)
         """;
 
     private const string CloseMetadataProposal = """
@@ -73,7 +73,7 @@ internal sealed partial class LibraryStore
         "series" => " AND f.series_title IS NULL AND NOT (" + ConfirmedSeries + ")",
         "metadata" => " AND (" + MissingMetadata + ")",
         "cover" => " AND (" + MissingCover + ")",
-        "close" => " AND (" + CanConfirmIntakeProposal + ") AND (" + CloseMetadataProposal + ")",
+        "close" => " AND (" + CanConfirmIntakeProposal("f") + ") AND (" + CloseMetadataProposal + ")",
         "pending" => " AND NOT (1" + LibraryVisibility + " AND COALESCE(" + IntakeDestination + " = f.root_id, 1))"
             + " AND NOT (" + ConfirmedSeries + " AND " + HasPublishedExactCopy + ")",
         "ready" => " AND " + ReadyIntakeTransfer,
