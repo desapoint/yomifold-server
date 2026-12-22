@@ -108,6 +108,8 @@ In the Web reader, **Switch release** checks the current page against a saved re
 
 For a mapped page, release review sends the current mapping revision and page index in one request. The server checks the revision and resolves the current page before matching it. When you confirm, the reader opens and verifies the destination against the current files and layout.
 
+When reading a standalone chapter outside continuous mode, the Web reader starts looking up the next chapter on the penultimate page. It can retry the lookup at the end. Reading completion still saves before continuation, and opening the next chapter verifies its file.
+
 When a reader finishes a chapter in a saved release layout, the server verifies the chapter’s pages and correspondence. It records the mapped position and any verified canonical chapter completions in one transaction.
 
 The authenticated native API can opt in to saved release layouts with `nativeLayouts=true` on the series endpoint. Native layout entries use owner-only `layouts` routes. The `layout-reader` endpoint exposes the same release preference as the Web reader and lists the release's segments in reading order. The segment's `switch` route returns a verified position with the target manifest revision when it can map the current page. The existing Android chapter feed and Mihon's separate export remain available.
