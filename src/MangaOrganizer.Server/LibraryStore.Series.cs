@@ -386,14 +386,23 @@ internal sealed partial class LibraryStore
 
         if (libraryCandidates.Count > 0)
         {
-            var index = ReadLibraryMatchIndex(database, transaction);
+            var providers = SuggestionProviders(configuration.Providers, false);
+            var pageMatches = new List<(int Position, LibraryMatchInput Input, IReadOnlyList<SeriesFileReview> Files)>(libraryCandidates.Count);
             foreach (var (position, proposals, state, archiveEvidence) in libraryCandidates)
             {
                 var item = items[position];
-                if (item.ReviewFiles is not { Count: > 0 }) continue;
-                var matches = ResolveLibraryMatches(database, transaction, index, item.RootId, item.Key, item.LookupTitle ?? item.Title,
+                if (item.ReviewFiles is not { Count: > 0 } files) continue;
+                pageMatches.Add((position, new(LibraryMatchLocalKey(item.RootId, item.Key), item.LookupTitle ?? item.Title,
                     RankedCandidates(proposals, configuration.Providers, item.RootId, automaticOnly: true),
-                    LocalEvidencePending(SuggestionProviders(configuration.Providers, false), item.RootId, archiveEvidence, state));
+                    LocalEvidencePending(providers, item.RootId, archiveEvidence, state)), files));
+            }
+
+            var index = ReadPageLibraryMatchIndex(database, transaction, pageMatches.Select(entry => entry.Input).ToArray());
+            foreach (var (position, input, files) in pageMatches)
+            {
+                var item = items[position];
+                var matches = ResolveLibraryMatches(index, index.LocalCanonical.GetValueOrDefault(input.LocalKey),
+                    input.Title, input.Evidence, input.LocalEvidencePending);
                 if (matches.Length == 0) continue;
                 item = item with { LibraryMatches = matches };
                 if (matches.FirstOrDefault(candidate => candidate.Preferred) is { } match)
@@ -401,7 +410,7 @@ internal sealed partial class LibraryStore
                     using var saved = database.CreateCommand();
                     saved.Transaction = transaction;
                     saved.Parameters.AddWithValue("$savedWork", match.Id);
-                    item = item with { ExistingMatchId = match.Id, PendingMatchFiles = item.ReviewFiles.ToArray(),
+                    item = item with { ExistingMatchId = match.Id, PendingMatchFiles = files.ToArray(),
                         SavedMetadata = ReadMetadataById(saved, "$savedWork"), SavedProviderLinks = match.ProviderLinks };
                 }
                 items[position] = item;

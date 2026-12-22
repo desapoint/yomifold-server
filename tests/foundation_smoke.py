@@ -8807,7 +8807,68 @@ def verify_existing_intake_match(executable, fixture):
         conflict = by_title["Embedded Title Conflict"]
         assert missing["libraryMatches"][0]["id"] == work and missing["libraryMatches"][0]["preferred"], missing
         assert conflict["libraryMatches"][0]["id"] == work and not conflict["libraryMatches"][0]["preferred"], conflict
+        import_matches = {item["title"]: item["libraryMatches"] for item in owner.series(archive_root, "?view=pending")["items"]}
+        assert import_matches == {item["title"]: item["libraryMatches"] for item in rows}
         assert owner.files(archive_root, "?view=library")["total"] == 4
+
+        def set_match_providers(automatic):
+            owner.request(settings, 200, method="PUT", token=owner.csrf(),
+                          body={"providers": [{"id": provider["id"], "usage": "automatic" if provider["id"] == automatic else "disabled"}
+                                              for provider in providers]})
+
+        # A one-row Import page still needs matches from other roots, including
+        # canonical aliases and ownership conflicts with unpublished works.
+        set_match_providers(None)
+        alias_title, sibling_title, canonical_title, conflict_title = (
+            "Page Match Alias", "Page Match Alias Sibling", "Page Match Canonical", "Page Match Conflict")
+        for index, title in enumerate((alias_title, sibling_title, canonical_title, conflict_title)):
+            with ZipFile(media / "archive" / f"{title} Ch.1.cbz", "w") as book:
+                book.writestr("001.png", synthetic_png(150 + index, 31, 47))
+        owner.scan(archive_root)
+
+        def match_page(offset):
+            page = owner.series(archive_root, f"?view=pending&search=Page+Match&limit=1&offset={offset}")
+            assert page["total"] == 4, page
+            item, = page["items"]
+            return item
+
+        import_keys = {row["title"]: row["key"] for row in (match_page(i) for i in range(4))}
+        set_match_providers("anilist")
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
+            # Only the minimum title of the published file group is its alias.
+            database.execute("UPDATE library_file SET series_title = ? WHERE root_id = ? AND series_key = ?",
+                             (alias_title, root.upper(), key))
+            database.execute("UPDATE library_file SET series_title = ? WHERE id = ?", (sibling_title, published[0]["id"]))
+            canonical = database.execute("SELECT work_id FROM catalog_work_alias WHERE work_key = ?", (work,)).fetchone()
+            if canonical is None:
+                canonical = (uuid4().hex,)
+                database.execute("INSERT INTO catalog_work(id, first_key) VALUES (?, ?)", (canonical[0], work))
+                database.execute("INSERT INTO catalog_work_alias(work_key, work_id) VALUES (?, ?)", (work, canonical[0]))
+            database.execute("""INSERT INTO catalog_work_alias(work_key, work_id) VALUES (?, ?)
+                                ON CONFLICT(work_key) DO UPDATE SET work_id = excluded.work_id""",
+                             (archive_root.lower() + "/" + import_keys[canonical_title], canonical[0]))
+            unpublished = uuid4().hex
+            database.execute("""INSERT INTO series_metadata(id, series_key, title, kind, updated_at)
+                                VALUES (?, ?, 'Unpublished owner', 'manga', '2026-12-15')""", (unpublished, unpublished))
+            database.execute("""INSERT INTO series_metadata_provider(series_id, provider, external_id)
+                                VALUES (?, 'mangaupdates', '565555')""", (unpublished,))
+            proposal = [{"RankedMatch": {"Provider": "anilist", "Id": "934", "Metadata": {"Title": conflict_title, "Kind": "manga"},
+                                        "Origin": {"Source": "anilist"}, "Upstream": {"mangaupdates": {"Id": "565555"}}}}]
+            database.execute("""INSERT INTO metadata_suggestion(series_key, title, revision, queued, requested_at, candidates)
+                                VALUES (?, ?, ?, 0, 0, ?) ON CONFLICT(series_key) DO UPDATE
+                                SET queued = 0, candidates = excluded.candidates, lookup_failed = 0""",
+                             (import_keys[conflict_title], conflict_title, uuid4().hex, json.dumps(proposal)))
+
+        found_alias, ignored_sibling, found_canonical, found_conflict = (match_page(i) for i in range(4))
+        assert found_alias["existingMatchId"] == work and found_alias["libraryMatches"][0]["evidence"] == "Matching saved or local title"
+        assert not ignored_sibling.get("libraryMatches"), ignored_sibling
+        assert found_canonical["existingMatchId"] == work and found_canonical["libraryMatches"][0]["evidence"] == "Known work identity"
+        assert found_conflict["libraryMatches"][0]["id"] == work and not found_conflict["libraryMatches"][0]["preferred"], found_conflict
+        assert "existingMatchId" not in found_conflict
+        with closing(sqlite3.connect(data / "organizer.sqlite")) as database, database:
+            database.execute("DELETE FROM series_metadata_provider WHERE series_id = ?", (unpublished,))
+        resolved = match_page(3)
+        assert resolved["existingMatchId"] == work and resolved["libraryMatches"][0]["evidence"] == "Matching provider identity", resolved
 
 
 def verify_package_webui(browser):
