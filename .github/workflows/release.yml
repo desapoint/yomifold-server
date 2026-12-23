@@ -136,7 +136,10 @@ jobs:
           python tests/t20_release_deletion.py --app "$executable"
           python tests/reader_chapter_entry.py --app "$executable"
           python tests/maintenance_smoke.py --app "$executable"
-          python tests/foundation_smoke.py --app "$executable"
+          python tests/foundation_smoke.py --app "$executable" --skip-metadata
+      - name: Run native metadata and provider regressions
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        run: python tests/metadata_smoke.py --app release-payload/MangaOrganizer.Server
       - name: Verify Windows migrations and scanning
         if: github.event_name == 'pull_request' && runner.os == 'Windows'
         shell: bash
