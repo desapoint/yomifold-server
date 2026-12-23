@@ -64,7 +64,7 @@ def verify(repo):
     assert preview["publish"] == "false" and preview["native_targets"] == later["native_targets"]
     pr = plan(repo, env, "pull_request", "refs/pull/95/merge")
     assert pr["publish"] == "false" and json.loads(pr["docker_targets"]) == ["amd64"]
-    assert json.loads(pr["native_targets"]) == ["linux-x64", "win-x64"]
+    assert json.loads(pr["native_targets"]) == ["win-x64"]
     assert plan(repo, env, "push", "refs/tags/v0.1.0-prerelease.12") == {"build": "false"}
 
     git(repo, "tag", "v0.1.0")
@@ -106,7 +106,7 @@ def verify(repo):
         else:
             assert result == {"build": "false"}, (filename, result)
         result = plan(repo, event_env, "pull_request", "refs/pull/95/merge", base=before)
-        assert json.loads(result["native_targets"]) == ["linux-x64"] + (["win-x64"] if windows else []), (filename, result)
+        assert json.loads(result["native_targets"]) == (["win-x64"] if windows else []), (filename, result)
 
     # A push can combine several commits and finish with a change that does not affect the server.
     assert plan(repo, event_env, "push", "refs/heads/main", [merged(101, "2026-12-04T01:02:03Z")], before_changes)["build"] == "true"

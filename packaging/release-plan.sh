@@ -63,7 +63,8 @@ fi
 native_targets='["win-x64","linux-x64","linux-arm64"]'
 docker_targets='["amd64","arm64"]'
 if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-  native_targets='["linux-x64","win-x64"]'
+  # Linux PR verification uses its own build and regression jobs.
+  native_targets='["win-x64"]'
   docker_targets='["amd64"]'
   # Compare the tested merge ref with its base. Run Windows checks if the base is unavailable.
   if [[ "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] &&
@@ -75,7 +76,7 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
       src/MangaOrganizer.Server/MangaOrganizer.Server.csproj src/MangaOrganizer.Server/packages.lock.json \
       ':(glob)src/MangaOrganizer.Server/Windows*' ':(glob)src/MangaOrganizer.Server/*Update*.cs' \
       tests/windows_update_smoke.py tests/t05_scan_evidence.py; then
-    native_targets='["linux-x64"]'
+    native_targets='[]'
   fi
 fi
 
