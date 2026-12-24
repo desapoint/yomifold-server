@@ -41,7 +41,8 @@ internal sealed class LibraryComicInfoMetadata : IEmbeddedMetadataProvider, IDis
     }
     public LibraryMetadataSourceInfo Info { get; } = new(Source, "ComicInfo", "Read embedded series title, creators, and genres from indexed archives.");
 
-    public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false,
+    public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, MetadataProviderConfiguration configuration,
+        CancellationToken cancellationToken, bool refresh = false,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
         await ReadArchivesAsync(current.Archives, cancellationToken, priority);
 

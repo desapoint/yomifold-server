@@ -35,7 +35,10 @@ internal static class MetadataProviderSettings
         .Select(provider => new MetadataProviderPreference(provider.Id, provider.DefaultEnabled)).ToArray();
 
     internal static bool IsEnabled(LibraryStore store, string id) =>
-        store.ReadMetadataProviderPreferences().Any(entry => entry.Id == id && entry.AllowsManual);
+        IsEnabled(store.ReadMetadataProviderConfiguration(), id);
+
+    internal static bool IsEnabled(MetadataProviderConfiguration configuration, string id) =>
+        configuration.Providers.Any(entry => entry.Id == id && entry.AllowsManual);
 
     internal static bool AllowsAutomatic(LibraryStore store, string id) =>
         store.ReadMetadataProviderPreferences().Any(entry => entry.Id == id && entry.AllowsAutomatic);

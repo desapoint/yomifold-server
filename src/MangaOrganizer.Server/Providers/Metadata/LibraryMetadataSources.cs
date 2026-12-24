@@ -4,20 +4,18 @@ internal sealed class LinkedCatalogMetadata(IRemoteMetadataProvider provider, st
 {
     public LibraryMetadataSourceInfo Info { get; } = new(provider.Id, label, "Use the linked listing or choose a match during review.", CanLink: true, CanRefresh: true);
 
-    public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken,
-        bool refresh = false, ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
+    public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, MetadataProviderConfiguration configuration,
+        CancellationToken cancellationToken, bool refresh = false, ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
-        if (!MetadataProviderSettings.IsEnabled(store, provider.Id) ||
-            current.ProviderLinks?.FirstOrDefault(link => link.Provider == provider.Id) is not { } linked) return null;
-        return await ReadLinked(store, provider, linked, refresh, cancellationToken, priority);
+        if (current.ProviderLinks?.FirstOrDefault(link => link.Provider == provider.Id) is not { } linked) return null;
+        return await ReadLinked(store, provider, linked, configuration.PreferredTitles, refresh, cancellationToken, priority);
     }
 
     internal static async Task<MetadataSourceReading?> ReadLinked(LibraryStore store, IRemoteMetadataProvider provider,
-        ProviderIdentity linked, bool refresh, CancellationToken cancellationToken,
+        ProviderIdentity linked, string[] titleOrder, bool refresh, CancellationToken cancellationToken,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive)
     {
         if (!provider.IsValidId(linked.Id)) return null;
-        var titleOrder = store.ReadMetadataProviderConfiguration().PreferredTitles;
         var reading = (refresh ? null : store.ReadCachedProviderMetadata(linked)) ??
             await RefreshListing(store, provider, linked, cancellationToken, priority);
         return reading is null ? null : reading with { Metadata = MetadataTitlePreferences.Apply(reading.Metadata, titleOrder) };
@@ -44,14 +42,15 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
     public LibraryMetadataSourceInfo Info { get; } =
         new("combined", "Combined metadata", "Use the enabled linked providers in Settings order.", CanRefresh: true);
 
-    public ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, CancellationToken cancellationToken, bool refresh = false,
+    public ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, MetadataProviderConfiguration configuration,
+        CancellationToken cancellationToken, bool refresh = false,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive) =>
-        ReadWithLead(current, null, cancellationToken, refresh, priority);
+        ReadWithLead(current, configuration, null, cancellationToken, refresh, priority);
 
-    internal async ValueTask<MetadataSourceReading?> ReadWithLead(LinkedMetadata current, string? lead, CancellationToken cancellationToken, bool refresh = false,
+    internal async ValueTask<MetadataSourceReading?> ReadWithLead(LinkedMetadata current, MetadataProviderConfiguration configuration,
+        string? lead, CancellationToken cancellationToken, bool refresh = false,
         ProviderRequestPriority priority = ProviderRequestPriority.Interactive, bool cachedOnly = false)
     {
-        var configuration = store.ReadMetadataProviderConfiguration();
         var sources = new List<MetadataSourceReading>();
         MetadataLookupException? failure = null;
         foreach (var preference in configuration.Providers.Where(item => item.AllowsManual).OrderByDescending(item => item.Id == lead))
@@ -66,7 +65,7 @@ internal sealed class CombinedLibraryMetadata(LibraryStore store, RankedMetadata
             try
             {
                 var reading = cachedOnly ? store.ReadCachedProviderMetadata(link)
-                    : await LinkedCatalogMetadata.ReadLinked(store, provider, link, refresh, cancellationToken, priority);
+                    : await LinkedCatalogMetadata.ReadLinked(store, provider, link, configuration.PreferredTitles, refresh, cancellationToken, priority);
                 if (reading is not null)
                     sources.Add(reading);
             }

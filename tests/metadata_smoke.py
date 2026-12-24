@@ -1946,6 +1946,7 @@ def verify_metadata_providers(executable, fixture):
 
                 owner.request(refresh, 202, method="POST", token=owner.csrf(), body=batch_request)
                 batch = wait_for_provider_batch("ready")
+                assert [source["id"] for source in batch["sources"]] == batch_request["sources"]
                 assert {source["id"] for source in batch["matchSources"]} == {"mangadex", "mangabaka"}
                 match_url = f"{refresh}/{batch['id']}/series/{series['key']}/match"
                 owner.request(match_url, 202, method="POST", token=owner.csrf(), body=dex_ref)
@@ -2088,6 +2089,14 @@ def verify_metadata_providers(executable, fixture):
                 owner.request(f"{refresh}/{batch['id']}/sources/mangadex/refresh", 202, method="POST", token=owner.csrf())
                 wait_for_provider_batch("ready")
                 assert len(dex_reads) == reads + 2
+                disabled_dex = [{**entry, "usage": "disabled"} if entry["id"] == "mangadex" else entry for entry in usage]
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": disabled_dex})
+                disabled_review = json.loads(owner.request(refresh, 200))
+                assert not disabled_review["matchSources"], disabled_review
+                owner.request(f"{refresh}/{batch['id']}/sources/mangadex/refresh", 409, method="POST", token=owner.csrf())
+                owner.request(refresh, 400, method="POST", token=owner.csrf(), body=cache_request)
+                assert len(dex_reads) == reads + 2
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage})
                 with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
                     refreshed_at, = database.execute("""
                         SELECT fetched_at FROM provider_listing_cache
