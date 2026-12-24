@@ -732,7 +732,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           titleVariants: current.titleVariants.filter(item => metadataValueKey(item.title) !== metadataValueKey(title)) }))}
         disabled={busy} fieldAction={fieldPicker('alternateTitles', 'Alternate titles')} />
       <div className="flex items-start gap-2"><div className="min-w-0 flex-1">
-      <SeriesStaffFields rows={staff} disabled={busy} onChange={changeStaffCredit} onAdd={addStaffCredit} onRemove={removeStaffCredit} />
+      <SeriesStaffFields rows={staff} disabled={busy} editOnDemand={context.intake}
+        onChange={changeStaffCredit} onAdd={addStaffCredit} onRemove={removeStaffCredit} />
       </div><div className="mt-3">{fieldPicker('staff', 'Staff credits')}</div></div>
       <div className="grid items-end gap-3 sm:grid-cols-3">
         <div className="flex items-end gap-2"><div className="min-w-0 flex-1"><Select label="Publication type" value={fields.kind}

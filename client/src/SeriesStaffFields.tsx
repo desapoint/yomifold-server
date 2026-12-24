@@ -1,5 +1,5 @@
-import { Plus, Trash2 } from 'lucide-react';
-import { memo, useId } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { memo, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Select } from './Select';
 import { providerLabel } from './providerPresentation';
 import { Button } from './ui';
@@ -29,6 +29,7 @@ const manual = { source: 'manual' };
 type StaffFieldsProps = {
   rows: StaffDraft[]; disabled: boolean;
   onChange: (row: StaffDraft) => void; onAdd: () => void; onRemove: (id: number) => void;
+  editOnDemand?: boolean;
 };
 
 const StaffCreditRow = memo(function StaffCreditRow({ row, nameId, number, disabled, onChange, onRemove }:
@@ -55,17 +56,34 @@ const StaffCreditRow = memo(function StaffCreditRow({ row, nameId, number, disab
   </div>;
 });
 
-export const SeriesStaffFields = memo(function SeriesStaffFields({ rows, disabled, onChange, onAdd, onRemove }: StaffFieldsProps) {
+export const SeriesStaffFields = memo(function SeriesStaffFields({
+  rows, disabled, onChange, onAdd, onRemove, editOnDemand = false,
+}: StaffFieldsProps) {
   const id = useId();
+  const [editing, setEditing] = useState(false);
+  const editor = useRef<HTMLDivElement>(null);
+  // A saved draft can contain an incomplete row. Keep its required inputs accessible.
+  const showEditor = !editOnDemand || editing || rows.some(row => !row.name || (row.custom && !row.role));
+  useLayoutEffect(() => {
+    if (editing) editor.current?.querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true });
+  }, [editing]);
+
   return <fieldset className="m-0 min-w-0 rounded-lg border border-line px-3 pb-3" disabled={disabled}>
     <legend className="px-1 font-semibold">Staff credits</legend>
-    <div className="grid gap-2 pt-1">
+    {!showEditor ? <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+      <span className="text-sm text-muted">{rows.length
+        ? `${rows.length.toLocaleString()} ${rows.length === 1 ? 'credit' : 'credits'}`
+        : 'No staff credits'}</span>
+      <Button type="button" variant="secondary" size="compact" icon={Pencil} onClick={() => setEditing(true)}>
+        Edit staff credits
+      </Button>
+    </div> : <div ref={editor} className="grid gap-2 pt-1">
       {rows.length > 0 && <div className="hidden gap-2 text-xs font-semibold text-muted sm:grid sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_6rem_2rem]">
         <span>Name</span><span>Job</span><span>Source</span>
       </div>}
       {rows.map((row, index) => <StaffCreditRow key={row.id} row={row} nameId={`${id}-${row.id}`} number={index + 1}
         disabled={disabled} onChange={onChange} onRemove={onRemove} />)}
       <Button variant="secondary" size="compact" icon={Plus} disabled={disabled || rows.length >= 200} onClick={onAdd}>Add staff credit</Button>
-    </div>
+    </div>}
   </fieldset>;
 });
