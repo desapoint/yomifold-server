@@ -1920,6 +1920,22 @@ def verify_metadata_providers(executable, fixture):
                 assert (len(anilist_reads), len(baka_reads), len(dex_reads)) == (*previous_reads[:2], previous_reads[2] + 1)
                 cached = json.loads(owner.request(series_url + f"/metadata/provider-values/mangadex/{dex_id}?published=true", 200))
                 assert cached["metadata"] == proof["metadata"] and len(dex_reads) == previous_reads[2] + 1
+                cached_values = series_url + "/metadata/provider-values"
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(), body={
+                    "providers": [{**entry, "usage": "manual"} if entry["id"] == "anilist" else entry for entry in usage]})
+                ani = json.loads(owner.request(cached_values + "/anilist/42/refresh?published=true", 200,
+                    method="POST", token=owner.csrf()))
+                batch_values_url = cached_values + f"?published=true&link=anilist/42&link=mangadex/{dex_id}&link=anilist/99999&link=anilist/42"
+                counts = (len(anilist_reads), len(baka_reads), len(dex_reads))
+                cached_values_batch = json.loads(owner.request(batch_values_url, 200))
+                assert set(cached_values_batch) == {"anilist/42", f"mangadex/{dex_id}"}
+                for key, expected in (("anilist/42", ani), (f"mangadex/{dex_id}", cached)):
+                    entry = cached_values_batch[key]
+                    assert entry.pop("reference") and expected.pop("reference")
+                    assert entry == expected, key
+                owner.request(cached_values + "?published=true&link=anilist", 400)
+                assert counts == (len(anilist_reads), len(baka_reads), len(dex_reads))
+                owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(), body={"providers": usage})
                 owner.request(links, 400, method="POST", body={"provider": "mangadex", "id": dex_id})
                 dex_links = json.loads(owner.request(links, 200, method="POST", token=owner.csrf(),
                     body={"provider": "mangadex", "id": dex_id}))
@@ -1931,6 +1947,7 @@ def verify_metadata_providers(executable, fixture):
                               body={"edits": [{"provider": "mangadex", "expected": dex_id, "id": None}]})
                 owner.request(settings_endpoint, 200, method="PUT", token=owner.csrf(), body={
                     "providers": [{**entry, "usage": "disabled"} if entry["id"] == "anilist" else entry for entry in usage]})
+                assert list(json.loads(owner.request(batch_values_url, 200))) == [f"mangadex/{dex_id}"]
                 batch_request = {"seriesKeys": [series["key"]], "mode": "all", "sources": ["mangadex", "mangabaka", "combined"],
                                  "includeArtwork": True, "unattended": False}
 

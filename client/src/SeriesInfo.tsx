@@ -10,7 +10,7 @@ import type { SavedSeriesMatch, SavedSeriesPage } from './LibraryAssociation';
 import { usePageSize } from './PageSize';
 import type { SeriesFilesSnapshot } from './CatalogInventory';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
-import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, ProviderSearchProgress, readProviderValues, reviewProviderLinks, searchProviders, useProviderArtwork, useProviderSearchSession } from './MetadataSearch';
+import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, ProviderSearchProgress, readCachedProviderValues, readProviderValues, reviewProviderLinks, searchProviders, useProviderArtwork, useProviderSearchSession } from './MetadataSearch';
 import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, MetadataSearchSettings, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
@@ -240,6 +240,9 @@ const metadataFieldNames: Record<string, string> = {
 export type ReviewOrigins = Record<string, import('./SeriesStaffFields').CreditOrigin>;
 
 type ProviderApplyMode = 'fill' | 'combine' | 'replace';
+const defaultEditorTitleOptions: TitleOption[] = [
+  { value: 'en', label: 'English' }, { value: 'romanized', label: 'Romanized' }, { value: 'original', label: 'Original language' },
+];
 
 function metadataValueKey(value: string) {
   return value.normalize().trim().replace(/\s+/g, ' ').toLowerCase();
@@ -309,11 +312,12 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [sourceValues, setSourceValues] = useState<Record<string, ProviderReview | null>>({});
   const refreshVersions = useRef(new Map<string, number>());
   const providerRefresh = useRef<AbortController>(null);
-  const [titleOptions, setTitleOptions] = useState<TitleOption[]>([
-    { value: 'en', label: 'English' }, { value: 'romanized', label: 'Romanized' }, { value: 'original', label: 'Original language' },
-  ]);
-  const [defaultTitleLanguage, setDefaultTitleLanguage] = useState('en');
-  const [enabled, setEnabled] = useState<string[]>([]);
+  const { searchSettings, onSignedOut, intake } = context;
+  const [loadedSettings, setLoadedSettings] = useState<MetadataSearchSettings>();
+  const settings = searchSettings ?? loadedSettings;
+  const titleOptions = settings?.titleOptions ?? defaultEditorTitleOptions;
+  const defaultTitleLanguage = settings?.titleOrder?.[0] ?? 'en';
+  const enabled = settings?.providers.filter(item => item.enabled && !item.linkOnly).map(item => item.id) ?? [];
   const [operation, setOperation] = useState<{ link: ProviderIdentity; field: string }>();
   const notify = useToast();
   const [tagDraft, setTagDraft] = useState(() => snapshot?.tagDraft ?? draftForTags(stored?.tags ?? initial?.tags ?? []));
@@ -340,21 +344,16 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       if (!result.title) throw new Error();
       if (!request.signal.aborted) setLocalTitle(result.title);
     }).catch(() => { if (!request.signal.aborted) setLocalTitleError(true); });
-    void fetch(metadataProviderRoutes.settings, { signal: request.signal }).then(async response => {
-      if (response.status === 401) return context.onSignedOut();
-      if (response.ok) {
-        const result = await response.json() as {
-          providers: { id: string; enabled: boolean; linkOnly: boolean }[]; titleOrder?: string[]; titleOptions?: TitleOption[];
-        };
-        if (!request.signal.aborted) {
-          setEnabled(result.providers.filter(item => item.enabled && !item.linkOnly).map(item => item.id));
-          if (result.titleOptions) setTitleOptions(result.titleOptions);
-          setDefaultTitleLanguage(result.titleOrder?.[0] ?? 'en');
-        }
-      }
-    }).catch(() => {});
+    if (!searchSettings) {
+      void fetch(metadataProviderRoutes.settings, { signal: request.signal }).then(async response => {
+        if (response.status === 401) return onSignedOut();
+        if (!response.ok) return;
+        const result = await response.json() as MetadataSearchSettings;
+        if (!request.signal.aborted) setLoadedSettings(result);
+      }).catch(() => {});
+    }
     return () => request.abort();
-  }, [url, published, context.onSignedOut]);
+  }, [url, published, onSignedOut, searchSettings]);
 
   const proposed = suggestion?.providerLinks ?? [];
   const proposedEdits: ProviderLinkEdit[] = providerReview ? proposed
@@ -403,23 +402,38 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
     sourceLabel: linkedProviders.length > 1 ? 'Linked providers' : providerNames[linkedProviders[0]?.provider ?? ''] ?? original?.sourceLabel,
     remoteCovers: artwork.covers,
   } : original;
-  const { onSignedOut } = context;
   useEffect(() => () => providerRefresh.current?.abort(), [url, published]);
 
   const providerKeys = JSON.stringify(choices);
   useEffect(() => {
     const links = JSON.parse(providerKeys) as ProviderIdentity[];
     const request = new AbortController();
-    for (const link of links) {
-      const key = `${link.provider}/${link.id}`;
-      const version = refreshVersions.current.get(key);
-      void readProviderValues(url, published, link, onSignedOut, false, request.signal).catch(() => null).then(review => {
-        if (!request.signal.aborted && refreshVersions.current.get(key) === version)
-          setSourceValues(values => ({ ...values, [key]: review }));
+    if (intake && links.length > 1) {
+      const versions = links.map(({provider, id}) => {
+        const key = `${provider}/${id}`;
+        return { key, version: refreshVersions.current.get(key) };
       });
+      void readCachedProviderValues(url, published, links, onSignedOut, request.signal).catch(() => null).then(reviews => {
+        if (request.signal.aborted) return;
+        setSourceValues(values => {
+          const next = { ...values };
+          for (const { key, version } of versions)
+            if (refreshVersions.current.get(key) === version) next[key] = reviews?.[key] ?? null;
+          return next;
+        });
+      });
+    } else {
+      for (const link of links) {
+        const key = `${link.provider}/${link.id}`;
+        const version = refreshVersions.current.get(key);
+        void readProviderValues(url, published, link, onSignedOut, false, request.signal).catch(() => null).then(review => {
+          if (!request.signal.aborted && refreshVersions.current.get(key) === version)
+            setSourceValues(values => ({ ...values, [key]: review }));
+        });
+      }
     }
     return () => request.abort();
-  }, [providerKeys, url, published, onSignedOut]);
+  }, [providerKeys, url, published, onSignedOut, intake]);
 
   async function refreshProviderValues(link: ProviderIdentity) {
     const key = `${link.provider}/${link.id}`;
@@ -864,7 +878,7 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
 }
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & IntakeDraftProps & {
-  reviewOrigins?: ReviewOrigins; providerReview?: string;
+  reviewOrigins?: ReviewOrigins; providerReview?: string; searchSettings?: MetadataSearchSettings;
   metadata: Metadata | null; onChange: () => void; published?: boolean; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
   localFile?: ComparisonFile; intake?: boolean; onCoverSaved?: () => void;
 };
@@ -1092,9 +1106,10 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   }
 
   if (review) return <MetadataDraftDialog {...props} coverDraft={coverForMetadata(props.coverDraft, review.metadata)} metadata={null} suggestion={review.metadata} linkSuggestion
-    providerReview={review.reference} reviewOrigins={review.origins}
+    providerReview={review.reference} reviewOrigins={review.origins} searchSettings={props.intake ? preferences : undefined}
     intakeDraft={review.metadata.sourceKey ? props.readIntakeDraft?.(review.metadata.sourceKey) : undefined} onClose={onClose} />;
-  if (local) return <MetadataDraftDialog {...props} metadata={null} intakeDraft={props.readIntakeDraft?.(null)} onClose={onClose} />;
+  if (local) return <MetadataDraftDialog {...props} metadata={null} searchSettings={props.intake ? preferences : undefined}
+    intakeDraft={props.readIntakeDraft?.(null)} onClose={onClose} />;
 
   return <Modal title="Find metadata" wide onClose={() => { if (!busy) { searchSession.cancel(); onClose(); } }}>
     {error && <p role="alert">{error}</p>}

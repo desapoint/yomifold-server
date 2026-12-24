@@ -19,7 +19,32 @@ internal sealed partial class LibraryStore
             """;
         command.Parameters.AddWithValue("$provider", identity.Provider);
         command.Parameters.AddWithValue("$external", identity.Id);
-        if (command.ExecuteScalar() is not string value || JsonSerializer.Deserialize<CachedReading>(value) is not { Metadata: not null, Origin: not null } cached) return null;
+        return command.ExecuteScalar() is string value ? DecodeCachedReading(value) : null;
+    }
+
+    internal Dictionary<ProviderIdentity, MetadataSourceReading> ReadCachedProviderMetadata(ProviderIdentity[] identities)
+    {
+        var result = new Dictionary<ProviderIdentity, MetadataSourceReading>();
+        if (identities.Length == 0) return result;
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = """
+            SELECT cached.provider, cached.external_id, cached.value
+            FROM json_each($identities) requested
+            JOIN provider_listing_cache cached ON cached.provider = json_extract(requested.value, '$.Provider')
+                AND cached.external_id = json_extract(requested.value, '$.Id');
+            """;
+        command.Parameters.AddWithValue("$identities", JsonSerializer.Serialize(identities));
+        using var rows = command.ExecuteReader();
+        while (rows.Read())
+            if (DecodeCachedReading(rows.GetString(2)) is { } reading)
+                result.Add(new(rows.GetString(0), rows.GetString(1)), reading);
+        return result;
+    }
+
+    private static MetadataSourceReading? DecodeCachedReading(string value)
+    {
+        if (JsonSerializer.Deserialize<CachedReading>(value) is not { Metadata: not null, Origin: not null } cached) return null;
         return new(cached.Metadata with { SavedStaff = cached.Staff, ManualTags = cached.ManualTags, ProviderIdentities = cached.Upstream }, cached.Origin, cached.Cover);
     }
 
