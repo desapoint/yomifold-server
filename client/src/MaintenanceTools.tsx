@@ -12,6 +12,8 @@ import { SoftwareUpdates } from './SoftwareUpdates';
 import { Button, Modal, ModalFooter, SectionHeader } from './ui';
 
 type ScanResult = { rootId: string; state: 'queued' | 'busy' | 'missing' };
+type EligibleArtwork = { images: number; imageBytes: number; thumbnailBytes: number };
+type CachePreview = { cacheBytes: number; eligible: EligibleArtwork; canMaintain: boolean };
 const requestLabels = { queued: 'Scan requested', busy: 'Already scanning or in use', missing: 'Library unavailable' };
 
 export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
@@ -20,7 +22,8 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
   const [mode, setMode] = useState<'quick' | 'full'>('quick');
   const [selection, setSelection] = useState<string[]>([]);
   const [results, setResults] = useState<ScanResult[]>([]);
-  const [pending, setPending] = useState<'scan' | 'artwork' | 'import' | 'cache' | null>(null);
+  const [pending, setPending] = useState<'scan' | 'artwork' | 'import' | 'cache-preview' | 'cache' | null>(null);
+  const [cachePreview, setCachePreview] = useState<CachePreview | null>(null);
   const [importSelection, setImportSelection] = useState<string[]>([]);
   const [confirmImportReset, setConfirmImportReset] = useState(false);
   const notify = useToast();
@@ -64,12 +67,30 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
     }
   }
 
+  async function previewCacheMaintenance() {
+    if (pending !== null) return;
+    setPending('cache-preview');
+    try {
+      const response = await fetch('/api/maintenance/cache/preview');
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error('Could not preview cache cleanup.');
+      setCachePreview(await response.json() as CachePreview);
+    } catch {
+      notify('error', 'Could not preview cache cleanup.');
+    } finally {
+      setPending(null);
+    }
+  }
+
   async function maintainCaches() {
     setPending('cache');
     try {
-      const outcome = await request<{ images: number; imageBytes: number }>('cache/maintain', {});
+      const outcome = await request<EligibleArtwork>('cache/maintain', {});
       if (outcome) {
-        notify('success', `Removed ${outcome.images} unreferenced images (${formatSize(outcome.imageBytes)} stored).`);
+        notify('success', outcome.images
+          ? `Removed ${outcome.images.toLocaleString()} unused artwork ${outcome.images === 1 ? 'image' : 'images'} (${formatSize(outcome.imageBytes + outcome.thumbnailBytes)} of image data).`
+          : 'Cache maintenance finished. No unused images were found.');
+        setCachePreview(null);
         onChanged();
       }
     } catch (reason) {
@@ -147,13 +168,38 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
     </section>
     <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-artwork">
       <SectionHeader id="maintenance-artwork" title="Cache maintenance" />
-      <p className="m-0 text-sm text-muted">Remove unreferenced images from the artwork cache.</p>
-      <Button icon={Image} variant="secondary" className="justify-self-start" disabled={!roots || pending !== null || scanActive}
-        onClick={() => void maintainCaches()}>Maintain caches</Button>
+      <p className="m-0 text-sm text-muted">Review unused images and thumbnails before removing them.</p>
+      <Button icon={Image} variant="secondary" className="justify-self-start"
+        disabled={pending !== null && pending !== 'cache-preview'} aria-disabled={pending === 'cache-preview'}
+        onClick={() => void previewCacheMaintenance()}>{pending === 'cache-preview' ? 'Loading preview…' : 'Preview cache cleanup'}</Button>
       <p className="m-0 text-sm text-muted">Clear stored cover images. Scanning the source folders rebuilds the cache.</p>
       <Button icon={Image} variant="secondary" className="justify-self-start" disabled={!roots || pending !== null || scanActive}
         onClick={() => void clearArtwork()}>Clear artwork cache</Button>
     </section>
+    {cachePreview && <Modal title="Artwork cache cleanup" onClose={() => { if (pending !== 'cache') setCachePreview(null); }}>
+      <dl className="m-0 grid gap-2">
+        <div className="flex flex-wrap justify-between gap-x-4">
+          <dt>Artwork cache database</dt>
+          <dd className="m-0 font-semibold">{formatSize(cachePreview.cacheBytes)}</dd>
+        </div>
+        <div className="flex flex-wrap justify-between gap-x-4">
+          <dt>Images eligible for removal</dt>
+          <dd className="m-0 font-semibold">{cachePreview.eligible.images.toLocaleString()}</dd>
+        </div>
+        <div className="flex flex-wrap justify-between gap-x-4">
+          <dt>Eligible image and thumbnail data</dt>
+          <dd className="m-0 font-semibold">{formatSize(cachePreview.eligible.imageBytes + cachePreview.eligible.thumbnailBytes)}</dd>
+        </div>
+      </dl>
+      <p className="text-sm text-muted">Disk space reclaimed depends on how SQLite stores the cached images.</p>
+      {(!cachePreview.canMaintain || scanActive) &&
+        <p role="status" className="text-sm text-muted">Finish scans and file operations, then reopen this preview to clean up the cache.</p>}
+      <ModalFooter>
+        <Button variant="secondary" disabled={pending === 'cache'} onClick={() => setCachePreview(null)}>Close</Button>
+        <Button icon={Image} disabled={!cachePreview.canMaintain || scanActive || pending !== null}
+          onClick={() => void maintainCaches()}>{pending === 'cache' ? 'Cleaning up…' : 'Run cache cleanup'}</Button>
+      </ModalFooter>
+    </Modal>}
     <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-import">
       <SectionHeader id="maintenance-import" title="Import evidence" />
       <p className="m-0 text-sm text-muted">Clear pending metadata suggestions, cover choices and metadata drafts. A quick scan reuses verified hashes and rebuilds Import evidence. Confirmed Library entries and reading progress are kept.</p>

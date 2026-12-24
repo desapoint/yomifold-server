@@ -83,6 +83,13 @@ internal static class MaintenanceEndpoints
             }
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
 
+        maintenance.MapGet("/cache/preview", (LibraryStore store, HttpContext context) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(store.PreviewCacheMaintenance());
+        });
+
         maintenance.MapPost("/cache/maintain", async (LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
