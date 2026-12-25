@@ -5,6 +5,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { Select } from './Select';
 import { ProviderCoverPreview } from './SeriesCover';
 import type { Metadata, ReviewOrigins } from './SeriesInfo';
+import type { TitleOption } from './MetadataTitles';
 import { Button, SearchField } from './ui';
 
 export type ProviderReference = { provider: string; id: string | null };
@@ -20,7 +21,10 @@ export type MetadataSearchResults = {
   matches: MetadataCandidate[]; groups: { members: MetadataCandidate[] }[]; failures: { provider: string; retryAt?: string | null; kind?: string; deferred?: boolean }[];
 };
 type SearchProvider = { id: string; enabled: boolean; label: string; linkOnly: boolean };
-export type MetadataSearchSettings = { mode: 'single' | 'combined'; combineLists: boolean; providers: SearchProvider[] };
+export type MetadataSearchSettings = {
+  mode: 'single' | 'combined'; combineLists: boolean; providers: SearchProvider[];
+  titleOrder?: string[]; titleOptions?: TitleOption[];
+};
 import { providerNames } from './providerPresentation';
 export { providerNames } from './providerPresentation';
 
@@ -312,6 +316,15 @@ export async function readProviderValues(url: string, published: boolean, link: 
     throw new Error(error?.message ?? (refresh ? 'Could not refresh provider metadata.' : 'Could not load cached provider metadata.'));
   }
   return await response.json() as ProviderReview;
+}
+
+export async function readCachedProviderValues(url: string, published: boolean, links: ProviderIdentity[],
+  onSignedOut: () => void, signal: AbortSignal): Promise<Record<string, ProviderReview>> {
+  const query = new URLSearchParams({ published: String(published) });
+  for (const { provider, id } of links) query.append('link', `${provider}/${id}`);
+  const response = await fetch(`${url}/metadata/provider-values?${query}`, { signal });
+  if (response.status === 401) onSignedOut();
+  return response.ok ? await response.json() : {};
 }
 
 export async function reviewProviderLinks(url: string, published: boolean, lead: MetadataCandidate, candidates: ProviderIdentity[], onSignedOut: () => void) {

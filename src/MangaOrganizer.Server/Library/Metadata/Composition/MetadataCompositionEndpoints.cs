@@ -13,6 +13,32 @@ internal static class MetadataCompositionEndpoints
     internal static void MapMetadataComposition(this RouteGroupBuilder series)
     {
         var listings = series.MapGroup("/metadata/provider-values");
+        listings.MapGet("", (Guid root, string seriesKey, [FromQuery(Name = "link")] string[] links, bool? published,
+            LibraryStore store, RankedMetadataCatalog catalog, IDataProtectionProvider protection, HttpContext context) =>
+        {
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || links.Length is < 1 or > 60 ||
+                links.Any(link => link.Length is < 3 or > 97)) return Results.BadRequest();
+            var key = seriesKey.ToLowerInvariant();
+            var configuration = store.ReadMetadataProviderConfiguration();
+            if (store.ReadProviderArchives(root, key, published == true, false) is null) return Results.NotFound();
+
+            var requested = new Dictionary<string, ProviderIdentity>(StringComparer.Ordinal);
+            foreach (var link in links.Distinct(StringComparer.Ordinal))
+            {
+                var separator = link.IndexOf('/');
+                if (separator is < 1 or > 32 || separator == link.Length - 1) return Results.BadRequest();
+                if (FindListing(catalog, configuration, link[..separator], link[(separator + 1)..]) is { } listing)
+                    requested.Add(link, listing.Identity);
+            }
+
+            var cached = store.ReadCachedProviderMetadata(requested.Values.Distinct().ToArray());
+            var reviews = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var (link, identity) in requested)
+                if (cached.TryGetValue(identity, out var reading))
+                    reviews.Add(link, ReviewPayload(ListingReview(root, key, reading, [identity], configuration.PreferredTitles), protection));
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(reviews);
+        });
         listings.MapGet("/{provider}/{id}", (Guid root, string seriesKey, string provider, string id, bool? published,
             LibraryStore store, RankedMetadataCatalog catalog, IDataProtectionProvider protection) =>
         {
@@ -269,13 +295,16 @@ internal static class MetadataCompositionEndpoints
             (document.Covers ?? []).Select(cover => cover.Option).ToArray(), coverSource, mode, combineLists, automaticOnly);
     }
 
-    private static IResult ReviewResponse(MetadataReviewDocument document, IDataProtectionProvider protection)
+    private static IResult ReviewResponse(MetadataReviewDocument document, IDataProtectionProvider protection) =>
+        Results.Ok(ReviewPayload(document, protection));
+
+    private static object ReviewPayload(MetadataReviewDocument document, IDataProtectionProvider protection)
     {
         var preview = Preview(document, "single", false, false);
-        return Results.Ok(new
+        return new
         {
             preview.Metadata, document.Origins, preview.Links, preview.Covers, preview.CoverSource,
             Reference = Protector(protection).Protect(JsonSerializer.Serialize(document)),
-        });
+        };
     }
 }
