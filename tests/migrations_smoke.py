@@ -683,6 +683,25 @@ def verify(app, fixture, previous_app=None):
     run_migrations(app, fresh)
     assert entries(fresh) == installed
     assert not (fresh / "upgrade-backups").exists()
+    # Verify exact collation/order on both fresh and upgraded databases.
+    path_upgrade = fixture / "path-order-upgrade"
+    path_upgrade.mkdir()
+    with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
+          closing(sqlite3.connect(path_upgrade / "organizer.sqlite")) as database):
+        source.backup(database)
+        index = database.execute("PRAGMA index_xinfo(library_file_path_order)").fetchall()
+        assert [(row[2], row[4]) for row in index if row[5]] == [
+            ("root_id", "BINARY"), ("relative_path", "NOCASE"),
+            ("relative_path", "BINARY"), ("id", "BINARY")]
+        database.execute("DROP INDEX library_file_path_order")
+        database.execute("DELETE FROM schema_migration WHERE name = '0116-file-path-pagination'")
+        database.commit()
+    run_migrations(app, path_upgrade)
+    verified_snapshot(path_upgrade, len(installed) - 1, len(installed))
+    with closing(sqlite3.connect(path_upgrade / "organizer.sqlite")) as database:
+        assert database.execute("PRAGMA index_xinfo(library_file_path_order)").fetchall() == index
+        assert database.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert database.execute("PRAGMA foreign_key_check").fetchall() == []
     verify_published_cover_upgrade(app, fresh, fixture / "published-cover", len(installed))
     verify_structure_source_upgrade(app, fresh, fixture / "structure-source", len(installed))
     verify_retired_structure_map_upgrade(app, fresh, fixture / "retired-structure-map", len(installed))

@@ -113,6 +113,7 @@ def drop_simple_chapter_mapping_schema(database):
 
 
 def drop_metadata_polling_schema(database):
+    database.execute("DROP INDEX IF EXISTS library_file_path_order")
     triggers = database.execute(
         """SELECT name FROM sqlite_schema WHERE type = 'trigger'
             AND (name GLOB 'import_draft_poll_*' OR name GLOB 'metadata_queue_poll_*')"""
