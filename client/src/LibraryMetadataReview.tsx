@@ -52,6 +52,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   const [error, setError] = useState('');
   const [choices, setChoices] = useState<Choices>({});
   const [reviewOnly, setReviewOnly] = useState(false);
+  const readyStart = useRef<{url: string; id: string} | null>(null);
   const notify = useToast();
   const active = batch?.state === 'checking' || batch?.state === 'applying';
   const review = batch && batch.id === reviewId ? batch : null;
@@ -77,6 +78,10 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
 
   useEffect(() => {
     if ((!visible && !active && !open) || sending) return;
+    // The start response already supplied this review. Later opens still fetch status.
+    const started = readyStart.current;
+    readyStart.current = null;
+    if (started?.url === url && started.id === batch?.id) return;
     const request = new AbortController();
     let timer: number | undefined;
     async function poll() {
@@ -142,7 +147,11 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         Object.entries(previous[target.key] ?? {}).filter(([, source]) => source !== target.source && source !== 'combined'))}));
       if (refreshedSource) setChoices(previous => Object.fromEntries(Object.entries(previous).map(([key, fields]) =>
         [key, Object.fromEntries(Object.entries(fields).filter(([, source]) => source !== refreshedSource))])));
-      if (!path) { setChoices({}); setReviewOnly(false); }
+      if (!path) {
+        if (next.state === 'ready') readyStart.current = {url, id: next.id};
+        setChoices({});
+        setReviewOnly(false);
+      }
       setBatch(next);
       setReviewId(next.id);
     } catch (reason) {
@@ -176,6 +185,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   }
 
   function start(mode: Mode) { void send('', {mode, sources: allowed, seriesKeys: keys, includeArtwork, unattended, refreshProviders,
+    waitForReview: keys.length === 1,
     lead: allowed.includes('combined') && lead && (allowed.length === 1 || allowed.includes(lead)) ? lead : null}); }
   const reviewCount = review?.rows.flatMap(row => row.fields).filter(field => field.needsReview).length ?? 0;
   const allowStart = !sending && !active && keys.length > 0 && sources?.some(source => allowed.includes(source.id));

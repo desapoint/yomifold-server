@@ -12,6 +12,7 @@ internal sealed record MetadataRefreshStatus(Guid Id, string Mode, string State,
 internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtworkService artworkService, RankedMetadataCatalog catalog, IEnumerable<ILibraryMetadataSource> sources,
     ILogger<LibraryMetadataRefresh> logger) : BackgroundService
 {
+    private static readonly TimeSpan InitialReviewWindow = TimeSpan.FromMilliseconds(200);
     private sealed record Proposal(LinkedMetadata Original, Dictionary<string, MetadataSourceReading> Sources, Dictionary<string, ProviderLinkEdit> Links,
         Dictionary<string, MetadataArtworkProposal> Artwork);
     private sealed record MatchChange(string Key, string Provider, string? Id);
@@ -34,6 +35,7 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
         public readonly string? Lead = lead;
         public readonly Dictionary<string, MetadataRefreshRow> Rows = [];
         public readonly Dictionary<string, Proposal> Proposals = [];
+        public TaskCompletionSource? InitialReview;
         public SaveChoice[] Selections = [];
         public MatchChange? Match;
         public ILibraryMetadataSource? SourceToRefresh;
@@ -66,17 +68,26 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
             return batches.GetValueOrDefault(root) is { } batch && batch.Owner == owner ? Snapshot(batch) : null;
     }
 
-    public MetadataRefreshStatus? Start(Guid owner, Guid root, string mode, string[] keys, string[] sourceIds,
-        bool includeArtwork, bool unattended, string? lead, bool refreshProviders)
+    public async Task<MetadataRefreshStatus?> StartAsync(Guid owner, Guid root, string mode, string[] keys, string[] sourceIds,
+        bool includeArtwork, bool unattended, string? lead, bool refreshProviders, bool waitForReview, CancellationToken requestAborted)
     {
+        Batch batch;
+        var initialReview = waitForReview && keys.Length == 1 && !includeArtwork && !unattended && !refreshProviders
+            ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         lock (gate)
         {
             if (batches.GetValueOrDefault(root) is { State: "checking" or "applying" }) return null;
-            var batch = new Batch(owner, root, mode, keys, sourceIds.Select(id => registry[id]).ToArray(), includeArtwork, unattended, lead, refreshProviders);
+            batch = new Batch(owner, root, mode, keys, sourceIds.Select(id => registry[id]).ToArray(), includeArtwork, unattended, lead, refreshProviders)
+                { InitialReview = initialReview };
             batches[root] = batch;
             pending.Writer.TryWrite(batch);
-            return Snapshot(batch);
+            if (initialReview is null) return Snapshot(batch);
         }
+
+        // Ending the HTTP wait leaves the queued review running for status polling.
+        try { await initialReview.Task.WaitAsync(InitialReviewWindow, requestAborted); }
+        catch (TimeoutException) { }
+        lock (gate) return Snapshot(batch);
     }
 
     public MetadataRefreshStatus? StartPublicationReview(Guid owner, Guid root, string key, bool published,
@@ -207,6 +218,11 @@ internal sealed class LibraryMetadataRefresh(LibraryStore store, ProviderArtwork
                     batch.State = "failed";
                     batch.Proposals.Clear();
                 }
+            }
+            finally
+            {
+                batch.InitialReview?.TrySetResult();
+                batch.InitialReview = null;
             }
         }
     }
