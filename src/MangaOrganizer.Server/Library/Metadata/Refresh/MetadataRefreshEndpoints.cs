@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataRefreshRequest(string? Mode, string?[]? SeriesKeys, string?[]? Sources, bool IncludeArtwork, bool Unattended, string? Lead,
-    bool RefreshProviders = false);
+    bool RefreshProviders = false, bool WaitForReview = false);
 internal sealed record MetadataRefreshSelection(string? SeriesKey, Dictionary<string, string>? Fields, bool Link);
 internal sealed record MetadataRefreshApply(MetadataRefreshSelection[]? Selections);
 internal sealed record MetadataRefreshMatch(string? Provider, string? Id);
@@ -29,8 +29,8 @@ internal static class MetadataRefreshEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || request.Mode is not ("missing" or "all") ||
                 !LibraryEndpoints.TrySeriesKeys(request.SeriesKeys, out var keys) || !batches.ValidSources(request.Sources, request.Lead)) return Results.BadRequest();
             if (!store.TryGetRoot(root, out _)) return Results.NotFound();
-            return batches.Start(owner, root, request.Mode, keys, request.Sources!.Select(id => id!).ToArray(),
-                request.IncludeArtwork, request.Unattended, request.Lead, request.RefreshProviders) is { } status
+            return await batches.StartAsync(owner, root, request.Mode, keys, request.Sources!.Select(id => id!).ToArray(),
+                request.IncludeArtwork, request.Unattended, request.Lead, request.RefreshProviders, request.WaitForReview, context.RequestAborted) is { } status
                 ? Results.Accepted(value: status) : Results.Conflict(new { message = "A metadata update is already running for this folder." });
         }).WithMetadata(new RequestSizeLimitAttribute(512 * 1024));
         refresh.MapPost("/{id:guid}/series/{key}/match", async (Guid root, Guid id, string key, MetadataRefreshMatch match,

@@ -520,9 +520,12 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection, 
         raise AssertionError(batch)
 
     def preview(mode, refresh_providers=False):
-        browser.request(refresh, 202, method="POST", token=token,
-                        body={**preview_request, "mode": mode, "refreshProviders": refresh_providers})
-        return wait_batch("ready")
+        accepted = json.loads(browser.request(refresh, 202, method="POST", token=token,
+            body={**preview_request, "mode": mode, "refreshProviders": refresh_providers, "waitForReview": True}))
+        assert accepted["state"] == "checking" and accepted["progress"]["total"] == len(keys), accepted
+        batch = wait_batch("ready")
+        assert batch["id"] == accepted["id"]
+        return batch
 
     def fields(row):
         return {field["key"]: field for field in row["fields"]}
