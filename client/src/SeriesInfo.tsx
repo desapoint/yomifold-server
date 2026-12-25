@@ -22,7 +22,9 @@ import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
 import { ChooseSeriesCover, coverForMetadata, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps, RemoteCoverOption } from './SeriesCoverPicker';
-import { SeriesStaffFields } from './SeriesStaffFields';
+import { invalidStaffCredit, SeriesStaffFields } from './SeriesStaffFields';
+import { isStaffOnlyMetadataSave } from './metadataRefreshScope';
+import type { StaffValidationTarget } from './SeriesStaffFields';
 import type { StaffCredit, StaffDraft } from './SeriesStaffFields';
 import { draftForTags, SeriesTagFields, tagsFromDraft } from './SeriesTags';
 import type { SeriesTag, TagDraft } from './SeriesTags';
@@ -282,6 +284,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [staff, setStaff] = useState<StaffDraft[]>(() => snapshot?.staff ??
     (stored?.staff?.map(credit => ({ ...credit, origin: { source: 'manual' } })) ?? staffCredits(initial)).map((credit, id) => ({ ...credit, id })));
   const [staffEdited, setStaffEdited] = useState(snapshot?.staffEdited ?? !!stored?.staff);
+  const [staffValidation, setStaffValidation] = useState<StaffValidationTarget>();
   const changeStaffCredit = useCallback((row: StaffDraft) => {
     setStaffEdited(true);
     setStaff(current => current.map(item => item.id === row.id ? row : item));
@@ -664,6 +667,12 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!linksReady || pendingProvider) return;
+    const invalid = staff.find(invalidStaffCredit);
+    if (invalid) {
+      setStaffValidation(current => ({ id: invalid.id, request: (current?.request ?? 0) + 1 }));
+      notify('error', 'Complete the name and custom job for each staff credit before saving.');
+      return;
+    }
     setBusy(true);
     try {
       await save(reviewedValues());
@@ -746,7 +755,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           titleVariants: current.titleVariants.filter(item => metadataValueKey(item.title) !== metadataValueKey(title)) }))}
         disabled={busy} fieldAction={fieldPicker('alternateTitles', 'Alternate titles')} />
       <div className="flex items-start gap-2"><div className="min-w-0 flex-1">
-      <SeriesStaffFields rows={staff} disabled={busy} editOnDemand={context.intake}
+      <SeriesStaffFields rows={staff} disabled={busy} editOnDemand={context.intake} validationTarget={staffValidation}
         onChange={changeStaffCredit} onAdd={addStaffCredit} onRemove={removeStaffCredit} />
       </div><div className="mt-3">{fieldPicker('staff', 'Staff credits')}</div></div>
       <div className="grid items-end gap-3 sm:grid-cols-3">
@@ -887,7 +896,7 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & IntakeDraftProps & {
   reviewOrigins?: ReviewOrigins; providerReview?: string; searchSettings?: MetadataSearchSettings;
-  metadata: Metadata | null; onChange: () => void; onMetadataSaved?: (metadata: Metadata) => void; published?: boolean; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
+  metadata: Metadata | null; onChange: () => void; onMetadataSaved?: (metadata: Metadata, staffOnly?: boolean) => boolean | void; published?: boolean; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
   localFile?: ComparisonFile; intake?: boolean; onCoverSaved?: () => void;
 };
 
@@ -939,9 +948,12 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
         notify('success', edit.intake ? `Confirmed metadata for ${saved.title}.` : 'Series metadata saved.',
           edit.intake ? linkedSeriesAction(edit.rootId, edit.seriesKey) : undefined);
         if (!edit.onCoverDraftChange) cover.onCoverDraftChange(undefined);
-        props.onMetadataSaved?.(saved);
+        const staffOnly = !!edit.published && !edit.intake && !suggestion && !linkSuggestion &&
+          !edit.reviewFiles?.length && !edit.intakeDraft &&
+          isStaffOnlyMetadataSave(edit.metadata, saved, values);
+        const scoped = props.onMetadataSaved?.(saved, staffOnly);
         onClose();
-        props.onChange();
+        if (!scoped) props.onChange();
       }} />
   </Modal>;
 }

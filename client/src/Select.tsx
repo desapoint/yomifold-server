@@ -1,7 +1,8 @@
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useContext, useId } from 'react';
+import { useContext, useId, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { ModalPortalContext } from './ui';
 
 export type SelectOption<Value extends string> = {
@@ -12,7 +13,7 @@ export type SelectOption<Value extends string> = {
   description?: string;
 };
 
-export function Select<Value extends string>({ label, value, options, onChange, disabled, hideLabel = false, iconOnly = false, emptyLabel, placeholder, showOptionCount = false, onOpenChange, iconPlacement = 'start', className = '' }: {
+export function Select<Value extends string>({ label, value, options, onChange, disabled, hideLabel = false, iconOnly = false, emptyLabel, placeholder, showOptionCount = false, onOpenChange, iconPlacement = 'start', className = '', deferOptions = false }: {
   label: string;
   value: Value;
   options: readonly SelectOption<Value>[];
@@ -26,19 +27,43 @@ export function Select<Value extends string>({ label, value, options, onChange, 
   onOpenChange?: (open: boolean) => void;
   iconPlacement?: 'start' | 'end';
   className?: string;
+  deferOptions?: boolean;
 }) {
   const id = useId();
   const portal = useContext(ModalPortalContext);
   const count = showOptionCount ? options.length : 0;
+  const [open, setOpen] = useState(false);
+  const typeahead = useRef({ text: '', at: 0 });
+  // Radix retains a closed select's items in a detached fragment. Large
+  // editable tables only need their selected option until the menu opens.
+  // Preserve the selected ItemText and closed-trigger keyboard typeahead.
+  const visibleOptions = deferOptions && !open ? options.filter(option => option.value === value) : options;
+  function closedTypeahead(event: KeyboardEvent<HTMLButtonElement>) {
+    if (!deferOptions || open || event.key.length !== 1 || event.key === ' ' ||
+        event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const key = event.key.toLocaleLowerCase();
+    const now = performance.now();
+    const previous = now - typeahead.current.at < 1000 ? typeahead.current.text : '';
+    const repeated = previous.length > 0 && [...previous].every(char => char === key);
+    const query = repeated ? key : previous + key;
+    typeahead.current = { text: query, at: now };
+    const index = options.findIndex(option => option.value === value);
+    const ordered = query.length === 1 && index >= 0
+      ? [...options.slice(index + 1), ...options.slice(0, index + 1)] : options;
+    const match = ordered.find(option => option.label.toLocaleLowerCase().startsWith(query));
+    if (match) onChange(match.value);
+  }
 
   return (
     <div className={`grid min-w-0 gap-1.5 select-none ${iconOnly ? 'w-11 shrink-0' : ''} ${className}`}>
       <label htmlFor={id} className={hideLabel || iconOnly ? 'sr-only' : undefined}>{label}</label>
-      <SelectPrimitive.Root value={value} disabled={disabled} onOpenChange={onOpenChange} onValueChange={value => {
+      <SelectPrimitive.Root value={value} disabled={disabled} open={deferOptions ? open : undefined}
+        onOpenChange={next => { if (deferOptions) setOpen(next); onOpenChange?.(next); }} onValueChange={value => {
         const option = options.find(option => option.value === value);
         if (option) onChange(option.value);
       }}>
-        <SelectPrimitive.Trigger id={id}
+        <SelectPrimitive.Trigger id={id} onKeyDown={closedTypeahead}
           aria-describedby={count ? id + '-choices' : undefined}
           className={`select-trigger group relative flex w-full items-center gap-2 text-start enabled:cursor-pointer
             enabled:hover:border-accent disabled:opacity-65 [&>span:first-child]:truncate [&_.select-option-label]:truncate
@@ -60,7 +85,7 @@ export function Select<Value extends string>({ label, value, options, onChange, 
               ${iconOnly ? 'w-56' : 'w-[var(--radix-select-trigger-width)]'}`}>
             <SelectPrimitive.Viewport className={`select-viewport p-1.5 ${iconOnly ? '[&>[role=option]+[role=option]]:mt-1.5' : ''}`}>
               {!options.length && emptyLabel && <p role="status" className="m-0 px-2.5 py-2 text-sm text-muted">{emptyLabel}</p>}
-              {options.map(option => (
+              {visibleOptions.map(option => (
                 <SelectPrimitive.Item key={option.value} value={option.value} textValue={option.label}
                   className={`relative grid min-h-9 cursor-pointer content-center rounded-md py-2 text-sm leading-tight wrap-anywhere
                     outline-none data-[highlighted]:bg-nav-hover data-[state=checked]:bg-nav-active data-[state=checked]:text-accent-readable
