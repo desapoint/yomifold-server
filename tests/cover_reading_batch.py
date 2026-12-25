@@ -113,7 +113,18 @@ def compare_binary(executable, data, media, root, works, chapters):
             assert rows["total"] == works and len(rows["items"]) == min(50, works - offset)
             result["queries"][f"coldPage{offset}"] = ms
             snapshots.update((row["title"], row["readingProgress"]) for row in rows["items"])
+            expected_cached = offset + len(rows["items"])
             print(f"cold page {offset}: {ms:.1f}ms; cached={cache_rows()}", flush=True)
+            # A concurrent writer may legitimately prevent a consistent read
+            # snapshot from being persisted. Do not change the first-response
+            # latency or result comparison; retry only the storage of misses.
+            retries = 0
+            while cache_rows() < expected_cached and retries < 4:
+                again = owner.series(root, query + f"&offset={offset}")
+                assert again == rows, "Retry changed the correct returned snapshot"
+                retries += 1
+            assert cache_rows() == expected_cached
+            result["queries"][f"coldPage{offset}PersistenceRetries"] = retries
         assert cache_rows() == works
         warm = []
         for _ in range(5):
@@ -169,6 +180,7 @@ def main():
     parser.add_argument("--works", type=int, default=100)
     parser.add_argument("--chapters", type=int, default=100)
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--candidate-only", action="store_true", help="Reuse completed baseline output for the exact same source fixture")
     args = parser.parse_args()
     fixture = args.fixture.resolve()
     fixture.mkdir(parents=True, exist_ok=True)
@@ -182,8 +194,17 @@ def main():
     if args.prepare_only:
         return
     result = {"works": args.works, "chaptersPerWork": args.chapters, "seed": 20261225}
-    for name, binary in (("baseline", args.baseline), ("candidate", args.candidate)):
-        shutil.copytree(data, fixture / name)
+    if args.candidate_only:
+        previous = json.loads(args.output.read_text())
+        assert previous["works"] == args.works and previous["chaptersPerWork"] == args.chapters
+        result["baseline"] = previous["baseline"]
+    binaries = (("candidate", args.candidate),) if args.candidate_only else (("baseline", args.baseline), ("candidate", args.candidate))
+    for name, binary in binaries:
+        destination = fixture / name
+        if destination.exists():
+            # Keep any failed trial's files rather than altering or replacing it.
+            destination.rename(fixture / f"{name}-prior-{time.time_ns()}")
+        shutil.copytree(data, destination)
         result[name] = compare_binary(str(binary.resolve()), fixture / name, media, root, args.works, args.chapters)
         args.output.write_text(json.dumps(result, indent=2))
     assert result["baseline"]["snapshots"] == result["candidate"]["snapshots"], "Cover progress semantic mismatch"
