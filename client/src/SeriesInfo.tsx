@@ -847,12 +847,20 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
   const url = published && filesPageSize
     ? baseUrl + '&' + new URLSearchParams({ filesPageSize: String(filesPageSize), ...(openFiles ? { openFiles: 'true' } : {}) })
     : baseUrl;
-  const [loaded, setLoaded] = useState<{ details: Details; url: string } | null>(null);
+  const [loaded, setLoaded] = useState<{ details: Details; url: string; baseUrl: string } | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
+  const activeRequest = useRef<AbortController | null>(null);
+  // A successful mutation is authoritative immediately. Abort any prior read
+  // before applying it; the version change then refreshes the rest of details.
+  const applyMetadata = useCallback((metadata: Metadata) => {
+    activeRequest.current?.abort();
+    setLoaded(current => current?.baseUrl === baseUrl ? { ...current, details: { ...current.details, metadata } } : current);
+  }, [baseUrl]);
   useEffect(() => {
     const request = new AbortController();
+    activeRequest.current = request;
     setLoading(true);
     async function readDetails() {
       let response = await fetch(url, { signal: request.signal });
@@ -865,7 +873,7 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
       }
       if (!response.ok) throw new Error();
       const details = await response.json() as Details;
-      if (!request.signal.aborted) { setLoaded({ details, url }); setError(''); }
+      if (!request.signal.aborted) { setLoaded({ details, url, baseUrl }); setError(''); }
     }
     void readDetails()
       .catch(() => { if (!request.signal.aborted) setError('Could not load series details.'); })
@@ -874,12 +882,12 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
   }, [baseUrl, url, version, onSignedOut, published, attempt]);
 
   const initialFiles = loaded?.url === url && !error ? loaded.details.initialFiles : undefined;
-  return { details: loaded?.details ?? null, initialFiles, error, loading, retry: () => setAttempt(value => value + 1) };
+  return { details: loaded?.baseUrl === baseUrl ? loaded.details : null, initialFiles, error, loading, applyMetadata, retry: () => setAttempt(value => value + 1) };
 }
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & IntakeDraftProps & {
   reviewOrigins?: ReviewOrigins; providerReview?: string; searchSettings?: MetadataSearchSettings;
-  metadata: Metadata | null; onChange: () => void; published?: boolean; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
+  metadata: Metadata | null; onChange: () => void; onMetadataSaved?: (metadata: Metadata) => void; published?: boolean; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
   localFile?: ComparisonFile; intake?: boolean; onCoverSaved?: () => void;
 };
 
@@ -931,6 +939,7 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
         notify('success', edit.intake ? `Confirmed metadata for ${saved.title}.` : 'Series metadata saved.',
           edit.intake ? linkedSeriesAction(edit.rootId, edit.seriesKey) : undefined);
         if (!edit.onCoverDraftChange) cover.onCoverDraftChange(undefined);
+        props.onMetadataSaved?.(saved);
         onClose();
         props.onChange();
       }} />
@@ -1098,6 +1107,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
       }
       const result = await saveMetadata({ ...props, reviewFiles }, values);
       notify('success', `Confirmed metadata for ${result.title}.`, linkedSeriesAction(props.rootId, props.seriesKey));
+      props.onMetadataSaved?.(result);
       onClose();
       props.onChange();
     } catch (reason) {

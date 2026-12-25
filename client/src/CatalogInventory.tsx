@@ -944,7 +944,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const readingStatus = series?.readingProgress?.status;
   const coverDescription = readingStatus && readingStatus !== 'unstarted' ? readingBadges[readingStatus].label : undefined;
   const pageSize = usePageSize();
-  const { details, initialFiles, error: detailsError, loading: detailsLoading, retry: retryDetails } =
+  const { details, initialFiles, error: detailsError, loading: detailsLoading, applyMetadata, retry: retryDetails } =
     useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published, filesPageSize: pageSize, openFiles });
   const metadata = details?.metadata ?? null;
   const reading = details?.reading;
@@ -953,7 +953,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const notify = useToast();
   const selectedVolumePages = details?.volumeReading.find(item => item.volume === volume)?.pageCount;
   const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published, allowDeletion };
-  const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged };
+  const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged, onMetadataSaved: applyMetadata };
   const reportedChapters = details?.chapterSummary?.reportedChapterCount ?? metadata?.totalChapters;
   const browseVolume = useCallback((kind: 'chapters' | 'files', number: string) => {
     setVolume(number);
