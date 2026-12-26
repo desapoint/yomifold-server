@@ -915,6 +915,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   seriesKey: string; coverVersion: string; rootPath?: string; onInventoryChanged: () => void; intakePreview?: boolean; openFiles?: boolean; allowDeletion?: boolean;
 }) {
   const [revision, setRevision] = useState(0);
+  const [metadataRevision, refreshMetadata] = useState(0);
   const [refreshingProgress, setRefreshingProgress] = useState(false);
   const [progressReview, setProgressReview] = useState<string>();
   const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'metadata-refresh' | 'metadata-search' | 'chapter-volume-map' | 'provider-links' | 'reader-profile' | 'delete' | null>(null);
@@ -944,8 +945,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const readingStatus = series?.readingProgress?.status;
   const coverDescription = readingStatus && readingStatus !== 'unstarted' ? readingBadges[readingStatus].label : undefined;
   const pageSize = usePageSize();
-  const { details, initialFiles, error: detailsError, loading: detailsLoading, retry: retryDetails } =
-    useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published, filesPageSize: pageSize, openFiles });
+  const { details, initialFiles, error: detailsError, loading: detailsLoading, applyMetadata, retry: retryDetails } =
+    useSeriesDetails({ rootId, seriesKey, version: `${version}:${metadataRevision}`, onSignedOut, published, filesPageSize: pageSize, openFiles });
   const metadata = details?.metadata ?? null;
   const reading = details?.reading;
   const title = metadata?.title ?? series?.title ?? 'Series';
@@ -953,7 +954,16 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const notify = useToast();
   const selectedVolumePages = details?.volumeReading.find(item => item.volume === volume)?.pageCount;
   const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published, allowDeletion };
-  const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged };
+  const onMetadataSaved = useCallback((saved: Metadata, staffOnly?: boolean) => {
+    applyMetadata(saved);
+    if (!published || !staffOnly) return false;
+    // The saved response changed only staff credits, not inventory, edition,
+    // cover, or chapter state. Refresh the authoritative details separately;
+    // navigating back to the catalog always loads its current server results.
+    refreshMetadata(value => value + 1);
+    return true;
+  }, [applyMetadata, published]);
+  const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged, onMetadataSaved };
   const reportedChapters = details?.chapterSummary?.reportedChapterCount ?? metadata?.totalChapters;
   const browseVolume = useCallback((kind: 'chapters' | 'files', number: string) => {
     setVolume(number);
