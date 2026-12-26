@@ -26,6 +26,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Verify corresponding source against the pinned build tree
+        run: python3 packaging/apk-verifier/qualify_jdk.py sources
       - name: Generate disposable signed synthetic fixtures
         run: |
           if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/d8" || ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
@@ -80,10 +82,6 @@ jobs:
         with:
           name: synthetic-public-fixtures
           path: fixtures
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
@@ -94,7 +92,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          java -version
+          python packaging/apk-verifier/qualify_jdk.py "$RID"
+          export JAVA_HOME="$PWD/qualification-jdk/jdk-21.0.13.1+2"
+          "$JAVA_HOME/bin/java" -version
           uname -m
           curl --fail --silent --show-error --retry 2 https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/9.0.0/apksig-9.0.0.jar -o apksig.jar
           python packaging/apk-verifier/build.py "$JAVA_HOME" apksig.jar stage
