@@ -30,7 +30,7 @@ internal sealed class ExtensionDiscovery(IDiscoveryTransport transport)
     private static bool Valid(string? value, int max) => !string.IsNullOrWhiteSpace(value) &&
         value.Length <= max && !value.Any(char.IsControl);
 
-    private static void Validate(DiscoverySource source)
+    internal static void Validate(DiscoverySource source)
     {
         if (!Valid(source.Package, 255) || !NativeExtensionCatalog.IsPackage(source.Package) ||
             source.Signer?.Length != 64 || !NativeExtensionCatalog.TrySigner(source.Signer, out var signer) ||

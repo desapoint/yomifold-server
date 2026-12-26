@@ -69,6 +69,7 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE extension_work_link;
         DROP TABLE native_extension_catalog;
         DROP TABLE native_extension_repository;
         DROP TABLE native_extension_installed;
@@ -161,6 +162,7 @@ try
         """);
     DatabaseMigrations.Apply(directory.FullName);
 
+    WorkLinkSmoke.Run(db);
     var store = new LibraryStore(directory.FullName, () => []);
     var source = store.ReadPublicationSourceEvidence(root, "file")!;
     var copy = store.ReadPublicationSourceEvidence(otherRoot, "copy")!;

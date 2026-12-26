@@ -708,6 +708,7 @@ def verify(app, fixture, previous_app=None):
     with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
           closing(sqlite3.connect(setting_upgrade / "organizer.sqlite")) as database):
         source.backup(database)
+        database.execute("DROP TABLE extension_work_link")
         database.execute("ALTER TABLE native_extension_catalog DROP COLUMN icon_url")
         database.execute("DROP TABLE native_extension_settings")
         database.execute("DELETE FROM schema_migration WHERE version >= 118")
