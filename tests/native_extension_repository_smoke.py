@@ -289,11 +289,12 @@ def host(args, fixture, folder, media, password, name, *, enabled=True, mode="De
                YOMIFOLD_EXTENSION_FIXTURE_CA_SHA256=cert_pin or fixture.cert_sha256)
     if enabled is None:
         del env["YOMIFOLD_NATIVE_REPOSITORIES_ENABLED"]
-    if verifier:
+    if verifier and not args.packaged_verifier:
         env["YOMIFOLD_APKSIGNER_PATH"] = str((args.tools / "apksigner").resolve())
         env["YOMIFOLD_AAPT2_PATH"] = str((args.tools / "aapt2").resolve())
     with (folder / (name + ".log")).open("wb") as log:
-        proc = subprocess.Popen([str(args.dotnet.resolve()), str(args.server.resolve())], cwd=args.server.resolve().parent,
+        binary = args.unverified_server if not verifier and args.packaged_verifier else args.server
+        proc = subprocess.Popen([str(args.dotnet.resolve()), str(binary.resolve())], cwd=binary.resolve().parent,
                                 env=env, stdout=log, stderr=log)
         try:
             client = Client(url)
@@ -633,12 +634,16 @@ def main():
     p.add_argument("--ecj", type=Path)
     p.add_argument("--fixture-cache", type=Path, help="Optional disposable cache of public signed synthetic APK bytes and signer fingerprints only; no keys.")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--packaged-verifier", action="store_true", help="Test the private verifier without tool environment settings.")
+    p.add_argument("--unverified-server", type=Path, help="Isolated negative-control build without a usable verifier.")
     p.add_argument("--serve", action="store_true", help="Hold disposable real server + TLS repo for browser test. stop file ends session.")
     p.add_argument("--serve-no-verifier", action="store_true", help="Use --serve with official verifier unavailable.")
     p.add_argument("--serve-disabled", action="store_true", help="Use --serve with experimental repository manager disabled.")
     args = p.parse_args()
     if (args.serve_no_verifier or args.serve_disabled) and not args.serve:
         p.error("--serve-no-verifier/--serve-disabled require --serve")
+    if args.packaged_verifier and (not args.serve or args.serve_no_verifier) and not args.unverified_server:
+        p.error("--packaged-verifier requires --unverified-server for the unavailable-verifier control")
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=False)
     password = "Synthetic fixture " + secrets.token_hex(16)
@@ -649,8 +654,8 @@ def main():
     local_file = media_fixture(media)
     try:
         if args.serve:
-            with host(args, fixture, args.out, media, password, "browser-host", verifier=not args.serve_no_verifier, enabled=None if args.serve_disabled else True) as c:
-                (args.out / "ready.json").write_text(json.dumps({"baseUrl": c.base, "repositoryUrl": fixture.origin + "/repo.json",
+            with host(args, fixture, args.out, media, password, "browser-host", verifier=not args.serve_no_verifier, enabled=None if args.serve_disabled or args.packaged_verifier else True) as c:
+                (args.out / "ready.json").write_text(json.dumps({"enableInUi": args.packaged_verifier, "baseUrl": c.base, "repositoryUrl": fixture.origin + "/repo.json",
                     "signer": fixture.signers["trusted"], "password": password, "packageName": PACKAGE,
                     "modernUrl": fixture.origin + "/modern.json", "sourceIds": SOURCE_IDS}, indent=2))
                 while not (args.out / "stop").exists():

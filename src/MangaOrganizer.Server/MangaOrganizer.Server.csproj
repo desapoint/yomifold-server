@@ -58,4 +58,9 @@
       </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
+  <ItemGroup Condition="'$(PrivateApkVerifierDir)' != ''">
+    <EmbeddedResource Include="$(PrivateApkVerifierDir)/files.sha256" LogicalName="Yomifold.PrivateVerifier.sha256" />
+    <Content Include="$(PrivateApkVerifierDir)/**/*" Exclude="$(PrivateApkVerifierDir)/files.sha256"
+             Link="apk-verifier/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="Always" />
+  </ItemGroup>
 </Project>

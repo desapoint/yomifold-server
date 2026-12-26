@@ -89,3 +89,28 @@ Windows x64 passed locked restore, Debug build, migration smoke including schema
 Ubuntu under WSL passed the Linux x64 Release package smoke and the Debug repository API lifecycle using fresh synthetic APKs, Android Build Tools 36 and Java 21. Chromium exercised Tools > Extensions in disabled, missing-verifier and enabled modes, including rejection of a mismatched signer, update, mobile layout, removal and uninstall. The browser recorded no outside requests or console errors. Python integrity checks used SQLite 3.53.3 because older SQLite builds cannot parse existing JSON operators in schema triggers. The verifier clears its environment and uses /usr/bin:/bin, so an isolated JDK requires a trusted launcher that selects its own Java executable.
 
 These checks cover package storage. They do not qualify third-party execution, bundled signature verification, real-source compatibility or large-catalog performance.
+
+## Private verifier qualification branch
+
+The private verifier build uses Java 21 and the standalone [Android apksig 9.0.0 library](https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/9.0.0/apksig-9.0.0.pom). It needs neither an Android SDK nor a system JRE at the destination. No APK code is loaded. Ordinary builds still require the prior Linux developer tools for verification. Do not publish private bundles until the remaining checks below are complete.
+
+### Build and test
+
+Use an independently reviewed target-native JDK 21.0.13 and the official Maven artifact com.android.tools.build:apksig:9.0.0. The build script checks its SHA-256 against the tested JAR. Run from the repository root after the normal locked client build and dotnet restore. Use an empty output directory for each publish. Produce the control with no PrivateApkVerifierDir property and the same RID. Each runtime must be built on its own target OS and architecture. Preserve executable permissions on Linux.
+
+~~~sh
+python3 packaging/apk-verifier/build.py "$JDK" "$APKSIG_JAR" .git/verifier-stage
+dotnet publish src/MangaOrganizer.Server -c Release -r linux-x64 --no-self-contained --no-restore -o .git/control
+dotnet publish src/MangaOrganizer.Server -c Release -r linux-x64 --no-self-contained --no-restore -p:PrivateApkVerifierDir="$PWD/.git/verifier-stage" -o .git/candidate
+python3 tests/native_extension_repository_smoke.py --packaged-verifier --dotnet "$DOTNET" --server .git/candidate/MangaOrganizer.Server.dll --unverified-server .git/control/MangaOrganizer.Server.dll --fixture-cache "$CACHE" --tools "$TOOLS" --android-jar "$ANDROID_JAR" --out .git/new-evidence
+~~~
+
+Use win-x64 and --self-contained on Windows. The synthetic cache described above and OpenSSL are needed for the fixture, not for the resulting app. Use --serve and a new output directory with tests/native_extension_repository_ui.cjs for the Chromium lifecycle. For an integrity control, change a byte of VerifyPackage.class in a separate disposable copy of the candidate, use that as --unverified-server, and add --serve-no-verifier with browser mode no-verifier.
+
+### Boundaries and measured evidence
+
+The server embeds the staged file hashes at build time. It checks the private package on first extension status use and again before verification. A packaged build cannot fall back to PATH or operator tools. The trusted installation directory must be protected against local writes. Hashing does not prevent a concurrent local attacker with write access from replacing files during launch. The checker runs in a fresh process with a cleared environment, a capped JVM heap and metaspace, bounded output, and a 25-second deadline. APK bytes enter over stdin. Android apksig verifies the signature and signer, then the checker tests literal manifest values and extension declarations. Only a matching digest may proceed to storage. Existing archive, downgrade, rollback and source ownership checks remain. No worker or source is activated.
+
+On 2026-12-26 the authenticated synthetic suite passed on Windows x64, Linux x64 under WSL2, and a non-root read-only Docker container with networking disabled and loopback fixtures. Chromium on Windows and Linux enabled the manager through Tools without environment settings and passed signed install, wrong-signer rejection, update, repository removal and uninstall. A changed verifier class prevented installation in the Windows browser test. One local library request during an intentionally blocked refresh took 12.6 ms on Windows, 42.7 ms under WSL2 and 9.5 ms in Docker. These are individual observations, not a performance guarantee.
+
+Remaining gates include redistribution notices, pinned reproducible JDK inputs and update policy, ARM64 qualification, untrusted archive resource tests, and OS-enforced process containment. JVM heap controls alone cannot isolate native allocations, network or filesystem access. Do not enable execution through this helper. The earlier container probe found EPERM for each of user, mount, PID, network, IPC and UTS namespace creation. Landlock ABI 3 could restrict file reads on container-local storage but denied even the allowed file on a Windows bind mount. Do not loosen Docker policy. Windows AppContainer profile isolation is unverified and would require testing outside this checkout.
