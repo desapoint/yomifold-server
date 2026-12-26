@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, Files } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, useState } from 'react';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { DuplicateDecisions, duplicateReviewStates, findingNames } from './DuplicateDecisions';
 import { DuplicateFolderComparison } from './DuplicateFolderComparison';
@@ -16,6 +16,7 @@ import { ActionLink, Button, PageHeader, SearchField, SectionHeader, SegmentedCo
 import { VersionsTool } from './VersionsTool';
 import { navigate, WebLink } from './navigation';
 
+const ExtensionRepositories = lazy(() => import('./ExtensionRepositories').then(module => ({ default: module.ExtensionRepositories })));
 const duplicateUrl = '/api/file-operations/duplicates';
 const kindOptions = [
   { value: 'all', label: 'All candidate types' },
@@ -61,6 +62,7 @@ export function ToolsHub({ route, roots, version, onSignedOut, onChanged }: Inve
     </div> : route.module === 'metadata' ? <MetadataQueue roots={roots} version={version} onSignedOut={onSignedOut} onChanged={onChanged} /> :
       route.module === 'organize' ? <OrganizeTools rootId={route.rootId} seriesKey={route.seriesKey} roots={roots} version={version}
         onSignedOut={onSignedOut} onChanged={onChanged} /> :
+      route.module === 'extensions' ? <ExtensionRepositories onSignedOut={onSignedOut} /> :
       route.module === 'maintenance' ? <MaintenanceTools roots={roots} onSignedOut={onSignedOut} onChanged={onChanged} /> :
       route.module === 'versions' ? <VersionsTool roots={roots} series={versionSeries} version={version}
         onSignedOut={onSignedOut} onChanged={onChanged} /> :

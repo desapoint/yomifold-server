@@ -31,7 +31,7 @@ import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame
 import type { CoverReading } from './LibraryCoverSettings';
 import { LibrarySeriesActions } from './LibrarySeriesActions';
 import { MetadataRefreshAction } from './LibraryMetadataReview';
-import { ChapterCountOverview } from './ProvisionalChapters';
+import { ChapterCountOverview } from './ChapterCountOverview';
 import { canPreviewChapters } from './provisionalChapters';
 import type { IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';

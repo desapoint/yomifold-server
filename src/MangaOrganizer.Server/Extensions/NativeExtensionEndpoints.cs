@@ -1,0 +1,59 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Mvc;
+
+namespace MangaOrganizer.Server;
+
+internal sealed record NativeRepositoryRequest(string? Url, string? Signer = null);
+internal sealed record NativeInstallRequest(string? RepositoryId, string? PackageName, long VersionCode, string? Signer);
+
+internal static class NativeExtensionEndpoints
+{
+    internal static void MapNativeExtensions(this RouteGroupBuilder api, Guid ownerId)
+    {
+        var group = api.MapGroup("/extensions").RequireAuthorization();
+        bool IsOwner(HttpContext context) => context.User.FindFirstValue(ClaimTypes.NameIdentifier) == ownerId.ToString("D");
+        group.MapGet("", (string? query, string? language, bool? installed, HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
+            IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(Results.Ok(store.Snapshot(query, language, installed))), log) :
+                Task.FromResult<IResult>(Results.Forbid()));
+        group.MapPost("/repositories/inspect", (NativeRepositoryRequest request, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
+            WriteAsync(context, csrf, IsOwner(context), async () =>
+            {
+                var inventory = await store.InspectAsync(request.Url, context.RequestAborted);
+                return Results.Ok(new { inventory.Url, inventory.Name, inventory.Signer, extensionCount = inventory.Entries.Count });
+            }, log)).WithMetadata(new RequestSizeLimitAttribute(8192));
+        group.MapPost("/repositories", (NativeRepositoryRequest request, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
+            WriteAsync(context, csrf, IsOwner(context), async () => Results.Ok(await store.AddAsync(request.Url, request.Signer, context.RequestAborted)), log))
+            .WithMetadata(new RequestSizeLimitAttribute(8192));
+        group.MapPost("/repositories/{id}/refresh", (Guid id, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
+            WriteAsync(context, csrf, IsOwner(context), async () => Results.Ok(await store.RefreshAsync(id.ToString("D"), context.RequestAborted)), log));
+        group.MapDelete("/repositories/{id}", (Guid id, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
+            WriteAsync(context, csrf, IsOwner(context), async () => { await store.RemoveAsync(id.ToString("D"), context.RequestAborted); return Results.NoContent(); }, log));
+        group.MapPost("/install", (NativeInstallRequest request, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
+            WriteAsync(context, csrf, IsOwner(context), async () =>
+            {
+                if (!Guid.TryParse(request.RepositoryId, out var id)) throw new NativeExtensionFailure(400, "Invalid repository identity.");
+                return Results.Ok(await store.InstallAsync(id.ToString("D"), request.PackageName, request.VersionCode, request.Signer, context.RequestAborted));
+            }, log)).WithMetadata(new RequestSizeLimitAttribute(8192));
+        group.MapDelete("/installed/{packageName}", (string packageName, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
+            WriteAsync(context, csrf, IsOwner(context), async () =>
+            { await store.UninstallAsync(packageName, context.RequestAborted); return Results.NoContent(); }, log));
+    }
+    private static async Task<IResult> WriteAsync(HttpContext context, IAntiforgery antiforgery, bool isOwner,
+        Func<Task<IResult>> action, ILoggerFactory logs)
+    {
+        if (!isOwner) return Results.Forbid();
+        if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+        return await ExecuteAsync(action, logs);
+    }
+    private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action, ILoggerFactory logs)
+    {
+        try { return await action(); }
+        catch (NativeExtensionFailure e) { return Results.Problem(e.Message, statusCode: e.Status); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            logs.CreateLogger("NativeExtensionRepositories").LogWarning("Extension repository operation failed ({Type}).", e.GetType().Name);
+            return Results.Problem("Extension repository operation failed. No extension code was executed.", statusCode: 503);
+        }
+    }
+}

@@ -13,7 +13,7 @@ import type { ReleaseWorkspaceView } from './ReleaseLayoutEditor';
 import { ROOTS_URL } from './library';
 import { providerNames } from './MetadataSearch';
 import { usePageSize } from './PageSize';
-import { ChapterCountOverview } from './ProvisionalChapters';
+import { ChapterCountOverview } from './ChapterCountOverview';
 import { Select } from './Select';
 import type { Details } from './SeriesInfo';
 import { SeriesStructureOverview } from './SeriesStructureOverview';
