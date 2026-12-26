@@ -21,8 +21,10 @@ internal static class WorkLinkSmoke
             '[{"id":"9223372036854775807"},{"id":"-9223372036854775808"}]','now','verified-stored-runtime-unavailable');
             """;
         cmd.ExecuteNonQuery();
-        var source = new DiscoverySource("org.synthetic.links", signer, "9223372036854775807");
-        var selected = new ExtensionSelection(source, "/manga/A", digest);
+        var source = new DiscoverySource("org.synthetic.links", signer, "9223372036854775807", digest);
+        var page = new DiscoveryResult(source, DiscoveryStatus.Success,
+            new DiscoveryPage([new("/manga/A", "Example")], false));
+        var selected = page.SelectItem("/manga/A") ?? throw new Exception("Missing reviewed result");
         void Expect(ExtensionSelection input, string target, WorkLinkOutcome status, string? resolved = null)
         {
             var result = ExtensionWorkLinks.Attach(tx, target, input);
@@ -42,10 +44,10 @@ internal static class WorkLinkSmoke
             """;
         cmd.ExecuteNonQuery();
         Expect(selected, "link-c", WorkLinkOutcome.Unavailable);
-        Expect(selected with { PackageSha256 = other }, "link-c", WorkLinkOutcome.AlreadyLinked, "link-c");
+        Expect(selected with { Source = source with { PackageSha256 = other } }, "link-c", WorkLinkOutcome.AlreadyLinked, "link-c");
         cmd.CommandText = "UPDATE native_extension_installed SET signer=$other WHERE package_name='org.synthetic.links'";
         cmd.ExecuteNonQuery();
-        Expect(selected with { PackageSha256 = other, Source = source with { Signer = other } },
+        Expect(selected with { Source = source with { Signer = other, PackageSha256 = other } },
             "link-c", WorkLinkOutcome.Conflict);
         cmd.CommandText = "DELETE FROM native_extension_installed WHERE package_name='org.synthetic.links'";
         cmd.ExecuteNonQuery();

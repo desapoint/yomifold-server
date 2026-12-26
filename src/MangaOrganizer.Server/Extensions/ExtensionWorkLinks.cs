@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record ExtensionSelection(DiscoverySource Source, string RemoteId, string PackageSha256);
+internal sealed record ExtensionSelection(DiscoverySource Source, string RemoteId);
 internal enum WorkLinkOutcome { Added, AlreadyLinked, Conflict, Unavailable }
 internal sealed record WorkLinkResult(WorkLinkOutcome Outcome, string? WorkId = null);
 
@@ -14,9 +14,7 @@ internal static class ExtensionWorkLinks
         var source = selection.Source;
         ExtensionDiscovery.Validate(source);
         if (string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(selection.RemoteId) ||
-            selection.RemoteId.Length > 2048 || selection.RemoteId.Any(char.IsControl) ||
-            selection.PackageSha256?.Length != 64 || !NativeExtensionCatalog.TrySigner(selection.PackageSha256, out var hash) ||
-            hash != selection.PackageSha256) throw new ArgumentException("Invalid extension selection.");
+            selection.RemoteId.Length > 2048 || selection.RemoteId.Any(char.IsControl)) throw new ArgumentException("Invalid extension selection.");
 
         using var command = transaction.Connection!.CreateCommand();
         command.Transaction = transaction;
@@ -24,7 +22,7 @@ internal static class ExtensionWorkLinks
         command.Parameters.AddWithValue("$package", source.Package);
         command.Parameters.AddWithValue("$source", source.SourceId);
         command.Parameters.AddWithValue("$signer", source.Signer);
-        command.Parameters.AddWithValue("$digest", hash);
+        command.Parameters.AddWithValue("$digest", source.PackageSha256);
         command.Parameters.AddWithValue("$remote", selection.RemoteId);
         command.CommandText = """
             SELECT COALESCE(r.work_id,w.id) FROM catalog_work w

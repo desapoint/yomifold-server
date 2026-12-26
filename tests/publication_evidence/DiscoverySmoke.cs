@@ -17,7 +17,7 @@ internal static class DiscoverySmoke
     public static async Task Run()
     {
         var sources = Enumerable.Range(0, 8).Select(i => new DiscoverySource("org.yomifold.synthetic",
-            new string('a', 64), (long.MinValue + i).ToString(System.Globalization.CultureInfo.InvariantCulture))).ToArray();
+            new string('a', 64), (long.MinValue + i).ToString(System.Globalization.CultureInfo.InvariantCulture), new string('d', 64))).ToArray();
         var enabled = sources.ToDictionary(s => s, _ => new DiscoveryCapabilities(true, true, true, true));
         var search = new DiscoveryQuery(DiscoveryMode.Search, 1, "Example");
         var page = new DiscoveryPage([new("X", "Example"), new("X", "Duplicate"), new("x", "Example")], true);
@@ -49,6 +49,10 @@ internal static class DiscoverySmoke
         Check(all.Count(x => x.Status == DiscoveryStatus.Success && x.Page is { HasNext: true, Items.Count: 2 }
             && x.Page.Items[0].Title == "Example") == 5);
 
+        var result = all.Single(x => x.Source == sources[0]);
+        Check(result.SelectItem("X") == new ExtensionSelection(sources[0], "X"));
+        Check(result.SelectItem("x") == new ExtensionSelection(sources[0], "x"));
+        Check(result.SelectItem("missing") == null && all.Single(x => x.Source == sources[1]).SelectItem("X") == null);
         async Task<DiscoveryStatus> Single(DiscoverySource source, DiscoveryQuery query) =>
             (await service.BrowseAsync(enabled, [source], query).SingleAsync()).Status;
         Check(await Single(sources[0], new(DiscoveryMode.Popular, 2)) == DiscoveryStatus.Success);
@@ -58,6 +62,9 @@ internal static class DiscoverySmoke
         enabled[sources[0]] = new(false, false, true, false);
         Check(await Single(sources[0], filtered) == DiscoveryStatus.Unsupported);
         Check(await Single(sources[0] with { Signer = new string('b', 64) }, search) == DiscoveryStatus.Unavailable);
+        Check(await Single(sources[0] with { PackageSha256 = new string('c', 64) }, search) == DiscoveryStatus.Unavailable);
+        try { await Single(sources[0] with { PackageSha256 = "" }, search); throw new Exception("Invalid digest"); }
+        catch (ArgumentException) { }
         foreach (var invalid in new[] { filtered, search with { Page = 0 }, search with { Text = " " } })
         {
             try { await service.BrowseAsync(enabled, sources, invalid).ToListAsync(); throw new Exception("Invalid query"); }
