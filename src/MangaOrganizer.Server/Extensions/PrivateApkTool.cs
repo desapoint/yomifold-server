@@ -33,7 +33,8 @@ internal static class PrivateApkTool
                 if (!Convert.ToHexString(SHA256.HashData(input)).Equals(line[..64], StringComparison.OrdinalIgnoreCase))
                     return false;
             }
-            return files.Contains("apksig.jar") && files.Contains("VerifyPackage.class") &&
+            return (!OperatingSystem.IsLinux() || files.Contains("isolate.so")) &&
+                files.Contains("apksig.jar") && files.Contains("VerifyPackage.class") &&
                 files.Contains(Path.GetRelativePath(Root, Java).Replace('\\', '/')) &&
                 Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories)
                     .All(path => files.Contains(Path.GetRelativePath(Root, path).Replace('\\', '/')));

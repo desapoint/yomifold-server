@@ -8,6 +8,7 @@ on:
       - 'src/MangaOrganizer.Server/MangaOrganizer.Server.csproj'
       - 'tests/native_extension_repository_smoke.py'
       - 'tests/verifier_job.py'
+      - 'tests/verifier_linux.py'
 permissions:
   contents: read
 concurrency:
@@ -111,6 +112,9 @@ jobs:
         shell: pwsh
         run: |
           python tests/verifier_job.py --dotnet (Get-Command dotnet).Source --server candidate/MangaOrganizer.Server.dll --packaged-verifier --unverified-server control/MangaOrganizer.Server.dll --fixture-cache fixtures --tools absent --android-jar absent --out evidence
+      - name: Verify Linux child denies file and socket access independently
+        if: runner.os == 'Linux'
+        run: python tests/verifier_linux.py candidate/apk-verifier fixtures
       - name: Non-root Docker lifecycle
         if: runner.os == 'Linux'
         run: |
