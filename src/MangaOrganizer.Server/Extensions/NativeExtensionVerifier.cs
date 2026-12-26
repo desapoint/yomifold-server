@@ -98,11 +98,11 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
         timer.CancelAfter(TimeSpan.FromSeconds(25));
         try
         {
+            if (apk != null && OperatingSystem.IsWindows())
+                return await WindowsVerifier.RunAsync(start, apk, timer.Token);
             using var child = Process.Start(start) ?? throw new NativeExtensionFailure(409, "APK verifier could not start.");
             try
             {
-                // Assign before writing any untrusted bytes. Failed assignment leaves stdin empty.
-                using var job = apk != null && OperatingSystem.IsWindows() ? VerifierJob.Restrict(child) : null;
                 var stdout = ReadBounded(child.StandardOutput, timer.Token);
                 var stderr = ReadBounded(child.StandardError, timer.Token);
                 if (apk != null)
@@ -127,7 +127,7 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
         catch (System.ComponentModel.Win32Exception) { throw new NativeExtensionFailure(409, "APK verifier is not runnable."); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new NativeExtensionFailure(400, "APK verification timed out."); }
     }
-    private static async Task<string> ReadBounded(StreamReader reader, CancellationToken token)
+    internal static async Task<string> ReadBounded(StreamReader reader, CancellationToken token)
     {
         const int maximum = 256 * 1024;
         var output = new StringBuilder();
