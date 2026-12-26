@@ -5,6 +5,8 @@ internal sealed partial class BookReader
     private const int SolidRarReadAheadEntries = 7;
     private const int SolidRarReadAheadBytes = 8 * 1024 * 1024;
     private const int SolidRarHashReadAheadStart = 12;
+    private const int SolidRarReadBehindEntries = 32;
+    private const int SolidRarReadBehindBytes = 4 * 1024 * 1024;
 
     private sealed record PageRead(RasterImage Image, List<(string Name, RasterImage Image)>? Ahead = null, bool Cacheable = true)
     {
@@ -13,17 +15,17 @@ internal sealed partial class BookReader
     }
 
     private static PageRead? ReadVerifiedPage(FileStream stream, ArchivePage expected, IReadOnlyList<ArchivePage>? pages,
-        int index, CancellationToken cancellationToken)
+        int index, CancellationToken cancellationToken, Func<string, bool> missing)
     {
         using var archive = ArchivePages.Open(stream);
         if (archive is null) return null;
         return pages is not null && CanReadAhead(archive, index)
-            ? ReadSolidRarBatch(archive, pages, index, cancellationToken)
+            ? ReadSolidRarBatch(archive, pages, index, cancellationToken, missing)
             : PageRead.Single(ReadImage(archive, expected, checkChecksum: false));
     }
 
     private static PageRead? ReadChecksumPage(FileStream stream, ReaderSource source, ArchivePage expected,
-        IReadOnlyList<ArchivePage>? pages, int index, RasterImage? cached, CancellationToken cancellationToken)
+        IReadOnlyList<ArchivePage>? pages, int index, RasterImage? cached, CancellationToken cancellationToken, Func<string, bool> missing)
     {
         using var archive = ArchivePages.Open(stream);
         if (archive is null) return null;
@@ -37,7 +39,7 @@ internal sealed partial class BookReader
             var verified = MediaFiles.HashReaderFile(stream, cancellationToken).AsSpan().SequenceEqual(source.Hash);
             stream.Position = 0;
             if (verified)
-                return cached is not null ? new(cached) : ReadSolidRarBatch(archive, pages, index, cancellationToken);
+                return cached is not null ? new(cached) : ReadSolidRarBatch(archive, pages, index, cancellationToken, missing);
         }
         return PageRead.Single(ReadImage(archive, expected, checkChecksum: true), cacheable: false);
     }
@@ -46,10 +48,16 @@ internal sealed partial class BookReader
         archive.SequentialDecodedBytes <= MaxDecodedArchiveBytes;
 
     private static PageRead? ReadSolidRarBatch(ComicArchive archive, IReadOnlyList<ArchivePage> pages, int index,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<string, bool> missing)
     {
         var expected = pages[index];
         var upcoming = pages.Skip(index + 1).Take(SolidRarReadAheadEntries).ToDictionary(page => page.Name, StringComparer.Ordinal);
+        // A solid decoder has to traverse preceding entries anyway. Retain a
+        // bounded nearby window of missing images without reopening the archive.
+        var earlier = pages.Skip(Math.Max(0, index - SolidRarReadBehindEntries))
+            .Take(Math.Min(index, SolidRarReadBehindEntries)).Where(page => missing(page.Name))
+            .ToDictionary(page => page.Name, StringComparer.Ordinal);
+        var behindBytesLeft = (long)SolidRarReadBehindBytes;
         var prefetched = new List<(string Name, RasterImage Image)>();
         var entriesLeft = SolidRarReadAheadEntries;
         var bytesLeft = (long)SolidRarReadAheadBytes;
@@ -60,7 +68,20 @@ internal sealed partial class BookReader
             {
                 if (requested is null)
                 {
-                    if (name != expected.Name) return true;
+                    if (name != expected.Name)
+                    {
+                        if (earlier.Remove(name, out var prior) && length >= 2 && length <= behindBytesLeft)
+                        {
+                            behindBytesLeft -= length;
+                            try
+                            {
+                                if (ReadSolidRarImage(prior, length, open) is { } previous && previous.MediaType != JpegXl.MediaType)
+                                    prefetched.Add((name, previous));
+                            }
+                            catch (Exception error) when (ArchivePages.IsUnreadable(error)) { }
+                        }
+                        return true;
+                    }
                     var image = ReadSolidRarImage(expected, length, open);
                     requested = image is null ? null : ConvertPage(image);
                     return requested is not null && upcoming.Count > 0;

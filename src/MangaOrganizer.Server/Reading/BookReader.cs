@@ -170,8 +170,8 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
             var page = source.Format == LooseImagePages.Format
                 ? ReadLoose(file, source, cancellationToken, archive => PageRead.Single(ReadImage(archive, expected, checkChecksum: false)))
                 : ReadVerified(file, source, contentId, cancellationToken,
-                stream => cached is not null ? new PageRead(cached) : ReadVerifiedPage(stream, expected, pages, index, cancellationToken),
-                expected.Checksum.HasValue ? stream => ReadChecksumPage(stream, source, expected, pages, index, cached, cancellationToken) : null,
+                stream => cached is not null ? new PageRead(cached) : ReadVerifiedPage(stream, expected, pages, index, cancellationToken, Missing),
+                expected.Checksum.HasValue ? stream => ReadChecksumPage(stream, source, expected, pages, index, cached, cancellationToken, Missing) : null,
                 cached is null && source.Format == "pdf" ? archive => PageRead.Single(ReadImage(archive, expected, checkChecksum: false)) : null);
             if (page is null || page.Image.Width != expected.Width || page.Image.Height != expected.Height) continue;
             // Publish pages only after the open file and its path have passed the final identity check.
@@ -181,6 +181,8 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
             return page.Image;
         }
         return null;
+
+        bool Missing(string name) => !pageImages.TryGetValue<RasterImage>((contentId, name), out _);
     }
 
     private void CachePage((string Content, string Name) key, RasterImage image)
