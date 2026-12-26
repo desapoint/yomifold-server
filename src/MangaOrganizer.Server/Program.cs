@@ -209,6 +209,9 @@ api.MapMaintenance(dataDirectory);
 api.MapReleases();
 api.MapFileAssociations();
 api.MapUpdates();
+#if DEBUG
+api.MapNativeExtensionProbe(app.Environment, builder.Configuration);
+#endif
 
 api.MapDelete("/session", async (HttpContext context, IAntiforgery antiforgery) =>
 {
