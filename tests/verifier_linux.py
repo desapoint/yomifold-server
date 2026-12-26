@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 
-root, fixtures = (Path(p).resolve() for p in sys.argv[1:])
+image = sys.argv[2] if sys.argv[1] == "--image" else None
+root = Path("/app/apk-verifier") if image else Path(sys.argv[1]).resolve()
+fixtures = Path(sys.argv[-1]).resolve()
 apk = (fixtures / "v1.apk").read_bytes()
 signer = json.loads((fixtures / "public-fixture.json").read_text())["signers"]["trusted"]
 command = [root / "runtime/bin/java", "-XX:+DisableAttachMechanism", "-XX:+UseSerialGC",
@@ -19,6 +21,22 @@ command = [root / "runtime/bin/java", "-XX:+DisableAttachMechanism", "-XX:+UseSe
 
 
 environment = {"LANG": "C.UTF-8", "MALLOC_ARENA_MAX": "1"}
+
+
+if image:
+    # Keep the image's own USER and default seccomp policy. No host mounts.
+    base = ["docker", "run", "--rm", "-i", "--network", "none", "--read-only",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--memory", "768m", "--pids-limit", "160", "--workdir", str(root),
+            "--env", "MALLOC_ARENA_MAX=1", "--entrypoint", str(command[0]), image]
+    for data in (apk, apk[:100]):
+        result = subprocess.run(base + command[1:], input=data, capture_output=True, timeout=45)
+        if data == apk:
+            assert result.returncode == 0 and result.stdout.decode() == hashlib.sha256(apk).hexdigest(), result
+        else:
+            assert result.returncode == 1 and not result.stdout, result
+    print("Image accepted the signed fixture and rejected a truncated APK.")
+    sys.exit(0)
 
 
 def check_limits():
