@@ -33,14 +33,41 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
     private readonly MemoryCache looseDigests = new(new MemoryCacheOptions { SizeLimit = 8192 });
     private readonly MemoryCache pageImages = new(new MemoryCacheOptions { SizeLimit = 64 * 1024 * 1024 });
     private readonly MemoryCache pageThumbnails = new(new MemoryCacheOptions { SizeLimit = 16 * 1024 * 1024 });
+    // Fixed stripes bound bookkeeping even for arbitrarily many distinct content IDs.
+    // Cache hits never acquire a stripe; a miss rechecks after waiting.
+    private readonly SemaphoreSlim[] manifestMissGates = CreateMissGates();
+    private readonly SemaphoreSlim[] pageMissGates = CreateMissGates();
+
+    private static SemaphoreSlim[] CreateMissGates() =>
+        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim MissGate(SemaphoreSlim[] gates, int hash) =>
+        gates[(int)((uint)hash % (uint)gates.Length)];
 
     public ReaderBook? Open(string contentId, CancellationToken cancellationToken, string? preferredFile = null, Guid? root = null,
         string? series = null, Guid? publishedRoot = null, int? initialPage = null, Action<ReaderSource>? prepare = null)
     {
+        var indexed = IndexedManifest(contentId);
+        if (indexed is not null)
+            return OpenSource(contentId, cancellationToken, preferredFile, root, series, publishedRoot, initialPage, prepare, indexed);
+        var gate = MissGate(manifestMissGates, StringComparer.Ordinal.GetHashCode(contentId));
+        gate.Wait(cancellationToken);
+        try
+        {
+            // Do not share a ReaderBook or source validation across requests. Only
+            // the verified manifest is reusable, after the first reader publishes it.
+            return OpenSource(contentId, cancellationToken, preferredFile, root, series, publishedRoot, initialPage, prepare,
+                IndexedManifest(contentId));
+        }
+        finally { gate.Release(); }
+    }
+
+    private ReaderBook? OpenSource(string contentId, CancellationToken cancellationToken, string? preferredFile, Guid? root,
+        string? series, Guid? publishedRoot, int? initialPage, Action<ReaderSource>? prepare, ReaderManifest? indexed)
+    {
         var sources = store.ReadSources(contentId, publishedRoot).OrderByDescending(source => source.FileId == preferredFile)
             .ThenByDescending(source => source.RootId == root && source.SeriesKey == series)
             .ThenByDescending(source => source.RootId == root);
-        var indexed = IndexedManifest(contentId);
         foreach (var source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -115,6 +142,23 @@ internal sealed partial class BookReader(LibraryStore store) : IDisposable
 
     private RasterImage? Page(string contentId, ArchivePage expected, CancellationToken cancellationToken, Guid? publishedRoot,
         IReadOnlyList<ArchivePage>? pages = null, int index = 0)
+    {
+        var key = (contentId, expected.Name);
+        if (pageImages.TryGetValue<RasterImage>(key, out _))
+            return ReadPageSource(contentId, expected, cancellationToken, publishedRoot, pages, index);
+        var gate = MissGate(pageMissGates, key.GetHashCode());
+        gate.Wait(cancellationToken);
+        try
+        {
+            // ReadPageSource checks the cache again and still verifies the actual
+            // eligible file; the gate covers the final identity check and publish.
+            return ReadPageSource(contentId, expected, cancellationToken, publishedRoot, pages, index);
+        }
+        finally { gate.Release(); }
+    }
+
+    private RasterImage? ReadPageSource(string contentId, ArchivePage expected, CancellationToken cancellationToken, Guid? publishedRoot,
+        IReadOnlyList<ArchivePage>? pages, int index)
     {
         var key = (contentId, expected.Name);
         foreach (var source in store.ReadSources(contentId, publishedRoot))

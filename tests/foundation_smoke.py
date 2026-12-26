@@ -2092,8 +2092,23 @@ def verify_reader_formats(owner, root, path):
 
     for release in ("Loose/Chapter 2", "Archive.cb7", "Book.epub", "Document.pdf", "Solid4.cbr", "Solid5.cbr"):
         file, url = reader(release)
-        manifest = json.loads(owner.request(url, 200))
         solid = release in solid_versions
+        if solid:
+            # Separate HTTP clients open the same uncached solid archive together.
+            def concurrent_read(target, status):
+                barrier = threading.Barrier(4)
+                def request(_):
+                    peer = Browser(owner.url, owner.cookies)
+                    barrier.wait(timeout=15)
+                    return peer.request(target, status)
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    return list(pool.map(request, range(4)))
+            manifests = [json.loads(value) for value in concurrent_read(url, 200)]
+            manifest = manifests[0]
+            assert all(value["pageSizes"] == manifest["pageSizes"] and value["pageCount"] == manifest["pageCount"] for value in manifests)
+            assert concurrent_read(f"{url}/pages/{len(solid_pages)-1}", 200) == [second] * 4
+        else:
+            manifest = json.loads(owner.request(url, 200))
         assert manifest["pageCount"] == (len(solid_pages) if solid else 2), (release, manifest)
         if solid:
             assert manifest["pageSizes"][:2] == [{"width": 20, "height": 29}, {"width": 23, "height": 34}]
@@ -2113,6 +2128,8 @@ def verify_reader_formats(owner, root, path):
             os.replace(replacement, archive)
             owner.request(changed_url, 422)
             owner.request(url, 422)
+            # Coalesced/cache-hit callers must independently reject a replaced file.
+            concurrent_read(changed_url, 422)
             archive.write_bytes(original)
             os.utime(archive, ns=(before.st_atime_ns, before.st_mtime_ns))
             assert owner.request(changed_url, 200) == next_page
