@@ -3,11 +3,13 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 
 namespace MangaOrganizer.Server;
 
-// Qualification only. No profile creation, ACL changes or fallback to an ordinary process.
+// Each call owns a unique profile and read-only verifier copy. Never grant access to the install tree.
 [SupportedOSPlatform("windows")]
 internal static class WindowsVerifier
 {
@@ -28,7 +30,10 @@ internal static class WindowsVerifier
     private struct Capabilities { public nint Sid, List; public uint Count, Reserved; }
 
     [DllImport("userenv.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int DeriveAppContainerSidFromAppContainerName(string name, out nint sid);
+    private static extern int CreateAppContainerProfile(string name, string displayName, string description,
+        nint capabilities, uint count, out nint sid);
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int DeleteAppContainerProfile(string name);
     [DllImport("advapi32.dll")]
     private static extern nint FreeSid(nint sid);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -57,7 +62,7 @@ internal static class WindowsVerifier
         return "\"" + value + new string('\\', value.Length - value.TrimEnd('\\').Length) + "\"";
     }
 
-    private static Child Start(ProcessStartInfo start, nint[] pipes)
+    private static Child Start(ProcessStartInfo start, nint sid, nint[] pipes)
     {
         const nuint handleList = 0x20002, securityCapabilities = 0x20009;
         const uint suspended = 4, extended = 0x80000, noWindow = 0x8000000, unicode = 0x400;
@@ -81,11 +86,9 @@ internal static class WindowsVerifier
             Input = pipes[0], Output = pipes[1], Error = pipes[2], Attributes = Marshal.AllocHGlobal((int)size) };
         var handles = Marshal.AllocHGlobal(3 * IntPtr.Size);
         var capabilities = Marshal.AllocHGlobal(Marshal.SizeOf<Capabilities>());
-        nint sid = 0;
         bool initialized = false;
         try
         {
-            Require(DeriveAppContainerSidFromAppContainerName("Yomifold.Verifier.Test", out sid) == 0);
             Marshal.StructureToPtr(new Capabilities { Sid = sid }, capabilities, false);
             Marshal.Copy(pipes, 0, handles, 3);
             initialized = InitializeProcThreadAttributeList(info.Attributes, 2, 0, ref size);
@@ -103,16 +106,73 @@ internal static class WindowsVerifier
             Marshal.FreeHGlobal(info.Attributes);
             Marshal.FreeHGlobal(handles);
             Marshal.FreeHGlobal(capabilities);
-            if (sid != 0) FreeSid(sid);
         }
     }
 
     internal static async Task<string> RunAsync(ProcessStartInfo start, Stream apk, CancellationToken token)
     {
+        var name = "Yomifold.Verify." + Guid.NewGuid().ToString("N");
+        var hr = CreateAppContainerProfile(name, name, "Temporary APK signature check", 0, 0, out var sid);
+        if (hr != 0) throw new NativeExtensionFailure(409, $"Cannot create verifier isolation profile ({hr}).");
+        try
+        {
+            var directory = Directory.CreateTempSubdirectory("YomifoldVerifier-");
+            try
+            {
+                var root = directory.FullName;
+                var source = start.WorkingDirectory;
+                var acl = new DirectorySecurity();
+                acl.SetAccessRuleProtection(true, false);
+                var inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+                using var identity = WindowsIdentity.GetCurrent();
+                acl.AddAccessRule(new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl,
+                    inheritance, PropagationFlags.None, AccessControlType.Allow));
+                acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.ReadAndExecute,
+                    inheritance, PropagationFlags.None, AccessControlType.Allow));
+                directory.SetAccessControl(acl);
+                CopyPayload(new DirectoryInfo(source), directory, token);
+                Require(!PrivateApkTool.Packaged || PrivateApkTool.CheckAt(root));
+                start.FileName = Path.Combine(root, "runtime", "bin", "java.exe");
+                start.WorkingDirectory = root;
+                int cp = start.ArgumentList.IndexOf("-cp");
+                Require(cp >= 0 && cp + 1 < start.ArgumentList.Count && !root.Contains(';'));
+                start.ArgumentList[cp + 1] = root + Path.PathSeparator + Path.Combine(root, "apksig.jar");
+                token.ThrowIfCancellationRequested();
+                return await RunIsolatedAsync(start, sid, apk, token);
+            }
+            finally { directory.Delete(recursive: true); }
+        }
+        finally
+        {
+            FreeSid(sid);
+            Require(DeleteAppContainerProfile(name) == 0);
+        }
+    }
+
+    private static void CopyPayload(DirectoryInfo source, DirectoryInfo target, CancellationToken token)
+    {
+        Require(!source.Attributes.HasFlag(FileAttributes.ReparsePoint));
+        foreach (var entry in source.EnumerateFileSystemInfos())
+        {
+            token.ThrowIfCancellationRequested();
+            Require(!entry.Attributes.HasFlag(FileAttributes.ReparsePoint));
+            if (entry is DirectoryInfo subdirectory)
+                CopyPayload(subdirectory, target.CreateSubdirectory(entry.Name), token);
+            else
+            {
+                using var input = File.OpenRead(entry.FullName);
+                using var output = new FileStream(Path.Combine(target.FullName, entry.Name), FileMode.CreateNew, FileAccess.Write);
+                input.CopyTo(output);
+            }
+        }
+    }
+
+    private static async Task<string> RunIsolatedAsync(ProcessStartInfo start, nint sid, Stream apk, CancellationToken token)
+    {
         using var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
         using var output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
         using var error = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
-        var child = Start(start, [input.ClientSafePipeHandle.DangerousGetHandle(),
+        var child = Start(start, sid, [input.ClientSafePipeHandle.DangerousGetHandle(),
             output.ClientSafePipeHandle.DangerousGetHandle(), error.ClientSafePipeHandle.DangerousGetHandle()]);
         using var process = new SafeProcessHandle(child.Process, true);
         using var thread = new SafeFileHandle(child.Thread, true);
