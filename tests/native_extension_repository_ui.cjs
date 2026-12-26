@@ -1,0 +1,222 @@
+// Real browser lifecycle regression against tests/native_extension_repository_smoke.py --serve.
+// Requires an isolated local fixture; no real library content or third-party repositories.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const [fixtureDirectory, outputDirectory, mode = 'lifecycle'] = process.argv.slice(2);
+if (!fixtureDirectory || !outputDirectory || !['lifecycle', 'no-verifier', 'disabled'].includes(mode))
+  throw Error('Usage: node tests/native_extension_repository_ui.cjs FIXTURE_DIR OUTPUT_DIR [lifecycle|no-verifier|disabled]');
+const fixtureDir = path.resolve(fixtureDirectory);
+const output = path.resolve(outputDirectory);
+fs.mkdirSync(output, { recursive: true });
+const fixture = JSON.parse(fs.readFileSync(path.join(fixtureDir, 'ready.json'), 'utf8'));
+const endpoint = `${fixture.baseUrl}/api/extensions`;
+const results = { mode, steps: [], consoleErrors: [], outsideBrowserRequests: [] };
+const browserOptions = { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, headless: true, args: ['--no-sandbox'] };
+function record(step, details = {}) {
+  results.steps.push({ step, ...details });
+  fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(results, null, 2));
+}
+async function setVariant(value) {
+  fs.writeFileSync(path.join(fixtureDir, 'variant'), value);
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    try { if (fs.readFileSync(path.join(fixtureDir, 'variant-ready'), 'utf8').trim() === value) return; } catch {}
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw Error('Fixture did not acknowledge variant ' + value);
+}
+
+(async () => {
+  const browser = await chromium.launch(browserOptions);
+  const page = await browser.newPage({ viewport: { width: 1365, height: 900 } });
+  page.setDefaultTimeout(20000);
+  page.on('pageerror', error => results.consoleErrors.push(error.message));
+  page.on('request', request => {
+    if (/^https?:\/\//.test(request.url()) && !request.url().startsWith(fixture.baseUrl + '/'))
+      results.outsideBrowserRequests.push({ method: request.method(), url: request.url() });
+  });
+  const dialog = () => page.getByRole('dialog');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const requestMatch = (method, suffix) => response => response.request().method() === method &&
+    new URL(response.url()).pathname === '/api/extensions' + suffix;
+  async function clickWrite(target, method, suffix, accepted = [200, 201, 204]) {
+    const [response] = await Promise.all([page.waitForResponse(requestMatch(method, suffix)), target.click()]);
+    assert(accepted.includes(response.status()), `${method} ${suffix} returned ${response.status()}`);
+    return response;
+  }
+  async function waitCatalog(queryPredicate = () => true) {
+    return page.waitForResponse(response => response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === '/api/extensions' && queryPredicate(new URL(response.url()).searchParams));
+  }
+  async function snapshot() {
+    const response = await page.request.get(endpoint);
+    assert.equal(response.status(), 200);
+    return response.json();
+  }
+  async function select(label, option, predicate) {
+    const wait = waitCatalog(predicate);
+    await page.getByRole('combobox', { name: label, exact: true }).click();
+    await page.getByRole('option', { name: option }).click();
+    assert.equal((await wait).status(), 200);
+  }
+  async function confirmPackage(isUpdate, accepted) {
+    await dialog().getByRole('checkbox').check();
+    return clickWrite(dialog().getByRole('button', { name: isUpdate ? 'Verify and update' : 'Verify and install', exact: true }),
+      'POST', '/install', accepted);
+  }
+  async function screenshot(name) { await page.screenshot({ path: path.join(output, name + '.png'), fullPage: true }); }
+  function pass() {
+    assert.deepEqual(results.consoleErrors, []);
+    assert.deepEqual(results.outsideBrowserRequests, []);
+    results.passed = true;
+  }
+  try {
+    await page.goto(fixture.baseUrl + '/tools/extensions');
+    await page.locator('#password').fill(fixture.password);
+    await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === '/api/session' && response.status() === 204),
+      button('Sign in').click()]);
+    await page.getByRole('heading', { name: 'Native extension manager' }).waitFor();
+    await page.getByText('No repositories yet', { exact: true }).waitFor();
+    const original = await snapshot();
+    assert.equal(original.enabled, mode !== 'disabled');
+    assert.equal(original.verificationAvailable, mode === 'lifecycle');
+    assert.equal(original.runtimeAvailable, false);
+    assert.equal(original.repositories.length, 0);
+    record('Sign-in and direct route; experimental runtime unavailable');
+    if (mode === 'disabled') {
+      assert.equal(await button('Add repository').isEnabled(), false);
+      await page.getByText(/explicit experimental opt-in/).waitFor();
+      await screenshot('disabled-manager');
+      record('Disabled experimental manager cannot add repository');
+      pass(); return;
+    }
+
+    await button('Add repository').click();
+    await dialog().getByLabel('Repository URL', { exact: true }).fill(fixture.repositoryUrl);
+    const inspect = await clickWrite(dialog().getByRole('button', { name: 'Inspect repository', exact: true }), 'POST', '/repositories/inspect');
+    assert.equal((await inspect.json()).signer, fixture.signer);
+    await dialog().getByText(fixture.signer, { exact: true }).waitFor();
+    const trust = dialog().getByRole('button', { name: 'Trust and add repository', exact: true });
+    assert.equal(await trust.isEnabled(), false);
+    await dialog().getByRole('checkbox').check();
+    await screenshot('01-inspected-repository');
+    await clickWrite(trust, 'POST', '/repositories');
+    await dialog().waitFor({ state: 'detached' });
+    const install = page.getByRole('button', { name: /Install .*Synthetic multilingual/i });
+    await install.waitFor();
+    const added = await snapshot();
+    assert.equal(added.repositories.length, 1);
+    assert.equal(added.catalog.length, 1);
+    const repoId = added.repositories[0].id;
+    record('Explicit fingerprint inspection and repository trust');
+    if (mode === 'no-verifier') {
+      assert.equal(await install.isEnabled(), false);
+      await page.getByText(/Package installation and updates are disabled/).waitFor();
+      assert.equal((await snapshot()).installed.length, 0);
+      await screenshot('verifier-unavailable');
+      record('Unavailable verifier permits catalog but blocks installation');
+      pass(); return;
+    }
+
+    const search = page.getByRole('searchbox', { name: 'Search extensions' });
+    let wait = waitCatalog(query => query.get('query') === 'not-present-123');
+    await search.fill('not-present-123');
+    assert.equal((await wait).status(), 200);
+    await page.getByText('No extensions match these filters.', { exact: false }).waitFor();
+    wait = waitCatalog(query => query.get('query') === 'Synthetic');
+    await search.fill('Synthetic');
+    assert.equal((await wait).status(), 200);
+    await install.waitFor();
+    await select('Language', /French/, query => query.get('language') === 'fr');
+    await install.waitFor();
+    await select('Installation status', 'Not installed', query => query.get('installed') === 'false');
+    await install.waitFor();
+    assert.deepEqual((await snapshot()).catalog[0].sources.map(source => source.id).sort(), [...fixture.sourceIds].sort());
+    await screenshot('02-catalog-filters');
+    record('Search, language and installation filters');
+
+    await install.click();
+    assert.equal(await dialog().getByRole('button', { name: 'Verify and install', exact: true }).isEnabled(), false);
+    await dialog().getByText(fixture.signer, { exact: true }).waitFor();
+    await confirmPackage(false);
+    await page.getByRole('heading', { name: 'Installed extensions' }).waitFor();
+    await page.getByText('Verified and stored', { exact: true }).waitFor();
+    const installed = await snapshot();
+    assert.equal(installed.installed.length, 1);
+    assert.equal(installed.installed[0].versionCode, 1);
+    assert.equal(installed.installed[0].state, 'verified-stored-runtime-unavailable');
+    await page.locator('summary').filter({ hasText: /2 declared sources/ }).click();
+    for (const id of fixture.sourceIds) await page.getByText('ID: ' + id, { exact: true }).waitFor();
+    await screenshot('03-installed-package');
+    record('Verified storage, stable source IDs and no execution', { versionCode: 1 });
+
+    await setVariant('wrong');
+    await button('Repositories').click();
+    await clickWrite(page.getByRole('button', { name: /Refresh Synthetic Legacy/i }), 'POST', `/repositories/${repoId}/refresh`);
+    await button('Catalog').click();
+    await button('Clear filters').click();
+    const update = page.getByRole('button', { name: /Update .*Synthetic multilingual/i });
+    await update.waitFor();
+    await update.click();
+    await confirmPackage(true, [400, 403, 409, 422, 502, 503]);
+    await dialog().getByRole('alert').waitFor();
+    assert.equal((await snapshot()).installed[0].versionCode, 1);
+    await screenshot('04-rejected-update');
+    await dialog().getByRole('button', { name: 'Cancel', exact: true }).click();
+    record('Rejected incorrect signer update preserves prior package');
+
+    await setVariant('v2');
+    await button('Repositories').click();
+    await clickWrite(page.getByRole('button', { name: /Refresh Synthetic Legacy/i }), 'POST', `/repositories/${repoId}/refresh`);
+    await button('Catalog').click();
+    await update.waitFor();
+    await update.click();
+    await confirmPackage(true);
+    await page.getByRole('heading', { name: 'Installed extensions' }).waitFor();
+    await page.getByText(/Version 1\.4\.2/).waitFor();
+    assert.equal((await snapshot()).installed[0].versionCode, 2);
+    record('Same-signer version update', { versionCode: 2 });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(fixture.baseUrl + '/library');
+    await page.getByText('More', { exact: true }).click();
+    await page.getByRole('button', { name: 'Tools', exact: true }).click();
+    await page.getByRole('link', { name: 'Extensions', exact: true }).click();
+    await page.getByRole('heading', { name: 'Native extension manager' }).waitFor();
+    await button('Installed').click();
+    await page.getByText(/Version 1\.4\.2/).waitFor();
+    const dimensions = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
+    assert(dimensions.document <= dimensions.viewport + 1, 'Mobile page has horizontal overflow');
+    await screenshot('05-mobile-installed');
+    record('Phone navigation and no horizontal overflow', dimensions);
+    await page.setViewportSize({ width: 1365, height: 900 });
+
+    await button('Repositories').click();
+    await page.getByRole('button', { name: /Remove Synthetic Legacy/i }).click();
+    await clickWrite(dialog().getByRole('button', { name: 'Remove repository', exact: true }), 'DELETE', `/repositories/${repoId}`);
+    await page.getByText('No trusted repositories have been added.', { exact: true }).waitFor();
+    const afterRemove = await snapshot();
+    assert.equal(afterRemove.repositories.length, 0); assert.equal(afterRemove.installed.length, 1);
+    assert.equal(afterRemove.installed[0].versionCode, 2);
+    await button('Installed').click();
+    await page.getByText(/Original repository removed/).waitFor();
+    await screenshot('06-removed-repository-installed-preserved');
+    record('Repository removal preserves installed package');
+
+    await page.getByRole('button', { name: /Uninstall .*Synthetic multilingual/i }).click();
+    await clickWrite(dialog().getByRole('button', { name: 'Uninstall extension', exact: true }), 'DELETE', `/installed/${fixture.packageName}`);
+    await page.getByText('No installed packages.', { exact: true }).waitFor();
+    assert.equal((await snapshot()).installed.length, 0);
+    record('Explicit uninstall');
+    pass();
+  } catch (error) {
+    results.failure = String(error);
+    await screenshot('failure').catch(() => {});
+    throw error;
+  } finally {
+    fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(results, null, 2));
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

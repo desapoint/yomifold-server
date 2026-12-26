@@ -128,6 +128,7 @@ internal static class DatabaseMigrations
         new("0114-import-draft-polling"),
         new("0115-metadata-queue-polling", (_, command, _) => CreateMetadataQueueRevisionTriggers(command)),
         new("0116-file-path-pagination"),
+        new("0117-native-extension-repositories"),
     ];
 
     public static int Apply(string dataDirectory)

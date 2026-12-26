@@ -112,7 +112,13 @@ def drop_simple_chapter_mapping_schema(database):
             database.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
 
+def drop_native_extension_repository_schema(database):
+    for table in ("native_extension_catalog", "native_extension_repository", "native_extension_installed", "native_extension_history"):
+        database.execute(f"DROP TABLE IF EXISTS {table}")
+
+
 def drop_metadata_polling_schema(database):
+    drop_native_extension_repository_schema(database)
     database.execute("DROP INDEX IF EXISTS library_file_path_order")
     triggers = database.execute(
         """SELECT name FROM sqlite_schema WHERE type = 'trigger'

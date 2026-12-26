@@ -104,6 +104,7 @@ builder.Services.AddSingleton(services => new LibraryStore(dataDirectory, () =>
         : configuredPaths;
 }, MetadataCompositionEndpoints.Protector(services.GetRequiredService<IDataProtectionProvider>())));
 builder.Services.AddSingleton<LibraryScanQueue>();
+builder.Services.AddSingleton(_ => new NativeExtensionStore(dataDirectory, builder.Configuration, builder.Environment));
 builder.Services.AddSingleton<BookReader>();
 builder.Services.AddSingleton<ReaderProfileDetector>();
 builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(),
@@ -209,6 +210,7 @@ api.MapMaintenance(dataDirectory);
 api.MapReleases();
 api.MapFileAssociations();
 api.MapUpdates();
+api.MapNativeExtensions(identity.OwnerId);
 #if DEBUG
 api.MapNativeExtensionProbe(app.Environment, builder.Configuration);
 #endif

@@ -1,0 +1,170 @@
+using System.Buffers;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+namespace MangaOrganizer.Server;
+
+internal sealed class NativeExtensionFailure(int status, string message) : Exception(message)
+{
+    public int Status { get; } = status;
+}
+
+internal sealed class NativeExtensionTransport
+{
+    private readonly Uri? fixture;
+    private readonly string? fixtureCertificate;
+    internal NativeExtensionTransport(IConfiguration config, IWebHostEnvironment environment)
+    {
+        // No production bypass. The only special test destination is an exact loopback
+        // origin and a pinned disposable certificate, explicitly configured in Development.
+        if (environment.IsDevelopment() &&
+            Uri.TryCreate(config["YOMIFOLD_EXTENSION_FIXTURE_ORIGIN"], UriKind.Absolute, out var origin) &&
+            origin.Scheme == "https" && origin.Host == "127.0.0.1" && origin.AbsolutePath == "/" &&
+            origin.UserInfo.Length == 0 && origin.Query.Length == 0 && origin.Fragment.Length == 0 &&
+            NativeExtensionCatalog.TrySigner(config["YOMIFOLD_EXTENSION_FIXTURE_CA_SHA256"], out var signer))
+        {
+            fixture = origin;
+            fixtureCertificate = signer;
+        }
+    }
+
+    internal static Uri ParseUrl(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 2048 ||
+            !Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) ||
+            uri.Scheme != "https" || string.IsNullOrWhiteSpace(uri.Host) ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+            uri.AbsolutePath.EndsWith('/') || uri.OriginalString.Contains('\\'))
+            throw new NativeExtensionFailure(400, "Use an HTTPS repository or APK URL without credentials, queries, or fragments.");
+        return uri;
+    }
+
+    internal static bool SameOrigin(Uri first, Uri second) =>
+        first.Scheme == second.Scheme && first.IdnHost.Equals(second.IdnHost, StringComparison.OrdinalIgnoreCase) && first.Port == second.Port;
+
+    internal static Uri SameOriginUrl(Uri origin, string value)
+    {
+        var uri = ParseUrl(value);
+        if (!SameOrigin(origin, uri))
+            throw new NativeExtensionFailure(400, "Repository resources must stay on the explicitly trusted HTTPS origin.");
+        return uri;
+    }
+
+    // Deny rather than guess on reserved, private, loopback, link-local, transition,
+    // shared, benchmarking, multicast and documentation addresses. Use DNS once
+    // per connection and connect only to the checked IP (not the hostname).
+    internal static bool IsPublicAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        var b = address.GetAddressBytes();
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return !(b[0] is 0 or 10 or 127 || b[0] >= 224 ||
+                b[0] == 100 && b[1] is >= 64 and <= 127 ||
+                b[0] == 169 && b[1] == 254 ||
+                b[0] == 172 && b[1] is >= 16 and <= 31 ||
+                b[0] == 192 && (b[1] == 168 || b[1] == 0 && b[2] is 0 or 2 || b[1] == 88 && b[2] == 99) ||
+                b[0] == 198 && (b[1] is 18 or 19 || b[1] == 51 && b[2] == 100) ||
+                b[0] == 203 && b[1] == 0 && b[2] == 113);
+        }
+        if (address.AddressFamily != AddressFamily.InterNetworkV6 || (b[0] & 0xe0) != 0x20 || address.ScopeId != 0)
+            return false;
+        return !(b[0] == 0x20 && (b[1] == 1 && (b[2] < 2 || b[2] == 0x0d && b[3] == 0xb8) || b[1] == 2) ||
+            b[0] == 0x3f && b[1] == 0xff && (b[2] & 0xf0) == 0);
+    }
+
+    private bool IsFixture(Uri uri) => fixture is not null && SameOrigin(fixture, uri);
+    private HttpClient CreateClient(Uri uri)
+    {
+        var isFixture = IsFixture(uri);
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false, UseProxy = false, UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(8),
+            MaxResponseHeadersLength = 32,
+            ConnectCallback = async (context, token) =>
+            {
+                var host = context.DnsEndPoint.Host;
+                if (!host.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase) || context.DnsEndPoint.Port != uri.Port)
+                    throw new HttpRequestException("Unexpected repository destination.");
+                var addresses = await Dns.GetHostAddressesAsync(host, token);
+                if (addresses.Length == 0 || addresses.Any(a => isFixture ? !a.Equals(IPAddress.Loopback) : !IsPublicAddress(a)))
+                    throw new HttpRequestException("Repository destination is not a permitted public address.");
+                Exception? last = null;
+                foreach (var address in addresses)
+                {
+                    var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                    try
+                    {
+                        await socket.ConnectAsync(new IPEndPoint(address, uri.Port), token);
+                        return new NetworkStream(socket, ownsSocket: true);
+                    }
+                    catch (SocketException e) { socket.Dispose(); last = e; }
+                    catch { socket.Dispose(); throw; }
+                }
+                throw new HttpRequestException("Repository connection failed.", last);
+            }
+        };
+        if (isFixture)
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, errors) =>
+            {
+                if (certificate is null || (errors & (SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateNotAvailable)) != 0)
+                    return false;
+                using var cert = new X509Certificate2(certificate);
+                return cert.NotBefore.ToUniversalTime() <= DateTime.UtcNow && cert.NotAfter.ToUniversalTime() >= DateTime.UtcNow &&
+                    Convert.ToHexString(SHA256.HashData(cert.RawData)).Equals(fixtureCertificate, StringComparison.OrdinalIgnoreCase);
+            };
+        var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("YomifoldServer/NativeExtensionRepository");
+        return client;
+    }
+
+    internal async Task<byte[]> ReadJsonAsync(Uri uri, CancellationToken cancellation)
+    {
+        using var stream = new MemoryStream();
+        await FetchAsync(uri, stream, 16 * 1024 * 1024, TimeSpan.FromSeconds(25), cancellation);
+        return stream.ToArray();
+    }
+
+    internal async Task FetchAsync(Uri uri, Stream output, long maximum, TimeSpan timeout, CancellationToken cancellation)
+    {
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timer.CancelAfter(timeout);
+        using var client = CreateClient(uri);
+        try
+        {
+            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timer.Token);
+            if (response.StatusCode != HttpStatusCode.OK)
+                throw new NativeExtensionFailure(502, "Repository returned an unavailable or redirected response.");
+            if (response.Content.Headers.ContentLength is long declared && (declared < 1 || declared > maximum))
+                throw new NativeExtensionFailure(400, "Repository response exceeds the allowed size.");
+            // The qualified subset intentionally rejects compressed encodings to avoid
+            // decompression amplification; JSON gzip/protobuf are not yet supported.
+            if (response.Content.Headers.ContentEncoding.Any(e => !e.Equals("identity", StringComparison.OrdinalIgnoreCase)))
+                throw new NativeExtensionFailure(400, "Compressed repository responses are not yet supported.");
+            await using var stream = await response.Content.ReadAsStreamAsync(timer.Token);
+            var buffer = ArrayPool<byte>.Shared.Rent(65536);
+            long length = 0;
+            try
+            {
+                while (true)
+                {
+                    var read = await stream.ReadAsync(buffer.AsMemory(), timer.Token);
+                    if (read == 0) break;
+                    length += read;
+                    if (length > maximum) throw new NativeExtensionFailure(400, "Repository response exceeds the allowed size.");
+                    await output.WriteAsync(buffer.AsMemory(0, read), timer.Token);
+                }
+                if (length == 0 || response.Content.Headers.ContentLength is long expected && expected != length)
+                    throw new NativeExtensionFailure(502, "Incomplete repository response.");
+            }
+            finally { ArrayPool<byte>.Shared.Return(buffer); }
+        }
+        catch (HttpRequestException) { throw new NativeExtensionFailure(502, "Repository connection, destination or TLS validation failed."); }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { throw new NativeExtensionFailure(502, "Repository request timed out."); }
+    }
+}

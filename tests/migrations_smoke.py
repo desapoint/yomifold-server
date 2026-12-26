@@ -12,7 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from foundation_smoke import Browser, LIBRARY_ROOTS, drop_chapter_availability_schema, drop_metadata_polling_schema, drop_published_cover_schema, drop_reading_summary_schema, drop_structure_source_schema, start_app, wait_for_server
+from foundation_smoke import Browser, LIBRARY_ROOTS, drop_chapter_availability_schema, drop_metadata_polling_schema, drop_native_extension_repository_schema, drop_published_cover_schema, drop_reading_summary_schema, drop_structure_source_schema, start_app, wait_for_server
 
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "src" / "MangaOrganizer.Server" / "Migrations"
@@ -694,12 +694,28 @@ def verify(app, fixture, previous_app=None):
             ("root_id", "BINARY"), ("relative_path", "NOCASE"),
             ("relative_path", "BINARY"), ("id", "BINARY")]
         database.execute("DROP INDEX library_file_path_order")
-        database.execute("DELETE FROM schema_migration WHERE name = '0116-file-path-pagination'")
+        drop_native_extension_repository_schema(database)
+        database.execute("DELETE FROM schema_migration WHERE version >= 116")
         database.commit()
     run_migrations(app, path_upgrade)
-    verified_snapshot(path_upgrade, len(installed) - 1, len(installed))
+    verified_snapshot(path_upgrade, 115, len(installed))
     with closing(sqlite3.connect(path_upgrade / "organizer.sqlite")) as database:
         assert database.execute("PRAGMA index_xinfo(library_file_path_order)").fetchall() == index
+        assert database.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert database.execute("PRAGMA foreign_key_check").fetchall() == []
+    repo_upgrade = fixture / "native-repo-upgrade"
+    repo_upgrade.mkdir()
+    with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
+          closing(sqlite3.connect(repo_upgrade / "organizer.sqlite")) as database):
+        source.backup(database)
+        drop_native_extension_repository_schema(database)
+        database.execute("DELETE FROM schema_migration WHERE version >= 117")
+        database.commit()
+    run_migrations(app, repo_upgrade)
+    verified_snapshot(repo_upgrade, 116, len(installed))
+    with closing(sqlite3.connect(repo_upgrade / "organizer.sqlite")) as database:
+        for table in ("native_extension_repository", "native_extension_catalog", "native_extension_installed", "native_extension_history"):
+            assert database.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
         assert database.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert database.execute("PRAGMA foreign_key_check").fetchall() == []
     verify_published_cover_upgrade(app, fresh, fixture / "published-cover", len(installed))

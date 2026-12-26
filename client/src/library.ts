@@ -183,6 +183,7 @@ export function versionsToolsHref(series?: SeriesLocation) {
 export function toolsLocation(path: string) {
   if (path === '/tools') return { module: 'home' as const };
   if (path === '/tools/metadata') return { module: 'metadata' as const };
+  if (path === '/tools/extensions') return { module: 'extensions' as const };
   if (path === '/tools/maintenance') return { module: 'maintenance' as const };
   const versions = /^\/tools\/(?:releases|versions)(?:\/([a-f0-9-]{36})\/([a-f0-9]{64}))?$/i.exec(path);
   if (versions) return { module: 'versions' as const, series: versions[1] && versions[2] ? { rootId: versions[1], seriesKey: versions[2] } : null };
