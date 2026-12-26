@@ -316,8 +316,32 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  verifier-sources:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      digest: ${{ steps.bundle.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: bundle
+        name: Verify pinned sources and assemble source-only archive
+        run: |
+          python3 packaging/apk-verifier/qualify_jdk.py sources
+          python3 packaging/apk-verifier/source_bundle.py source-output
+          echo "digest=$(sha256sum source-output/Yomifold-verifier-sources.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: native-verifier-source
+          path: source-output/Yomifold-verifier-sources.zip
+          compression-level: 0
+          if-no-files-found: error
+
   publish:
-    needs: [plan, native, docker]
+    needs: [plan, native, docker, verifier-sources]
     if: github.event_name == 'push' && needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -342,6 +366,12 @@ jobs:
           pattern: '{native,docker}-*'
           path: release-out
           merge-multiple: true
+      - name: Verify matching source delivery before publication
+        env:
+          EXPECTED: ${{ needs.verifier-sources.outputs.digest }}
+        run: |
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          echo "$EXPECTED  release-out/Yomifold-verifier-sources.zip" | sha256sum -c -
       - name: Publish the image and GitHub release
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin

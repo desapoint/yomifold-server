@@ -1,4 +1,4 @@
-"""Rehearse source delivery for the private verifier. No publishing or activation."""
+"""Assemble corresponding sources for the private verifier without executable payloads."""
 import hashlib
 import json
 from pathlib import Path

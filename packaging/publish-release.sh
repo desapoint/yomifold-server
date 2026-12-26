@@ -10,6 +10,7 @@ if existing=$(gh release view "$TAG" --json isDraft,tagName --jq '.isDraft' 2>/d
   exit 0
 fi
 
+test -s "$artifacts/Yomifold-verifier-sources.zip"
 refs=()
 for architecture in amd64 arm64; do
   docker load --input "$artifacts/MangaOrganizer-docker-$architecture.tar.gz"
@@ -64,6 +65,7 @@ if [[ $(wc -c < "$notes") -gt 120000 ]]; then
   printf '**Full changelog**\n\n[Read the complete changes](%s/releases/download/%s/CHANGELOG.md).\n\n[Install guide](%s/blob/%s/docs/INSTALL.md)\n' \
     "$repo_url" "$TAG" "$repo_url" "$GITHUB_SHA" > "$notes"
 fi
+printf '\n[Verifier source kit](%s/releases/download/%s/Yomifold-verifier-sources.zip) (sources only, no installation required).\n' "$repo_url" "$TAG" >> "$notes"
 (
   cd "$artifacts"
   assets=(*.zip *.tar.gz *.exe *.xml MangaOrganizer-release.json INSTALL.md)
