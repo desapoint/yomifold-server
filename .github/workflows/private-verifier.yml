@@ -8,6 +8,8 @@ on:
       - 'src/MangaOrganizer.Server/MangaOrganizer.Server.csproj'
       - 'tests/native_extension_repository_smoke.py'
       - 'tests/verifier_job.py'
+      - 'tests/WindowsProbe.java'
+      - 'tests/publication_evidence/AppContainerSmoke.cs'
       - 'tests/verifier_linux.py'
 permissions:
   contents: read
@@ -107,6 +109,30 @@ jobs:
           mkdir -p candidate/wwwroot
           cp -R candidate control
           echo altered >> control/apk-verifier/VerifyPackage.class
+      - name: Windows AppContainer access controls
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class SandboxSid {
+            [DllImport("userenv.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+            public static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
+          }
+          "@
+          $sid = [IntPtr]::Zero
+          if ([SandboxSid]::DeriveAppContainerSidFromAppContainerName("Yomifold.Verifier.Test", [ref]$sid) -ne 0) { throw "SID lookup failed" }
+          $identity = [System.Security.Principal.SecurityIdentifier]::new($sid).Value
+          Copy-Item -Recurse candidate/apk-verifier probe
+          & "./qualification-jdk/jdk-21.0.13.1+2/bin/javac.exe" -d probe tests/WindowsProbe.java
+          if ($LASTEXITCODE) { throw "Probe build failed" }
+          foreach ($path in @("probe", "candidate/apk-verifier", "control/apk-verifier")) {
+            icacls $path /grant "*${identity}:(OI)(CI)RX" /Q
+            if ($LASTEXITCODE) { throw "Failed to grant read-only verifier access" }
+          }
+          dotnet run --project tests/publication_evidence -- --appcontainer-probe probe
       - name: Windows job-object lifecycle
         if: runner.os == 'Windows'
         shell: pwsh
