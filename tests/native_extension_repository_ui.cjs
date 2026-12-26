@@ -13,7 +13,7 @@ fs.mkdirSync(output, { recursive: true });
 const fixture = JSON.parse(fs.readFileSync(path.join(fixtureDir, 'ready.json'), 'utf8'));
 const endpoint = `${fixture.baseUrl}/api/extensions`;
 const results = { mode, steps: [], consoleErrors: [], outsideBrowserRequests: [] };
-const browserOptions = { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, headless: true, args: ['--no-sandbox'] };
+const browserOptions = { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, headless: true, chromiumSandbox: true };
 function record(step, details = {}) {
   results.steps.push({ step, ...details });
   fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(results, null, 2));
