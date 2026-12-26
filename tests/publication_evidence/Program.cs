@@ -16,6 +16,16 @@ Console.WriteLine("Native repository public destination address matrix passed (n
 
 var githubIndex = new Uri("https://raw.githubusercontent.com/team/repository/branch/index.pb");
 var releaseUrl = "https://github.com/team/repository/releases/download/tag/package.apk";
+const string launcher = "https://cdn.jsdelivr.net/gh/team/repository-source@main/src/all/example/res/mipmap-xxxhdpi/ic_launcher.png";
+if (NativeExtensionIcons.Allowed(githubIndex, launcher.Replace("src/all/example", "core/src/main")) == null ||
+    NativeExtensionIcons.Allowed(githubIndex, launcher.Replace("src/all", "lib-multisrc")) == null ||
+    NativeExtensionIcons.Allowed(githubIndex, launcher) == null) throw new Exception("Launcher rejected");
+foreach (var unsafeIcon in new[] { launcher.Replace("/team/", "/other/"), launcher.Replace("-source", "-unexpected"),
+    launcher.Replace("https:", "http:"), launcher.Replace(".net/", ".net.example/"), launcher.Replace(".png", ".svg"),
+    launcher.Replace("/src/", "/other/"), launcher.Replace("cdn.", "user@cdn."), "https://localhost/image.png" })
+    if (NativeExtensionIcons.Allowed(githubIndex, unsafeIcon) != null) throw new Exception("Unsafe icon accepted");
+if (NativeExtensionIcons.Normalize("<svg/>"u8.ToArray()) != null || NativeExtensionIcons.Normalize(new byte[262145]) != null)
+    throw new Exception("Invalid image accepted");
 if (!NativeExtensionTransport.GitHubRelease(githubIndex, new Uri(releaseUrl))) throw new Exception("GitHub release rejected");
 foreach (var other in new[] { "https://github.com.evil.test/team/repository/releases/download/tag/package.apk",
     releaseUrl.Replace("team", "different"), releaseUrl.Replace("repository", "other"),

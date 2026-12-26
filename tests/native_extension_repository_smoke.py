@@ -226,6 +226,9 @@ class FixtureRepository:
                 self.responses[prefix + "/apk/" + name] = (body, "application/vnd.android.package-archive", 200)
             self.responses[prefix + "/apk/oversize.apk"] = (b"", "oversize-apk", 200)
             self.responses[prefix + "/apk/redirect.apk"] = ((self.origin + prefix + "/apk/v2.apk").encode(), "text/plain", 302)
+        import base64
+        self.responses["/icon/fixture.png"] = (base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), "image/png", 200)
         self.set_json("/modern.json", {
             "name": "Synthetic Modern", "badgeLabel": "Test only", "signingKey": self.signers["trusted"],
             "contact": {"website": self.origin, "discord": None}, "iconUrl": None, "extensionListUrl": None,
@@ -502,6 +505,16 @@ def run_tests(args, fixture, folder, media, local_file, password):
         assert not c.state("?query=no-match")["catalog"]
         assert not c.state("?language=ja")["catalog"]
         checks["legacyModernCatalogAndFilters"] = True
+        assert "/icon/fixture.png" not in fixture.requests
+        assert sum(x["hasIcon"] for x in state["catalog"]) == 1 and "iconUrl" not in json.dumps(state)
+        icon = f"{BASE}/repositories/{mid}/icons/{PACKAGE}"
+        Client(c.base).request(icon, (401,403))
+        c.request(f"{BASE}/repositories/{rid}/icons/{PACKAGE}", 204)
+        assert "/icon/fixture.png" not in fixture.requests
+        png = c.request(icon)
+        assert png.startswith(b"\x89PNG") and c.request(icon) == png
+        assert fixture.requests.count("/icon/fixture.png") == 1
+        checks["ownerOnlyLazyCachedIcons"] = True
         install(c, rid, fixture, 1, errors, signer="0"*64)
         installed(c)
         install(c, rid, fixture, 1)
@@ -531,6 +544,7 @@ def run_tests(args, fixture, folder, media, local_file, password):
         assert len(fixture.requests) == before, fixture.requests[before:]
         checks["ordinaryLibraryNoRepoNetwork"] = True
         c.write(f"/repositories/{mid}", method="DELETE")
+        c.request(icon, 204)
         install(c, rid, fixture, 1, errors)
         installed(c, 1)
         # Actual signed but wrong signer/metadata, tampered, redirect and version mismatches

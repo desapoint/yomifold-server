@@ -16,14 +16,25 @@ type Tab = typeof tabs[number]['value'];
 type InstallFilter = typeof installOptions[number]['value'];
 type Source = { id: string; name: string; language: string };
 type Repository = { id: string; url: string; name: string; signer: string; refreshedAt: string | null; status: string };
-type Entry = { repositoryId: string; packageName: string; name: string; versionCode: number; versionName: string;
+type Entry = { hasIcon?: boolean; repositoryId: string; packageName: string; name: string; versionCode: number; versionName: string;
   libraryVersion: string; signer: string; languages: string[]; sources: Source[]; installed: boolean; updateAvailable: boolean; compatible: boolean; catalogOnly?: boolean };
-type Stored = { repositoryId: string; repositoryUrl: string; packageName: string; name: string; versionCode: number;
+type Stored = { hasIcon?: boolean; repositoryId: string; repositoryUrl: string; packageName: string; name: string; versionCode: number;
   versionName: string; signer: string; sha256: string; sources: Source[]; state: string };
 type Snapshot = { enabled: boolean; lockedOff?: boolean; verificationAvailable: boolean; runtimeAvailable: boolean; status: string;
   repositories: Repository[]; catalog: Entry[]; installed: Stored[]; catalogTotal?: number; catalogTruncated?: boolean; catalogLanguages?: string[] };
 type Inspection = { url: string; name: string; signer: string; extensionCount: number };
 type Confirmation = { kind: 'install'; entry: Entry } | { kind: 'remove'; repository: Repository } | { kind: 'uninstall'; entry: Stored };
+
+function ExtensionIcon({ entry }: { entry: Entry | Stored }) {
+  const [loaded, setLoaded] = useState(false);
+  const src = `${endpoint}/repositories/${encodeURIComponent(entry.repositoryId)}/icons/${encodeURIComponent(entry.packageName)}`;
+  return <span aria-hidden="true" className="relative grid size-10 shrink-0 place-items-center rounded-lg bg-muted/10 text-muted">
+    {!loaded && <Package size={21} />}
+    {entry.hasIcon && <img src={src} alt="" width={40} height={40} loading="lazy" decoding="async" fetchPriority="low"
+      className={`absolute inset-0 size-10 rounded-lg object-contain ${loaded ? '' : 'opacity-0'}`}
+      onLoad={() => setLoaded(true)} onError={() => setLoaded(false)} />}
+  </span>;
+}
 
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 function languageLabel(value: string) {
@@ -294,7 +305,10 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
             return <li key={`${entry.repositoryId}:${entry.packageName}`} className="surface grid min-w-0 gap-3 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="grid min-w-0 flex-[1_1_15rem] gap-1">
-                  <strong className="text-base wrap-anywhere">{entry.name}</strong>
+                  <strong className="flex items-center gap-3 text-base wrap-anywhere">
+                    <ExtensionIcon key={repository?.refreshedAt} entry={entry} />
+                    {entry.name}
+                  </strong>
                   <code className="text-xs text-muted break-all">{entry.packageName}</code>
                   <span className="text-sm text-muted">Version {entry.versionName} · Library {entry.libraryVersion}{repository && ` · ${repository.name}`}</span>
                   <div className="flex flex-wrap items-center gap-2">
@@ -336,7 +350,10 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
             return <li key={entry.packageName} className="surface grid min-w-0 gap-3 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="grid min-w-0 flex-[1_1_15rem] gap-1">
-                  <strong className="text-base wrap-anywhere">{entry.name}</strong>
+                  <strong className="flex items-center gap-3 text-base wrap-anywhere">
+                    <ExtensionIcon key={repository?.refreshedAt} entry={entry} />
+                    {entry.name}
+                  </strong>
                   <code className="text-xs text-muted break-all">{entry.packageName}</code>
                   <span className="text-sm text-muted">Version {entry.versionName} · {repository?.name ?? 'Original repository removed'}</span>
                   {entry.state === 'verified-stored-runtime-unavailable' ? <span className="text-sm font-semibold text-positive">Verified and stored</span>
