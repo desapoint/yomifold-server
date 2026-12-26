@@ -47,7 +47,7 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
                 var classpath = root + Path.PathSeparator + Path.Combine(root, "apksig.jar");
                 await using var apk = File.OpenRead(path);
                 var digest = await RunAsync(PrivateApkTool.Java,
-                    ["-XX:-UsePerfData", "-XX:ActiveProcessorCount=2", "-Xmx256m", "-XX:MaxMetaspaceSize=64m",
+                    ["-XX:+DisableAttachMechanism", "-XX:+UseSerialGC", "-XX:-UsePerfData", "-XX:ActiveProcessorCount=2", "-Xmx256m", "-XX:MaxMetaspaceSize=64m",
                      "-XX:-CreateCoredumpOnCrash", "--disable-@files", "-cp", classpath, "VerifyPackage", signer,
                      entry.PackageName, entry.VersionCode.ToString(System.Globalization.CultureInfo.InvariantCulture), entry.VersionName],
                     token, apk);

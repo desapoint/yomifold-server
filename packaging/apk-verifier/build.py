@@ -1,5 +1,6 @@
 """Stage a private JRE 21, pinned apksig and verifier for a native qualification build."""
 import argparse
+import sys
 import hashlib
 from pathlib import Path
 import shutil
@@ -18,6 +19,10 @@ if 'JAVA_VERSION="21.' not in release:
     raise SystemExit("Expected a reviewed JDK 21")
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=False)
+if sys.platform == "linux":
+    subprocess.run(["cc", "-O2", "-fPIC", "-shared", "-Wl,-z,relro,-z,now", "-fstack-protector-strong",
+                    "-I", args.jdk / "include", "-I", args.jdk / "include/linux",
+                    Path(__file__).with_name("isolate-linux.c"), "-o", out / "isolate.so"], check=True)
 shutil.copyfile(args.apksig, out / "apksig.jar")
 shutil.copyfile(Path(__file__).with_name("Apache-2.0.txt"), out / "Apache-2.0.txt")
 with zipfile.ZipFile(out / "apksig.jar") as jar:

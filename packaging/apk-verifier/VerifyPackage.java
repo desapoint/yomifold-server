@@ -62,11 +62,37 @@ public final class VerifyPackage {
         require(root && app && feature && entry);
     }
 
+    private static native boolean restrictLinux();
+
+    private static void isolate() throws Exception {
+        if (System.getProperty("os.name").startsWith("Windows")) return;
+        require("Linux".equals(System.getProperty("os.name")));
+        System.load(java.nio.file.Path.of("isolate.so").toAbsolutePath().toString());
+        // Warm up trusted providers and open the pinned verifier JAR before locking down.
+        Class.forName("com.android.apksig.ApkVerifier");
+        java.security.Security.getProviders();
+        java.security.Signature.getInstance("SHA256withRSA").getProvider();
+        java.security.Signature.getInstance("SHA256withECDSA").getProvider();
+        java.security.cert.CertificateFactory.getInstance("X.509");
+        MessageDigest.getInstance("SHA-256");
+        require(restrictLinux());
+    }
+
     public static void main(String[] args) {
         try {
+            isolate();
             require(args.length == 4);
             int maximum = 50 * 1024 * 1024;
-            byte[] bytes = System.in.readNBytes(maximum + 1);
+            // Buffered System.in asks the pipe for bytes available via ioctl.
+            // Read directly so the sandbox can deny every device-control operation.
+            var input = new java.io.FileInputStream(java.io.FileDescriptor.in);
+            var buffer = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[16384];
+            for (int read; (read = input.read(chunk)) != -1;) {
+                require(read > 0 && read <= maximum - buffer.size());
+                buffer.write(chunk, 0, read);
+            }
+            byte[] bytes = buffer.toByteArray();
             require(bytes.length > 0 && bytes.length <= maximum);
             var source = DataSources.asDataSource(ByteBuffer.wrap(bytes));
             var result = new ApkVerifier.Builder(source).build().verify();
