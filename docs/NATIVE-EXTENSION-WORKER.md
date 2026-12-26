@@ -193,3 +193,7 @@ The Windows qualification workflow uses the self-contained executable, including
 Release CI assembles the pinned source kit independently of the server builds. Publication verifies the downloaded archive against the assembly job digest before pushing any images. GitHub Releases carries `Yomifold-verifier-sources.zip` alongside the packages and covers it in `SHA256SUMS.txt`. Verify the kit from the same tag and follow its SOURCES.md. Existing installations need no additional files.
 
 This step ships sources only. Keep the verifier out of public binaries until the release archive is verified and the exact target packages pass isolation, integrity and installed lifecycle checks. Storage approval never grants extension execution.
+
+## Linux packaging qualification
+
+The pull request job exercises native x64 and ARM64 self-contained apphosts after a tar round trip with synthetic signed fixtures and an altered verifier control. A disposable local image copies the framework-dependent candidate into the final ASP.NET stage from Dockerfile. It tests the child with the image's own app user, read-only root and no network or host mounts. The separate lifecycle test still runs the server in non-root Python containers. Neither test publishes a candidate or verifies a downloaded public release. Public builds remain unchanged.

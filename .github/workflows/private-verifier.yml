@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/private-verifier.yml'
+      - 'Dockerfile'
       - 'packaging/apk-verifier/**'
       - 'src/MangaOrganizer.Server/Extensions/**'
       - 'src/MangaOrganizer.Server/MangaOrganizer.Server.csproj'
@@ -186,3 +187,32 @@ jobs:
             python:3.12-bookworm python /suite.py --dotnet /dotnet/dotnet --server /app/MangaOrganizer.Server.dll \
             --unverified-server /control/MangaOrganizer.Server.dll --packaged-verifier --fixture-cache /fixtures \
             --android-jar /absent --tools /absent --out /tmp/test
+      - name: Exercise Linux self-contained archive after extraction
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          stage="$(realpath stage)"
+          dotnet restore src/MangaOrganizer.Server --locked-mode -p:SelfContained=true
+          dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release --self-contained \
+            "-p:PrivateApkVerifierDir=$stage" -o portable
+          mkdir -p portable/wwwroot extracted
+          python packaging/portable-manifest.py portable
+          tar -czf portable.tar.gz -C portable .
+          tar -xzf portable.tar.gz -C extracted
+          diff -r candidate/apk-verifier extracted/apk-verifier
+          python tests/verifier_linux.py extracted/apk-verifier fixtures
+          python tests/native_extension_repository_smoke.py --server extracted/MangaOrganizer.Server \
+            --dotnet "$(command -v dotnet)" --unverified-server control/MangaOrganizer.Server.dll \
+            --packaged-verifier --fixture-cache fixtures --android-jar /absent --tools /absent --out archive-test
+      - name: Test local candidate in the release runtime layer without publishing
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          grep -q '^FROM mcr.microsoft.com/dotnet/aspnet:' Dockerfile
+          {
+            echo 'FROM scratch AS publish'
+            echo 'COPY . /publish/'
+            sed -n '/^FROM mcr.microsoft.com\/dotnet\/aspnet:/,$p' Dockerfile
+          } | docker build -f - -t verifier-local:test candidate
+          test "$(docker image inspect --format '{{.Config.User}}' verifier-local:test)" = app
+          python tests/verifier_linux.py --image verifier-local:test fixtures
