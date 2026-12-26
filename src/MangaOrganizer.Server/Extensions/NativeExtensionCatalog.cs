@@ -8,7 +8,7 @@ internal sealed record NativeExtensionSource(string Id, string Name, string Lang
 internal sealed record NativeExtensionEntry(string PackageName, string Name, long VersionCode, string VersionName,
     string LibraryVersion, string ApkUrl, IReadOnlyList<NativeExtensionSource> Sources)
 {
-    internal bool Compatible => LibraryVersion is "1.3" or "1.4" or "1.5" or "1.6";
+    internal bool Compatible => ApkUrl.Length != 0 && LibraryVersion is ("1.3" or "1.4" or "1.5" or "1.6");
 }
 internal sealed record NativeExtensionInventory(string Url, string Name, string Signer, IReadOnlyList<NativeExtensionEntry> Entries);
 internal sealed class NativeExtensionCatalog(NativeExtensionTransport transport)
@@ -82,13 +82,13 @@ internal sealed class NativeExtensionCatalog(NativeExtensionTransport transport)
                 || number == 0 || !ids.Add(number))
                 throw new NativeExtensionFailure(400, "Invalid or duplicate source identity.");
             var lang = Text(item, legacy ? "lang" : "language", 24).ToLowerInvariant();
-            if (!Regex.IsMatch(lang, @"^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$", RegexOptions.CultureInvariant))
+            if (lang != "other" && !Regex.IsMatch(lang, @"^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$", RegexOptions.CultureInvariant))
                 throw new NativeExtensionFailure(400, "Unsupported source language identifier.");
             result.Add(new(number.ToString(CultureInfo.InvariantCulture), Text(item, "name"), lang));
         }
         return result;
     }
-    private static IReadOnlyList<NativeExtensionEntry> Entries(JsonElement list, Uri canonical, bool legacy)
+    private static IReadOnlyList<NativeExtensionEntry> Entries(JsonElement list, Uri canonical, bool legacy, bool protobuf = false)
     {
         if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > 5000)
             throw new NativeExtensionFailure(400, "Unsupported repository catalog or too many entries.");
@@ -117,7 +117,10 @@ internal sealed class NativeExtensionCatalog(NativeExtensionTransport transport)
             else
             {
                 library = Text(item, "extensionLib", 16);
-                apkUrl = NativeExtensionTransport.SameOriginUrl(canonical, Text(Field(item, "resources"), "apkUrl", 2048)).AbsoluteUri;
+                var url = NativeExtensionTransport.ParseUrl(Text(Field(item, "resources"), "apkUrl", 2048));
+                // Discard cross-origin download destinations entirely for protobuf catalogs.
+                apkUrl = NativeExtensionTransport.GitHubRelease(canonical, url) || NativeExtensionTransport.SameOrigin(canonical, url)
+                    ? url.AbsoluteUri : protobuf ? string.Empty : throw new NativeExtensionFailure(400, "Unsupported APK origin.");
             }
             var sources = Sources(Field(item, "sources"), legacy);
             totalSources += sources.Count;
@@ -131,7 +134,9 @@ internal sealed class NativeExtensionCatalog(NativeExtensionTransport transport)
     internal async Task<NativeExtensionInventory> ReadAsync(string? requested, CancellationToken cancellation)
     {
         var uri = NativeExtensionTransport.ParseUrl(requested);
-        using var first = Parse(await transport.ReadJsonAsync(uri, cancellation));
+        var bytes = await transport.ReadJsonAsync(uri, cancellation);
+        var protobuf = uri.AbsolutePath.EndsWith(".pb", StringComparison.OrdinalIgnoreCase);
+        using var first = Parse(protobuf ? NativeProtobufIndex.Decode(bytes) : bytes);
         if (first.RootElement.ValueKind == JsonValueKind.Array)
         {
             if (!uri.AbsolutePath.EndsWith("/index.min.json", StringComparison.Ordinal))
@@ -157,7 +162,7 @@ internal sealed class NativeExtensionCatalog(NativeExtensionTransport transport)
             using var external = Parse(await transport.ReadJsonAsync(index, cancellation));
             return new(uri.AbsoluteUri, name, signer, Entries(Field(external.RootElement, "extensions"), uri, false));
         }
-        return new(uri.AbsoluteUri, name, signer, Entries(Field(Field(first.RootElement, "extensionList"), "extensions"), uri, false));
+        return new(uri.AbsoluteUri, name, signer, Entries(Field(Field(first.RootElement, "extensionList"), "extensions"), uri, false, protobuf));
     }
     private static NativeExtensionInventory ReadLegacy(JsonElement metadata, JsonElement index, Uri canonical)
     {

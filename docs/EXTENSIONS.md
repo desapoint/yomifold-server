@@ -39,3 +39,15 @@ Published Suwayomi `v2.4.2373` used the same server JAR in the tested Linux bund
 ## Pass 22 companion and backup checks
 
 The same Suwayomi release installed an external synthetic APK and downloaded its chapter on Docker. Hosted Windows passed the upstream MSI install and uninstall fixture. Published and pinned Mihon codecs decoded the generated backup in JVM tests. Store installation, additional package versions, Android device restore and actual Unraid qualification retain their own acceptance checks. [Pass 22 results](source-audit/PASS22.md)
+
+## Native catalogs and owner opt-in
+
+Open **Tools → Extensions → Enable manager** as the owner. No environment variable or restart is needed. **Disable manager** hides the catalog without removing trusted repositories or installed packages. The server stores the choice in SQLite. An explicit server configuration of `YOMIFOLD_NATIVE_REPOSITORIES_ENABLED=0` locks the setting off. A value of 1 supplies the initial default until the owner saves a preference.
+
+Choose **Add repository**, supply the exact public HTTPS index URL, and inspect it. Check the displayed signer fingerprint independently before trusting it. The catalog supports JSON and embedded raw or gzip-compressed .pb files. Search runs across the full saved catalog before the 1,000-result display cap. This is repository management only. Stock Windows and Docker packages still lack a bundled verifier and runtime.
+
+The protobuf reader follows the field numbers in [Mihon NetworkExtensionStore at 2c212212](https://github.com/mihonapp/mihon/blob/2c2122124d5d33981833919a424ca022a1afdfce/data/src/main/java/mihon/data/extension/model/NetworkExtensionStore.kt). It bounds input, expanded bytes and normalized catalog size separately at 16 MiB, checks integrity and limits counts, and keeps signed 64-bit source IDs exact. External protobuf lists and HTTP content encodings are unsupported. An unapproved external APK location in a protobuf listing is discarded and displayed as catalog only.
+
+APK requests normally stay on the index origin. An HTTPS raw.githubusercontent.com index can also reference a github.com release APK from the same owner and repository on the default port. Only that release URL can return one 302 to the release-assets.githubusercontent.com production asset path. Both requests use separately validated public addresses and TLS under one deadline, with no proxy, cookies or automatic redirects. The temporary query is never saved to the catalog. Download limits, signer checks and manifest validation still apply.
+
+Chromium on Windows and a non-root Linux Docker test instance inspected and added the public Keiyoushi index on 2026-12-26. The snapshot contained 1,777 entries and search found an entry beyond the first 1,000. Only metadata and a release HEAD request were used. Signed installation was tested separately against an isolated synthetic protobuf repository. This does not verify an end-to-end GitHub APK installation or real source execution.

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Net;
+using System.Text.RegularExpressions;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -44,6 +45,33 @@ internal sealed class NativeExtensionTransport
 
     internal static bool SameOrigin(Uri first, Uri second) =>
         first.Scheme == second.Scheme && first.IdnHost.Equals(second.IdnHost, StringComparison.OrdinalIgnoreCase) && first.Port == second.Port;
+
+    internal static bool GitHubRelease(Uri index, Uri asset)
+    {
+        if (index.Scheme != "https" || asset.Scheme != "https" || !index.IsDefaultPort || !asset.IsDefaultPort ||
+            index.Host != "raw.githubusercontent.com" || asset.Host != "github.com" ||
+            asset.UserInfo.Length != 0 || asset.Query.Length != 0 || asset.Fragment.Length != 0)
+            return false;
+        var source = index.AbsolutePath.Split('/');
+        var target = asset.AbsolutePath.Split('/');
+        return source.Length >= 5 && target.Length == 7 &&
+            Regex.IsMatch(source[1], "^[A-Za-z0-9-]+$") && Regex.IsMatch(source[2], "^[A-Za-z0-9_.-]+$") &&
+            source[1].Equals(target[1], StringComparison.OrdinalIgnoreCase) &&
+            source[2].Equals(target[2], StringComparison.OrdinalIgnoreCase) &&
+            target[3] == "releases" && target[4] == "download" &&
+            Regex.IsMatch(target[5], "^[A-Za-z0-9_.+-]+$") &&
+            Regex.IsMatch(target[6], @"^[A-Za-z0-9_.+-]+\.apk$");
+    }
+
+    internal static Uri ReleaseRedirect(Uri? location)
+    {
+        if (location is not { IsAbsoluteUri: true } || location.Scheme != "https" || !location.IsDefaultPort ||
+            location.Host != "release-assets.githubusercontent.com" || location.UserInfo.Length != 0 ||
+            location.Fragment.Length != 0 || location.OriginalString.Length > 8192 ||
+            !Regex.IsMatch(location.AbsolutePath, @"^/github-production-release-asset/[0-9]+/[A-Fa-f0-9-]+$"))
+            throw new NativeExtensionFailure(502, "Unexpected GitHub release asset destination.");
+        return location;
+    }
 
     internal static Uri SameOriginUrl(Uri origin, string value)
     {
@@ -130,20 +158,30 @@ internal sealed class NativeExtensionTransport
         return stream.ToArray();
     }
 
-    internal async Task FetchAsync(Uri uri, Stream output, long maximum, TimeSpan timeout, CancellationToken cancellation)
+    internal async Task FetchAsync(Uri uri, Stream output, long maximum, TimeSpan timeout, CancellationToken cancellation, Uri? apkIndex = null)
     {
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timer.CancelAfter(timeout);
         using var client = CreateClient(uri);
         try
         {
-            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timer.Token);
+            var github = apkIndex != null && GitHubRelease(apkIndex, uri);
+            if (apkIndex != null && !github && !SameOrigin(apkIndex, uri))
+                throw new NativeExtensionFailure(400, "APK destination is outside this repository.");
+            using var first = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timer.Token);
+            var redirect = github && first.StatusCode == HttpStatusCode.Found
+                ? ReleaseRedirect(first.Headers.Location) : null;
+            // One pinned hop, sharing the original timeout. Never persist the signed query.
+            using var assetClient = redirect == null ? null : CreateClient(redirect);
+            using var asset = assetClient == null ? null :
+                await assetClient.GetAsync(redirect!, HttpCompletionOption.ResponseHeadersRead, timer.Token);
+            var response = asset ?? first;
             if (response.StatusCode != HttpStatusCode.OK)
                 throw new NativeExtensionFailure(502, "Repository returned an unavailable or redirected response.");
             if (response.Content.Headers.ContentLength is long declared && (declared < 1 || declared > maximum))
                 throw new NativeExtensionFailure(400, "Repository response exceeds the allowed size.");
             // The qualified subset intentionally rejects compressed encodings to avoid
-            // decompression amplification; JSON gzip/protobuf are not yet supported.
+            // decompression amplification; file-level gzip is bounded separately for .pb indexes.
             if (response.Content.Headers.ContentEncoding.Any(e => !e.Equals("identity", StringComparison.OrdinalIgnoreCase)))
                 throw new NativeExtensionFailure(400, "Compressed repository responses are not yet supported.");
             await using var stream = await response.Content.ReadAsStreamAsync(timer.Token);

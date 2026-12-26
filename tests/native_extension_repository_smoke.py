@@ -7,6 +7,7 @@ Java, an ECJ compiler, openssl, Python and actual Debug Yomifold build.
 """
 import argparse
 import contextlib
+import gzip
 import hashlib
 import http.cookiejar
 import http.server
@@ -283,9 +284,11 @@ def host(args, fixture, folder, media, password, name, *, enabled=True, mode="De
     env.update(ASPNETCORE_URLS=url, ASPNETCORE_ENVIRONMENT=mode,
                ASPNETCORE_STATICWEBASSETS=str(folder / "unused-source-static-assets.json"), MANGA_ORGANIZER_DATA_DIR=str(data),
                MANGA_ORGANIZER_BOOTSTRAP_PASSWORD=password, MANGA_ORGANIZER_LIBRARY_ROOTS__0=str(media),
-               YOMIFOLD_NATIVE_REPOSITORIES_ENABLED=str(int(enabled)),
+               YOMIFOLD_NATIVE_REPOSITORIES_ENABLED=str(int(bool(enabled))),
                YOMIFOLD_EXTENSION_FIXTURE_ORIGIN=fixture.origin,
                YOMIFOLD_EXTENSION_FIXTURE_CA_SHA256=cert_pin or fixture.cert_sha256)
+    if enabled is None:
+        del env["YOMIFOLD_NATIVE_REPOSITORIES_ENABLED"]
     if verifier:
         env["YOMIFOLD_APKSIGNER_PATH"] = str((args.tools / "apksigner").resolve())
         env["YOMIFOLD_AAPT2_PATH"] = str((args.tools / "aapt2").resolve())
@@ -366,6 +369,22 @@ class CheckpointChecks(dict):
         temporary.replace(checkpoint)
         print("PASS", key, value, flush=True)
 
+def protobuf_fixture(fixture):
+    def varint(n):
+        return bytes([n]) if n < 128 else bytes([(n & 127) | 128]) + varint(n >> 7)
+    def field(tag, value):
+        if isinstance(value, int):
+            return varint(tag << 3) + varint(value)
+        if isinstance(value, str):
+            value = value.encode()
+        return varint(tag << 3 | 2) + varint(len(value)) + value
+    entry = (field(1, "Synthetic protobuf") + field(2, PACKAGE) +
+             field(3, field(1, fixture.origin + "/apk/v1.apk")) +
+             field(4, "1.4") + field(5, 1) + field(6, "1.4.1"))
+    for source_id, lang in zip(SOURCE_IDS, ("en", "other")):
+        entry += field(8, field(1, int(source_id)) + field(2, "Test") + field(3, lang))
+    return field(1, "Synthetic Store") + field(3, fixture.signers["trusted"]) + field(101, field(1, entry))
+
 def run_tests(args, fixture, folder, media, local_file, password):
     checks = CheckpointChecks(args, folder, fixture)
     errors = (400, 409, 422, 502, 503)
@@ -374,7 +393,38 @@ def run_tests(args, fixture, folder, media, local_file, password):
         c.login(password)
         assert not c.state()["enabled"] and not c.state()["runtimeAvailable"]
         c.write("/repositories/inspect", {"url": fixture.origin + "/repo.json"}, status=403)
+        c.write("/settings", {"enabled": True}, status=403)
         checks["defaultDisabled"] = True
+    isolated = folder / "protobuf-test"
+    isolated.mkdir()
+    with host(args, fixture, isolated, media, password, "owner", enabled=None) as c:
+        c.login(password)
+        assert not c.state()["enabled"]
+        c.request(BASE + "/settings", 400, method="POST", payload={"enabled":True})
+        c.write("/settings", {"enabled":True})
+        index = protobuf_fixture(fixture)
+        zipped = gzip.compress(index)
+        for body in (index[:-1], index + index, zipped[:-4], bytes([255])*14, zipped[:-4]+(17000000).to_bytes(4,"little")):
+            fixture.responses["/bad.pb"] = (body, "application/octet-stream", 200)
+            c.write("/repositories/inspect", {"url":fixture.origin + "/bad.pb"}, status=400)
+        fixture.responses["/raw.pb"] = (index, "application/octet-stream", 200)
+        assert c.write("/repositories/inspect", {"url":fixture.origin + "/raw.pb"})["extensionCount"] == 1
+        fixture.responses["/index.pb"] = (zipped, "application/octet-stream", 200)
+        proto_id = inspect_and_add(c, fixture, "/index.pb")
+        install(c, proto_id, fixture, 1)
+        installed(c, 1)
+        c.write("/settings", {"enabled":False})
+        assert not c.state()["enabled"]
+        c.write("/repositories/inspect", {"url":fixture.origin + "/index.pb"}, status=403)
+    with host(args, fixture, isolated, media, password, "restart", enabled=None) as c:
+        c.login(password)
+        assert not c.state()["enabled"]
+        c.write("/settings", {"enabled":True})
+        installed(c, 1)
+    with host(args, fixture, isolated, media, password, "enabled-restart", enabled=None) as c:
+        c.login(password)
+        assert c.state()["enabled"] and c.state()["catalog"][0]["compatible"]
+        checks["ownerOptInAndSignedProtobufRestart"] = True
     with host(args, fixture, folder, media, password, "production-loopback-denied", mode="Production") as c:
         c.login(password)
         c.write("/repositories/inspect", {"url": fixture.origin + "/repo.json"}, status=errors)
@@ -599,7 +649,7 @@ def main():
     local_file = media_fixture(media)
     try:
         if args.serve:
-            with host(args, fixture, args.out, media, password, "browser-host", verifier=not args.serve_no_verifier, enabled=not args.serve_disabled) as c:
+            with host(args, fixture, args.out, media, password, "browser-host", verifier=not args.serve_no_verifier, enabled=None if args.serve_disabled else True) as c:
                 (args.out / "ready.json").write_text(json.dumps({"baseUrl": c.base, "repositoryUrl": fixture.origin + "/repo.json",
                     "signer": fixture.signers["trusted"], "password": password, "packageName": PACKAGE,
                     "modernUrl": fixture.origin + "/modern.json", "sourceIds": SOURCE_IDS}, indent=2))

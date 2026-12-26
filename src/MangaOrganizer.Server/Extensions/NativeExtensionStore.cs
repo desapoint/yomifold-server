@@ -10,10 +10,10 @@ internal sealed record NativeStoredExtension(string RepositoryId, string Reposit
     string InstalledAt, string State);
 internal sealed record NativeCatalogItem(string RepositoryId, string PackageName, string Name, long VersionCode,
     string VersionName, string LibraryVersion, string Signer, IReadOnlyList<string> Languages, IReadOnlyList<NativeExtensionSource> Sources,
-    bool Installed, bool UpdateAvailable, bool Compatible);
+    bool Installed, bool UpdateAvailable, bool Compatible, bool CatalogOnly);
 internal sealed record NativeRepositorySnapshot(bool Enabled, bool VerificationAvailable, bool RuntimeAvailable, string Status,
     IReadOnlyList<NativeRepository> Repositories, IReadOnlyList<NativeCatalogItem> Catalog, IReadOnlyList<NativeStoredExtension> Installed,
-    int CatalogTotal, bool CatalogTruncated, IReadOnlyList<string> CatalogLanguages);
+    int CatalogTotal, bool CatalogTruncated, IReadOnlyList<string> CatalogLanguages, bool LockedOff = false);
 
 internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration config, IWebHostEnvironment environment)
 {
@@ -24,7 +24,33 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const string Stored = "verified-stored-runtime-unavailable";
     private const int CatalogLimit = 1000;
-    internal bool Enabled { get; } = config["YOMIFOLD_NATIVE_REPOSITORIES_ENABLED"] == "1";
+    private readonly string? configured = config["YOMIFOLD_NATIVE_REPOSITORIES_ENABLED"];
+    private bool LockedOff => configured is not (null or "" or "1");
+    private bool Enabled
+    {
+        get
+        {
+            if (LockedOff) return false;
+            using var db = Open();
+            using var command = Command(db, null, "SELECT enabled FROM native_extension_settings WHERE singleton=1");
+            return command.ExecuteScalar() is long value ? value == 1 : configured == "1";
+        }
+    }
+
+    internal async Task SetEnabledAsync(bool enabled, CancellationToken token)
+    {
+        if (LockedOff) throw new NativeExtensionFailure(403, "Repository manager disabled by server configuration.");
+        if (!await mutation.WaitAsync(0, token)) throw new NativeExtensionFailure(409, "Another extension repository operation is running.");
+        try
+        {
+            using var db = Open();
+            Execute(db, null, """
+                INSERT INTO native_extension_settings(singleton,enabled) VALUES(1,$enabled)
+                ON CONFLICT(singleton) DO UPDATE SET enabled=excluded.enabled
+                """, ("$enabled", enabled ? 1 : 0));
+        }
+        finally { mutation.Release(); }
+    }
 
     private SqliteConnection Open()
     {
@@ -63,7 +89,7 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
 
     internal NativeRepositorySnapshot Snapshot(string? query, string? language, bool? installedFilter)
     {
-        if (!Enabled) return new(false, false, false, "Native extension repositories are experimental and disabled.", [], [], [], 0, false, []);
+        if (!Enabled) return new(false, false, false, "Native extension repositories are experimental and disabled.", [], [], [], 0, false, [], LockedOff);
         if (query?.Length > 256 || language?.Length > 24) throw new NativeExtensionFailure(400, "Search filter is too long.");
         query = query?.Trim(); language = language?.Trim();
         using var db = Open();
@@ -106,7 +132,7 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
                 total++;
                 if (catalog.Count >= CatalogLimit) continue;
                 catalog.Add(new(id, entry.PackageName, entry.Name, entry.VersionCode, entry.VersionName, entry.LibraryVersion,
-                    signer, languages, entry.Sources, same, same && entry.VersionCode > prior!.VersionCode, entry.Compatible && (!has || same)));
+                    signer, languages, entry.Sources, same, same && entry.VersionCode > prior!.VersionCode, entry.Compatible && (!has || same), entry.ApkUrl.Length == 0));
             }
         return new(true, verifier.Available, false, verifier.Available
             ? "Experimental repositories and verified APK storage only. Source identities are declared by the repository; execution is unavailable."
@@ -120,9 +146,8 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
     }
     private async Task<T> MutateAsync<T>(Func<Task<T>> action, CancellationToken token)
     {
-        RequireEnabled();
         if (!await mutation.WaitAsync(0, token)) throw new NativeExtensionFailure(409, "Another extension repository operation is running.");
-        try { return await action(); }
+        try { RequireEnabled(); return await action(); }
         finally { mutation.Release(); }
     }
     private NativeRepository? FindRepository(SqliteConnection db, string id)
@@ -295,11 +320,11 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
             string? newHash = null; var committed = false;
             try
             {
-                var apk = NativeExtensionTransport.SameOriginUrl(new Uri(repo.Url), entry.ApkUrl);
+                var apk = NativeExtensionTransport.ParseUrl(entry.ApkUrl);
                 await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous))
                 {
                     if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                    await transport.FetchAsync(apk, file, 50L * 1024 * 1024, TimeSpan.FromSeconds(60), token);
+                    await transport.FetchAsync(apk, file, 50L * 1024 * 1024, TimeSpan.FromSeconds(60), token, new Uri(repo.Url));
                     file.Flush(flushToDisk: true);
                 }
                 newHash = await verifier.VerifyAsync(temporary, entry, signer, token);
