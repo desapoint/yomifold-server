@@ -105,11 +105,16 @@ static int limit_resources(void)
     // RLIMIT_AS prevents growth but does not revoke existing reservations.
     FILE *stats = fopen("/proc/self/statm", "r");
     if (!stats) return 0;
-    unsigned long pages;
-    int fields = fscanf(stats, "%lu", &pages);
+    // Avoid the C23 scanf ABI on older glibc container images.
+    unsigned long pages = 0;
+    int c;
+    while ((c = fgetc(stats)) >= '0' && c <= '9') {
+        if (pages > (ULONG_MAX - 9) / 10) { fclose(stats); return 0; }
+        pages = pages * 10 + (unsigned long)(c - '0');
+    }
     fclose(stats);
     long size = sysconf(_SC_PAGESIZE);
-    if (fields != 1 || size <= 0 || pages >= bytes / (unsigned long)size) return 0;
+    if (c != ' ' || !pages || size <= 0 || pages >= bytes / (unsigned long)size) return 0;
     // Check denial without committing or touching any memory.
     return mmap(NULL, bytes + 1, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == MAP_FAILED &&
            errno == ENOMEM;
