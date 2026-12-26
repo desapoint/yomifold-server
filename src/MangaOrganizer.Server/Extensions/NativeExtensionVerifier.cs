@@ -6,14 +6,12 @@ using System.Text.RegularExpressions;
 
 namespace MangaOrganizer.Server;
 
-// This is signed-artifact storage qualification, not a worker launcher. The
-// official developer-installed verifier is used only on explicitly enabled Linux
-// hosts; no runtime, APK execution, JRE, or Android SDK is shipped in this slice.
+// Signed storage only. A packaged build never falls back to a different verifier.
 internal sealed class NativeExtensionVerifier(IConfiguration config)
 {
     private readonly string? apksigner = TrustedTool(config["YOMIFOLD_APKSIGNER_PATH"]);
     private readonly string? aapt2 = TrustedTool(config["YOMIFOLD_AAPT2_PATH"]);
-    internal bool Available => OperatingSystem.IsLinux() && apksigner is not null && aapt2 is not null;
+    internal bool Available => PrivateApkTool.Packaged ? PrivateApkTool.Available : OperatingSystem.IsLinux() && apksigner is not null && aapt2 is not null;
     private static string? TrustedTool(string? value) =>
         !string.IsNullOrWhiteSpace(value) && Path.IsPathFullyQualified(value) && File.Exists(value) ? Path.GetFullPath(value) : null;
 
@@ -34,11 +32,29 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
                         name.Split('/').Any(p => p is "." or "..") || !names.Add(name) ||
                         (file.ExternalAttributes >> 16 & 0xf000) == 0xa000 || name.StartsWith("lib/", StringComparison.Ordinal))
                         throw new NativeExtensionFailure(400, "Unsupported APK paths or native libraries.");
+                    if (name == "AndroidManifest.xml" && file.Length > 1024 * 1024)
+                        throw new NativeExtensionFailure(400, "APK manifest exceeds the verification limit.");
                     uncompressed = checked(uncompressed + file.Length);
                     if (uncompressed > 200L * 1024 * 1024) throw new NativeExtensionFailure(400, "APK expanded size exceeds limit.");
                 }
                 if (!names.Contains("AndroidManifest.xml") || !names.Contains("classes.dex"))
                     throw new NativeExtensionFailure(400, "APK manifest or DEX is missing.");
+            }
+            if (PrivateApkTool.Packaged)
+            {
+                if (!PrivateApkTool.Check()) throw new NativeExtensionFailure(409, "Private verifier integrity check failed.");
+                var root = PrivateApkTool.Root;
+                var classpath = root + Path.PathSeparator + Path.Combine(root, "apksig.jar");
+                await using var apk = File.OpenRead(path);
+                var digest = await RunAsync(PrivateApkTool.Java,
+                    ["-XX:-UsePerfData", "-XX:ActiveProcessorCount=2", "-Xmx256m", "-XX:MaxMetaspaceSize=64m",
+                     "-XX:-CreateCoredumpOnCrash", "--disable-@files", "-cp", classpath, "VerifyPackage", signer,
+                     entry.PackageName, entry.VersionCode.ToString(System.Globalization.CultureInfo.InvariantCulture), entry.VersionName],
+                    token, apk);
+                apk.Position = 0;
+                var current = Convert.ToHexString(await SHA256.HashDataAsync(apk, token)).ToLowerInvariant();
+                if (digest != current) throw new NativeExtensionFailure(400, "Verified APK content changed.");
+                return current;
             }
             var raw = await RunAsync(apksigner!, ["verify", "--verbose", "--print-certs", path], token);
             var fingerprints = Regex.Matches(raw, @"Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})")
@@ -65,24 +81,36 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
         catch (InvalidDataException) { throw new NativeExtensionFailure(400, "Invalid APK archive."); }
         catch (OverflowException) { throw new NativeExtensionFailure(400, "APK expanded size exceeds limit."); }
     }
-    private static async Task<string> RunAsync(string path, string[] arguments, CancellationToken token)
+    private static async Task<string> RunAsync(string path, string[] arguments, CancellationToken token, Stream? apk = null)
     {
-        var start = new ProcessStartInfo(path) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+        var start = new ProcessStartInfo(path) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         start.Environment.Clear();
         start.Environment["PATH"] = "/usr/bin:/bin";
         start.Environment["LANG"] = "C.UTF-8";
-        start.Environment["JAVA_TOOL_OPTIONS"] = "-Xmx256m -XX:ActiveProcessorCount=2";
+        if (apk == null) start.Environment["JAVA_TOOL_OPTIONS"] = "-Xmx256m -XX:ActiveProcessorCount=2";
+        else
+        {
+            start.WorkingDirectory = PrivateApkTool.Root;
+            if (OperatingSystem.IsWindows()) start.Environment["SystemRoot"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        }
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(token);
         timer.CancelAfter(TimeSpan.FromSeconds(25));
         try
         {
             using var child = Process.Start(start) ?? throw new NativeExtensionFailure(409, "APK verifier could not start.");
-            child.StandardInput.Close();
             try
             {
+                // Assign before writing any untrusted bytes. Failed assignment leaves stdin empty.
+                using var job = apk != null && OperatingSystem.IsWindows() ? VerifierJob.Restrict(child) : null;
                 var stdout = ReadBounded(child.StandardOutput, timer.Token);
                 var stderr = ReadBounded(child.StandardError, timer.Token);
+                if (apk != null)
+                {
+                    try { await apk.CopyToAsync(child.StandardInput.BaseStream, timer.Token); }
+                    catch (IOException) { throw new NativeExtensionFailure(400, "Verifier rejected the APK input."); }
+                }
+                child.StandardInput.Close();
                 var exit = child.WaitForExitAsync(timer.Token);
                 var first = await Task.WhenAny(stdout, stderr, exit);
                 await first;

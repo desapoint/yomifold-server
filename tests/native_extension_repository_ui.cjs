@@ -79,6 +79,12 @@ async function setVariant(value) {
       button('Sign in').click()]);
     await page.getByRole('heading', { name: 'Native extension manager' }).waitFor();
     await page.getByText('No repositories yet', { exact: true }).waitFor();
+    if (fixture.enableInUi && mode !== 'disabled') {
+      assert.equal((await snapshot()).enabled, false);
+      await clickWrite(button('Enable manager'), 'POST', '/settings');
+      await button('Disable manager').waitFor();
+      record('Enabled private verifier build via owner UI without environment settings');
+    }
     const original = await snapshot();
     assert.equal(original.enabled, mode !== 'disabled');
     assert.equal(original.verificationAvailable, mode === 'lifecycle');

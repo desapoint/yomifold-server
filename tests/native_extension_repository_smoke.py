@@ -8,6 +8,7 @@ Java, an ECJ compiler, openssl, Python and actual Debug Yomifold build.
 import argparse
 import contextlib
 import gzip
+import io
 import hashlib
 import http.cookiejar
 import http.server
@@ -105,6 +106,28 @@ def build_apks(args, folder):
     shutil.rmtree(folder)
     return artifacts, signers
 
+def resource_fixtures():
+    # Small generated archives exercise production limits without large downloads.
+    cases = {}
+    for kind in ("truncated", "manifest-limit", "entry-limit", "path-limit", "expanded-limit"):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr("AndroidManifest.xml", b"x" * (1048577 if kind == "manifest-limit" else 100))
+            z.writestr("classes.dex", b"dummy")
+            if kind == "entry-limit":
+                for i in range(4095):
+                    z.writestr(f"assets/{i}", b"")
+            elif kind == "path-limit":
+                z.writestr("assets/" + "x" * 512, b"")
+            elif kind == "expanded-limit":
+                chunk = bytes(1024 * 1024)
+                for i in range(201):
+                    z.writestr(f"assets/{i}", chunk)
+        body = buffer.getvalue()
+        assert len(body) < 512 * 1024
+        cases[kind] = body[:-12] if kind == "truncated" else body
+    return cases
+
 class FixtureRepository:
     def __init__(self, args, folder):
         cache = getattr(args, "fixture_cache", None)
@@ -121,6 +144,7 @@ class FixtureRepository:
                     (cache / name).write_bytes(data)
                 (cache / "public-fixture.json").write_text(json.dumps({"signers": self.signers,
                     "digests": {name: sha(data) for name, data in self.artifacts.items()}}, indent=2))
+        self.invalid = resource_fixtures()
         self.key = folder / "tls-key.pem"
         self.cert = folder / "tls-cert.pem"
         command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
@@ -188,6 +212,9 @@ class FixtureRepository:
             "unsigned": (2, "1.4.2", "unsigned.apk"), "unsupported": (3, "9.9.3", "unsupported.apk"),
             "redirect-apk": (2, "1.4.2", "redirect.apk"), "oversize-apk": (2, "1.4.2", "oversize.apk"), "outside-apk": (2, "1.4.2", "../outside.apk"),
         }.get(variant, (1, "1.4.1", "v1.apk"))
+        if variant in self.invalid:
+            code, version, filename = 2, "1.4.2", "resource.apk"
+            self.responses["/apk/resource.apk"] = (self.invalid[variant], "application/octet-stream", 200)
         entries = [{"name": "Tachiyomi: Synthetic multilingual", "pkg": PACKAGE, "apk": filename,
                     "lang": "all", "code": code, "version": version, "nsfw": 0, "sources": self.legacy_sources()}]
         signer = self.signers["other"] if variant == "changed-signer" else self.signers["trusted"]
@@ -292,11 +319,12 @@ def host(args, fixture, folder, media, password, name, *, enabled=True, mode="De
                YOMIFOLD_EXTENSION_FIXTURE_CA_SHA256=cert_pin or fixture.cert_sha256)
     if enabled is None:
         del env["YOMIFOLD_NATIVE_REPOSITORIES_ENABLED"]
-    if verifier:
+    if verifier and not args.packaged_verifier:
         env["YOMIFOLD_APKSIGNER_PATH"] = str((args.tools / "apksigner").resolve())
         env["YOMIFOLD_AAPT2_PATH"] = str((args.tools / "aapt2").resolve())
     with (folder / (name + ".log")).open("wb") as log:
-        proc = subprocess.Popen([str(args.dotnet.resolve()), str(args.server.resolve())], cwd=args.server.resolve().parent,
+        binary = args.unverified_server if not verifier and args.packaged_verifier else args.server
+        proc = subprocess.Popen([str(args.dotnet.resolve()), str(binary.resolve())], cwd=binary.resolve().parent,
                                 env=env, stdout=log, stderr=log)
         try:
             client = Client(url)
@@ -529,6 +557,17 @@ def run_tests(args, fixture, folder, media, local_file, password):
             assert file_sha(artifact_folder / (first["sha256"] + ".apk")) == first["sha256"], name
             assert [p.name for p in artifact_folder.glob("*.apk")] == [first["sha256"]+".apk"], name
         checks["invalidArtifactsPreserveInstallation"] = True
+        bounded = {}
+        for name in fixture.invalid:
+            fixture.update(name)
+            c.write(f"/repositories/{rid}/refresh")
+            started = time.monotonic()
+            install(c, rid, fixture, 2, 400)
+            elapsed = time.monotonic() - started
+            assert elapsed < 10 and installed(c, 1)["sha256"] == first["sha256"], name
+            assert not list(artifact_folder.glob("*.part")), name
+            bounded[name] = round(elapsed * 1000, 1)
+        checks["malformedAndResourceRejectionsMs"] = bounded
         fixture.update("unsupported")
         c.write(f"/repositories/{rid}/refresh")
         item = c.state()["catalog"][0]
@@ -647,12 +686,16 @@ def main():
     p.add_argument("--ecj", type=Path)
     p.add_argument("--fixture-cache", type=Path, help="Optional disposable cache of public signed synthetic APK bytes and signer fingerprints only; no keys.")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--packaged-verifier", action="store_true", help="Test the private verifier without tool environment settings.")
+    p.add_argument("--unverified-server", type=Path, help="Isolated negative-control build without a usable verifier.")
     p.add_argument("--serve", action="store_true", help="Hold disposable real server + TLS repo for browser test. stop file ends session.")
     p.add_argument("--serve-no-verifier", action="store_true", help="Use --serve with official verifier unavailable.")
     p.add_argument("--serve-disabled", action="store_true", help="Use --serve with experimental repository manager disabled.")
     args = p.parse_args()
     if (args.serve_no_verifier or args.serve_disabled) and not args.serve:
         p.error("--serve-no-verifier/--serve-disabled require --serve")
+    if args.packaged_verifier and (not args.serve or args.serve_no_verifier) and not args.unverified_server:
+        p.error("--packaged-verifier requires --unverified-server for the unavailable-verifier control")
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=False)
     password = "Synthetic fixture " + secrets.token_hex(16)
@@ -663,8 +706,8 @@ def main():
     local_file = media_fixture(media)
     try:
         if args.serve:
-            with host(args, fixture, args.out, media, password, "browser-host", verifier=not args.serve_no_verifier, enabled=None if args.serve_disabled else True) as c:
-                (args.out / "ready.json").write_text(json.dumps({"baseUrl": c.base, "repositoryUrl": fixture.origin + "/repo.json",
+            with host(args, fixture, args.out, media, password, "browser-host", verifier=not args.serve_no_verifier, enabled=None if args.serve_disabled or args.packaged_verifier else True) as c:
+                (args.out / "ready.json").write_text(json.dumps({"enableInUi": args.packaged_verifier, "baseUrl": c.base, "repositoryUrl": fixture.origin + "/repo.json",
                     "signer": fixture.signers["trusted"], "password": password, "packageName": PACKAGE,
                     "modernUrl": fixture.origin + "/modern.json", "sourceIds": SOURCE_IDS}, indent=2))
                 while not (args.out / "stop").exists():
