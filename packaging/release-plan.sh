@@ -78,6 +78,12 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
       tests/windows_update_smoke.py tests/t05_scan_evidence.py; then
     native_targets='[]'
   fi
+  # Exercise all final packages when the verifier or distribution path changes.
+  if [[ "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] &&
+    ! git diff --quiet --no-ext-diff "$PR_BASE_SHA" "$GITHUB_SHA" -- Dockerfile .github/workflows/release.yml .github/workflows/private-verifier.yml packaging/apk-verifier/ src/MangaOrganizer.Server/Extensions/; then
+    native_targets='["win-x64","linux-x64","linux-arm64"]'
+    docker_targets='["amd64","arm64"]'
+  fi
 fi
 
 {

@@ -88,7 +88,8 @@ def verify(repo):
         ("packaging/windows/installer.iss", True, True),
         ("docs/INSTALL.md", True, True),
         ("THIRD-PARTY-NOTICES.txt", True, False),
-        ("Dockerfile", True, False),
+        ("Dockerfile", True, True),
+        ("packaging/apk-verifier/build.py", True, True),
         ("README.md", False, False),
     ):
         before = sha
@@ -106,7 +107,10 @@ def verify(repo):
         else:
             assert result == {"build": "false"}, (filename, result)
         result = plan(repo, event_env, "pull_request", "refs/pull/95/merge", base=before)
-        assert json.loads(result["native_targets"]) == (["win-x64"] if windows else []), (filename, result)
+        full = filename in ("Dockerfile", "packaging/apk-verifier/build.py")
+        expected = ["win-x64", "linux-x64", "linux-arm64"] if full else ["win-x64"] if windows else []
+        assert json.loads(result["native_targets"]) == expected, (filename, result)
+        assert json.loads(result["docker_targets"]) == (["amd64", "arm64"] if full else ["amd64"])
 
     # A push can combine several commits and finish with a change that does not affect the server.
     assert plan(repo, event_env, "push", "refs/heads/main", [merged(101, "2026-12-04T01:02:03Z")], before_changes)["build"] == "true"

@@ -1,25 +1,8 @@
 name: Private verifier qualification
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/private-verifier.yml'
-      - 'Dockerfile'
-      - 'packaging/apk-verifier/**'
-      - 'src/MangaOrganizer.Server/Extensions/**'
-      - 'src/MangaOrganizer.Server/MangaOrganizer.Server.csproj'
-      - 'tests/native_extension_repository_smoke.py'
-      - 'tests/verifier_job.py'
-      - 'tests/WindowsProbe.java'
-      - 'tests/verifier_windows_ui.ps1'
-      - 'packaging/windows/**'
-      - 'tests/native_extension_repository_ui.cjs'
-      - 'tests/publication_evidence/AppContainerSmoke.cs'
-      - 'tests/verifier_linux.py'
+  workflow_call:
 permissions:
   contents: read
-concurrency:
-  group: private-verifier-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 
 jobs:
   fixtures:
@@ -216,3 +199,12 @@ jobs:
           } | docker build -f - -t verifier-local:test candidate
           test "$(docker image inspect --format '{{.Config.User}}' verifier-local:test)" = app
           python tests/verifier_linux.py --image verifier-local:test fixtures
+      - name: Preserve qualified binaries and executable modes
+        shell: bash
+        run: tar -cf verifier.tar -C stage .
+      - uses: actions/upload-artifact@v6
+        with:
+          name: qualified-${{ matrix.rid }}
+          path: verifier.tar
+          if-no-files-found: error
+          retention-days: 1
