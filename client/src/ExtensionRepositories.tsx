@@ -17,10 +17,10 @@ type InstallFilter = typeof installOptions[number]['value'];
 type Source = { id: string; name: string; language: string };
 type Repository = { id: string; url: string; name: string; signer: string; refreshedAt: string | null; status: string };
 type Entry = { repositoryId: string; packageName: string; name: string; versionCode: number; versionName: string;
-  libraryVersion: string; signer: string; languages: string[]; sources: Source[]; installed: boolean; updateAvailable: boolean; compatible: boolean };
+  libraryVersion: string; signer: string; languages: string[]; sources: Source[]; installed: boolean; updateAvailable: boolean; compatible: boolean; catalogOnly?: boolean };
 type Stored = { repositoryId: string; repositoryUrl: string; packageName: string; name: string; versionCode: number;
   versionName: string; signer: string; sha256: string; sources: Source[]; state: string };
-type Snapshot = { enabled: boolean; verificationAvailable: boolean; runtimeAvailable: boolean; status: string;
+type Snapshot = { enabled: boolean; lockedOff?: boolean; verificationAvailable: boolean; runtimeAvailable: boolean; status: string;
   repositories: Repository[]; catalog: Entry[]; installed: Stored[]; catalogTotal?: number; catalogTruncated?: boolean; catalogLanguages?: string[] };
 type Inspection = { url: string; name: string; signer: string; extensionCount: number };
 type Confirmation = { kind: 'install'; entry: Entry } | { kind: 'remove'; repository: Repository } | { kind: 'uninstall'; entry: Stored };
@@ -238,7 +238,13 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
             </div>
             <p className="m-0 text-sm text-muted">Manage repositories and verified packages on this server. Stock extension execution and source browsing are not available yet.</p>
           </div>
-          <Button icon={Plus} onClick={startAdd} disabled={!available}>Add repository</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!snapshot.lockedOff && <Button disabled={busy || loading} onClick={() => void perform(async () => {
+              await write(endpoint + '/settings', 'POST', { enabled: !snapshot.enabled });
+              clearFilters(); setTab('catalog'); setReload(value => value + 1);
+            })}>{snapshot.enabled ? 'Disable manager' : 'Enable manager'}</Button>}
+            <Button icon={Plus} onClick={startAdd} disabled={!available}>Add repository</Button>
+          </div>
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
           <StatusCard label="Repository manager" value={snapshot.enabled ? 'Enabled' : 'Disabled'} positive={snapshot.enabled} icon={Server} />
@@ -250,7 +256,8 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
         {!snapshot.verificationAvailable && <p className="m-0 flex items-start gap-2 text-sm text-warning">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />Package installation and updates are disabled until signature verification is available.
         </p>}
-        {!snapshot.enabled && <p className="m-0 text-sm text-warning">Repository operations require the server's explicit experimental opt-in.</p>}
+        {!snapshot.enabled && <p className="m-0 text-sm text-warning">{snapshot.lockedOff ? 'The server administrator has disabled repository management.' :
+          'Enable the manager to inspect repositories. Disabling it keeps saved repositories and packages.'}</p>}
       </section>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl label="Extension manager views" value={tab} options={tabs} onChange={setTab} />
@@ -292,7 +299,7 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
                   <span className="text-sm text-muted">Version {entry.versionName} · Library {entry.libraryVersion}{repository && ` · ${repository.name}`}</span>
                   <div className="flex flex-wrap items-center gap-2">
                     {entry.languages.map((item, index) => <span key={`${item}:${index}`} className="rounded-md border border-line bg-inset px-2 py-1 text-xs text-muted">{languageLabel(item)}</span>)}
-                    {!entry.compatible && <span className="text-xs font-semibold text-warning">Incompatible library or conflicting installation</span>}
+                    {!entry.compatible && <span className="text-xs font-semibold text-warning">{entry.catalogOnly ? 'Catalog only · APK hosted on a different origin' : 'Incompatible library or conflicting installation'}</span>}
                     {repository?.status !== 'ready' && <span className="text-xs font-semibold text-warning">Refresh repository before installing</span>}
                     {entry.installed && <span className="text-xs font-semibold text-positive">Installed</span>}
                     {entry.updateAvailable && <span className="text-xs font-semibold text-accent-readable">Update available</span>}
@@ -376,7 +383,7 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
     </>}
     {showAdd && <Modal title="Add extension repository" onClose={closeAdd}>
       <form className="grid gap-4" onSubmit={inspectRepository}>
-        <p className="m-0 text-sm text-muted">Enter a repository index HTTPS URL. The server will inspect its metadata before you can authorize its signer.</p>
+        <p className="m-0 text-sm text-muted">Enter an HTTPS URL for a JSON or inline .pb repository index. The server will inspect its metadata before you can authorize its signer.</p>
         <label className="grid gap-1">Repository URL
           <input type="url" value={url} required maxLength={2048} disabled={busy} placeholder="https://example.org/repo/index.min.json"
             onChange={event => { setUrl(event.target.value); setInspection(undefined); setTrustConfirmed(false); setActionError(''); }} />

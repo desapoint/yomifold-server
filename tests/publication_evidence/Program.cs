@@ -14,6 +14,23 @@ foreach (var allowed in new[] { "8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", ":
         throw new Exception("Native repository public address rejected: " + allowed);
 Console.WriteLine("Native repository public destination address matrix passed (no network contact).");
 
+var githubIndex = new Uri("https://raw.githubusercontent.com/team/repository/branch/index.pb");
+var releaseUrl = "https://github.com/team/repository/releases/download/tag/package.apk";
+if (!NativeExtensionTransport.GitHubRelease(githubIndex, new Uri(releaseUrl))) throw new Exception("GitHub release rejected");
+foreach (var other in new[] { "https://github.com.evil.test/team/repository/releases/download/tag/package.apk",
+    releaseUrl.Replace("team", "different"), releaseUrl.Replace("repository", "other"),
+    releaseUrl.Replace("https:", "http:"), releaseUrl.Replace("github.com", "github.com:8080"),
+    releaseUrl.Replace("releases/download", "assets/download"), releaseUrl + "?extra=1" })
+    if (NativeExtensionTransport.GitHubRelease(githubIndex, new Uri(other))) throw new Exception("Unexpected APK URL accepted");
+var redirect = "https://release-assets.githubusercontent.com/github-production-release-asset/123/abc-def?token=test";
+NativeExtensionTransport.ReleaseRedirect(new Uri(redirect));
+foreach (var bad in new[] { redirect.Replace("https:", "http:"), redirect.Replace(".com/", ".com.test/"),
+    redirect.Replace("release-assets", "raw"), redirect.Replace(".com/", ".com:9443/"), releaseUrl })
+{
+    try { NativeExtensionTransport.ReleaseRedirect(new Uri(bad)); }
+    catch (NativeExtensionFailure) { continue; }
+    throw new Exception("Unexpected asset redirect accepted");
+}
 ArchiveExtractionQualification.Run(args.SingleOrDefault());
 
 var directory = Directory.CreateTempSubdirectory("publication-evidence-");
@@ -43,6 +60,7 @@ try
         DROP TABLE native_extension_catalog;
         DROP TABLE native_extension_repository;
         DROP TABLE native_extension_installed;
+        DROP TABLE native_extension_settings;
         DROP TABLE native_extension_history;
         DROP INDEX library_file_path_order;
         DROP TABLE metadata_queue_revision;

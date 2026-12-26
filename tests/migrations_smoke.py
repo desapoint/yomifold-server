@@ -703,6 +703,18 @@ def verify(app, fixture, previous_app=None):
         assert database.execute("PRAGMA index_xinfo(library_file_path_order)").fetchall() == index
         assert database.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert database.execute("PRAGMA foreign_key_check").fetchall() == []
+    setting_upgrade = fixture / "extension-setting-upgrade"
+    setting_upgrade.mkdir()
+    with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
+          closing(sqlite3.connect(setting_upgrade / "organizer.sqlite")) as database):
+        source.backup(database)
+        database.execute("DROP TABLE native_extension_settings")
+        database.execute("DELETE FROM schema_migration WHERE version >= 118")
+        database.commit()
+    run_migrations(app, setting_upgrade)
+    verified_snapshot(setting_upgrade, 117, len(installed))
+    with closing(sqlite3.connect(setting_upgrade / "organizer.sqlite")) as database:
+        assert database.execute("SELECT COUNT(*) FROM native_extension_settings").fetchone() == (0,)
     repo_upgrade = fixture / "native-repo-upgrade"
     repo_upgrade.mkdir()
     with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,

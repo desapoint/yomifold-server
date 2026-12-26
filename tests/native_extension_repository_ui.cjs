@@ -87,7 +87,15 @@ async function setVariant(value) {
     record('Sign-in and direct route; experimental runtime unavailable');
     if (mode === 'disabled') {
       assert.equal(await button('Add repository').isEnabled(), false);
-      await page.getByText(/explicit experimental opt-in/).waitFor();
+      assert.equal(original.lockedOff, false);
+      await clickWrite(button('Enable manager'), 'POST', '/settings');
+      await button('Disable manager').waitFor();
+      assert.equal((await snapshot()).enabled, true);
+      assert.equal(await button('Add repository').isEnabled(), true);
+      await clickWrite(button('Disable manager'), 'POST', '/settings');
+      await button('Enable manager').waitFor();
+      assert.equal((await snapshot()).enabled, false);
+      record('Owner can enable and disable without environment configuration');
       await screenshot('disabled-manager');
       record('Disabled experimental manager cannot add repository');
       pass(); return;

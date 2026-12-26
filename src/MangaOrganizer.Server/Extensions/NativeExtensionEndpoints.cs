@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace MangaOrganizer.Server;
 
 internal sealed record NativeRepositoryRequest(string? Url, string? Signer = null);
+internal sealed record NativeManagerSetting(bool? Enabled);
 internal sealed record NativeInstallRequest(string? RepositoryId, string? PackageName, long VersionCode, string? Signer);
 
 internal static class NativeExtensionEndpoints
@@ -16,6 +17,13 @@ internal static class NativeExtensionEndpoints
         group.MapGet("", (string? query, string? language, bool? installed, HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
             IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(Results.Ok(store.Snapshot(query, language, installed))), log) :
                 Task.FromResult<IResult>(Results.Forbid()));
+        group.MapPost("/settings", (NativeManagerSetting request, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
+            WriteAsync(context, csrf, IsOwner(context), async () =>
+            {
+                if (request.Enabled is not bool enabled) throw new NativeExtensionFailure(400, "Choose enabled or disabled.");
+                await store.SetEnabledAsync(enabled, context.RequestAborted);
+                return Results.NoContent();
+            }, log)).WithMetadata(new RequestSizeLimitAttribute(1024));
         group.MapPost("/repositories/inspect", (NativeRepositoryRequest request, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
             WriteAsync(context, csrf, IsOwner(context), async () =>
             {
