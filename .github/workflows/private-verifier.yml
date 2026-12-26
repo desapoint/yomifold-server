@@ -1,0 +1,122 @@
+name: Private verifier qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/private-verifier.yml'
+      - 'packaging/apk-verifier/**'
+      - 'src/MangaOrganizer.Server/Extensions/**'
+      - 'src/MangaOrganizer.Server/MangaOrganizer.Server.csproj'
+      - 'tests/native_extension_repository_smoke.py'
+      - 'tests/verifier_job.py'
+permissions:
+  contents: read
+concurrency:
+  group: private-verifier-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Generate disposable signed synthetic fixtures
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          PYTHONPATH=tests python3 - <<'PY'
+          import os, json
+          from pathlib import Path
+          from types import SimpleNamespace
+          from native_extension_repository_smoke import build_apks, sha
+          sdk = Path(os.environ["ANDROID_HOME"])
+          args = SimpleNamespace(tools=sdk / "build-tools/36.0.0", android_jar=sdk / "platforms/android-36/android.jar", ecj=None)
+          artifacts, signers = build_apks(args, Path("scratch-signing").resolve())
+          dest = Path("public-fixtures")
+          dest.mkdir()
+          for name, body in artifacts.items():
+              (dest / name).write_bytes(body)
+          (dest / "public-fixture.json").write_text(json.dumps({"signers":signers,"digests":{name:sha(body) for name,body in artifacts.items()}}))
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: synthetic-public-fixtures
+          path: |
+            public-fixtures/*.apk
+            public-fixtures/public-fixture.json
+          retention-days: 1
+          if-no-files-found: error
+
+  private:
+    needs: fixtures
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+          - os: ubuntu-24.04
+            rid: linux-x64
+          - os: windows-2025
+            rid: win-x64
+    runs-on: ${{ matrix.os }}
+    name: Signed fixtures on ${{ matrix.rid }}
+    timeout-minutes: 20
+    env:
+      RID: ${{ matrix.rid }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: synthetic-public-fixtures
+          path: fixtures
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Publish isolated qualification build and altered control
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -version
+          uname -m
+          curl --fail --silent --show-error --retry 2 https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/9.0.0/apksig-9.0.0.jar -o apksig.jar
+          python packaging/apk-verifier/build.py "$JAVA_HOME" apksig.jar stage
+          stage="$(python -c 'from pathlib import Path; print(Path("stage").resolve().as_posix())')"
+          dotnet restore src/MangaOrganizer.Server --locked-mode
+          dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release --no-self-contained "-p:PrivateApkVerifierDir=$stage" -o candidate
+          mkdir -p candidate/wwwroot
+          cp -R candidate control
+          echo altered >> control/apk-verifier/VerifyPackage.class
+      - name: Windows job-object lifecycle
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python tests/verifier_job.py --dotnet (Get-Command dotnet).Source --server candidate/MangaOrganizer.Server.dll --packaged-verifier --unverified-server control/MangaOrganizer.Server.dll --fixture-cache fixtures --tools absent --android-jar absent --out evidence
+      - name: Non-root Docker lifecycle
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$(if [ "$RID" = linux-arm64 ]; then echo aarch64; else echo x86_64; fi)"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user 1654:1654 --memory 768m --memory-swap 768m --cpus 2 --pids-limit 160 \
+            --tmpfs /tmp:rw,noexec,size=512m,mode=1777 -e DOTNET_CLI_HOME=/tmp -e HOME=/tmp \
+            -v "$PWD/candidate:/app:ro" -v "$PWD/control:/control:ro" -v "$DOTNET_ROOT:/dotnet:ro" \
+            -v "$PWD/fixtures:/fixtures:ro" -v "$PWD/tests/native_extension_repository_smoke.py:/suite.py:ro" \
+            python:3.12-bookworm python /suite.py --dotnet /dotnet/dotnet --server /app/MangaOrganizer.Server.dll \
+            --unverified-server /control/MangaOrganizer.Server.dll --packaged-verifier --fixture-cache /fixtures \
+            --android-jar /absent --tools /absent --out /tmp/test

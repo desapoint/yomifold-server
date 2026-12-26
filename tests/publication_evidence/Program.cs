@@ -1,5 +1,7 @@
 using MangaOrganizer.Server;
 
+DiscoverySmoke.Run().GetAwaiter().GetResult();
+
 // Direct public address policy coverage without making external connections.
 foreach (var denied in new[] {
     "0.0.0.0", "10.3.2.1", "100.64.1.1", "127.0.0.1", "169.254.169.254", "172.16.1.1",
