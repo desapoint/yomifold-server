@@ -101,6 +101,8 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
             using var child = Process.Start(start) ?? throw new NativeExtensionFailure(409, "APK verifier could not start.");
             try
             {
+                // Assign before writing any untrusted bytes. Failed assignment leaves stdin empty.
+                using var job = apk != null && OperatingSystem.IsWindows() ? VerifierJob.Restrict(child) : null;
                 var stdout = ReadBounded(child.StandardOutput, timer.Token);
                 var stderr = ReadBounded(child.StandardError, timer.Token);
                 if (apk != null)
