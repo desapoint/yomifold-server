@@ -63,7 +63,17 @@ internal static class WindowsVerifier
         const uint suspended = 4, extended = 0x80000, noWindow = 0x8000000, unicode = 0x400;
         var args = new StringBuilder(Quote(start.FileName));
         foreach (var arg in start.ArgumentList) args.Append(' ').Append(Quote(arg));
-        var env = "SystemRoot=" + Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\0\0";
+        // Lowbox process creation needs profile locations to redirect per-user storage.
+        // Do not inherit the parent environment (credentials, proxies or JVM options).
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        Require(new[] { windows, profile, local, roaming }.All(Path.IsPathFullyQualified));
+        var env = string.Join('\0', new[] { "APPDATA=" + roaming, "LOCALAPPDATA=" + local,
+            "SystemDrive=" + Path.GetPathRoot(windows)!.TrimEnd('\\'), "SystemRoot=" + windows,
+            "TEMP=" + Path.Combine(local, "Temp"), "TMP=" + Path.Combine(local, "Temp"),
+            "USERPROFILE=" + profile, "windir=" + windows }) + "\0\0";
         nuint size = 0;
         InitializeProcThreadAttributeList(0, 2, 0, ref size);
         Require(size > 0 && size < 65536);
