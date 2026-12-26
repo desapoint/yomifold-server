@@ -324,7 +324,8 @@ def host(args, fixture, folder, media, password, name, *, enabled=True, mode="De
         env["YOMIFOLD_AAPT2_PATH"] = str((args.tools / "aapt2").resolve())
     with (folder / (name + ".log")).open("wb") as log:
         binary = args.unverified_server if not verifier and args.packaged_verifier else args.server
-        proc = subprocess.Popen([str(args.dotnet.resolve()), str(binary.resolve())], cwd=binary.resolve().parent,
+        launch = [str(binary.resolve())] if binary.suffix.lower() == ".exe" else [str(args.dotnet.resolve()), str(binary.resolve())]
+        proc = subprocess.Popen(launch, cwd=binary.resolve().parent,
                                 env=env, stdout=log, stderr=log)
         try:
             client = Client(url)

@@ -9,6 +9,8 @@ on:
       - 'tests/native_extension_repository_smoke.py'
       - 'tests/verifier_job.py'
       - 'tests/WindowsProbe.java'
+      - 'tests/verifier_windows_ui.ps1'
+      - 'packaging/windows/**'
       - 'tests/native_extension_repository_ui.cjs'
       - 'tests/publication_evidence/AppContainerSmoke.cs'
       - 'tests/verifier_linux.py'
@@ -120,7 +122,12 @@ jobs:
           dotnet restore src/MangaOrganizer.Server --locked-mode
           PrivateApkVerifierDir="$stage" dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release --no-self-contained -o standard
           test ! -e standard/apk-verifier
-          dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release --no-self-contained "-p:PrivateApkVerifierDir=$stage" -o candidate
+          option=--no-self-contained
+          if [[ "$RID" == win-x64 ]]; then
+            option=--self-contained
+            dotnet restore src/MangaOrganizer.Server --locked-mode -p:SelfContained=true
+          fi
+          dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release "$option" "-p:PrivateApkVerifierDir=$stage" -o candidate
           mkdir -p candidate/wwwroot
           cp -R candidate control
           echo altered >> control/apk-verifier/VerifyPackage.class
@@ -129,32 +136,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Add-Type -TypeDefinition @"
-          using System;
-          using System.Runtime.InteropServices;
-          public static class SandboxSid {
-            [DllImport("userenv.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
-            public static extern int CreateAppContainerProfile(string name, string displayName, string description,
-              IntPtr capabilities, uint count, out IntPtr sid);
-          }
-          "@
-          $sid = [IntPtr]::Zero
-          $result = [SandboxSid]::CreateAppContainerProfile("Yomifold.Verifier.Test", "Verifier test", "Disposable CI only", [IntPtr]::Zero, 0, [ref]$sid)
-          if ($result -ne 0) { throw "Profile creation failed ($result)" }
-          $identity = [System.Security.Principal.SecurityIdentifier]::new($sid).Value
           Copy-Item -Recurse candidate/apk-verifier probe
           & "./qualification-jdk/jdk-21.0.13.1+2/bin/javac.exe" -d probe tests/WindowsProbe.java
           if ($LASTEXITCODE) { throw "Probe build failed" }
-          foreach ($path in @("probe", "candidate/apk-verifier", "control/apk-verifier")) {
-            icacls $path /grant "*${identity}:(OI)(CI)RX" /Q
-            if ($LASTEXITCODE) { throw "Failed to grant read-only verifier access" }
-          }
           dotnet run --project tests/publication_evidence -- --appcontainer-probe probe
       - name: Windows job-object lifecycle
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          python tests/verifier_job.py --dotnet (Get-Command dotnet).Source --server candidate/MangaOrganizer.Server.dll --packaged-verifier --unverified-server control/MangaOrganizer.Server.dll --fixture-cache fixtures --tools absent --android-jar absent --out evidence
+          python tests/verifier_job.py --dotnet (Get-Command dotnet).Source --server candidate/MangaOrganizer.Server.exe --packaged-verifier --unverified-server control/MangaOrganizer.Server.exe --fixture-cache fixtures --tools absent --android-jar absent --out evidence
       - name: Exercise Tools Extensions through Chrome on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -164,35 +154,16 @@ jobs:
           $env:NODE_PATH = "$PWD/browser-tools/node_modules"
           $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "$env:ProgramFiles/Google/Chrome/Application/chrome.exe"
           if (!(Test-Path $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)) { throw "Hosted Chrome unavailable" }
-          $fixture = Start-Process -WindowStyle Hidden -PassThru -FilePath (Get-Command python).Source -ArgumentList @(
-            "tests/verifier_job.py", "--dotnet", ('"' + (Get-Command dotnet).Source + '"'), "--server", "candidate/MangaOrganizer.Server.dll",
-            "--packaged-verifier", "--fixture-cache", "fixtures", "--tools", "absent", "--android-jar", "absent",
-            "--out", "browser-fixture", "--serve")
-          try {
-            for ($i = 0; $i -lt 90 -and !(Test-Path browser-fixture/ready.json); ++$i) {
-              if ($fixture.HasExited) { throw "Browser fixture stopped early" }
-              Start-Sleep -Seconds 1
-            }
-            node tests/native_extension_repository_ui.cjs browser-fixture browser-results
-            if ($LASTEXITCODE) { throw "Owner UI verification failed" }
-          } finally {
-            if (Test-Path browser-fixture) { New-Item -ItemType File browser-fixture/stop -Force | Out-Null }
-            if (!$fixture.WaitForExit(15000)) { $fixture.Kill($true); throw "Fixture shutdown timed out" }
-          }
-          if ($fixture.ExitCode) { throw "Fixture exited with an error" }
-      - name: Remove disposable runner profile
-        if: always() && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Add-Type -TypeDefinition @"
-          using System.Runtime.InteropServices;
-          public static class ProfileCleanup {
-            [DllImport("userenv.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
-            public static extern int DeleteAppContainerProfile(string name);
-          }
-          "@
-          $result = [ProfileCleanup]::DeleteAppContainerProfile("Yomifold.Verifier.Test")
-          if ($result -ne 0) { throw "Disposable profile cleanup failed ($result)" }
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install Pillow==12.2.0
+          python packaging/runtime-notices.py candidate
+          Copy-Item docs/INSTALL.md candidate/INSTALL.md
+          python packaging/portable-manifest.py candidate
+          New-Item -ItemType Directory release-out | Out-Null
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path candidate).Path, "$PWD/release-out/test.zip")
+          Expand-Archive -Path release-out/test.zip -DestinationPath "portable test"
+          ./tests/verifier_windows_ui.ps1 -Server "portable test/MangaOrganizer.Server.exe" -Label portable
+          ./packaging/windows/package.ps1 -Version 0.1.0-snapshot.20261226000000.1 -Payload candidate -OutputDir release-out -VerifierQualification
       - name: Verify Linux child denies file and socket access independently
         if: runner.os == 'Linux'
         run: |

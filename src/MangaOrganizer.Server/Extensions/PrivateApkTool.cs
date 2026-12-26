@@ -13,15 +13,18 @@ internal static class PrivateApkTool
     private static readonly Lazy<bool> Ready = new(Check);
     internal static bool Available => Ready.Value;
 
-    internal static bool Check()
+    internal static bool Check() => CheckAt(Root);
+
+    internal static bool CheckAt(string root)
     {
+        var java = Path.Combine(root, Path.GetRelativePath(Root, Java));
         if (!Packaged || !(OperatingSystem.IsLinux() || OperatingSystem.IsWindows())) return false;
         try
         {
             using var reader = new StreamReader(typeof(PrivateApkTool).Assembly.GetManifestResourceStream(Resource)!);
-            if (!File.Exists(Java) || !File.Exists(Path.Combine(Root, "apksig.jar")) ||
-                !File.Exists(Path.Combine(Root, "VerifyPackage.class"))) return false;
-            if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(Java) & (UnixFileMode.UserExecute |
+            if (!File.Exists(java) || !File.Exists(Path.Combine(root, "apksig.jar")) ||
+                !File.Exists(Path.Combine(root, "VerifyPackage.class"))) return false;
+            if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(java) & (UnixFileMode.UserExecute |
                 UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0) return false;
             var files = new HashSet<string>(StringComparer.Ordinal);
             while (reader.ReadLine() is { } line)
@@ -29,15 +32,15 @@ internal static class PrivateApkTool
                 if (line.Length < 66 || line[64] != ' ') return false;
                 string path = line[65..];
                 if (!files.Add(path) || Path.IsPathRooted(path) || path.Split('/').Any(s => s is "" or "." or "..")) return false;
-                using var input = File.OpenRead(Path.Combine(Root, path));
+                using var input = File.OpenRead(Path.Combine(root, path));
                 if (!Convert.ToHexString(SHA256.HashData(input)).Equals(line[..64], StringComparison.OrdinalIgnoreCase))
                     return false;
             }
             return (!OperatingSystem.IsLinux() || files.Contains("isolate.so")) &&
                 files.Contains("apksig.jar") && files.Contains("VerifyPackage.class") &&
                 files.Contains(Path.GetRelativePath(Root, Java).Replace('\\', '/')) &&
-                Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories)
-                    .All(path => files.Contains(Path.GetRelativePath(Root, path).Replace('\\', '/')));
+                Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+                    .All(path => files.Contains(Path.GetRelativePath(root, path).Replace('\\', '/')));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }

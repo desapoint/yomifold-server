@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)] [string] $Version,
     [Parameter(Mandatory)] [string] $Payload,
-    [Parameter(Mandatory)] [string] $OutputDir
+    [Parameter(Mandatory)] [string] $OutputDir,
+    [switch] $VerifierQualification
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,6 +68,9 @@ try {
     $shortcut = $shell.CreateShortcut($startMenu)
     if ($shortcut.TargetPath -ne "$installation\MangaOrganizer.exe") {
         throw 'The Start menu shortcut did not target the background launcher.'
+    }
+    if ($VerifierQualification) {
+        ./tests/verifier_windows_ui.ps1 -Server "$installation\MangaOrganizer.Server.exe" -Label installed
     }
     python tests/foundation_smoke.py --installed-app "$installation\MangaOrganizer.Server.exe"
 
