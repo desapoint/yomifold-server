@@ -8,6 +8,9 @@ on:
       - 'src/MangaOrganizer.Server/MangaOrganizer.Server.csproj'
       - 'tests/native_extension_repository_smoke.py'
       - 'tests/verifier_job.py'
+      - 'tests/WindowsProbe.java'
+      - 'tests/native_extension_repository_ui.cjs'
+      - 'tests/publication_evidence/AppContainerSmoke.cs'
       - 'tests/verifier_linux.py'
 permissions:
   contents: read
@@ -89,6 +92,15 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v6
+        if: runner.os == 'Windows'
+        with:
+          node-version: '24'
+      - name: Build owner UI for Windows qualification
+        if: runner.os == 'Windows'
+        working-directory: client
+        shell: bash
+        run: npm ci && npm run build
       - name: Publish isolated qualification build and altered control
         shell: bash
         run: |
@@ -107,11 +119,75 @@ jobs:
           mkdir -p candidate/wwwroot
           cp -R candidate control
           echo altered >> control/apk-verifier/VerifyPackage.class
+      - name: Windows AppContainer access controls
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class SandboxSid {
+            [DllImport("userenv.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+            public static extern int CreateAppContainerProfile(string name, string displayName, string description,
+              IntPtr capabilities, uint count, out IntPtr sid);
+          }
+          "@
+          $sid = [IntPtr]::Zero
+          $result = [SandboxSid]::CreateAppContainerProfile("Yomifold.Verifier.Test", "Verifier test", "Disposable CI only", [IntPtr]::Zero, 0, [ref]$sid)
+          if ($result -ne 0) { throw "Profile creation failed ($result)" }
+          $identity = [System.Security.Principal.SecurityIdentifier]::new($sid).Value
+          Copy-Item -Recurse candidate/apk-verifier probe
+          & "./qualification-jdk/jdk-21.0.13.1+2/bin/javac.exe" -d probe tests/WindowsProbe.java
+          if ($LASTEXITCODE) { throw "Probe build failed" }
+          foreach ($path in @("probe", "candidate/apk-verifier", "control/apk-verifier")) {
+            icacls $path /grant "*${identity}:(OI)(CI)RX" /Q
+            if ($LASTEXITCODE) { throw "Failed to grant read-only verifier access" }
+          }
+          dotnet run --project tests/publication_evidence -- --appcontainer-probe probe
       - name: Windows job-object lifecycle
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           python tests/verifier_job.py --dotnet (Get-Command dotnet).Source --server candidate/MangaOrganizer.Server.dll --packaged-verifier --unverified-server control/MangaOrganizer.Server.dll --fixture-cache fixtures --tools absent --android-jar absent --out evidence
+      - name: Exercise Tools Extensions through Chrome on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm install --prefix browser-tools --ignore-scripts --no-audit --no-fund playwright@1.66.1
+          if ($LASTEXITCODE) { throw "Browser test dependency unavailable" }
+          $env:NODE_PATH = "$PWD/browser-tools/node_modules"
+          $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "$env:ProgramFiles/Google/Chrome/Application/chrome.exe"
+          if (!(Test-Path $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)) { throw "Hosted Chrome unavailable" }
+          $fixture = Start-Process -WindowStyle Hidden -PassThru -FilePath (Get-Command python).Source -ArgumentList @(
+            "tests/verifier_job.py", "--dotnet", ('"' + (Get-Command dotnet).Source + '"'), "--server", "candidate/MangaOrganizer.Server.dll",
+            "--packaged-verifier", "--fixture-cache", "fixtures", "--tools", "absent", "--android-jar", "absent",
+            "--out", "browser-fixture", "--serve")
+          try {
+            for ($i = 0; $i -lt 90 -and !(Test-Path browser-fixture/ready.json); ++$i) {
+              if ($fixture.HasExited) { throw "Browser fixture stopped early" }
+              Start-Sleep -Seconds 1
+            }
+            node tests/native_extension_repository_ui.cjs browser-fixture browser-results
+            if ($LASTEXITCODE) { throw "Owner UI verification failed" }
+          } finally {
+            if (Test-Path browser-fixture) { New-Item -ItemType File browser-fixture/stop -Force | Out-Null }
+            if (!$fixture.WaitForExit(15000)) { $fixture.Kill($true); throw "Fixture shutdown timed out" }
+          }
+          if ($fixture.ExitCode) { throw "Fixture exited with an error" }
+      - name: Remove disposable runner profile
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition @"
+          using System.Runtime.InteropServices;
+          public static class ProfileCleanup {
+            [DllImport("userenv.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+            public static extern int DeleteAppContainerProfile(string name);
+          }
+          "@
+          $result = [ProfileCleanup]::DeleteAppContainerProfile("Yomifold.Verifier.Test")
+          if ($result -ne 0) { throw "Disposable profile cleanup failed ($result)" }
       - name: Verify Linux child denies file and socket access independently
         if: runner.os == 'Linux'
         run: |

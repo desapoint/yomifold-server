@@ -1,5 +1,11 @@
 using MangaOrganizer.Server;
 
+if (args is ["--appcontainer-probe", var probeRoot] && OperatingSystem.IsWindows())
+{
+    AppContainerSmoke.Run(probeRoot).GetAwaiter().GetResult();
+    return;
+}
+
 DiscoverySmoke.Run().GetAwaiter().GetResult();
 
 // Direct public address policy coverage without making external connections.
