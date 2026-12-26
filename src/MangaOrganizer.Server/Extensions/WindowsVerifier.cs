@@ -48,7 +48,7 @@ internal static class WindowsVerifier
 
     private static void Require(bool ok)
     {
-        if (!ok) throw new NativeExtensionFailure(409, "Unable to isolate the Windows verifier.");
+        if (!ok) throw new NativeExtensionFailure(409, $"Unable to isolate the Windows verifier ({Marshal.GetLastPInvokeError()}).");
     }
 
     private static string Quote(string value)
@@ -122,7 +122,7 @@ internal static class WindowsVerifier
             await apk.CopyToAsync(input, token);
             input.Close();
             await Task.WhenAll(digest, diagnostic, worker.WaitForExitAsync(token));
-            if (worker.ExitCode != 0) throw new NativeExtensionFailure(400, "Private verifier rejected the package.");
+            if (worker.ExitCode != 0) throw new NativeExtensionFailure(400, $"Private verifier rejected the package ({worker.ExitCode}).");
             return await digest;
         }
         finally { TerminateProcess(child.Process, 1); }

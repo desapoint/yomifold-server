@@ -119,11 +119,13 @@ jobs:
           using System.Runtime.InteropServices;
           public static class SandboxSid {
             [DllImport("userenv.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
-            public static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
+            public static extern int CreateAppContainerProfile(string name, string displayName, string description,
+              IntPtr capabilities, uint count, out IntPtr sid);
           }
           "@
           $sid = [IntPtr]::Zero
-          if ([SandboxSid]::DeriveAppContainerSidFromAppContainerName("Yomifold.Verifier.Test", [ref]$sid) -ne 0) { throw "SID lookup failed" }
+          $result = [SandboxSid]::CreateAppContainerProfile("Yomifold.Verifier.Test", "Verifier test", "Disposable CI only", [IntPtr]::Zero, 0, [ref]$sid)
+          if ($result -ne 0) { throw "Profile creation failed ($result)" }
           $identity = [System.Security.Principal.SecurityIdentifier]::new($sid).Value
           Copy-Item -Recurse candidate/apk-verifier probe
           & "./qualification-jdk/jdk-21.0.13.1+2/bin/javac.exe" -d probe tests/WindowsProbe.java
@@ -138,6 +140,19 @@ jobs:
         shell: pwsh
         run: |
           python tests/verifier_job.py --dotnet (Get-Command dotnet).Source --server candidate/MangaOrganizer.Server.dll --packaged-verifier --unverified-server control/MangaOrganizer.Server.dll --fixture-cache fixtures --tools absent --android-jar absent --out evidence
+      - name: Remove disposable runner profile
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition @"
+          using System.Runtime.InteropServices;
+          public static class ProfileCleanup {
+            [DllImport("userenv.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+            public static extern int DeleteAppContainerProfile(string name);
+          }
+          "@
+          $result = [ProfileCleanup]::DeleteAppContainerProfile("Yomifold.Verifier.Test")
+          if ($result -ne 0) { throw "Disposable profile cleanup failed ($result)" }
       - name: Verify Linux child denies file and socket access independently
         if: runner.os == 'Linux'
         run: |
