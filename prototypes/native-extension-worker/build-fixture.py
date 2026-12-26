@@ -1,0 +1,11 @@
+"""Disposable signed fixture, requires official Android build tools. No real source."""
+import argparse, hashlib, json, pathlib, subprocess, zipfile
+p=argparse.ArgumentParser();p.add_argument('--source-jar',type=pathlib.Path,required=True);p.add_argument('--android-jar',type=pathlib.Path,required=True);p.add_argument('--tools',type=pathlib.Path,required=True);p.add_argument('--out',type=pathlib.Path,required=True);a=p.parse_args();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False);tool=a.tools.resolve();manifest=out/'AndroidManifest.xml';manifest.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.mangaorganizer.audit.fixture" android:versionName="1.4.1" android:versionCode="1"><uses-feature android:name="tachiyomi.extension"/><application android:label="Yomifold Synthetic APK"><meta-data android:name="tachiyomi.extension.class" android:value=".SyntheticSource"/></application></manifest>''')
+def run(*args):subprocess.run([str(x) for x in args],check=True)
+unsigned=out/'unsigned.apk';run(tool/'aapt2','link','--manifest',manifest,'--min-sdk-version','26','--target-sdk-version','36','-I',a.android_jar.resolve(),'-o',unsigned);run(tool/'d8','--lib',a.android_jar.resolve(),'--min-api','26','--output',out,a.source_jar.resolve());
+with zipfile.ZipFile(unsigned,'a') as z:z.write(out/'classes.dex','classes.dex')
+run(tool/'zipalign','-f','4',unsigned,out/'aligned.apk')
+for name in ('trusted','other'):
+ key=out/(name+'.p12');run('keytool','-genkeypair','-keyalg','RSA','-keysize','2048','-validity','30','-dname',f'CN=Disposable {name} Yomifold Fixture','-storetype','PKCS12','-keystore',key,'-alias','fixture','-storepass','synthetic');cert=subprocess.check_output(['keytool','-exportcert','-keystore',str(key),'-alias','fixture','-storepass','synthetic']);(out/(name+'-certificate.sha256')).write_text(hashlib.sha256(cert).hexdigest());run(tool/'apksigner','sign','--ks',key,'--ks-pass','pass:synthetic','--out',out/(name+'.apk'),out/'aligned.apk');run(tool/'apksigner','verify','--verbose','--print-certs',out/(name+'.apk'))
+# Tamper a copied DEX within the signed APK without resigning.
+b=bytearray((out/'trusted.apk').read_bytes());b[len(b)//3]^=1;(out/'tampered.apk').write_bytes(b)

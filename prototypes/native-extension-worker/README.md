@@ -1,0 +1,29 @@
+# Native source worker feasibility fixture
+
+This Linux-only original Yomifold research prototype is not a production installer or a proven security sandbox. It runs one named synthetic APK signed by a disposable trusted fixture signer; no real source, credentials, paid content or third-party repository. No separate Suwayomi service or database. The fixture explicitly overrides transport using an original test interceptor, not stock NetworkHelper/DI.
+
+Audited upstream main c10e0a66367bf4053de972d4f55dfeaa27f5ac41 (MPL-2.0); pinned published Suwayomi v2.4.2373 fat JAR SHA256 dd05d523cc785b7acf90c9feac0bc84c53d5fb3af5ab2a33653646e2076e5217 used only as developer test classpath. Actual API and dex2jar; JVM verification enabled, computed stack frames. Do not redistribute the fat JAR; production needs reduced modules and license/dependency notices reviewed.
+
+Requires OpenJDK21, official Gradle 9.9.2 archive, Android Build Tools 36.0.0 and platform36, Python3, bwrap and libseccomp. Extract official artifacts in a disposable directory. Do not share disposable APK keys.
+
+```sh
+PROBE=/path/to/yomifold-server/prototypes/native-extension-worker
+mkdir -p compiled
+java -cp 'gradle-9.9.2/lib/*' org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath upstream.jar -d compiled/worker.jar "$PROBE/Worker.kt"
+java -cp 'gradle-9.9.2/lib/*' org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath 'upstream.jar:compiled/worker.jar' -d compiled/source.jar "$PROBE/SyntheticSource.kt"
+python "$PROBE/build-fixture.py" --source-jar compiled/source.jar --android-jar android/android-36/android.jar --tools android/android-16 --out synthetic-apks
+python "$PROBE/qualify.py" --upstream upstream.jar --worker compiled/worker.jar --apks synthetic-apks --tools android/android-16 --out qualification
+```
+
+Private read-only inputs, private mount/user/PID/IPC/UTS namespaces, clear env, tmpfs, direct-network syscall block, CPU/address/FD/FSIZE and JVM limits, bounded transport. New network namespace setup unavailable in this cloud; seccomp is the tested direct-network control, not a proof of adversarial containment. No host library or real secret accessed. Production requires reviewed stronger process tree and resource isolation, broker, Windows and Docker tests, stock API/DI compatibility. No actual Yomifold API/UI, Android app, or release yet.
+
+### Actual Yomifold server qualification entry point
+
+The Debug server build can map a fixed synthetic qualification action only when ASP.NET Core is in Development mode and the local operator explicitly sets `YOMIFOLD_SYNTHETIC_NATIVE_PROBE_ENABLED=1` plus an absolute `YOMIFOLD_SYNTHETIC_NATIVE_PROBE_ROOT` to the disposable fixture layout (including the source repo as `yomifold/`). It is absent from Release builds. The HTTP action is loopback-only, authenticated and CSRF checked, with no user-provided packages, URLs or commands, one concurrent qualification and bounded child output/time. Normal server/library routes never invoke it. Successful output is a synthetic qualification JSON, not a registered source or production feature. The trusted developer fixture files are not included in normal packages.
+
+Build the Debug server with the locked dependencies, then call the actual host using fresh temporary data:
+```sh
+dotnet build src/MangaOrganizer.Server/MangaOrganizer.Server.csproj --no-self-contained -p:RestoreLockedMode=true
+python prototypes/native-extension-worker/host-smoke.py --dotnet /path/to/dotnet --server src/MangaOrganizer.Server/bin/Debug/net10.0/MangaOrganizer.Server.dll --fixture-root /path/to/disposable/fixture --out /path/to/new/evidence
+```
+This checks default/production absence, authentication/CSRF, missing fixture fail-closed, successful synthetic execution, unchanged local root response and healthy API. No end-user UI or package runtime yet.

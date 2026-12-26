@@ -4,7 +4,11 @@ User requirement: download through extensions made for Mihon/Tachiyomi and suppo
 
 For reading a Yomifold Server library from stock Mihon, see the [standalone Yomi Server source](REMOTE-READING.md#standalone-mihon-extension).
 
-## Initial workflow
+## Revised owner direction
+
+A Yomifold-managed, bundled private worker is now the intended direction; the Android app should support device or server downloads with source-provided library metadata. See [native extension worker and acquisition](NATIVE-EXTENSION-WORKER.md). This is a planning/qualification stage; the previously approved external-companion workflow below is retained as historical compatibility evidence, not the final product requirement.
+
+## Initial workflow (historical)
 
 Use a separately installed Suwayomi-Server instance accessed by a narrow adapter. The operator reviews extension repository trust and manages extension installation, updates and source settings in Suwayomi. Manga Organizer keeps one authoritative download queue and import path. [Approved acquisition scope](IMPLEMENTATION-DECISIONS.md#owner-feature-selection)
 
