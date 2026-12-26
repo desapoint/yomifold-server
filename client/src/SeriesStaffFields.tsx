@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import { memo, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Select } from './Select';
 import { providerLabel } from './providerPresentation';
@@ -9,6 +9,13 @@ export type CreditOrigin = { source: string; observedAt?: string; reference?: st
   sources?: OriginLink[]; items?: { value: string; sources: OriginLink[] }[] };
 export type StaffCredit = { name: string; role: string | null; origin: CreditOrigin };
 export type StaffDraft = StaffCredit & { id: number; custom?: boolean };
+export type StaffValidationTarget = { id: number; request: number };
+
+export function invalidStaffCredit(row: StaffDraft): boolean {
+  return !row.name.trim() || (row.custom === true && !row.role?.trim());
+}
+
+const staffPageSize = 12;
 
 export function creditSourceName(source: string) {
   return providerLabel(source);
@@ -30,6 +37,7 @@ type StaffFieldsProps = {
   rows: StaffDraft[]; disabled: boolean;
   onChange: (row: StaffDraft) => void; onAdd: () => void; onRemove: (id: number) => void;
   editOnDemand?: boolean;
+  validationTarget?: StaffValidationTarget;
 };
 
 const StaffCreditRow = memo(function StaffCreditRow({ row, nameId, number, disabled, onChange, onRemove }:
@@ -43,7 +51,7 @@ const StaffCreditRow = memo(function StaffCreditRow({ row, nameId, number, disab
     <input id={nameId} required maxLength={300} value={row.name} placeholder="Name"
       onChange={event => onChange({ ...row, name: event.target.value, origin: manual })} />
     <div className="grid min-w-0 gap-2">
-      <Select label={`Staff job ${number}`} hideLabel value={selected} options={options} disabled={disabled}
+      <Select label={`Staff job ${number}`} hideLabel value={selected} options={options} disabled={disabled} deferOptions
         onChange={value => onChange({ ...row, role: value === noJob || value === customJob ? null : value,
           custom: value === customJob, origin: manual })} />
       {row.custom && <input aria-label={`Custom staff job ${number}`} required maxLength={100} value={row.role ?? ''}
@@ -57,16 +65,54 @@ const StaffCreditRow = memo(function StaffCreditRow({ row, nameId, number, disab
 });
 
 export const SeriesStaffFields = memo(function SeriesStaffFields({
-  rows, disabled, onChange, onAdd, onRemove, editOnDemand = false,
+  rows, disabled, onChange, onAdd, onRemove, editOnDemand = false, validationTarget,
 }: StaffFieldsProps) {
   const id = useId();
   const [editing, setEditing] = useState(false);
+  const firstInvalid = rows.findIndex(invalidStaffCredit);
+  const [page, setPage] = useState(() => Math.max(0, Math.floor(firstInvalid / staffPageSize)));
   const editor = useRef<HTMLDivElement>(null);
-  // A saved draft can contain an incomplete row. Keep its required inputs accessible.
-  const showEditor = !editOnDemand || editing || rows.some(row => !row.name || (row.custom && !row.role));
+  const targetedIndex = validationTarget ? rows.findIndex(row => row.id === validationTarget.id) : -1;
+  const pageCount = Math.max(1, Math.ceil(rows.length / staffPageSize));
+  const visiblePage = Math.min(page, pageCount - 1);
+  const start = visiblePage * staffPageSize;
+  const shown = rows.slice(start, start + staffPageSize);
+  // Keep the entire draft, including provenance, in parent state. Large lists
+  // mount only one page (and only those role dropdowns), not hundreds of
+  // detached Radix option trees and listeners. Small Library lists retain the
+  // familiar inline editor; Import retains its edit-on-demand behavior.
+  const showEditor = (!editOnDemand && rows.length <= staffPageSize) || editing || firstInvalid >= 0;
+
   useLayoutEffect(() => {
     if (editing) editor.current?.querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true });
   }, [editing]);
+
+  useLayoutEffect(() => {
+    if (targetedIndex < 0 || !validationTarget) return;
+    setEditing(true);
+    setPage(Math.floor(targetedIndex / staffPageSize));
+  }, [validationTarget?.request, targetedIndex]);
+
+  useLayoutEffect(() => {
+    if (targetedIndex < start || targetedIndex >= start + shown.length || !validationTarget) return;
+    const row = rows[targetedIndex];
+    if (!row || !invalidStaffCredit(row)) return;
+    const target = !row.name.trim() ? document.getElementById(`${id}-${row.id}`)
+      : editor.current?.querySelector<HTMLElement>(`[aria-label="Custom staff job ${targetedIndex + 1}"]`);
+    target?.focus();
+  }, [validationTarget?.request, targetedIndex, start, shown.length, id]);
+
+  function changePage(next: number) {
+    setEditing(true);
+    setPage(Math.max(0, Math.min(next, pageCount - 1)));
+  }
+
+  function addCredit() {
+    // Force the newly appended blank row into view, even across a page boundary.
+    setEditing(true);
+    setPage(Math.floor(rows.length / staffPageSize));
+    onAdd();
+  }
 
   return <fieldset className="m-0 min-w-0 rounded-lg border border-line px-3 pb-3" disabled={disabled}>
     <legend className="px-1 font-semibold">Staff credits</legend>
@@ -81,9 +127,18 @@ export const SeriesStaffFields = memo(function SeriesStaffFields({
       {rows.length > 0 && <div className="hidden gap-2 text-xs font-semibold text-muted sm:grid sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_6rem_2rem]">
         <span>Name</span><span>Job</span><span>Source</span>
       </div>}
-      {rows.map((row, index) => <StaffCreditRow key={row.id} row={row} nameId={`${id}-${row.id}`} number={index + 1}
+      {shown.map((row, index) => <StaffCreditRow key={row.id} row={row} nameId={`${id}-${row.id}`} number={start + index + 1}
         disabled={disabled} onChange={onChange} onRemove={onRemove} />)}
-      <Button variant="secondary" size="compact" icon={Plus} disabled={disabled || rows.length >= 200} onClick={onAdd}>Add staff credit</Button>
+      {pageCount > 1 && <nav aria-label="Staff credit pages" className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm text-muted" aria-live="polite">Credits {start + 1}–{start + shown.length} of {rows.length}</span>
+        <div className="flex items-center gap-1">
+          <Button type="button" variant="secondary" size="icon" icon={ChevronsLeft} aria-label="First staff page" disabled={visiblePage === 0} onClick={() => changePage(0)} />
+          <Button type="button" variant="secondary" size="icon" icon={ChevronLeft} aria-label="Previous staff page" disabled={visiblePage === 0} onClick={() => changePage(visiblePage - 1)} />
+          <Button type="button" variant="secondary" size="icon" icon={ChevronRight} aria-label="Next staff page" disabled={visiblePage === pageCount - 1} onClick={() => changePage(visiblePage + 1)} />
+          <Button type="button" variant="secondary" size="icon" icon={ChevronsRight} aria-label="Last staff page" disabled={visiblePage === pageCount - 1} onClick={() => changePage(pageCount - 1)} />
+        </div>
+      </nav>}
+      <Button type="button" variant="secondary" size="compact" icon={Plus} disabled={disabled || rows.length >= 200} onClick={addCredit}>Add staff credit</Button>
     </div>}
   </fieldset>;
 });

@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
-    private readonly record struct CoverReadingGroup(Guid RootId, string SeriesKey, int Chapters, int Volumes, bool Started,
+    private readonly record struct CoverReadingGroup(Guid RootId, string RootKey, string SeriesKey, int Chapters, int Volumes, bool Started,
         string MemberKeys, string? PublicationStatus, string MemberWorks);
 
     private const string CoverReadingJoin = """
@@ -38,7 +38,7 @@ internal sealed partial class LibraryStore
         rows.IsDBNull(field) ? null : new(rows.GetString(field), ReadText(rows, field + 1), rows.GetInt64(field + 2), rows.GetInt64(field + 3));
 
     private static CoverReadingGroup ReadCoverReadingGroup(SqliteDataReader rows, int field) =>
-        new(rows.GetGuid(0), rows.GetString(1), ReadInt(rows, field) ?? 0, ReadInt(rows, field + 1) ?? 0,
+        new(rows.GetGuid(0), rows.GetString(0), rows.GetString(1), ReadInt(rows, field) ?? 0, ReadInt(rows, field + 1) ?? 0,
             rows.GetBoolean(field + 2), rows.GetString(field + 3), ReadText(rows, field + 4), rows.GetString(field + 5));
 
     private const string CoverReadingStatusFilter = """
@@ -46,10 +46,65 @@ internal sealed partial class LibraryStore
               lower(candidate.root_id) || '/' || candidate.series_key IN (SELECT value FROM json_each($readingMatches)))
         """;
 
+    // An untouched, chapter-only cohort needs the exact resolved denominator,
+    // not the full owner completion/asset projection. Use the same batched
+    // published labels and canonical tuple resolution as availability. The
+    // guards deliberately leave anything with possible owner evidence, volume
+    // archives, or edition/reader alignment to ReadCoverProgress unchanged.
+    private static string UnstartedCoverReadingBatchSql => PublishedChapterBatchSql + """
+        , denominators AS (
+            SELECT label.scope_id, COUNT(DISTINCT tuple.canonical_id) AS total
+            FROM labels label JOIN chapter_tuples tuple ON tuple.scope_id = label.scope_id
+                AND tuple.volume = label.volume AND tuple.label = label.chapter
+            GROUP BY label.scope_id
+        )
+        SELECT scope.root_id, scope.series_key, COALESCE(denominators.total, 0), dependencies.work_keys
+        FROM batch_scopes scope JOIN dependencies USING(scope_id)
+        LEFT JOIN denominators USING(scope_id)
+        WHERE EXISTS (SELECT 1 FROM indexed_chapters chapter WHERE chapter.scope_id = scope.scope_id AND chapter.published)
+            AND NOT EXISTS (SELECT 1 FROM filter_files file WHERE file.scope_id = scope.scope_id AND file.volume_hint IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM indexed_chapters chapter WHERE chapter.scope_id = scope.scope_id AND chapter.published AND chapter.volume <> '')
+            AND NOT EXISTS (SELECT 1 FROM batch_volume_links link WHERE link.scope_id = scope.scope_id)
+            AND NOT EXISTS (SELECT 1 FROM batch_work_keys work JOIN edition_volume_manifest manifest USING(work_key)
+                WHERE work.scope_id = scope.scope_id)
+            AND NOT EXISTS (SELECT 1 FROM chapter_refs ref JOIN chapter_edition_member member ON member.reference_id = ref.id
+                WHERE ref.scope_id = scope.scope_id)
+            AND NOT EXISTS (SELECT 1 FROM chapter_refs ref JOIN reader_chapter_alignment alignment ON alignment.chapter_id = ref.id
+                WHERE ref.scope_id = scope.scope_id)
+            AND NOT EXISTS (SELECT 1 FROM filter_files file JOIN reading_progress progress ON progress.content_id = file.content_id
+                WHERE file.scope_id = scope.scope_id AND progress.owner_id = $owner)
+            AND NOT EXISTS (SELECT 1 FROM chapter_refs ref JOIN canonical_chapter_state state
+                ON state.chapter_id IN (ref.id, ref.canonical_id)
+                WHERE ref.scope_id = scope.scope_id AND state.owner_id = $owner)
+            AND NOT EXISTS (SELECT 1 FROM batch_work_keys work JOIN volume_completion volume USING(work_key)
+                WHERE work.scope_id = scope.scope_id AND volume.owner_id = $owner);
+        """;
+
     private sealed class CoverReadingCache(SqliteConnection database, Guid owner)
     {
         private readonly long dataVersion = ReadListingDataVersion(database);
         private readonly Dictionary<(Guid Root, string Series), (CoverReadingProgress Progress, string[] WorkKeys)> calculated = [];
+
+        public void ProjectUnstarted(SqliteCommand listing, IEnumerable<CoverReadingGroup> groups)
+        {
+            var scopes = groups.Where(group => !group.Started
+                    && !calculated.ContainsKey((group.RootId, group.SeriesKey)))
+                .Select(group => new AvailabilityScope(group.RootKey, group.SeriesKey,
+                    group.Volumes, group.MemberKeys, group.MemberWorks)).Distinct().ToArray();
+            if (scopes.Length == 0) return;
+            using var command = database.CreateCommand();
+            command.Transaction = listing.Transaction;
+            command.CommandText = UnstartedCoverReadingBatchSql;
+            command.Parameters.AddWithValue("$missingScopes", JsonSerializer.Serialize(scopes));
+            command.Parameters.AddWithValue("$owner", owner);
+            using var rows = command.ExecuteReader();
+            while (rows.Read())
+            {
+                var key = (rows.GetGuid(0), rows.GetString(1));
+                var workKeys = JsonSerializer.Deserialize<string[]>(rows.GetString(3))!;
+                calculated.Add(key, (new("unstarted", "chapters", 0, rows.GetInt64(2)), workKeys));
+            }
+        }
 
         public string BindStatusFilter(SqliteCommand command, string query, string filter, string? status)
         {
@@ -61,6 +116,7 @@ internal sealed partial class LibraryStore
             using (var rows = command.ExecuteReader())
                 while (rows.Read()) groups.Add(ReadCoverReadingGroup(rows, 2));
 
+            ProjectUnstarted(command, groups);
             var matches = new List<string>();
             foreach (var group in groups)
                 if (Get(command, group).Status == status) matches.Add($"{group.RootId:D}/{group.SeriesKey}");

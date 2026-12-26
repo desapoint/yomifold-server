@@ -34,7 +34,7 @@ internal sealed partial class LibraryStore
 
     // Resolve the same identities as AddWorkKey for the selected published cohorts.
     // The numeric scope ID keeps all joins and aggregates local to their original cohort.
-    private static readonly string AvailabilityBatchSql = $$"""
+    private static readonly string PublishedChapterBatchSql = $$"""
         WITH RECURSIVE batch_scopes AS MATERIALIZED (
             SELECT key AS scope_id, value ->> 'Root' AS root_id, value ->> 'Series' AS series_key,
                 value ->> 'ReportedVolumes' AS reported_volumes, value ->> 'MemberKeys' AS member_keys,
@@ -102,7 +102,11 @@ internal sealed partial class LibraryStore
                 FROM chapter_refs ref JOIN chapter_publication_declaration declaration ON declaration.reference_id = ref.id
                 LEFT JOIN batch_volume_links link ON ref.scope_id = link.scope_id AND ref.volume = '' AND ref.source = '' AND ref.label = link.chapter
                 WHERE declaration.active
-        ), {{ChapterTupleQueries(batched: true)}}, {{ChapterAssetQueries(batched: true)}},
+        ), {{ChapterTupleQueries(batched: true)}}
+        """;
+
+    private static readonly string AvailabilityBatchSql = PublishedChapterBatchSql + $$"""
+        , {{ChapterAssetQueries(batched: true)}},
         catalog AS MATERIALIZED (
             SELECT label.scope_id, label.volume, label.chapter, tuple.canonical_id,
                 MIN(asset.content_id IS NULL) AS missing, MAX(readable.content_id IS NOT NULL) AS readable

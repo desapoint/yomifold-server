@@ -420,6 +420,7 @@ internal sealed partial class LibraryStore
             }
         }
 
+        readingCache?.ProjectUnstarted(command, missingProgress.Select(item => item.Group));
         foreach (var (index, group) in missingProgress)
             items[index] = items[index] with { ReadingProgress = readingCache!.Get(command, group) };
 
