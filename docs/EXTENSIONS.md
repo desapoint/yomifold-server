@@ -51,3 +51,11 @@ The protobuf reader follows the field numbers in [Mihon NetworkExtensionStore at
 APK requests normally stay on the index origin. An HTTPS raw.githubusercontent.com index can also reference a github.com release APK from the same owner and repository on the default port. Only that release URL can return one 302 to the release-assets.githubusercontent.com production asset path. Both requests use separately validated public addresses and TLS under one deadline, with no proxy, cookies or automatic redirects. The temporary query is never saved to the catalog. Download limits, signer checks and manifest validation still apply.
 
 Chromium on Windows and a non-root Linux Docker test instance inspected and added the public Keiyoushi index on 2026-12-26. The snapshot contained 1,777 entries and search found an entry beyond the first 1,000. Only metadata and a release HEAD request were used. Signed installation was tested separately against an isolated synthetic protobuf repository. This does not verify an end-to-end GitHub APK installation or real source execution.
+
+### Catalog and installed icons
+
+Refresh existing repositories once after upgrading to populate icon metadata. Tools → Extensions shows a package symbol while loading or if the repository has no usable icon. Removing a repository also removes its icon mapping. Icons identify the catalog listing visually and provide no evidence of signer identity.
+
+The owner UI lazily requests images by package and repository ID. Inspection, catalog queries and ordinary library views do not download images. Modern JSON and protobuf resources can supply an HTTPS PNG on the index origin. For raw GitHub indexes, the server also accepts jsDelivr launcher PNGs under the same owner's matching `<repo>-source@main` tree in `src/<language>/<source>`, `lib-multisrc/<source>` or `core/src/main`. These requests expose the server IP and requested icon path to that host. The browser receives only locally served images.
+
+The server rechecks the destination with the repository transport, rejects redirects, caps input at 256 KiB and 512 × 512 pixels, strips ancillary metadata and re-encodes to PNG up to 96 × 96. Three concurrent fetches share a 32-request admission limit. The 8 MiB memory cache expires successes after two hours and misses after two minutes. No APK download or runtime activation is required.

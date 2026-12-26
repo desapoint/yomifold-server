@@ -130,6 +130,7 @@ internal static class DatabaseMigrations
         new("0116-file-path-pagination"),
         new("0117-native-extension-repositories"),
         new("0118-extension-manager-setting"),
+        new("0119-extension-icons"),
     ];
 
     public static int Apply(string dataDirectory)
