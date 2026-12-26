@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 // Construct the enabled set from verified installations and explicit source opt-ins.
 // Never populate it from catalog claims or client-supplied capabilities.
-internal sealed record DiscoverySource(string Package, string Signer, string SourceId);
+internal sealed record DiscoverySource(string Package, string Signer, string SourceId, string PackageSha256);
 internal sealed record DiscoveryCapabilities(bool Popular, bool Latest, bool Search, bool Filters);
 internal enum DiscoveryMode { Popular, Latest, Search }
 internal sealed record DiscoveryQuery(DiscoveryMode Mode, int Page, string Text = "",
@@ -13,7 +13,13 @@ internal sealed record DiscoveryQuery(DiscoveryMode Mode, int Page, string Text 
 internal sealed record DiscoveryItem(string RemoteId, string Title);
 internal sealed record DiscoveryPage(IReadOnlyList<DiscoveryItem> Items, bool HasNext);
 internal enum DiscoveryStatus { Success, Unavailable, Unsupported, Timeout, Failed }
-internal sealed record DiscoveryResult(DiscoverySource Source, DiscoveryStatus Status, DiscoveryPage? Page = null);
+internal sealed record DiscoveryResult(DiscoverySource Source, DiscoveryStatus Status, DiscoveryPage? Page = null)
+{
+    // Select from the retained server result. Never rebuild provenance from a submitted form.
+    internal ExtensionSelection? SelectItem(string remoteId) =>
+        Status == DiscoveryStatus.Success && Page != null && Page.Items.Any(item => item.RemoteId == remoteId)
+            ? new(Source, remoteId) : null;
+}
 
 // Only a trusted, independently isolated transport can implement this boundary.
 // The caller owns source identity. Replies cannot substitute another source.
@@ -34,7 +40,9 @@ internal sealed class ExtensionDiscovery(IDiscoveryTransport transport)
     {
         if (!Valid(source.Package, 255) || !NativeExtensionCatalog.IsPackage(source.Package) ||
             source.Signer?.Length != 64 || !NativeExtensionCatalog.TrySigner(source.Signer, out var signer) ||
-            signer != source.Signer || !long.TryParse(source.SourceId, NumberStyles.AllowLeadingSign,
+            signer != source.Signer || source.PackageSha256?.Length != 64 ||
+            !NativeExtensionCatalog.TrySigner(source.PackageSha256, out var digest) ||
+            digest != source.PackageSha256 || !long.TryParse(source.SourceId, NumberStyles.AllowLeadingSign,
                 CultureInfo.InvariantCulture, out var id) || id == 0 || id.ToString(CultureInfo.InvariantCulture) != source.SourceId)
             throw new ArgumentException("Invalid discovery source.");
     }

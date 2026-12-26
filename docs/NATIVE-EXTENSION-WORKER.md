@@ -203,3 +203,7 @@ The pull request job exercises native x64 and ARM64 self-contained apphosts afte
 The release workflow requires the pinned source kit and calls the complete qualification workflow before native and container packaging. Only the stage from the matching successful target job is consumed. Release checks repeat the Windows browser lifecycle on the installer and ZIP, Linux API lifecycle on extracted archives, and signed and malformed input checks in the final Docker images. The matching source kit ships with GitHub release assets and inside official images under /app/verifier-source. Keep local builds without these inputs fail-closed. No extension bytecode is executed.
 
 This supersedes the source-only rollout described above. Continue to service the pinned toolchain and review its notices and sources together. Source execution remains a separate security decision.
+
+## Reviewed discovery selections
+
+A discovery request identifies the exact installed APK digest alongside package, signer and source ID. Retain successful results server-side and select only an exact opaque item ID from that page. Revalidate the installation in the canonical work transaction. A changed package requires a fresh search and review. The link identity remains stable across updates and the original provenance stays intact. This internal contract grants no execution or external API access. No background network calls are introduced.
