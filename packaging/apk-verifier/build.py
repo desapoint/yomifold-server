@@ -3,6 +3,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import shutil
+import zipfile
 import subprocess
 
 cli = argparse.ArgumentParser()
@@ -12,11 +13,26 @@ cli.add_argument("out", type=Path)
 args = cli.parse_args()
 if hashlib.sha256(args.apksig.read_bytes()).hexdigest() != "562cd0a88890960d2ece48e116c61f12872222f1dcc306890799382bc019b201":
     raise SystemExit("Expected official com.android.tools.build:apksig:9.0.0")
-if 'JAVA_VERSION="21.' not in (args.jdk / "release").read_text():
+release = (args.jdk / "release").read_text(encoding="utf8")
+if 'JAVA_VERSION="21.' not in release:
     raise SystemExit("Expected a reviewed JDK 21")
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=False)
 shutil.copyfile(args.apksig, out / "apksig.jar")
+shutil.copyfile(Path(__file__).with_name("Apache-2.0.txt"), out / "Apache-2.0.txt")
+with zipfile.ZipFile(out / "apksig.jar") as jar:
+    (out / "apksig-LICENSE.txt").write_bytes(jar.read("LICENSE"))
+    for name in ("NOTICE", "META-INF/NOTICE"):
+        if name in jar.namelist():
+            (out / ("apksig-" + name.replace("/", "-") + ".txt")).write_bytes(jar.read(name))
+# Limit provenance to release metadata. Never include builder paths or credentials.
+metadata = [line for line in release.splitlines() if line.partition("=")[0] in
+            {"IMPLEMENTOR", "JAVA_RUNTIME_VERSION", "OS_ARCH", "OS_NAME", "SOURCE"}]
+(out / "provenance.txt").write_text(
+    "com.android.tools.build:apksig:9.0.0 (Apache-2.0)\n" +
+    "Private OpenJDK image (see runtime/legal for module terms)\n" +
+    "\n".join(metadata) + "\n", encoding="utf8")
+print(*metadata, sep="\n")
 subprocess.run([args.jdk / "bin/javac", "--release", "21", "-proc:none", "-cp", out / "apksig.jar",
                 "-d", out, Path(__file__).with_name("VerifyPackage.java")], check=True)
 subprocess.run([args.jdk / "bin/jlink", "--add-modules", "java.base,jdk.crypto.ec", "--strip-debug",
@@ -29,6 +45,9 @@ for path in (out / "runtime/legal").rglob("*"):
             raise SystemExit("Unexpected external link in JDK notices")
         path.unlink()
         shutil.copyfile(original, path)
+for module in ("java.base", "jdk.crypto.ec"):
+    if not (out / "runtime/legal" / module / "LICENSE").is_file():
+        raise SystemExit("Missing OpenJDK module license")
 with (out / "files.sha256").open("x", encoding="utf8", newline="\n") as manifest:
     for path in sorted(out.rglob("*")):
         if path.is_symlink():

@@ -8,6 +8,7 @@ Java, an ECJ compiler, openssl, Python and actual Debug Yomifold build.
 import argparse
 import contextlib
 import gzip
+import io
 import hashlib
 import http.cookiejar
 import http.server
@@ -105,6 +106,28 @@ def build_apks(args, folder):
     shutil.rmtree(folder)
     return artifacts, signers
 
+def resource_fixtures():
+    # Small generated archives exercise production limits without large downloads.
+    cases = {}
+    for kind in ("truncated", "manifest-limit", "entry-limit", "path-limit", "expanded-limit"):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr("AndroidManifest.xml", b"x" * (1048577 if kind == "manifest-limit" else 100))
+            z.writestr("classes.dex", b"dummy")
+            if kind == "entry-limit":
+                for i in range(4095):
+                    z.writestr(f"assets/{i}", b"")
+            elif kind == "path-limit":
+                z.writestr("assets/" + "x" * 512, b"")
+            elif kind == "expanded-limit":
+                chunk = bytes(1024 * 1024)
+                for i in range(201):
+                    z.writestr(f"assets/{i}", chunk)
+        body = buffer.getvalue()
+        assert len(body) < 512 * 1024
+        cases[kind] = body[:-12] if kind == "truncated" else body
+    return cases
+
 class FixtureRepository:
     def __init__(self, args, folder):
         cache = getattr(args, "fixture_cache", None)
@@ -121,6 +144,7 @@ class FixtureRepository:
                     (cache / name).write_bytes(data)
                 (cache / "public-fixture.json").write_text(json.dumps({"signers": self.signers,
                     "digests": {name: sha(data) for name, data in self.artifacts.items()}}, indent=2))
+        self.invalid = resource_fixtures()
         self.key = folder / "tls-key.pem"
         self.cert = folder / "tls-cert.pem"
         command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
@@ -188,6 +212,9 @@ class FixtureRepository:
             "unsigned": (2, "1.4.2", "unsigned.apk"), "unsupported": (3, "9.9.3", "unsupported.apk"),
             "redirect-apk": (2, "1.4.2", "redirect.apk"), "oversize-apk": (2, "1.4.2", "oversize.apk"), "outside-apk": (2, "1.4.2", "../outside.apk"),
         }.get(variant, (1, "1.4.1", "v1.apk"))
+        if variant in self.invalid:
+            code, version, filename = 2, "1.4.2", "resource.apk"
+            self.responses["/apk/resource.apk"] = (self.invalid[variant], "application/octet-stream", 200)
         entries = [{"name": "Tachiyomi: Synthetic multilingual", "pkg": PACKAGE, "apk": filename,
                     "lang": "all", "code": code, "version": version, "nsfw": 0, "sources": self.legacy_sources()}]
         signer = self.signers["other"] if variant == "changed-signer" else self.signers["trusted"]
@@ -516,6 +543,17 @@ def run_tests(args, fixture, folder, media, local_file, password):
             assert file_sha(artifact_folder / (first["sha256"] + ".apk")) == first["sha256"], name
             assert [p.name for p in artifact_folder.glob("*.apk")] == [first["sha256"]+".apk"], name
         checks["invalidArtifactsPreserveInstallation"] = True
+        bounded = {}
+        for name in fixture.invalid:
+            fixture.update(name)
+            c.write(f"/repositories/{rid}/refresh")
+            started = time.monotonic()
+            install(c, rid, fixture, 2, 400)
+            elapsed = time.monotonic() - started
+            assert elapsed < 10 and installed(c, 1)["sha256"] == first["sha256"], name
+            assert not list(artifact_folder.glob("*.part")), name
+            bounded[name] = round(elapsed * 1000, 1)
+        checks["malformedAndResourceRejectionsMs"] = bounded
         fixture.update("unsupported")
         c.write(f"/repositories/{rid}/refresh")
         item = c.state()["catalog"][0]
