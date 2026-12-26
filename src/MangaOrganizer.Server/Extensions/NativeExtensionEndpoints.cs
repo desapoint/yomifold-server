@@ -17,6 +17,15 @@ internal static class NativeExtensionEndpoints
         group.MapGet("", (string? query, string? language, bool? installed, HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
             IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(Results.Ok(store.Snapshot(query, language, installed))), log) :
                 Task.FromResult<IResult>(Results.Forbid()));
+        group.MapGet("/repositories/{id}/icons/{package}", (Guid id, string package, HttpContext context,
+            NativeExtensionStore store, ILoggerFactory log) =>
+            !IsOwner(context) || context.Request.Headers["Sec-Fetch-Site"] == "cross-site"
+                ? Task.FromResult<IResult>(Results.Forbid())
+                : ExecuteAsync(async () =>
+                {
+                    var png = await store.IconAsync(id.ToString("D"), package, context.RequestAborted);
+                    return png == null ? Results.NoContent() : Results.File(png, "image/png");
+                }, log));
         group.MapPost("/settings", (NativeManagerSetting request, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
             WriteAsync(context, csrf, IsOwner(context), async () =>
             {

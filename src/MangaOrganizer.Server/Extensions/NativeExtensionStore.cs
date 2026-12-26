@@ -7,16 +7,19 @@ namespace MangaOrganizer.Server;
 internal sealed record NativeRepository(string Id, string Url, string Name, string Signer, string RefreshedAt, string Status);
 internal sealed record NativeStoredExtension(string RepositoryId, string RepositoryUrl, string PackageName, string Name,
     long VersionCode, string VersionName, string LibraryVersion, string Signer, string Sha256, IReadOnlyList<NativeExtensionSource> Sources,
-    string InstalledAt, string State);
+    string InstalledAt, string State, bool HasIcon = false);
 internal sealed record NativeCatalogItem(string RepositoryId, string PackageName, string Name, long VersionCode,
     string VersionName, string LibraryVersion, string Signer, IReadOnlyList<string> Languages, IReadOnlyList<NativeExtensionSource> Sources,
-    bool Installed, bool UpdateAvailable, bool Compatible, bool CatalogOnly);
+    bool Installed, bool UpdateAvailable, bool Compatible, bool CatalogOnly, bool HasIcon);
 internal sealed record NativeRepositorySnapshot(bool Enabled, bool VerificationAvailable, bool RuntimeAvailable, string Status,
     IReadOnlyList<NativeRepository> Repositories, IReadOnlyList<NativeCatalogItem> Catalog, IReadOnlyList<NativeStoredExtension> Installed,
     int CatalogTotal, bool CatalogTruncated, IReadOnlyList<string> CatalogLanguages, bool LockedOff = false);
 
-internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration config, IWebHostEnvironment environment)
+internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration config, IWebHostEnvironment environment) : IDisposable
 {
+    private readonly NativeExtensionIcons icons = new();
+    public void Dispose() { icons.Dispose(); mutation.Dispose(); }
+
     private readonly NativeExtensionTransport transport = new(config, environment);
     private readonly NativeExtensionVerifier verifier = new(config);
     private readonly SemaphoreSlim mutation = new(1, 1);
@@ -82,10 +85,29 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
             reader.GetString(6), reader.GetString(7), reader.GetString(8), Deserialize(reader.GetString(9)), reader.GetString(10), reader.GetString(11));
     private static NativeExtensionEntry ReadEntry(SqliteDataReader reader, int offset = 0) =>
         new(reader.GetString(offset), reader.GetString(offset + 1), reader.GetInt64(offset + 2), reader.GetString(offset + 3),
-            reader.GetString(offset + 4), reader.GetString(offset + 5), Deserialize(reader.GetString(offset + 6)));
+            reader.GetString(offset + 4), reader.GetString(offset + 5), Deserialize(reader.GetString(offset + 6)),
+            reader.IsDBNull(offset + 7) ? null : reader.GetString(offset + 7));
     private const string StoredFields = "repository_id,repository_url,package_name,name,version_code,version_name,library_version,signer,sha256,sources_json,installed_at,state";
-    private const string CatalogFields = "package_name,name,version_code,version_name,library_version,apk_url,sources_json";
+    private const string CatalogFields = "package_name,name,version_code,version_name,library_version,apk_url,sources_json,icon_url";
     private const string RepositoryFields = "id,url,name,signer,refreshed_at,status";
+
+    internal async Task<byte[]?> IconAsync(string id, string package, CancellationToken token)
+    {
+        if (!Enabled || !NativeExtensionCatalog.IsPackage(package)) return null;
+        Uri? icon;
+        using (var db = Open())
+        using (var command = Command(db, null, """
+            SELECT r.url,c.icon_url FROM native_extension_catalog c
+            JOIN native_extension_repository r ON r.id=c.repository_id
+            WHERE c.repository_id=$id AND c.package_name=$pkg AND c.icon_url IS NOT NULL
+            """, ("$id", id), ("$pkg", package)))
+        using (var reader = command.ExecuteReader())
+        {
+            if (!reader.Read()) return null;
+            icon = NativeExtensionIcons.Allowed(new Uri(reader.GetString(0)), reader.GetString(1));
+        }
+        return icon == null ? null : await icons.GetAsync(transport, icon, token);
+    }
 
     internal NativeRepositorySnapshot Snapshot(string? query, string? language, bool? installedFilter)
     {
@@ -98,11 +120,15 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
         using (var reader = command.ExecuteReader())
             while (reader.Read()) repositories.Add(ReadRepository(reader));
         List<NativeStoredExtension> installed = [];
-        using (var command = Command(db, null, $"SELECT {StoredFields} FROM native_extension_installed ORDER BY name,package_name"))
+        using (var command = Command(db, null, $"""
+            SELECT {StoredFields}, EXISTS(SELECT 1 FROM native_extension_catalog c
+                WHERE c.repository_id=i.repository_id AND c.package_name=i.package_name AND c.icon_url IS NOT NULL)
+            FROM native_extension_installed i ORDER BY name,package_name
+            """))
         using (var reader = command.ExecuteReader())
             while (reader.Read())
             {
-                var entry = ReadStored(reader);
+                var entry = ReadStored(reader) with { HasIcon = reader.GetBoolean(12) };
                 var path = ArtifactPath(entry.Sha256);
                 try { UpgradeBackup.RequireOrdinaryPath(artifacts); UpgradeBackup.RequireOrdinaryPath(path); if (!File.Exists(path)) entry = entry with { State = "stored-artifact-missing" }; }
                 catch (IOException) { entry = entry with { State = "stored-artifact-missing" }; }
@@ -132,7 +158,7 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
                 total++;
                 if (catalog.Count >= CatalogLimit) continue;
                 catalog.Add(new(id, entry.PackageName, entry.Name, entry.VersionCode, entry.VersionName, entry.LibraryVersion,
-                    signer, languages, entry.Sources, same, same && entry.VersionCode > prior!.VersionCode, entry.Compatible && (!has || same), entry.ApkUrl.Length == 0));
+                    signer, languages, entry.Sources, same, same && entry.VersionCode > prior!.VersionCode, entry.Compatible && (!has || same), entry.ApkUrl.Length == 0, entry.IconUrl != null));
             }
         return new(true, verifier.Available, false, verifier.Available
             ? "Experimental repositories and verified APK storage only. Source identities are declared by the repository; execution is unavailable."
@@ -159,15 +185,16 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
     {
         Execute(db, tx, "DELETE FROM native_extension_catalog WHERE repository_id=$id", ("$id", id));
         using var command = Command(db, tx, """
-            INSERT INTO native_extension_catalog(repository_id,package_name,name,version_code,version_name,library_version,apk_url,sources_json)
-            VALUES($id,$pkg,$name,$code,$version,$lib,$url,$sources)
-            """, ("$id", id), ("$pkg", ""), ("$name", ""), ("$code", 0L), ("$version", ""), ("$lib", ""), ("$url", ""), ("$sources", ""));
+            INSERT INTO native_extension_catalog(repository_id,package_name,name,version_code,version_name,library_version,apk_url,sources_json,icon_url)
+            VALUES($id,$pkg,$name,$code,$version,$lib,$url,$sources,$icon)
+            """, ("$id", id), ("$pkg", ""), ("$name", ""), ("$code", 0L), ("$version", ""), ("$lib", ""), ("$url", ""), ("$sources", ""), ("$icon", DBNull.Value));
         foreach (var item in inventory.Entries)
         {
             command.Parameters["$pkg"].Value = item.PackageName; command.Parameters["$name"].Value = item.Name;
             command.Parameters["$code"].Value = item.VersionCode; command.Parameters["$version"].Value = item.VersionName;
             command.Parameters["$lib"].Value = item.LibraryVersion; command.Parameters["$url"].Value = item.ApkUrl;
             command.Parameters["$sources"].Value = Serialize(item.Sources);
+            command.Parameters["$icon"].Value = (object?)item.IconUrl ?? DBNull.Value;
             command.ExecuteNonQuery();
         }
     }

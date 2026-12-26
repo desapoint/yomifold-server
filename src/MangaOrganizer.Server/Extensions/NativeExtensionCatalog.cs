@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record NativeExtensionSource(string Id, string Name, string Language);
 internal sealed record NativeExtensionEntry(string PackageName, string Name, long VersionCode, string VersionName,
-    string LibraryVersion, string ApkUrl, IReadOnlyList<NativeExtensionSource> Sources)
+    string LibraryVersion, string ApkUrl, IReadOnlyList<NativeExtensionSource> Sources, string? IconUrl = null)
 {
     internal bool Compatible => ApkUrl.Length != 0 && LibraryVersion is ("1.3" or "1.4" or "1.5" or "1.6");
 }
@@ -125,7 +125,10 @@ internal sealed class NativeExtensionCatalog(NativeExtensionTransport transport)
             var sources = Sources(Field(item, "sources"), legacy);
             totalSources += sources.Count;
             if (totalSources > 40000) throw new NativeExtensionFailure(400, "Repository source count exceeds the supported limit.");
-            entries.Add(new(package, name, code, version, library, apkUrl, sources));
+            var iconUrl = !legacy && Field(item, "resources").TryGetProperty("iconUrl", out var icon)
+                && icon.ValueKind == JsonValueKind.String
+                ? NativeExtensionIcons.Allowed(canonical, icon.GetString())?.AbsoluteUri : null;
+            entries.Add(new(package, name, code, version, library, apkUrl, sources, iconUrl));
         }
         return entries;
     }

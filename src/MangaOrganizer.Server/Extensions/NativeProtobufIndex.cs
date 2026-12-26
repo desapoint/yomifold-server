@@ -80,7 +80,7 @@ internal static class NativeProtobufIndex
         var entry = new Message(data, repeated: 8);
         writer.WriteStartObject();
         // Sources may be interleaved with scalar fields in any order.
-        string? name = null, package = null, library = null, version = null, apk = null;
+        string? name = null, package = null, library = null, version = null, apk = null, icon = null;
         long code = 0;
         int count = 0;
         writer.WriteStartArray("sources");
@@ -94,6 +94,11 @@ internal static class NativeProtobufIndex
                     var resources = new Message(entry.Bytes());
                     while (resources.Next(out int key))
                         if (key == 1) apk = resources.Text();
+                        else if (key == 2)
+                        {
+                            var raw = resources.Bytes();
+                            if (raw.Length <= 1024) icon = System.Text.Encoding.UTF8.GetString(raw);
+                        }
                         else resources.Skip();
                     break;
                 case 4: library = entry.Text(); break;
@@ -126,6 +131,7 @@ internal static class NativeProtobufIndex
         writer.WriteString("versionName", version);
         writer.WriteStartObject("resources");
         writer.WriteString("apkUrl", apk);
+        if (icon != null) writer.WriteString("iconUrl", icon);
         writer.WriteEndObject();
         writer.WriteEndObject();
     }
