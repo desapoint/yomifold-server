@@ -1,6 +1,6 @@
 # Private verifier source kit
 
-This archive is a qualification artifact. It contains no executable verifier or private keys.
+This source archive accompanies the release for build review. It does not enable APK installation or execution. It contains no executable verifier or private keys.
 
 1. Verify the outer digest from the release manifest before unpacking, then run `sha256sum -c SHA256SUMS.txt` in the extracted directory. Python 3.12 or later is recommended.
 2. Run `python qualify_jdk.py sources` to verify the included OpenJDK source archive and Git tree. Read its LICENSE, ADDITIONAL_LICENSE_INFO, ASSEMBLY_EXCEPTION and module notices. The sources are unmodified.
