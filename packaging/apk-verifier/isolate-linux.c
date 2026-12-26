@@ -12,6 +12,8 @@
 #include <linux/seccomp.h>
 #include <stddef.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -86,10 +88,37 @@ static int check_descriptors(void)
     return closedir(dir) == 0 && ok;
 }
 
+static int tighten(int resource, rlim_t ceiling)
+{
+    struct rlimit current;
+    if (getrlimit(resource, &current)) return 0;
+    if (current.rlim_cur > ceiling) current.rlim_cur = ceiling;
+    current.rlim_max = current.rlim_cur;
+    return setrlimit(resource, &current) == 0;
+}
+
+static int limit_resources(void)
+{
+    const rlim_t bytes = 512ULL * 1024 * 1024;
+    if (!tighten(RLIMIT_CORE, 0) || !tighten(RLIMIT_CPU, 20) || !tighten(RLIMIT_AS, bytes))
+        return 0;
+    // RLIMIT_AS prevents growth but does not revoke existing reservations.
+    FILE *stats = fopen("/proc/self/statm", "r");
+    if (!stats) return 0;
+    unsigned long pages;
+    int fields = fscanf(stats, "%lu", &pages);
+    fclose(stats);
+    long size = sysconf(_SC_PAGESIZE);
+    if (fields != 1 || size <= 0 || pages >= bytes / (unsigned long)size) return 0;
+    // Check denial without committing or touching any memory.
+    return mmap(NULL, bytes + 1, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == MAP_FAILED &&
+           errno == ENOMEM;
+}
+
 JNIEXPORT jboolean JNICALL Java_VerifyPackage_restrictLinux(JNIEnv *env, jclass type)
 {
     struct sock_fprog program = { sizeof(rules) / sizeof(rules[0]), rules };
-    if (!check_descriptors() || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
+    if (!limit_resources() || !check_descriptors() || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
         syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &program) != 0)
         return JNI_FALSE;
     // Check harmless operations that would normally succeed even with --network none.

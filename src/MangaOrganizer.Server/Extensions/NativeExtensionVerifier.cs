@@ -48,7 +48,8 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
                 await using var apk = File.OpenRead(path);
                 var digest = await RunAsync(PrivateApkTool.Java,
                     ["-XX:+DisableAttachMechanism", "-XX:+UseSerialGC", "-XX:-UsePerfData", "-XX:ActiveProcessorCount=2", "-Xmx256m", "-XX:MaxMetaspaceSize=64m",
-                     "-XX:-CreateCoredumpOnCrash", "--disable-@files", "-cp", classpath, "VerifyPackage", signer,
+                     "-Xshare:off", "-XX:ReservedCodeCacheSize=32m", "-XX:CompressedClassSpaceSize=32m",
+                     "-Xss512k", "-XX:+ExitOnOutOfMemoryError", "-XX:-CreateCoredumpOnCrash", "--disable-@files", "-cp", classpath, "VerifyPackage", signer,
                      entry.PackageName, entry.VersionCode.ToString(System.Globalization.CultureInfo.InvariantCulture), entry.VersionName],
                     token, apk);
                 apk.Position = 0;
@@ -91,6 +92,7 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
         else
         {
             start.WorkingDirectory = PrivateApkTool.Root;
+            if (OperatingSystem.IsLinux()) start.Environment["MALLOC_ARENA_MAX"] = "1";
             if (OperatingSystem.IsWindows()) start.Environment["SystemRoot"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         }
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
