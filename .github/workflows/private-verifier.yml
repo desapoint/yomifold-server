@@ -28,7 +28,9 @@ jobs:
           java-version: '21'
       - name: Generate disposable signed synthetic fixtures
         run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/d8" || ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
           PYTHONPATH=tests python3 - <<'PY'
           import os, json
           from pathlib import Path
@@ -98,6 +100,8 @@ jobs:
           python packaging/apk-verifier/build.py "$JAVA_HOME" apksig.jar stage
           stage="$(python -c 'from pathlib import Path; print(Path("stage").resolve().as_posix())')"
           dotnet restore src/MangaOrganizer.Server --locked-mode
+          PrivateApkVerifierDir="$stage" dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release --no-self-contained -o standard
+          test ! -e standard/apk-verifier
           dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release --no-self-contained "-p:PrivateApkVerifierDir=$stage" -o candidate
           mkdir -p candidate/wwwroot
           cp -R candidate control
