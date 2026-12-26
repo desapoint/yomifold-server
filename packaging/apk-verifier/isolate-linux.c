@@ -1,7 +1,7 @@
 // Trusted one-shot verifier only. Install on every JVM thread before reading input.
 #define _GNU_SOURCE
 #include <dirent.h>
-#include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <errno.h>
@@ -68,7 +68,14 @@ static int check_descriptors(void)
         struct dirent *entry = readdir(dir);
         if (!entry) { ok = !errno; break; }
         if (entry->d_name[0] == '.') continue;
-        int fd = atoi(entry->d_name);
+        int fd = 0;
+        for (const char *digit = entry->d_name; *digit; ++digit) {
+            if (*digit < '0' || *digit > '9' || fd > (INT_MAX - 9) / 10) {
+                closedir(dir);
+                return 0;
+            }
+            fd = fd * 10 + (*digit - '0');
+        }
         if (fd < 3 || fd == dirfd(dir)) continue;
         if (fstat(fd, &st) != 0 || (fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY) break;
         int matched = 0;

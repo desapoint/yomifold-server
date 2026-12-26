@@ -114,7 +114,13 @@ jobs:
           python tests/verifier_job.py --dotnet (Get-Command dotnet).Source --server candidate/MangaOrganizer.Server.dll --packaged-verifier --unverified-server control/MangaOrganizer.Server.dll --fixture-cache fixtures --tools absent --android-jar absent --out evidence
       - name: Verify Linux child denies file and socket access independently
         if: runner.os == 'Linux'
-        run: python tests/verifier_linux.py candidate/apk-verifier fixtures
+        run: |
+          readelf --version-info candidate/apk-verifier/isolate.so
+          python tests/verifier_linux.py candidate/apk-verifier fixtures
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user 1654:1654 --memory 768m --pids-limit 160 --tmpfs /tmp:rw,noexec,size=128m,mode=1777 \
+            -v "$PWD/candidate:/app:ro" -v "$PWD/fixtures:/fixtures:ro" -v "$PWD/tests/verifier_linux.py:/test.py:ro" \
+            python:3.12-bookworm sh -ec 'ldd -r /app/apk-verifier/isolate.so && python /test.py /app/apk-verifier /fixtures'
       - name: Non-root Docker lifecycle
         if: runner.os == 'Linux'
         run: |
