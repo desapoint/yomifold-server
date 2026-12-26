@@ -197,3 +197,9 @@ This step ships sources only. Keep the verifier out of public binaries until the
 ## Linux packaging qualification
 
 The pull request job exercises native x64 and ARM64 self-contained apphosts after a tar round trip with synthetic signed fixtures and an altered verifier control. A disposable local image copies the framework-dependent candidate into the final ASP.NET stage from Dockerfile. It tests the child with the image's own app user, read-only root and no network or host mounts. The separate lifecycle test still runs the server in non-root Python containers. Neither test publishes a candidate or verifies a downloaded public release. Public builds remain unchanged.
+
+## Official package gate
+
+The release workflow requires the pinned source kit and calls the complete qualification workflow before native and container packaging. Only the stage from the matching successful target job is consumed. Release checks repeat the Windows browser lifecycle on the installer and ZIP, Linux API lifecycle on extracted archives, and signed and malformed input checks in the final Docker images. The matching source kit ships with GitHub release assets and inside official images under /app/verifier-source. Keep local builds without these inputs fail-closed. No extension bytecode is executed.
+
+This supersedes the source-only rollout described above. Continue to service the pinned toolchain and review its notices and sources together. Source execution remains a separate security decision.

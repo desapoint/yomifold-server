@@ -8,6 +8,12 @@ For reading a Yomifold Server library from stock Mihon, see the [standalone Yomi
 
 A Yomifold-managed, bundled private worker is now the intended direction; the Android app should support device or server downloads with source-provided library metadata. See [native extension worker and acquisition](NATIVE-EXTENSION-WORKER.md). This is a planning/qualification stage; the previously approved external-companion workflow below is retained as historical compatibility evidence, not the final product requirement.
 
+## Install verified packages
+
+In official packages, the server owner opens **Tools → Extensions**, enables the repository manager, and adds a trusted HTTPS catalog. Refresh older catalogs once to retrieve icon metadata. Check the source and signer before approving an install or update. No separate Java installation or environment setting is needed. Removing a catalog keeps installed packages. Uninstall removes the package.
+
+Installation stores verified bytes only. Third-party execution, browsing and search remain unavailable. If the packaged verifier is absent, altered, or cannot establish isolation, verification fails closed. Local builds without a qualified payload do not include the bundled verifier.
+
 ## Initial workflow (historical)
 
 Use a separately installed Suwayomi-Server instance accessed by a narrow adapter. The operator reviews extension repository trust and manages extension installation, updates and source settings in Suwayomi. Manga Organizer keeps one authoritative download queue and import path. [Approved acquisition scope](IMPLEMENTATION-DECISIONS.md#owner-feature-selection)
