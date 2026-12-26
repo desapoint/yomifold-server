@@ -127,6 +127,7 @@ internal static class DatabaseMigrations
         new("0113-scope-mobile-page-review"),
         new("0114-import-draft-polling"),
         new("0115-metadata-queue-polling", (_, command, _) => CreateMetadataQueueRevisionTriggers(command)),
+        new("0116-file-path-pagination"),
     ];
 
     public static int Apply(string dataDirectory)

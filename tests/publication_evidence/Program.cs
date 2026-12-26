@@ -26,6 +26,7 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP INDEX library_file_path_order;
         DROP TABLE metadata_queue_revision;
         ALTER TABLE library_folder DROP COLUMN import_draft_revision;
         DROP TABLE simple_chapter_mapping;
