@@ -127,7 +127,33 @@ public final class FixtureFeed {
         OkHttpClient.dispatch();
     }
 
+    // A development transcript can only access numbered slots, never an arbitrary host URL.
+    private static String[] plan;
+    private static int offset;
+    static void script(InputStream stream, String... urls) {
+        if (input != null || urls.length > 8) throw new SecurityException();
+        input = stream;
+        plan = urls.clone();
+    }
     public static okhttp3.Response exchange(Request value) {
+        if (plan != null) {
+            if (offset >= plan.length || !value.method().equals("GET") || value.body() != null ||
+                    !value.url().isHttps() || !plan[offset].equals(value.url().toString()))
+                throw new SecurityException("Unapproved request");
+            System.out.write(++offset);
+            System.out.flush();
+            try {
+                DataInputStream data = new DataInputStream(input);
+                int size = data.readUnsignedShort();
+                if (size < 1 || size > 4096) throw new SecurityException("Invalid reply size");
+                byte[] bytes = new byte[size];
+                data.readFully(bytes);
+                return new okhttp3.Response.Builder().request(value).protocol(Protocol.HTTP_1_1)
+                        .code(200).message("OK").body(ResponseBody.create(bytes, null)).build();
+            } catch (IOException failure) {
+                throw new SecurityException("Incomplete reply", failure);
+            }
+        }
         if (expected == null || !permitted(value)) throw new SecurityException();
         if (title != null) throw new SecurityException();
         System.out.write(1);

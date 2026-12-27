@@ -207,6 +207,15 @@ jobs:
             --workdir /check -v "$PWD/dex-stage:/check/dex-stage:ro" -v "$PWD/fixtures:/check/fixtures:ro" \
             -v "$DOTNET_ROOT:/dotnet:ro" -v "$PWD/tests/publication_evidence/bin/Release/net10.0:/suite:ro" \
             python:3.12-bookworm /dotnet/dotnet /suite/PublicationEvidenceSmoke.dll --dex-probe
+          # Fetch pinned test inputs and compile on the host. Only the offline, read-only
+          # unprivileged container receives a command that invokes the stock worker.
+          worker=prototypes/native-extension-worker
+          python "$worker/stock_probe.py" dex-stage stock-inputs --prepare stock-stage --javac "$javac"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user 1654:1654 --memory 768m --memory-swap 768m --cpus 2 --pids-limit 160 \
+            --tmpfs /tmp:rw,noexec,size=32m,mode=1777 -v "$PWD/stock-stage:/probe:ro" \
+            -v "$PWD/stock-inputs:/inputs:ro" -v "$PWD/$worker:/worker:ro" \
+            python:3.12-bookworm python -B /worker/stock_probe.py /probe /inputs
       - name: Non-root Docker lifecycle
         if: runner.os == 'Linux'
         run: |
