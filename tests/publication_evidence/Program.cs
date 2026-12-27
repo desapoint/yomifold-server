@@ -90,6 +90,7 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TABLE extension_chapter_match;
         DROP TABLE extension_chapter_snapshot;
         DROP TABLE extension_work_link;
         DROP TABLE native_extension_catalog;
