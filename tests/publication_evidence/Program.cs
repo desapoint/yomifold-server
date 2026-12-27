@@ -182,6 +182,7 @@ try
     DatabaseMigrations.Apply(directory.FullName);
 
     WorkLinkSmoke.Run(db);
+    ChapterReviewSmoke.Run(db).GetAwaiter().GetResult();
     var store = new LibraryStore(directory.FullName, () => []);
     var source = store.ReadPublicationSourceEvidence(root, "file")!;
     var copy = store.ReadPublicationSourceEvidence(otherRoot, "copy")!;
