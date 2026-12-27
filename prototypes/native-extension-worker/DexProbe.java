@@ -24,6 +24,7 @@ public final class DexProbe extends ClassLoader {
             // OkHttp asks the JDK for GMT. Load the bundled timezone table before open is denied.
             TimeZone.getTimeZone("GMT");
             for (String path : List.of("eu/kanade/tachiyomi/source/Source", "eu/kanade/tachiyomi/source/SourceFactory",
+                    "eu/kanade/tachiyomi/source/CatalogueSource",
                     "eu/kanade/tachiyomi/source/model/FilterList", "eu/kanade/tachiyomi/source/model/MangasPage",
                     "eu/kanade/tachiyomi/source/model/SManga$Companion", "eu/kanade/tachiyomi/source/model/SManga$Entry",
                     "eu/kanade/tachiyomi/source/model/SManga", "fixture/FixtureFeed",
@@ -92,12 +93,17 @@ public final class DexProbe extends ClassLoader {
             }
         }
         if (dex == null || !HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(dex))
-                .equals(source ? "c8291e921867e4651a17a6dad760502c33e0579d4a6d3fa3c61420886697d08e"
+                .equals(source ? "544892f983219df698d0a1610e49606350244fe532ae9f7cd9cc29e0832c0e2a"
                         : "7c81b474b97a7616f024d4d613b38408cb4a5c1b7b41ef2bb4f60a44d9a0f5d3"))
-            throw new SecurityException("Not the reviewed single-class fixture");
-        byte[] code = (byte[])loader.loadClass("ConvertFixture").getMethod("convert", byte[].class).invoke(null, dex);
+            throw new SecurityException("Not a reviewed fixture");
+        @SuppressWarnings("unchecked")
+        var classes = (Map<String,byte[]>)loader.loadClass("ConvertFixture")
+                .getMethod("convert", byte[].class, boolean.class).invoke(null, dex, source);
+        for (var entry : classes.entrySet())
+            if (sourceLoader.dependencies.putIfAbsent(entry.getKey(), entry.getValue()) != null)
+                throw new SecurityException("Fixture shadows host dependency");
         String name = "org.yomifold.synthetic.fixture.SyntheticSource";
-        var fixture = sourceLoader.defineClass(name, code, 0, code.length);
+        var fixture = sourceLoader.loadClass(name);
         Object instance = fixture.getConstructor().newInstance();
         if (source) {
             Object result = sourceLoader.loadClass("fixture.SourceCheck").getMethod("check", Object.class, InputStream.class,

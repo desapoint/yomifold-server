@@ -75,8 +75,8 @@ internal static class SourceWorkerSmoke
             Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(sourceApk)) != revision ||
             await RunChild(sourceApk, "VerifyPackage", signer, "org.yomifold.synthetic.fixture", "1", "1.4.1") != revision)
             throw new Exception("Signed source verification failed.");
-        var source = new DiscoverySource("org.yomifold.synthetic.fixture", signer, "712345678901234567", revision);
-        var second = source with { SourceId = "-" + source.SourceId };
+        var source = new DiscoverySource("org.yomifold.synthetic.fixture", signer, "8557254305307731218", revision);
+        var second = source with { SourceId = "-712345678901234567" };
         await DiscoveryBrokerSmoke.Run(source);
         await DiscoveryBrokerSmoke.CheckSlot();
         string text = Guid.NewGuid().ToString("N");

@@ -7,8 +7,6 @@ import kotlin.coroutines.Continuation;
 public interface Source {
     long getId();
     String getName();
-    String getLang();
-    String getLanguage();
     boolean getSupportsLatest();
     FilterList getFilterList();
     Object getPopularManga(int page, Continuation<? super MangasPage> continuation);

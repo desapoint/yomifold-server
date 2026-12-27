@@ -6,23 +6,31 @@ import eu.kanade.tachiyomi.source.model.*;
 import okhttp3.Request;
 import okhttp3.Response;
 
-public final class SyntheticSource extends eu.kanade.tachiyomi.source.online.HttpSource implements eu.kanade.tachiyomi.source.SourceFactory {
-    private final long id;
-    public SyntheticSource() { this(0); }
-    private SyntheticSource(long id) { this.id = id; }
+public final class SyntheticSource implements eu.kanade.tachiyomi.source.SourceFactory {
     public java.util.List<Source> createSources() {
-        return java.util.Arrays.<Source>asList(new SyntheticSource(712345678901234567L),
-                new SyntheticSource(-712345678901234567L));
+        return java.util.Arrays.<Source>asList(new ReferenceCatalogue(0L),
+                new ReferenceCatalogue(-712345678901234567L));
     }
-    public long getId() { return id; }
+}
+
+final class ReferenceCatalogue extends eu.kanade.tachiyomi.source.online.HttpSource {
+    private final long id;
+    ReferenceCatalogue(long id) { this.id = id; }
+    public long getId() { return id == 0 ? super.getId() : id; }
     public String getName() { return "Synthetic"; }
     public String getLang() { return "en"; }
-    public String getLanguage() { return getLang(); }
     public boolean getSupportsLatest() { return true; }
     private MangasPage results(boolean match) {
         SManga item = SManga.Companion.create();
         item.setUrl("/series/a");
         item.setTitle(title);
+        item.setAuthor("Generated author");
+        item.setArtist("Generated artist");
+        item.setDescription("Generated description: " + title);
+        item.setThumbnail_url("/art/" + title + ".png");
+        item.setStatus(1);
+        item.setGenre("Test");
+        item.setInitialized(true);
         return new MangasPage(match ? Collections.singletonList(item) : Collections.<SManga>emptyList(), false);
     }
     private String title;
