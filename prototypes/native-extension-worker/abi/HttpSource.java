@@ -8,10 +8,9 @@ import okhttp3.*;
 
 // Original adapter for the six protected request/parse hooks. No socket client.
 public abstract class HttpSource implements CatalogueSource, FixtureFeed.Response {
-    private eu.kanade.tachiyomi.network.NetworkHelper network;
     protected final eu.kanade.tachiyomi.network.NetworkHelper getNetwork() {
-        if (network == null) network = new eu.kanade.tachiyomi.network.NetworkHelper();
-        return network;
+        return uy.kohesive.injekt.InjektKt.getInjekt().getInstance(
+                eu.kanade.tachiyomi.network.NetworkHelper.class);
     }
     public OkHttpClient getClient() { return getNetwork().getClient(); }
     protected Headers.Builder headersBuilder() { return new Headers.Builder(); }

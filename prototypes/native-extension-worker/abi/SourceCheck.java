@@ -5,6 +5,10 @@ import eu.kanade.tachiyomi.source.model.*;
 import kotlin.coroutines.*;
 
 public final class SourceCheck implements Continuation<MangasPage> {
+    static final class AppRef extends uy.kohesive.injekt.api.FullTypeReference<android.app.Application> {
+        AppRef() { }
+    }
+
     public CoroutineContext getContext() { return EmptyCoroutineContext.INSTANCE; }
     private boolean awaiting;
     private MangasPage completed;
@@ -16,7 +20,17 @@ public final class SourceCheck implements Continuation<MangasPage> {
     }
 
     public static String check(Object instance, java.io.InputStream input, long id, int mode, int page, String query) throws java.io.IOException {
-        android.content.Context context = new android.content.Context();
+        uy.kohesive.injekt.api.InjektFactory services = uy.kohesive.injekt.InjektKt.getInjekt();
+        android.content.Context context = services.getInstance(new AppRef().getType());
+        kotlinx.serialization.json.Json json = services.getInstance(kotlinx.serialization.json.Json.class);
+        kotlinx.serialization.protobuf.ProtoBuf proto = services.getInstance(kotlinx.serialization.protobuf.ProtoBuf.class);
+        if (!"42".equals(json.parseToJsonElement("42").toString()) || proto.getSerializersModule() == null)
+            throw new AssertionError("Serialization unavailable");
+        if (context != services.getInstance(android.content.Context.class)) throw new AssertionError();
+        try {
+            services.getInstance(java.io.File.class);
+            throw new AssertionError("Unregistered service accessible");
+        } catch (SecurityException expected) { }
         try {
             java.lang.reflect.Method exercise = instance.getClass().getMethod("exercisePreferences",
                     android.content.Context.class, String.class);
