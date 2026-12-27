@@ -130,6 +130,8 @@ public final class FixtureFeed {
     // A development transcript can only access numbered slots, never an arbitrary host URL.
     private static String[] plan;
     private static int offset;
+    public static int preferenceLimit() { return plan == null ? 2048 : 12288; }
+    private static int remaining = 212992;
     static void script(InputStream stream, String... urls) {
         if (input != null || urls.length > 8) throw new SecurityException();
         input = stream;
@@ -144,8 +146,10 @@ public final class FixtureFeed {
             System.out.flush();
             try {
                 DataInputStream data = new DataInputStream(input);
-                int size = data.readUnsignedShort();
-                if (size < 1 || size > 4096) throw new SecurityException("Invalid reply size");
+                int size = data.readInt();
+                int limit = offset == 2 ? 49152 : offset == 3 ? 163840 : offset == 4 ? 24576 : 128;
+                if (size < 1 || size > limit || size > remaining) throw new SecurityException("Invalid reply size");
+                remaining -= size;
                 byte[] bytes = new byte[size];
                 data.readFully(bytes);
                 return new okhttp3.Response.Builder().request(value).protocol(Protocol.HTTP_1_1)

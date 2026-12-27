@@ -44,7 +44,7 @@ public final class StockCheck<T> implements Continuation<T> {
         FilterList filters = source.getFilterList();
         for (Object filter : filters) if (filter instanceof Filter.CheckBox) {
             Filter.CheckBox box = (Filter.CheckBox)filter;
-            box.setState(box.getName().startsWith("French"));
+            box.setState(box.getName().startsWith("French") || box.getName().startsWith("Français"));
         }
         StockCheck<MangasPage> search = new StockCheck<>();
         search.finish(source.getSearchManga(1, "", filters, search));
