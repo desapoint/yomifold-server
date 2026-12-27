@@ -56,3 +56,9 @@ Existing audit records give traceable leads and distinguish static source from r
 ## Remote sources and local releases (approved direction, not implemented)
 
 The same canonical identity, release eligibility, five independent evidence layers and revisioned correspondence policy applies to remote source releases and downloaded/local files. Multiple remote releases of a chapter retain distinct manifest and release/content identities; source availability is not page-offset proof. See [multi-release native source qualification](NATIVE-EXTENSION-WORKER.md#multi-release-reading-correspondence-owner-approved-extension-of-existing-policy) for the planned synthetic acceptance cases, selective invalidation, bounded remote matching and failed-switch behavior. No source network during Library browsing.
+
+## Extension chapter review boundary
+
+A host review identifies the canonical work and chapter explicitly. The server rechecks the reviewed series association and installed package revision in SQLite. Source IDs remain distinct within one package. Remote chapter, optional volume and release IDs remain opaque and case-sensitive. A matching display number is insufficient. Local content is supplied by the host after normal eligibility checks. The review result lists alternatives separately and can identify a gap candidate when no eligible local release exists.
+
+This internal read-only operation does not make an offer readable, download a file, update chapter coverage or copy progress. A source outage cannot invalidate a local position. Keep release-specific layouts separate until the existing decoded-page and ordered-context checks establish correspondence. Perform review on demand, outside ordinary library reads.
