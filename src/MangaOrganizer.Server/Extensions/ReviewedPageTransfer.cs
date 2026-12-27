@@ -1,63 +1,29 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using SkiaSharp;
 
 namespace MangaOrganizer.Server;
 
 internal sealed record TransferKey(ChapterLink Link, string RefreshedAt, string ReleaseId, string ChapterId);
 internal sealed record TransferGrant(TransferKey Key, DiscoverySource Source, SourceRelease Release);
-internal sealed record TransferPage(Uri Address, string Type, string Suffix);
 internal sealed record VerifiedArchive(byte[] Bytes, string Digest, string[] PageDigests);
 
-// No URLs, filenames or output paths from a browser or APK. Only a reviewed release
-// and a fixed, host-controlled adapter may reach the transport.
-internal sealed class ReviewedPageTransfer
+// Host-only session. A worker may never select a destination, filename or filesystem path.
+internal sealed record PagePayload(byte[] Bytes, string Type);
+internal sealed record PageSession(Func<int,int,CancellationToken,Task<PagePayload>> Read,
+    Func<CancellationToken,Task> CheckRevision);
+internal interface IReviewedPageProvider
 {
-    internal delegate Task<byte[]> Fetch(Uri uri, string type, int limit, CancellationToken token);
-    private readonly Fetch fetch;
-    private readonly bool production;
+    Task<PageSession> OpenAsync(TransferGrant grant, Action authorize, CancellationToken token);
+}
+
+internal sealed class ReviewedPageTransfer(IReviewedPageProvider provider)
+{
     private static readonly SemaphoreSlim Slot = new(1, 1);
     internal const int PageLimit = 8 * 1024 * 1024;
     internal const int ChapterLimit = 64 * 1024 * 1024;
-    private const int MaxPages = 128;
-    private const string Origin = "https://uploads.mangadex.org";
-
-    internal ReviewedPageTransfer(NativeExtensionTransport transport) : this(async (uri, type, limit, token) =>
-    {
-        using var body = new MemoryStream();
-        await transport.FetchAsync(uri, body, limit, TimeSpan.FromSeconds(12), token, requiredMediaType: type);
-        return body.ToArray();
-    }) { production = true; }
-
-    internal ReviewedPageTransfer(Fetch fetch) => this.fetch = fetch;
-
-    internal static TransferPage[] Plan(byte[] json, int count)
-    {
-        if (count is < 1 or > MaxPages || json.Length > 65536) throw new InvalidDataException();
-        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
-        var root = doc.RootElement;
-        if (root.GetProperty("result").GetString() != "ok" ||
-            root.GetProperty("baseUrl").GetString() is not (Origin or "https://uploads.mangadex.org/")) throw new InvalidDataException();
-        var chapter = root.GetProperty("chapter");
-        var hash = chapter.GetProperty("hash").GetString() ?? "";
-        var files = chapter.GetProperty("data");
-        if (files.GetArrayLength() != count || !Regex.IsMatch(hash, @"\A[a-f0-9]{32}\z"))
-            throw new InvalidDataException();
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        List<TransferPage> pages = [];
-        foreach (var entry in files.EnumerateArray())
-        {
-            string name = entry.GetString() ?? "";
-            if (!Regex.IsMatch(name, @"\A[a-zA-Z0-9_-]{1,150}\.(jpg|png)\z") || !names.Add(name))
-                throw new InvalidDataException();
-            var suffix = name[^3..];
-            pages.Add(new(new Uri($"{Origin}/data/{hash}/{name}"), suffix == "jpg" ? "image/jpeg" : "image/png", suffix));
-        }
-        return pages.ToArray();
-    }
-
+    internal const int MaxPages = 128;
     internal static void Validate(byte[] bytes, string type)
     {
         if (bytes.Length is < 24 or > PageLimit ||
@@ -76,23 +42,6 @@ internal sealed class ReviewedPageTransfer
         if (codec.GetPixels(info, bitmap.GetPixels()) != SKCodecResult.Success) throw new InvalidDataException();
     }
 
-    internal static void CheckRevision(byte[] body, TransferGrant grant)
-    {
-        if (body.Length > 65536) throw new InvalidDataException();
-        using var doc = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 16 });
-        var root = doc.RootElement;
-        var chapter = root.GetProperty("data");
-        var attributes = chapter.GetProperty("attributes");
-        if (root.GetProperty("result").GetString() != "ok" || chapter.GetProperty("type").GetString() != "chapter" ||
-            chapter.GetProperty("relationships").EnumerateArray().Single(x =>
-                x.GetProperty("type").GetString() == "manga").GetProperty("id").GetString() != grant.Key.Link.RemoteId ||
-            attributes.GetProperty("externalUrl").ValueKind != JsonValueKind.Null ||
-            new SourceRelease(chapter.GetProperty("id").GetString()!, attributes.GetProperty("version").GetInt32(),
-                attributes.GetProperty("chapter").GetString(), attributes.GetProperty("volume").GetString(),
-                attributes.GetProperty("translatedLanguage").GetString()!, attributes.GetProperty("title").GetString(),
-                attributes.GetProperty("pages").GetInt32()) != grant.Release) throw new InvalidDataException();
-    }
-
     internal async Task<VerifiedArchive> AcquireAsync(TransferGrant grant, Action authorize, CancellationToken token)
     {
         if (!await Slot.WaitAsync(0, token)) throw new NativeExtensionFailure(429, "Another chapter transfer is active.");
@@ -102,37 +51,29 @@ internal sealed class ReviewedPageTransfer
             deadline.CancelAfter(TimeSpan.FromMinutes(3));
             var ct = deadline.Token;
             var release = grant.Release;
-            if (!Guid.TryParseExact(release.Id, "D", out var id) || id == Guid.Empty ||
-                release.Pages is < 1 or > MaxPages || grant.Key.ReleaseId != release.Id) throw new InvalidDataException();
-            if (production && (grant.Source.Package != MangaDexDiscovery.Package ||
-                grant.Source.Signer != MangaDexDiscovery.Signer ||
-                grant.Source.PackageSha256 is not (MangaDexDiscovery.Revision or MangaDexDiscovery.Revision169)))
+            if (release.Pages is < 1 or > MaxPages || grant.Key.ReleaseId != release.Id)
                 throw new InvalidDataException();
             authorize();
-            var metadata = new Uri($"https://api.mangadex.org/chapter/{id:D}");
-            CheckRevision(await fetch(metadata, "application/json", 65536, ct), grant);
-            await Task.Delay(400, ct);
-            authorize();
-            var endpoint = new Uri($"https://api.mangadex.org/at-home/server/{id:D}?forcePort443=true");
-            var manifest = await fetch(endpoint, "application/json", 65536, ct);
-            var pages = Plan(manifest, release.Pages);
+            var session = await provider.OpenAsync(grant, authorize, ct);
             using var output = new MemoryStream();
             List<string> digests = [];
             var remaining = ChapterLimit;
             using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
             {
-                foreach (var page in pages)
+                for (var index = 0; index < release.Pages; index++)
                 {
                     await Task.Delay(400, ct);
                     authorize();
                     if (remaining <= 0) throw new InvalidDataException();
-                    var bytes = await fetch(page.Address, page.Type, Math.Min(PageLimit, remaining), ct);
+                    var page = await session.Read(index, Math.Min(PageLimit, remaining), ct);
+                    var bytes = page.Bytes;
                     ct.ThrowIfCancellationRequested();
                     if (bytes.Length > remaining) throw new InvalidDataException();
                     remaining -= bytes.Length;
                     Validate(bytes, page.Type);
                     digests.Add(Convert.ToHexStringLower(SHA256.HashData(bytes)));
-                    var entry = zip.CreateEntry($"{digests.Count:D4}.{page.Suffix}", CompressionLevel.NoCompression);
+                    var suffix = page.Type == "image/jpeg" ? "jpg" : "png";
+                    var entry = zip.CreateEntry($"{digests.Count:D4}.{suffix}", CompressionLevel.NoCompression);
                     entry.LastWriteTime = new DateTimeOffset(2000,1,1,0,0,0,TimeSpan.Zero);
                     using var stream = entry.Open();
                     await stream.WriteAsync(bytes, ct);
@@ -140,7 +81,7 @@ internal sealed class ReviewedPageTransfer
             }
             ct.ThrowIfCancellationRequested();
             authorize();
-            CheckRevision(await fetch(metadata, "application/json", 65536, ct), grant);
+            await session.CheckRevision(ct);
             ct.ThrowIfCancellationRequested();
             var archive = output.ToArray();
             return new(archive, Convert.ToHexStringLower(SHA256.HashData(archive)), digests.ToArray());

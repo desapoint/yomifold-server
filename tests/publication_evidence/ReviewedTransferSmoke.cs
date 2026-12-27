@@ -5,6 +5,20 @@ using System.Text.Json;
 
 internal static class ReviewedTransferSmoke
 {
+    private sealed class GeneratedProvider(byte[] image) : IReviewedPageProvider
+    {
+        public Task<PageSession> OpenAsync(TransferGrant grant, Action authorize, CancellationToken token)
+        {
+            authorize();
+            int next = 0;
+            return Task.FromResult(new PageSession((index, limit, ct) =>
+            {
+                if (index != next++ || limit < image.Length) throw new InvalidDataException();
+                return Task.FromResult(new PagePayload(image,"image/png"));
+            }, ct => next == grant.Release.Pages ? Task.CompletedTask : throw new InvalidDataException()));
+        }
+    }
+
     internal static async Task Run(string data, NativeExtensionStore store, Guid owner, TransferKey key)
     {
         const string origin = "https://uploads.mangadex.org";
@@ -16,7 +30,7 @@ internal static class ReviewedTransferSmoke
             Plan("https://127.0.0.1",files), Plan(origin+"/../",files), Plan(origin,["../x.png","a.png","b.png","c.png"]),
             Plan(origin,["a.png","a.png","b.png","c.png"]), Plan(origin,["a.png"]) })
         {
-            try { ReviewedPageTransfer.Plan(bad,4); throw new Exception("Invalid transfer plan accepted."); }
+            try { MangaDexPageProvider.Plan(bad,4); throw new Exception("Invalid transfer plan accepted."); }
             catch (InvalidDataException) { }
         }
         using var bitmap = new SKBitmap(16,16);
@@ -29,12 +43,12 @@ internal static class ReviewedTransferSmoke
             catch (InvalidDataException) { }
         }
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var paused = new ReviewedPageTransfer(async (url,type,limit,ct) =>
+        var paused = new ReviewedPageTransfer(new MangaDexPageProvider(async (url,type,limit,ct) =>
         {
             blocked.TrySetResult();
             await Task.Delay(Timeout.Infinite,ct);
             return png;
-        });
+        }));
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var pending = store.AcquireReviewedAsync(key,owner,paused,cancel.Token);
         await blocked.Task.WaitAsync(cancel.Token);
@@ -51,12 +65,12 @@ internal static class ReviewedTransferSmoke
         });
         try
         {
-            ReviewedPageTransfer.CheckRevision(Revision(2),store.AuthorizeTransfer(key,owner));
+            MangaDexPageProvider.CheckRevision(Revision(2),store.AuthorizeTransfer(key,owner));
             throw new Exception("Unexpected source revision accepted.");
         }
         catch (InvalidDataException) { }
         bool offline = true;
-        var generated = new ReviewedPageTransfer((uri,type,limit,ct) =>
+        var generated = new ReviewedPageTransfer(new MangaDexPageProvider((uri,type,limit,ct) =>
         {
             if (uri.AbsolutePath == "/chapter/" + key.ReleaseId) return Task.FromResult(Revision(1));
             if (type == "application/json") return Task.FromResult(Plan(origin,files));
@@ -64,12 +78,15 @@ internal static class ReviewedTransferSmoke
                 limit > ReviewedPageTransfer.PageLimit) throw new Exception("Unexpected request.");
             if (offline && uri.AbsolutePath.EndsWith("/3.png")) throw new IOException();
             return Task.FromResult(png);
-        });
+        }));
         try { await store.AcquireReviewedAsync(key,owner,generated,default); throw new Exception("Incomplete transfer."); }
         catch (IOException) { }
         offline = false;
         var first = await store.AcquireReviewedAsync(key,owner,generated,default);
         var second = await store.AcquireReviewedAsync(key,owner,generated,default);
+        var independent = await store.AcquireReviewedAsync(key,owner,
+            new ReviewedPageTransfer(new GeneratedProvider(png)),default);
+        if (independent.Digest != first.Digest) throw new Exception("Provider-specific archive.");
         using var archive = new ZipArchive(new MemoryStream(first.Bytes));
         if (archive.Entries.Count != 4 || archive.Entries[0].Name != "0001.png" || first.Digest != second.Digest)
             throw new Exception("Unstable transfer.");
