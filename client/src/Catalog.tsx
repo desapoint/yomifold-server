@@ -1,3 +1,4 @@
+import { CatalogShell } from './CatalogPresentation';
 import { FolderCog, Pause, Play, ScanSearch, Square } from 'lucide-react';
 import { lazy, useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -10,7 +11,7 @@ import { Overview } from './Overview';
 import { ScanFolderInfo, ScanStatus } from './ScanStatus';
 import { Select } from './Select';
 import { usePersistentToast, useToast } from './Toast';
-import { ActionLink, Button, PageHeader, SectionHeader, WorkspaceLoading, WorkspacePanel } from './ui';
+import { ActionLink, Button, SectionHeader, WorkspaceLoading, WorkspacePanel } from './ui';
 import { navigate } from './navigation';
 
 const SourceSeries = lazy(() => import('./SourceSeries').then(module => ({ default: module.SourceSeries })));
@@ -168,8 +169,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   const selectedProgress = liveScan ? liveScan.scanProgress : selected?.scanProgress;
   const controlPending = scanPending || !!selectedProgress?.requestedAction || selectedProgress?.phase === 'publishing';
   return (
-    <section className="workspace-page" aria-labelledby="catalog-heading">
-      <PageHeader id="catalog-heading" section={section} title={title} />
+    <CatalogShell section={section} title={title}>
       {view === 'library' && <div className="grid gap-3">
         <Button variant="secondary" className="justify-self-start" aria-expanded={sourceLibrary}
           onClick={() => setSourceLibrary(open => !open)}>{sourceLibrary ? 'Hide source series' : 'Source series'}</Button>
@@ -238,6 +238,6 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
             onInventoryChanged={refreshInventory} />
         </>
       )}
-    </section>
+    </CatalogShell>
   );
 }

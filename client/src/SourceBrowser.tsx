@@ -1,8 +1,14 @@
+import { MetadataDraftDialog, MetadataSearchAction, type Metadata } from './SeriesInfo';
+import { SavedSeriesRows, type SavedSeriesMatch } from './LibraryAssociation';
+import { ArrowLeft, Link2, Pencil } from 'lucide-react';
+import { Select } from './Select';
+import { CoverDensity, defaultCoverColumns } from './LibraryCoverSettings';
+import { CatalogMessage, CatalogRow, CatalogSearch, CatalogShell, CoverCard, coverCardStyle, PageStep, SeriesGrid, SeriesHero, SeriesList } from './CatalogPresentation';
 import { useEffect, useRef, useState } from 'react';
 import { LibraryCoverFrame } from './LibraryCoverSettings';
 import { CoverImage } from './SeriesCover';
 import { csrfFetch } from './api';
-import { ActionLink, Button, Modal, ModalFooter, PageHeader, SearchField } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
 
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
@@ -13,7 +19,7 @@ type Hit = { selection: string; title: string; remoteId: string; linked: boolean
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
 type Page = { status: string; hasNext: boolean; hits: Hit[] };
 type Row = { source: BrowseOption; page?: Page };
-type Target = { workId: string; title: string };
+type Target = { workId: string; title: string; kind?: 'manga' | 'doujin'; preferred?: boolean };
 
 async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const response = await csrfFetch('/api/extensions/' + path, {
@@ -33,7 +39,7 @@ function label(source: BrowseOption) {
 
 type SourceState = { enabled: boolean; builtIn: boolean; installed: number; sources: BrowseOption[] };
 
-export function Browse() {
+export function Browse({ onSignedOut }: { onSignedOut: () => void }) {
   const [state, setState] = useState<SourceState>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -48,10 +54,8 @@ export function Browse() {
       }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [attempt]);
-  return <div className="grid min-w-0 gap-5">
-    <PageHeader id="browse-heading" section="Library" title="Browse">
-      <ActionLink variant="secondary" href="/tools/extensions">Manage extensions</ActionLink>
-    </PageHeader>
+  return <CatalogShell section="Library" title="Browse" actions={
+    <ActionLink variant="secondary" href="/tools/extensions">Manage extensions</ActionLink>}>
     {error ? <div role="alert">{error} <Button onClick={() => { setError(''); setAttempt(attempt + 1); }}>Retry</Button></div>
       : !state ? <p role="status">Loading installed sources...</p>
       : !state.sources.length ? <section className="surface grid gap-3 p-5">
@@ -59,32 +63,52 @@ export function Browse() {
         <p className="m-0 text-muted">{!state.enabled ? 'Enable the repository manager in Tools to get started.'
           : state.installed ? 'Your installed packages have no supported browsing sources. Verification alone does not enable execution.'
           : 'Install a supported extension in Tools to browse its series.'}</p>
-      </section> : <SourceBrowser {...state} />}
-  </div>;
-}
+      </section> : <SourceBrowser {...state} onSignedOut={onSignedOut} />}
+  </CatalogShell>;
 
-function SourceBrowser({ sources, builtIn }: SourceState) {
-  const [index, setIndex] = useState(-1);
+}
+function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSignedOut: () => void }) {
   const [status, setStatus] = useState('');
+  const [pkg, setPkg] = useState('*');
+  const [sourceId, setSourceId] = useState('*');
+  const [language, setLanguage] = useState('*');
+  const [columns, setColumns] = useState(defaultCoverColumns);
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
   const [detail, setDetail] = useState<{ hit: Hit; source: BrowseOption }>();
-  const [review, setReview] = useState<'add' | 'link'>();
+  const [review, setReview] = useState(false);
   const [grid, setGrid] = useState(true);
   const opener = useRef<HTMLButtonElement | null>(null);
   function back() {
-    setDetail(undefined); setReview(undefined);
+    setDetail(undefined); setReview(false);
     requestAnimationFrame(() => opener.current?.focus());
   }
   const [notice, setNotice] = useState('');
   const [last, setLast] = useState({ mode: 'popular' as Mode, page: 1, text: '' });
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
-  const selected = sources[index];
+  const key = (s: BrowseOption) => JSON.stringify([s.identity.package, s.identity.signer, s.identity.packageSha256]);
+  const packages = Array.from(new Map(sources.map(s => [key(s), s.name])));
+  const group = sources.filter(s => pkg === '*' || key(s) === pkg);
+  const languages = [...new Set(group.map(s => s.language))].filter(lang => lang !== 'all');
+  const languageOptions = [{ value: '*', label: 'All languages' }, ...languages.map(value => ({
+    value, label: value === 'en' ? 'English' : value === 'fr' ? 'French' : value
+  }))];
+  const choices = group.filter(s => language !== '*' ? s.language === language :
+    s.language === 'all' || !group.some(other => key(other) === key(s) && other.name === s.name && other.language === 'all'));
+  const filtered = choices.filter(s => sourceId === '*' || s.identity.sourceId === sourceId);
+  const selected = pkg !== '*' && filtered.length === 1 ? filtered[0] : undefined;
   const [allowWorker, setAllowWorker] = useState(false);
-  const hasWorker = (selected ? [selected] : sources).some(s => s.isolated);
-  function available(mode: Mode) {
-    return (selected ? [selected] : sources).filter(s => s.modes[mode] && (!s.isolated || allowWorker));
+  const hasWorker = filtered.some(s => s.isolated);
+  function available(mode: Mode) { return filtered.filter(s => s.modes[mode] && (!s.isolated || allowWorker)); }
+  function reset() {
+    active.current?.abort(); setAllowWorker(false); setStatus(''); setRows([]); setNotice('');
+  }
+  function open(button: HTMLButtonElement, hit: Hit, source: BrowseOption) {
+    opener.current = button; setDetail({ hit, source }); setNotice('');
+  }
+  function summary(hit: Hit, source: BrowseOption) {
+    return <>{source.name} / {source.language}{hit.linked && <strong className="block text-positive">Linked to library</strong>}</>;
   }
 
   function browse(mode: Mode, page = 1, text = mode === 'search' ? query.trim() : '') {
@@ -111,42 +135,38 @@ function SourceBrowser({ sources, builtIn }: SourceState) {
     for (let i = 0; i < Math.min(3, group.length); i++) void load();
   }
 
-  return <section className="surface grid min-w-0 gap-3 p-4" aria-label="Browse approved sources">
-    <div hidden={!!detail}>
+  return <section aria-label="Browse approved sources">
+    <div className="surface catalog-surface" hidden={!!detail}>
     <div className="grid min-w-0 gap-4">
-      <div className="grid min-w-0 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <label className="grid min-w-0 gap-1 text-sm font-semibold">Extension
-          <select className="w-full min-w-0" value={index} onChange={e => {
-            active.current?.abort(); setAllowWorker(false); setIndex(Number(e.target.value)); setStatus(''); setRows([]); setNotice('');
-          }}>
-            <option value={-1}>All extensions</option>
-            {sources.map((s, i) => <option key={i} value={i}>{label(s)}</option>)}
-          </select>
-        </label>
+      <div className="flex min-w-0 flex-wrap items-end gap-3">
+        <Select label="Extension" className="flex-[1_1_13rem]" value={pkg} onChange={value => {
+          reset(); setPkg(value); setLanguage('*'); setSourceId('*');
+        }} options={[{ value: '*', label: 'All extensions' }, ...packages.map(([value, name]) => ({ value, label: name }))]} />
+        {pkg !== '*' && languageOptions.length > 1 && <Select label="Language" className="flex-[1_1_10rem]"
+          value={language} options={languageOptions} onChange={v => { reset(); setLanguage(v); setSourceId('*'); }} />}
+        {pkg !== '*' && choices.length > 1 && <Select label="Source" className="flex-[1_1_13rem]" value={sourceId}
+          onChange={v => { reset(); setSourceId(v); }} options={[{ value: '*', label: 'All sources' },
+            ...choices.map(s => ({ value: s.identity.sourceId, label: label(s) }))]} />}
         {!!available('search').length && <form className="flex min-w-0 gap-2"
           onSubmit={e => { e.preventDefault(); if (query.trim()) browse('search'); }}>
-          <SearchField className="min-w-0 flex-1" aria-label="Search series" placeholder="Search series"
-            maxLength={256} value={query} onChange={e => setQuery(e.target.value)} />
+          <CatalogSearch value={query} onChange={setQuery} maxLength={256} />
           <Button type="submit" disabled={!query.trim() || available('search').length > 24}>Search</Button>
         </form>}
       </div>
-      {!!selected?.statusOptions?.length && <label className="grid gap-1 text-sm sm:max-w-xs">Search status
-        <select value={status} onChange={e => {
-          active.current?.abort(); setStatus(e.target.value); setRows([]); setNotice('');
-        }}>
-          <option value="">Any publication status</option>
-          {selected.statusOptions.map(value => <option key={value} value={value}>{value}</option>)}
-        </select>
-      </label>}
+      {!!selected?.statusOptions?.length && <Select label="Search status" className="sm:max-w-xs"
+        value={status || '*'} onChange={value => { reset(); setStatus(value === '*' ? '' : value); }}
+        options={[{ value: '*', label: 'Any publication status' }, ...selected.statusOptions.map(value => ({ value, label: value }))]} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex gap-2">
           {(['popular', 'latest'] as const).map(mode => !!available(mode).length &&
             <Button key={mode} variant="secondary" aria-pressed={!!rows.length && last.mode === mode}
               disabled={available(mode).length > 24} onClick={() => browse(mode)}>{mode === 'popular' ? 'Popular' : 'Latest'}</Button>)}
         </div>
-        <div className="flex gap-2" role="group" aria-label="Results layout">
-          <Button variant="secondary" aria-pressed={grid} onClick={() => setGrid(true)}>Covers</Button>
-          <Button variant="secondary" aria-pressed={!grid} onClick={() => setGrid(false)}>List</Button>
+        <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+          <CoverDensity columns={columns} visible={grid} onChange={setColumns} onSignedOut={onSignedOut} />
+          <SegmentedControl label="Inventory view" value={grid ? 'covers' : 'series'} compactOnNarrowScreens
+            options={[{ value: 'covers', label: 'Covers' }, { value: 'series', label: 'Series' }]}
+            onChange={view => setGrid(view === 'covers')} />
         </div>
       </div>
       {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
@@ -161,35 +181,30 @@ function SourceBrowser({ sources, builtIn }: SourceState) {
     {notice && <p role="status">{notice}</p>}
     {rows.map(({ source, page }, i) => <div key={i} className="grid min-w-0 gap-2">
       <h3 className="m-0 break-all text-sm font-semibold">{label(source)}</h3>
-      {!page ? <span role="status">Searching...</span> : page.status !== 'Success'
+      {!page ? <CatalogMessage loading>Searching...</CatalogMessage> : page.status !== 'Success'
         ? <span role="status">Source unavailable</span> : <>
-          {!page.hits.length && <span>No results</span>}
-          <ul role="list" className={grid
-            ? 'm-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] gap-4 p-0 sm:gap-5'
-            : 'm-0 grid list-none divide-y divide-line p-0'}>
+          {!page.hits.length && <CatalogMessage>No results</CatalogMessage>}
+          {grid ? <SeriesGrid coverColumns={columns}>
             {page.hits.map(hit => <li key={hit.selection} className="min-w-0">
-              <button type="button" aria-label={'View series ' + hit.title} onClick={e => {
-                opener.current = e.currentTarget; setDetail({ hit, source }); setNotice('');
-              }} className={'group grid h-full w-full cursor-pointer gap-2 rounded-xl border border-transparent p-1 text-left text-ink hover:border-line hover:bg-panel ' +
-                (grid ? 'content-start' : 'grid-cols-[3.5rem_minmax(0,1fr)] items-center')}>
-                <Artwork hit={hit} />
-                <span className="grid min-w-0 gap-1 px-1">
-                  <span className="line-clamp-2 text-sm font-semibold wrap-anywhere">{hit.title}</span>
-                  <span className="text-xs text-muted wrap-anywhere">{source.name} / {source.language}</span>
-                  {hit.linked && <span className="text-xs font-semibold text-positive">Linked to library</span>}
-                </span>
+              <button type="button" aria-label={'View series ' + hit.title} onClick={e => open(e.currentTarget, hit, source)}
+                className={coverCardStyle + ' w-full cursor-pointer text-start'}>
+                <CoverCard cover={<Artwork hit={hit} />} title={hit.title} summary={summary(hit, source)} />
               </button>
             </li>)}
-          </ul>
-          {selected && <div className="flex gap-2">
-            {last.page > 1 && <Button variant="secondary" onClick={() => browse(last.mode, last.page - 1, last.text)}>Previous page</Button>}
-            {page.hasNext && <Button variant="secondary" onClick={() => browse(last.mode, last.page + 1, last.text)}>Next page</Button>}
-          </div>}
+          </SeriesGrid> : <SeriesList>
+            {page.hits.map(hit => <CatalogRow key={hit.selection} title={hit.title} summary={summary(hit, source)}
+              cover={<div className="w-10"><Artwork hit={hit} /></div>} onOpen={e => open(e.currentTarget, hit, source)} />)}
+          </SeriesList>}
+          {selected && (last.page > 1 || page.hasNext) && <nav className="flex items-center justify-end gap-1" aria-label="Series pages">
+            <PageStep disabled={last.page === 1} onClick={() => browse(last.mode, last.page - 1, last.text)} />
+            <span className="px-2 text-sm">{last.page}</span>
+            <PageStep next disabled={!page.hasNext} onClick={() => browse(last.mode, last.page + 1, last.text)} />
+          </nav>}
         </>}
     </div>)}
     </div></div>
-    {detail && <SourceDetail key={detail.hit.selection} {...detail} back={back} review={setReview} />}
-    {review && detail && <Review {...detail} adding={review === 'add'} close={() => setReview(undefined)} linked={(title, created) => {
+    {detail && <SourceDetail key={detail.hit.selection} {...detail} back={back} review={() => setReview(true)} />}
+    {review && detail && <Review {...detail} onSignedOut={onSignedOut} close={() => setReview(false)} linked={(title, created) => {
       setRows(current => current.map(row => row.page ? { ...row, page: { ...row.page,
         hits: row.page.hits.map(h => h.selection === detail.hit.selection ? { ...h, linked: true } : h)
       } } : row));
@@ -205,95 +220,87 @@ function Artwork({ hit }: { hit: Hit }) {
 }
 
 function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseOption; back: () => void;
-  review: (mode: 'add' | 'link') => void }) {
+  review: () => void }) {
   const info = hit.metadata;
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
-  return <article className="grid min-w-0 gap-4" aria-label="Source series details">
-    <Button className="justify-self-start" variant="secondary" onClick={back}>Back to results</Button>
-    <div className="grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] items-start gap-4 sm:grid-cols-[11rem_minmax(0,1fr)]">
-      <Artwork hit={hit} />
-      <div className="grid min-w-0 gap-2">
-        <span className="text-xs font-semibold tracking-wide text-accent uppercase wrap-anywhere">{source.name} / {source.language}</span>
-        <h3 ref={heading} tabIndex={-1} className="m-0 text-xl font-bold tracking-tight wrap-anywhere sm:text-3xl">{hit.title}</h3>
-        <span className="text-sm text-muted">{[info?.year, info?.status, info?.originalLanguage].filter(Boolean).join(' / ')}</span>
-        {hit.linked && <strong className="text-positive">Linked to library</strong>}
-      </div>
-    </div>
-    {!hit.linked && <div className="flex flex-wrap gap-2">
-      {hit.title.length <= 256 && <Button onClick={() => review('add')}>Add to library</Button>}
-      <Button variant="secondary" onClick={() => review('link')}>Link to existing series</Button>
-    </div>}
+  return <article ref={heading} tabIndex={-1} className="workspace-page" aria-label="Source series details">
+    <Button className="justify-self-start" variant="ghost" icon={ArrowLeft} onClick={back}>Back to results</Button>
+    <SeriesHero title={hit.title} section={source.name + ' / ' + source.language}
+      cover={<div className="w-24 sm:w-37"><Artwork hit={hit} /></div>}>
+      <span className="text-sm text-muted">{[info?.year, info?.status, info?.originalLanguage].filter(Boolean).join(' / ')}</span>
+      {hit.linked ? <strong className="text-positive">Linked to library</strong>
+        : <div className="action-row"><Button icon={Link2} onClick={review}>Link to library</Button></div>}
+    </SeriesHero>
     {info?.description && <p className="m-0 max-w-prose whitespace-pre-line wrap-anywhere">{info.description}</p>}
     <details className="break-all text-sm text-muted"><summary>Source information</summary>
       {label(source)}<br />{source.identity.package}<br />{hit.remoteId}</details>
   </article>;
 }
 
-function Review({ source, hit, close, linked, adding }: { adding: boolean; source: BrowseOption; hit: Hit; close: () => void; linked: (title: string, created?: boolean) => void }) {
-  const [text, setText] = useState(hit.title.slice(0, 256));
-  const [targets, setTargets] = useState<Target[]>();
-  const hasMetadata = !!(hit.metadata?.description || hit.metadata?.status);
-  const [includeMetadata, setIncludeMetadata] = useState(hasMetadata);
-  const [create, setCreate] = useState(adding);
-  const [choice, setChoice] = useState<Target>();
+function Review({ source, hit, close, linked, onSignedOut }: {
+  source: BrowseOption; hit: Hit; close: () => void; onSignedOut: () => void;
+  linked: (title: string, created?: boolean) => void;
+}) {
+  const [matches, setMatches] = useState<SavedSeriesMatch[]>();
+  const [choice, select] = useState<SavedSeriesMatch>();
+  const [draft, edit] = useState<Metadata>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const selection = hit.selection;
+  async function find(query: string, signal: AbortSignal, automatic = false) {
+    const found = await post<Target[]>('review', { selection, query, automatic }, signal);
+    const items = found.map(t => ({ id: t.workId, title: t.title, kind: t.kind ?? 'manga',
+      preferred: t.preferred, alternateTitles: [], providerLinks: [] }));
+    return { items, total: items.length };
+  }
   useEffect(() => {
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      post<Target[]>('review', { selection: hit.selection, query: text }, controller.signal)
-        .then(data => { if (!controller.signal.aborted) setTargets(data); })
-        .catch(e => { if (!controller.signal.aborted) setError(e.message); });
-    }, 250);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [hit.selection, text]);
+    void find(hit.title.slice(0, 256), controller.signal, true)
+      .then(page => { if (!controller.signal.aborted) setMatches(page.items); })
+      .catch(reason => { if (!controller.signal.aborted) setError(reason.message); });
+    return () => controller.abort();
+  }, [selection, hit.title]);
+  const initial: Metadata = { title: hit.title, kind: 'manga', alternateTitle: null, alternateTitles: [],
+    summary: hit.metadata?.description ?? null, status: hit.metadata?.status ?? null,
+    totalChapters: null, totalVolumes: null, providerDetails: null, tags: [] };
+  const context = {
+    rootId: '', seriesKey: selection, title: hit.title, onSignedOut, onChange: close,
+    remote: { search: find, select, edit, save: async (edited: object) => {
+      const saved = await post<Target>('series', { selection, confirmNew: true, edited });
+      linked(saved.title, true);
+    } }
+  };
   async function link() {
-    if ((!create && !choice) || busy) return;
+    if (!choice || busy) return;
     setBusy(true);
     try {
-      if (create) {
-        const saved = await post<Target>('series', { selection: hit.selection, confirmNew: true, ...(includeMetadata ? { includeMetadata: true } : {}) });
-        linked(saved.title, true);
-      } else if (choice) {
-        await post('link', { selection: hit.selection, workId: choice.workId });
-        linked(choice.title);
-      }
-    } catch (e) { setError((e as Error).message); setBusy(false); }
+      await post('link', { selection, workId: choice.id });
+      linked(choice.title);
+    } catch (reason) { setError((reason as Error).message); setBusy(false); }
   }
-  return <Modal title="Review source link" onClose={() => { if (!busy) close(); }}>
+  if (draft) return <MetadataDraftDialog {...context} metadata={draft} onClose={() => edit(undefined)} />;
+  return <Modal title="Link to library" wide onClose={() => { if (!busy) close(); }}>
     <div className="grid min-w-0 gap-3">
-      <strong className="break-words">{hit.title}</strong>
-      <div className="break-all text-sm text-muted">{label(source)}<br />{source.identity.package}<br />{hit.remoteId}</div>
-      <details className="break-all text-xs"><summary>Verified package</summary>
-        Signer SHA-256 {source.identity.signer}<br />APK SHA-256 {source.identity.packageSha256}</details>
-      <label className="grid gap-1">Find an existing library series
-        <input type="search" maxLength={256} disabled={busy} value={text}
-          onChange={e => { setText(e.target.value); setCreate(false); setTargets(undefined); setChoice(undefined); setError(''); }} />
-      </label>
-      {targets?.length === 0 && <span>No matches. Try another title.</span>}
-      {targets?.map(t => <label key={t.workId} className="flex items-center gap-2">
-        <input type="radio" name="work" disabled={busy} checked={choice?.workId === t.workId} onChange={() => { setChoice(t); setCreate(false); setError(''); }} />
-        <span className="break-all">{t.title} <small>{t.workId}</small></span>
-      </label>)}
-      {targets && hit.title.length <= 256 && <label className="flex items-start gap-2">
-        <input type="radio" name="work" disabled={busy} checked={create}
-          onChange={() => { setChoice(undefined); setCreate(true); setError(''); }} />
-        <span>Add new series to Library <strong className="break-words">{hit.title}</strong></span>
-      </label>}
-      {create && hasMetadata && <div className="grid min-w-0 gap-1">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={includeMetadata} disabled={busy}
-          onChange={e => setIncludeMetadata(e.target.checked)} />Include source metadata</label>
-        {hit.metadata?.status && <span className="text-sm">Status: {hit.metadata.status}</span>}
-        {hit.metadata?.description && <p className="m-0 max-h-32 overflow-auto text-sm wrap-anywhere">{hit.metadata.description}</p>}
-      </div>}
-      {create && <p className="text-sm">Save the title and source under Library &gt; Source series. Check for alternate titles before creating a new work.</p>}
-      <p className="text-sm text-muted">Linking keeps your local files, metadata and reading position. No chapters will be downloaded.</p>
+      <div className="action-row">
+        <strong className="min-w-0 grow wrap-anywhere">{hit.title}</strong>
+        <MetadataSearchAction {...context} initialLibraryMatches={matches} disabled={busy} iconOnly />
+        <Button icon={Pencil} variant="secondary" disabled={busy || !matches} onClick={() => edit(initial)}>Review new series</Button>
+      </div>
+      <details className="break-all text-sm text-muted"><summary>{label(source)}</summary>
+        {source.identity.package}<br />{source.identity.signer}<br />{source.identity.packageSha256}<br />{hit.remoteId}</details>
+      {!matches && !error && <CatalogMessage loading>Checking Library matches...</CatalogMessage>}
+      {matches?.length === 0 && <CatalogMessage>No existing match found. Search before creating a new series.</CatalogMessage>}
+      {!!matches?.length && <SavedSeriesRows label="Existing Library matches" matches={matches} actions={item =>
+        <Button variant="secondary" disabled={busy} onClick={() => select(item)}>
+          {item.preferred ? 'Review suggested match' : 'Review attachment'}</Button>} />}
+      {choice && <strong className="wrap-anywhere">Link this source to {choice.title}?</strong>}
+      <p className="text-sm text-muted">Linking preserves existing files, metadata and reading positions.</p>
       {error && <p role="alert">{error}</p>}
     </div>
     <ModalFooter>
       <Button variant="secondary" disabled={busy} onClick={close}>Cancel</Button>
-      <Button disabled={!targets || (!choice && !create) || busy} onClick={link}>{create ? 'Confirm add to library' : 'Link to series'}</Button>
+      <Button disabled={!choice || busy} onClick={link}>Confirm link</Button>
     </ModalFooter>
   </Modal>;
 }

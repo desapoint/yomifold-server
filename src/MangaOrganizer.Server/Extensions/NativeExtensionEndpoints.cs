@@ -61,7 +61,7 @@ internal static class NativeExtensionEndpoints
         group.MapPost("/series", (AddSeriesRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.AddSeriesAsync(request, context.RequestAborted)), log))
-            .WithMetadata(new RequestSizeLimitAttribute(1024));
+            .WithMetadata(new RequestSizeLimitAttribute(65536));
         group.MapPost("/link", (LinkRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.LinkAsync(request, context.RequestAborted)), log))

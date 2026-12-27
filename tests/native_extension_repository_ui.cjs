@@ -257,6 +257,10 @@ async function reviewBrowser(page, button) {
     identity: { package: 'org.synthetic.test', sourceId, signer: 'a'.repeat(64), packageSha256: 'b'.repeat(64) },
     name: 'Synthetic', language: 'en', statusOptions: ['ongoing', 'completed'], modes: { popular: true, latest: true, search: true }
   }));
+  const requested = [];
+  for (const [sourceId, language] of [['101', 'all'], ['102', 'en'], ['103', 'fr']])
+    sources.push({ ...sources[0], name: 'MangaDex', language,
+      identity: { ...sources[0].identity, package: 'org.synthetic.languages', sourceId } });
   let linked, added, lastFilter;
   await page.route('**/cover-preview?**', route => route.fulfill({ status: 200, contentType: 'image/png',
     body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') }));
@@ -274,14 +278,17 @@ async function reviewBrowser(page, button) {
     assert(request.headers()['x-csrf-token']);
     const data = request.postDataJSON();
     if (path.endsWith('/browse')) {
+      requested.push(data.identity.sourceId);
       lastFilter = data.status;
+      if (data.identity.sourceId.startsWith('10'))
+        return route.fulfill({ json: { status: 'Success', hasNext: false, hits: [] } });
       const offline = data.identity.sourceId === '-23';
       return route.fulfill({ json: { status: offline ? 'Failed' : 'Success', hasNext: false,
         hits: offline ? [] : [{ title: 'Alpha', remoteId: '/series/a', selection: 'retained',
           metadata: { year: 2020, description: 'Generated summary', status: 'completed',
             cover: 'https://uploads.mangadex.org/covers/11111111-1111-1111-1111-111111111111/test.png' } }] } });
     }
-    if (path.endsWith('/review')) return route.fulfill({ json: [{ workId: 'work', title: 'Alpha' }] });
+    if (path.endsWith('/review')) return route.fulfill({ json: [{ workId: 'work', title: 'Alpha', preferred: data.automatic === true }] });
     if (path.endsWith('/series')) {
       added = data;
       return route.fulfill({ json: { workId: 'generated', title: 'Alpha' } });
@@ -295,53 +302,70 @@ async function reviewBrowser(page, button) {
   await page.waitForURL('**/browse');
   await page.reload();
   const region = page.getByRole('region', { name: 'Browse approved sources' });
-  assert.equal(await region.getByRole('combobox', { name: 'Extension', exact: true }).inputValue(), '-1');
-  await region.getByRole('combobox', { name: 'Extension', exact: true }).selectOption('0');
+  const pick = async (name, option) => {
+    await region.getByRole('combobox', { name: new RegExp(name) }).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  await pick('Extension', 'MangaDex');
+  for (const [language, id] of [['All languages', '101'], ['English', '102'], ['French', '103']]) {
+    if (id !== '101') await pick('Language', language);
+    await button('Popular').click();
+    await region.getByText('No results', { exact: true }).waitFor();
+    assert.equal(requested.at(-1), id);
+  }
+  assert.deepEqual(requested, ['101', '102', '103']);
+  await pick('Extension', 'Synthetic');
+  await pick('Source', 'Synthetic (en) / 23');
   await button('Popular').click();
   await region.getByText('Alpha', { exact: true }).waitFor();
   await button('Latest').click();
   await region.getByText('Alpha', { exact: true }).waitFor();
-  await region.getByRole('combobox', { name: 'Search status' }).selectOption('completed');
+  await pick('Search status', 'completed');
   await region.getByRole('searchbox').fill('Alpha');
   await button('Search').click();
   await region.getByText('Alpha', { exact: true }).waitFor();
   assert.equal(lastFilter, 'completed');
-  await region.getByRole('combobox', { name: 'Extension', exact: true }).selectOption('-1');
+  await pick('Extension', 'All extensions');
   assert.equal(await region.getByRole('combobox', { name: 'Search status' }).count(), 0);
   await region.getByRole('searchbox').fill('Alpha');
   await region.getByRole('button', { name: 'Search', exact: true }).click();
   await region.getByText('Source unavailable').waitFor();
   assert.equal(lastFilter, undefined);
-  await button('List').click();
+  await button('Series').click();
   await button('View series Alpha').click();
   await region.getByText('Generated summary').waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('article img')].some(image => image.naturalWidth > 0));
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-  await button('Add to library').click();
-  await page.getByRole('radio', { name: /Add new series/ }).waitFor();
-  assert(await button('Confirm add to library').isEnabled());
+  await button('Link to library').click();
+  await button('Review suggested match').click();
+  assert(await button('Confirm link').isEnabled());
   await button('Cancel').click();
   await button('Back to results').click();
   await button('Covers').click();
   await button('View series Alpha').click();
-  await button('Link to existing series').click();
-  assert(await button('Link to series').isDisabled());
-  await page.getByRole('radio', { name: /Add new series/ }).check();
-  assert(await button('Confirm add to library').isEnabled());
-  await page.getByRole('radio', { name: /^Alpha/ }).check();
-  await button('Link to series').click();
+  await button('Link to library').click();
+  await button('Find metadata').click();
+  await button('Find matches').click();
+  await button('Review attachment').click();
+  await button('Select series').click();
+  await button('Confirm link').click();
   await region.getByText('Linked to Alpha').waitFor();
   assert.deepEqual(linked, { selection: 'retained', workId: 'work' });
   await button('View series Alpha').click();
   await region.getByText('Linked to library', { exact: true }).last().waitFor();
-  assert.equal(await button('Add to library').count(), 0);
+  assert.equal(await button('Link to library').count(), 0);
   await button('Back to results').click();
-  await region.getByRole('combobox', { name: 'Extension', exact: true }).selectOption('0');
+  await pick('Extension', 'Synthetic');
+  await pick('Source', 'Synthetic (en) / 23');
   await button('Popular').click();
   await button('View series Alpha').click();
-  await button('Add to library').click();
-  await button('Confirm add to library').click();
+  await button('Link to library').click();
+  await button('Review new series').click();
+  await page.getByLabel('Series title', { exact: true }).fill('Edited Alpha');
+  await button('Confirm new series').click();
   await region.getByText('Added Alpha to Library > Source series').waitFor();
-  assert.deepEqual(added, { selection: 'retained', confirmNew: true, includeMetadata: true });
+  assert.equal(added.edited.title, 'Edited Alpha');
+  assert.equal(added.edited.summary, 'Generated summary');
+  assert.equal(added.confirmNew, true);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 }

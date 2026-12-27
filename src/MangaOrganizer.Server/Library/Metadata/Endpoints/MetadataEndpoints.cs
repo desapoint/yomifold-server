@@ -30,6 +30,56 @@ internal sealed record AssociationConfirmation(string? FileId, string? ContentId
 
 internal static class MetadataEndpoints
 {
+    internal static IResult? ValidateFields(MetadataChange change, out SeriesMetadata edited, out SeriesTag[]? tags)
+    {
+        edited = null!;
+        tags = null;
+        if (change.Kind is not (null or "manga" or "doujin") ||
+            change.Cover is { } invalidChoice && !invalidChoice.IsValid())
+            return Results.BadRequest();
+
+        if (change.PublicationFacts is { IsValid: false }) return Results.BadRequest();
+        if (!SeriesTag.TryNormalize(change.Tags, out tags) || change.UseProviderTags && tags is not null)
+            return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
+
+        var title = change.Title?.Trim();
+        if (string.IsNullOrEmpty(title) || title.Length > 300 || change.AlternateTitle is { Length: > 300 } ||
+            change.Summary is { Length: > 6000 } || change.SummaryMarkup is { Length: > 24000 } || change.Status is { Length: > 40 } ||
+            change.TotalChapters is < 1 or > 100_000 || change.TotalVolumes is < 1 or > 100_000 ||
+            change.Author is { Length: > 300 } || change.Artist is { Length: > 300 } ||
+            change.Author?.Any(char.IsControl) == true || change.Artist?.Any(char.IsControl) == true)
+        {
+            return Results.BadRequest(new { message = "Enter a title and valid totals before saving metadata." });
+        }
+        var alternates = change.AlternateTitles ?? (EmptyAsNull(change.AlternateTitle) is { } alternate ? [alternate] : []);
+        if (alternates.Length > 32 || alternates.Any(value => value?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl)))
+            return Results.BadRequest(new { message = "Enter up to 32 alternate titles with 1–300 characters each." });
+
+        var distinct = MetadataRefreshPlan.FilterAlternateTitles(title, alternates.Select(value => value!.Trim()));
+        if (change.TitleVariants is { } variants && (variants.Length > 64 || variants.Any(item =>
+            item?.Title?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
+            item.Language is { } code && (code.Length is not (2 or 3) || !code.All(char.IsAsciiLetterLower)))))
+            return Results.BadRequest(new { message = "Enter valid names and languages for the alternate titles." });
+        if (change.Staff is { } staff && (staff.Length > 200 || staff.Any(credit =>
+            credit?.Name?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
+            credit.Role?.Trim().Length > 100 || credit.Role?.Any(char.IsControl) == true)))
+            return Results.BadRequest(new { message = "Enter up to 200 staff credits with a name and an optional job for each." });
+        edited = new SeriesMetadata(title, change.Kind ?? "manga", distinct.FirstOrDefault(), EmptyAsNull(change.Summary),
+            EmptyAsNull(change.Status), change.TotalChapters, change.TotalVolumes, null)
+        {
+            AlternateTitles = distinct,
+            TitleVariants = change.TitleVariants?.OfType<MetadataTitleVariant>().Select(item =>
+                item with { Title = item.Title.Trim() }).ToArray(),
+            SummaryMarkup = EmptyAsNull(change.SummaryMarkup),
+            ManualAuthor = change.Author?.Trim(),
+            ManualArtist = change.Artist?.Trim(),
+            StaffEdits = change.Staff?.Select(credit => credit! with
+                { Name = credit.Name.Trim(), Role = EmptyAsNull(credit.Role) })
+                .DistinctBy(credit => (credit.Name.ToUpperInvariant(), credit.Role?.ToUpperInvariant())).ToArray(),
+        };
+        return null;
+    }
+
     public static void MapSeriesMetadata(this RouteGroupBuilder library)
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
@@ -113,49 +163,7 @@ internal static class MetadataEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || !SeriesFileReview.IsValid(change.ReviewFiles) ||
                 change.ReleaseBatch is not null && !ReleaseLayout.IsId(change.ReleaseBatch, 32)) return Results.BadRequest();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
-            if (change.Kind is not (null or "manga" or "doujin") ||
-                change.Cover is { } invalidChoice && !invalidChoice.IsValid())
-                return Results.BadRequest();
-
-            if (change.PublicationFacts is { IsValid: false }) return Results.BadRequest();
-            if (!SeriesTag.TryNormalize(change.Tags, out var tags) || change.UseProviderTags && tags is not null)
-                return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
-
-            var title = change.Title?.Trim();
-            if (string.IsNullOrEmpty(title) || title.Length > 300 || change.AlternateTitle is { Length: > 300 } ||
-                change.Summary is { Length: > 6000 } || change.SummaryMarkup is { Length: > 24000 } || change.Status is { Length: > 40 } ||
-                change.TotalChapters is < 1 or > 100_000 || change.TotalVolumes is < 1 or > 100_000 ||
-                change.Author is { Length: > 300 } || change.Artist is { Length: > 300 } ||
-                change.Author?.Any(char.IsControl) == true || change.Artist?.Any(char.IsControl) == true)
-            {
-                return Results.BadRequest(new { message = "Enter a title and valid totals before saving metadata." });
-            }
-            var alternates = change.AlternateTitles ?? (EmptyAsNull(change.AlternateTitle) is { } alternate ? [alternate] : []);
-            if (alternates.Length > 32 || alternates.Any(value => value?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl)))
-                return Results.BadRequest(new { message = "Enter up to 32 alternate titles with 1–300 characters each." });
-
-            var distinct = MetadataRefreshPlan.FilterAlternateTitles(title, alternates.Select(value => value!.Trim()));
-            if (change.TitleVariants is { } variants && (variants.Length > 64 || variants.Any(item =>
-                item?.Title?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
-                item.Language is { } code && (code.Length is not (2 or 3) || !code.All(char.IsAsciiLetterLower)))))
-                return Results.BadRequest(new { message = "Enter valid names and languages for the alternate titles." });
-            if (change.Staff is { } staff && (staff.Length > 200 || staff.Any(credit =>
-                credit?.Name?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
-                credit.Role?.Trim().Length > 100 || credit.Role?.Any(char.IsControl) == true)))
-                return Results.BadRequest(new { message = "Enter up to 200 staff credits with a name and an optional job for each." });
-            var edited = new SeriesMetadata(title, change.Kind ?? "manga", distinct.FirstOrDefault(), EmptyAsNull(change.Summary),
-                EmptyAsNull(change.Status), change.TotalChapters, change.TotalVolumes, null)
-            {
-                AlternateTitles = distinct,
-                TitleVariants = change.TitleVariants?.OfType<MetadataTitleVariant>().Select(item =>
-                    item with { Title = item.Title.Trim() }).ToArray(),
-                SummaryMarkup = EmptyAsNull(change.SummaryMarkup),
-                ManualAuthor = change.Author?.Trim(),
-                ManualArtist = change.Artist?.Trim(),
-                StaffEdits = change.Staff?.Select(credit => credit! with
-                    { Name = credit.Name.Trim(), Role = EmptyAsNull(credit.Role) })
-                    .DistinctBy(credit => (credit.Name.ToUpperInvariant(), credit.Role?.ToUpperInvariant())).ToArray(),
-            };
+            if (ValidateFields(change, out var edited, out var tags) is { } fieldFailure) return fieldFailure;
 
             var key = seriesKey.ToLowerInvariant();
             var tokens = new Dictionary<string, MetadataReviewDocument>();

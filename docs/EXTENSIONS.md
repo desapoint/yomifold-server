@@ -124,6 +124,7 @@ Use Tools > Extensions to manage repositories and packages. Browse (/browse) rea
 
 Open a result to review the source identity, artwork and metadata. Add to library lets the owner include the retained source synopsis and status on a new work. Link to existing series attaches another source without writing existing metadata. Neither action creates files or changes progress. Local Library browsing never loads this discovery page.
 
+
 ## Isolated Popular on packaged servers
 
 In Tools → Extensions enable the manager and review the repository and signer.
@@ -142,3 +143,26 @@ matching with one Link to library action and manual magnifying-glass search.
 Support multiple reviewed source links without overwriting metadata or progress.
 Direct Browse reading without a Library link, separate release-specific progress
 and subsequent server downloads remain future work for this profile.
+
+### Browse interaction decisions after #295
+
+Reuse Library's actual catalog shell, controls, cover settings, cards, rows, pagination,
+loading and empty states and series detail presentation. Keep remote requests and local
+availability separate. Group Extension by signed installed package and revision. Select
+distinct sources separately and offer Language when applicable. Use a genuine aggregate
+once or fan out to individual languages. Preserve source IDs, language, revision and
+signer in every request, result, error, cache and association.
+
+One **Link to library** action supersedes separate add and link actions. Reuse Import's
+automatic association and confidence rules, magnifying-glass provider and existing-series
+search, editable source-prefilled metadata and review. Require explicit resolution of
+ambiguity and new works. No title-only merging. Allow multiple links, including distinct
+sources in one package. Keep reviewed metadata unless explicitly changed and preserve
+edition, language, release mappings and local positions.
+
+Future reader milestone after qualified browsing: open an authorized release directly
+from Browse via shared chapter list and reader with no metadata review, link, canonical
+work or file import. Key transient progress by source and exact release. Only associate
+later by explicit review with verified page correspondence. Never infer page equivalence
+from numbering. This is a plan, not a released capability.
+

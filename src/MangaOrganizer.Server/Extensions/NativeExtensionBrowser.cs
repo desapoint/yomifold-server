@@ -11,11 +11,11 @@ internal sealed record BrowseOption(DiscoverySource Identity, string Name, strin
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
-internal sealed record ReviewRequest(Guid Selection, string? Query);
+internal sealed record ReviewRequest(Guid Selection, string? Query, bool Automatic = false);
 internal sealed record RetainedHit(ExtensionSelection Selection, string Title, SourceMetadata? Metadata = null);
-internal sealed record AddSeriesRequest(Guid Selection, bool ConfirmNew, bool IncludeMetadata = false);
+internal sealed record AddSeriesRequest(Guid Selection, bool ConfirmNew, bool IncludeMetadata = false, MetadataChange? Edited = null);
 internal sealed record LinkRequest(Guid Selection, string? WorkId);
-internal sealed record WorkChoice(string WorkId, string Title);
+internal sealed record WorkChoice(string WorkId, string Title, bool Preferred = false, string Kind = "manga");
 
 internal sealed partial class NativeExtensionStore
 {
@@ -127,11 +127,26 @@ internal sealed partial class NativeExtensionStore
 
     internal IReadOnlyList<WorkChoice> Review(ReviewRequest request)
     {
-        Selection(request.Selection);
+        var selection = Selection(request.Selection);
         string text = request.Query?.Trim() ?? "";
         if (text.Length > 256) throw new NativeExtensionFailure(400, "Library search is too long.");
         using var db = Open();
-        using var command = Command(db, null, """
+        using var tx = db.BeginTransaction(deferred: true);
+        List<WorkChoice> matches = [];
+        if (request.Automatic)
+        {
+            foreach (var match in LibraryStore.SourceLibraryMatches(db, tx, selection.Title))
+            {
+                using var find = Command(db, tx, """
+                    SELECT work_id FROM catalog_work_alias a WHERE work_key=$id AND NOT EXISTS
+                        (SELECT 1 FROM catalog_work_redirect WHERE previous_id=a.work_id)
+                    """, ("$id", match.Id));
+                if (find.ExecuteScalar() is string work && matches.All(item => item.WorkId != work))
+                    matches.Add(new(work, match.Title, match.Preferred, match.Kind));
+                if (matches.Count >= 30) return matches;
+            }
+        }
+        using var command = Command(db, tx, """
             WITH titles(key,title) AS (
                 SELECT id,title FROM series_metadata
                 UNION ALL SELECT id,alternate_title FROM series_metadata WHERE alternate_title IS NOT NULL
@@ -148,8 +163,9 @@ internal sealed partial class NativeExtensionStore
             GROUP BY a.work_id ORDER BY min(t.title) COLLATE NOCASE,a.work_id LIMIT 30
             """, ("$text", text));
         using var reader = command.ExecuteReader();
-        List<WorkChoice> matches = [];
-        while (reader.Read()) matches.Add(new(reader.GetString(0), reader.GetString(1)));
+        while (matches.Count < 30 && reader.Read())
+            if (matches.All(item => item.WorkId != reader.GetString(0)))
+                matches.Add(new(reader.GetString(0), reader.GetString(1)));
         return matches;
     }
 
