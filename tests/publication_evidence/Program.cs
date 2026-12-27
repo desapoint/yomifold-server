@@ -18,6 +18,8 @@ if (args is ["--source-request-probe"])
     return;
 }
 
+MangaDexDiscoverySmoke.Run();
+if (args is ["--metadata-adapter-probe"]) return;
 DiscoverySmoke.Run().GetAwaiter().GetResult();
 DiscoveryBrokerSmoke.Run().GetAwaiter().GetResult();
 

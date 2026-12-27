@@ -163,8 +163,10 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
                     signer, languages, entry.Sources, same, same && entry.VersionCode > prior!.VersionCode, entry.Compatible && (!has || same), entry.ApkUrl.Length == 0, entry.IconUrl != null));
             }
         var options = installed.SelectMany(Options).ToArray();
-        return new(true, verifier.Available, options.Length != 0, options.Length != 0
-            ? "Browsing is available for individually approved sources only."
+        return new(true, verifier.Available, options.Length != 0 && discovery?.BuiltIn != true, options.Length != 0
+            ? discovery?.BuiltIn == true
+                ? "MangaDex metadata browsing is available through Yomifold. APK execution remains disabled."
+                : "Browsing is available for individually approved sources only."
             : verifier.Available
             ? "Experimental repositories and verified APK storage only. Source identities are declared by the repository; execution is unavailable."
             : "Experimental repository browsing only. Signed APK verifier is unavailable; install and update are disabled. Execution is unavailable.",

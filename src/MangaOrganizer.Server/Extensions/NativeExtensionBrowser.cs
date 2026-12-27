@@ -4,12 +4,12 @@ using Microsoft.Extensions.Caching.Memory;
 namespace MangaOrganizer.Server;
 
 // Only an explicitly provisioned, isolated transport can supply opted-in, revision-specific approvals.
-// No registration exists in the production composition root.
+// The built-in adapter never loads APK code.
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
-    Func<DiscoverySource, DiscoveryCapabilities?> Resolve);
+    Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false);
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query);
-internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId);
+internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
 internal sealed record ReviewRequest(Guid Selection, string? Query);
 internal sealed record LinkRequest(Guid Selection, string? WorkId);
@@ -21,10 +21,11 @@ internal sealed partial class NativeExtensionStore
 
     private IEnumerable<BrowseOption> Options(NativeStoredExtension package)
     {
-        if (discovery == null || package.State != Stored) yield break;
+        if (discovery == null || package.State != Stored || (discovery.BuiltIn && !verifier.Available)) yield break;
         foreach (var source in package.Sources)
         {
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256);
+            if (discovery.BuiltIn && !MangaDexDiscovery.Matches(package, source)) continue;
             if (discovery.Resolve(key) is { } modes)
                 yield return new(key, source.Name, source.Language, modes);
         }
@@ -69,15 +70,28 @@ internal sealed partial class NativeExtensionStore
         catch (ArgumentException) { throw new NativeExtensionFailure(400, "Invalid discovery query."); }
         RequireOption(option.Identity);
         List<BrowseHit> hits = [];
-        if (result.Page != null)
+        if (result.Page is { Items.Count: > 0 })
+        {
+            using var db = Open();
+            using var existing = Command(db, null, """
+                SELECT remote_id FROM extension_work_link
+                WHERE package_name=$package AND source_id=$source AND signer=$signer
+                    AND remote_id IN (SELECT value FROM json_each($ids))
+                """, ("$package", option.Identity.Package), ("$source", option.Identity.SourceId),
+                ("$signer", option.Identity.Signer),
+                ("$ids", System.Text.Json.JsonSerializer.Serialize(result.Page.Items.Select(i => i.RemoteId))));
+            using var reader = existing.ExecuteReader();
+            var linked = new HashSet<string>(StringComparer.Ordinal);
+            while (reader.Read()) linked.Add(reader.GetString(0));
             foreach (var item in result.Page.Items)
             {
                 var id = Guid.NewGuid();
                 if (selections.Count >= 2300) selections.Compact(0.25);
                 selections.Set(id, result.SelectItem(item.RemoteId)!, new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
-                hits.Add(new(id, item.Title, item.RemoteId));
+                hits.Add(new(id, item.Title, item.RemoteId, linked.Contains(item.RemoteId)));
             }
+        }
         return new(result.Status.ToString(), result.Page?.HasNext == true, hits);
     }
 
