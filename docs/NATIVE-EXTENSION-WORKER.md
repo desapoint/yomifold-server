@@ -277,3 +277,14 @@ require 87 and 81 more classes than the signed reference. File sizes alone say n
 about converter peak memory or CPU. Converted output has a separate 65,536-byte cap.
 Retain all limits until confined conversion-only
 measurements and boundary regressions justify a separate qualified policy.
+
+Local Linux x64 conversion-only measurement (three fresh non-root JVMs per input,
+192 MiB Java heap, same isolation before reading input, 20 second parent deadline).
+The separate measuring process checked exact DEX hashes, used the #293 converter with
+skipDebug and computeFrames, and counted writes into a discard sink capped at 512 KiB.
+No output class was retained, loaded or executed. Pepper&Carrot produced 183,374 bytes
+in 0.90-0.95 seconds wall time including startup. xkcd produced 169,539 bytes in
+0.88-0.91 seconds. The maximum child RSS across all six runs was 115,880 KiB.
+This excludes retained bytecode, class loading, dependency initialization and execution.
+Do not size a production worker from these numbers. Windows, ARM64, malformed-input
+and concurrent library load measurements remain outstanding.
