@@ -7,42 +7,6 @@ using MangaOrganizer.Server;
 [SupportedOSPlatform("windows")]
 internal static class AppContainerSmoke
 {
-    internal static async Task RunDex()
-    {
-        var root = Path.GetFullPath("dex-stage");
-        using var metadata = System.Text.Json.JsonDocument.Parse(await File.ReadAllBytesAsync("fixtures/public-fixture.json"));
-        var signer = metadata.RootElement.GetProperty("signers").GetProperty("trusted").GetString()!;
-        var digest = metadata.RootElement.GetProperty("digests").GetProperty("v1.apk").GetString()!;
-        var apk = await File.ReadAllBytesAsync("fixtures/v1.apk");
-        if (apk.Length is 0 or > 65536 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
-            throw new Exception("Wrong test revision");
-        async Task<string> RunChild(byte[] bytes, params string[] args)
-        {
-            var start = new ProcessStartInfo(Path.Combine(root, "runtime", "bin", "java.exe"))
-                { WorkingDirectory = root, UseShellExecute = false };
-            foreach (var arg in new[] { "-XX:+DisableAttachMechanism", "-XX:-UsePerfData", "-XX:+UseSerialGC",
-                "-Xmx192m", "-XX:MaxMetaspaceSize=64m", "-XX:ActiveProcessorCount=2", "-Xverify:all",
-                "-Xshare:off", "-XX:ReservedCodeCacheSize=32m", "-XX:CompressedClassSpaceSize=32m",
-                "-Xss512k", "-XX:+ExitOnOutOfMemoryError", "-XX:-CreateCoredumpOnCrash", "-cp", root })
-                start.ArgumentList.Add(arg);
-            foreach (var arg in args) start.ArgumentList.Add(arg);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-            using var input = new MemoryStream(bytes, writable: false);
-            return await WindowsVerifier.RunAsync(start, input, timeout.Token);
-        }
-        if (await RunChild(apk, "VerifyPackage", signer, "org.yomifold.synthetic.fixture", "1", "1.4.1") != digest)
-            throw new Exception("Synthetic verifier result mismatch");
-        try
-        {
-            await RunChild(apk[..^1], "DexProbe", "converter.jar");
-            throw new Exception("Changed fixture accepted");
-        }
-        catch (NativeExtensionFailure failure) when (failure.Message == "Private verifier rejected the package (1).") { }
-        if (await RunChild(apk, "DexProbe", "converter.jar") != "synthetic-instance")
-            throw new Exception("Synthetic DEX construction failed");
-        Console.WriteLine("Verified fixed signed DEX in Windows AppContainer and rejected changed input.");
-    }
-
     internal static async Task Run(string directory)
     {
         var root = Path.GetFullPath(directory);

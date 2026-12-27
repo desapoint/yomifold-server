@@ -6,9 +6,9 @@ if (args is ["--appcontainer-probe", var probeRoot] && OperatingSystem.IsWindows
     return;
 }
 
-if (args is ["--dex-probe"] && OperatingSystem.IsWindows())
+if (args is ["--dex-probe"])
 {
-    AppContainerSmoke.RunDex().GetAwaiter().GetResult();
+    SourceWorkerSmoke.RunDex().GetAwaiter().GetResult();
     return;
 }
 

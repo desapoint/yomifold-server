@@ -17,7 +17,7 @@ internal static class DiscoveryBrokerSmoke
         throw new Exception("Expected source request rejection.");
     }
 
-    internal static async Task Run()
+    internal static async Task<byte[]> Run(DiscoverySource? verified = null)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var token = deadline.Token;
@@ -44,7 +44,9 @@ internal static class DiscoveryBrokerSmoke
             }).Build();
             return new NativeExtensionTransport(config, builder.Environment);
         }
-        var source = new DiscoverySource("org.synthetic.broker", new string('a', 64), "1", new string('b', 64));
+        var source = verified ?? new DiscoverySource("org.synthetic.broker", new string('a', 64), "1", new string('b', 64));
+        string title = Guid.NewGuid().ToString("N");
+        byte[]? received = null;
         var transport = Create("Development");
         var paths = new[] { "search?q=one", "next", "large", "redirect" };
         var plan = paths.Select(x => new Uri(origin, x)).ToArray();
@@ -80,12 +82,17 @@ internal static class DiscoveryBrokerSmoke
             {
                 2 => "200 OK\r\nContent-Length: 131073",
                 3 => $"302 Found\r\nLocation: {origin}escape\r\nContent-Length: 0",
-                _ => "200 OK\r\nSet-Cookie: private=secret\r\nContent-Length: 2"
+                _ => "200 OK\r\nSet-Cookie: private=secret\r\nContent-Length: 32"
             };
             await tls.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {response}\r\nConnection: close\r\n\r\n" +
-                (i < 2 ? "ok" : "")), token);
+                (i < 2 ? title : "")), token);
             if (i >= 2) await Reject<NativeExtensionFailure>(() => read);
-            else if (Encoding.ASCII.GetString(await read) != "ok") throw new Exception("Bad source reply.");
+            else
+            {
+                var data = await read;
+                if (Encoding.ASCII.GetString(data) != title) throw new Exception("Bad source reply.");
+                received ??= data;
+            }
             await Reject<InvalidOperationException>(() => broker.ReadAsync(source, i));
         }
         await Reject<InvalidOperationException>(() => broker.ReadAsync(source, 4));
@@ -93,5 +100,6 @@ internal static class DiscoveryBrokerSmoke
         await Reject<OperationCanceledException>(() => broker.ReadAsync(source, 4));
         if (listener.Pending()) throw new Exception("Unexpected redirect.");
         Console.WriteLine("Passed source-bound TLS, request sequencing, size, cancellation and redirect checks.");
+        return received ?? throw new Exception("Missing response.");
     }
 }

@@ -21,6 +21,7 @@ import socket
 import sqlite3
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -43,7 +44,7 @@ def sha(data):
 def file_sha(path):
     return sha(path.read_bytes())
 
-def build_apks(args, folder):
+def build_apks(args, folder, *, source_fixture=False):
     folder.mkdir(parents=True, exist_ok=False)
     tool = args.tools.resolve()
     source = folder / "SyntheticSource.java"
@@ -75,7 +76,7 @@ def build_apks(args, folder):
         unsigned, aligned, signed = [folder / f"{name}-{n}.apk" for n in ("unsigned", "aligned", "signed")]
         command(tool / "aapt2", "link", "--manifest", manifest, "--min-sdk-version", "26", "--target-sdk-version", "36", "-I", args.android_jar.resolve(), "-o", unsigned)
         with zipfile.ZipFile(unsigned, "a") as z:
-            z.write(dex_folder / "classes.dex", "classes.dex")
+            z.write((source_dex if name == "source" else dex_folder) / "classes.dex", "classes.dex")
             if native:
                 z.writestr("lib/x86_64/libfixture.so", b"synthetic unsupported native library")
         if not signed_artifact:
@@ -97,6 +98,15 @@ def build_apks(args, folder):
         "native.apk": apk("native", 2, "1.4.2", native=True),
         "unsigned.apk": apk("unsigned", 2, "1.4.2", signed_artifact=False),
     }
+    if source_fixture:
+        source_classes = folder / "source-classes"
+        source_dex = folder / "source-dex"
+        source_dex.mkdir()
+        command(sys.executable, "prototypes/native-extension-worker/source_api.py", source_classes)
+        command(tool / "d8", "--lib", args.android_jar.resolve(), "--min-api", "26", "--output", source_dex,
+                "--classpath", source_classes, "--classpath", folder / "kotlin-stdlib-2.2.21.jar",
+                source_classes / "org/yomifold/synthetic/fixture/SyntheticSource.class")
+        artifacts["source.apk"] = apk("source", 1, "1.4.1")
     tampered = bytearray(artifacts["v2.apk"])
     tampered[len(tampered) // 3] ^= 1
     artifacts["tampered.apk"] = bytes(tampered)
