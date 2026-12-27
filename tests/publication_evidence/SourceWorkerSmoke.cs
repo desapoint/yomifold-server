@@ -129,7 +129,8 @@ internal static class SourceWorkerSmoke
         if (degraded.Single(x => x.Source == source).Status != DiscoveryStatus.Failed ||
             degraded.Single(x => x.Source == second).SelectItem("/series/a") != selections.Single(x => x.Source == second))
             throw new Exception("Source outage changed the other result.");
-        Review(selections);
+        transport.Offline = null;
+        await Review(selections, service, sourceApk, text);
         Console.WriteLine("Passed signed factory discovery, source outage and SQLite reviewed association.");
     }
 
@@ -159,7 +160,7 @@ internal static class SourceWorkerSmoke
         return frame;
     }
 
-    private static void Review(ExtensionSelection[] selections)
+    private static async Task Review(ExtensionSelection[] selections, ExtensionDiscovery service, byte[] apk, string title)
     {
         var directory = Directory.CreateTempSubdirectory("signed-review-");
         try
@@ -175,7 +176,7 @@ internal static class SourceWorkerSmoke
             cmd.Parameters.AddWithValue("$hash", source.PackageSha256);
             cmd.Parameters.AddWithValue("$package", source.Package);
             cmd.Parameters.AddWithValue("$ids", System.Text.Json.JsonSerializer.Serialize(
-                selections.Select(s => new { id = s.Source.SourceId })));
+                selections.Select(s => new { id = s.Source.SourceId, name = "Synthetic", language = "en" })));
             cmd.CommandText = """
                 INSERT INTO catalog_work(id,first_key) VALUES ('work','original'),('other','unrelated');
                 INSERT INTO native_extension_installed VALUES
@@ -183,16 +184,42 @@ internal static class SourceWorkerSmoke
                      'now','verified-stored-runtime-unavailable');
                 """;
             cmd.ExecuteNonQuery();
+            cmd.CommandText = """
+                INSERT INTO series_metadata(id, series_key, title, kind, updated_at)
+                    VALUES ('original','alpha','Alpha','manga','now'),('unrelated','beta','Beta','manga','now');
+                INSERT INTO catalog_work_alias(work_key,work_id) VALUES ('original','work'),('unrelated','other');
+                """;
+            cmd.ExecuteNonQuery();
+            tx.Commit();
+            cmd.Transaction = null;
+            var artifacts = Directory.CreateDirectory(Path.Combine(directory.FullName, "native-extension-artifacts"));
+            var file = Path.Combine(artifacts.FullName, source.PackageSha256 + ".apk");
+            await File.WriteAllBytesAsync(file, apk);
+            var builder = Microsoft.AspNetCore.Builder.WebApplication.CreateBuilder();
+            using var store = new NativeExtensionStore(directory.FullName, builder.Configuration, builder.Environment,
+                new ApprovedDiscovery(service, key => selections.Any(s => s.Source == key) ? new(true,true,true,false) : null));
+            await store.SetEnabledAsync(true, default);
+            if (store.Snapshot(null, null, null).BrowseSources?.Count != 2) throw new Exception("Source approval mismatch.");
             foreach (var selected in selections)
             {
-                if (ExtensionWorkLinks.Attach(tx, "work", selected).Outcome != WorkLinkOutcome.Added ||
-                    ExtensionWorkLinks.Attach(tx, "work", selected).Outcome != WorkLinkOutcome.AlreadyLinked ||
-                    ExtensionWorkLinks.Attach(tx, "other", selected).Outcome != WorkLinkOutcome.Conflict)
+                var page = await store.BrowseAsync(new(selected.Source, "search", 1, title), default);
+                var hit = page.Hits.Single();
+                var target = store.Review(new(hit.Selection, "Alpha")).Single();
+                if (hit.RemoteId != selected.RemoteId || hit.Title != title || target.WorkId != "work" ||
+                    await store.LinkAsync(new(hit.Selection, target.WorkId), default) != "Added" ||
+                    await store.LinkAsync(new(hit.Selection, target.WorkId), default) != "AlreadyLinked")
                     throw new Exception("Unexpected reviewed association.");
+                try { await store.LinkAsync(new(hit.Selection, "other"), default); throw new Exception("Conflict accepted."); }
+                catch (NativeExtensionFailure e) when (e.Status == 409) { }
             }
+            await File.WriteAllBytesAsync(file, apk[..^1]);
+            try { await store.BrowseAsync(new(source, "popular", 1, ""), default); throw new Exception("Modified APK accepted."); }
+            catch (NativeExtensionFailure e) when (e.Status == 409) { }
+            try { store.Review(new(Guid.NewGuid(), "")); throw new Exception("Unknown selection accepted."); }
+            catch (NativeExtensionFailure e) when (e.Status == 409) { }
             cmd.CommandText = "SELECT COUNT(*) FROM extension_work_link WHERE work_id='work' AND package_sha256=$hash";
             if ((long)cmd.ExecuteScalar()! != 2) throw new Exception("Missing signed associations.");
-            tx.Rollback();
+
         }
         finally { directory.Delete(recursive: true); }
     }

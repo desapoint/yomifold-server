@@ -1,3 +1,4 @@
+import { SourceBrowser, type BrowseOption } from './SourceBrowser';
 import { AlertTriangle, Download, Package, Plus, RefreshCw, Server, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -20,7 +21,7 @@ type Entry = { hasIcon?: boolean; repositoryId: string; packageName: string; nam
   libraryVersion: string; signer: string; languages: string[]; sources: Source[]; installed: boolean; updateAvailable: boolean; compatible: boolean; catalogOnly?: boolean };
 type Stored = { hasIcon?: boolean; repositoryId: string; repositoryUrl: string; packageName: string; name: string; versionCode: number;
   versionName: string; signer: string; sha256: string; sources: Source[]; state: string };
-type Snapshot = { enabled: boolean; lockedOff?: boolean; verificationAvailable: boolean; runtimeAvailable: boolean; status: string;
+type Snapshot = { browseSources?: BrowseOption[]; enabled: boolean; lockedOff?: boolean; verificationAvailable: boolean; runtimeAvailable: boolean; status: string;
   repositories: Repository[]; catalog: Entry[]; installed: Stored[]; catalogTotal?: number; catalogTruncated?: boolean; catalogLanguages?: string[] };
 type Inspection = { url: string; name: string; signer: string; extensionCount: number };
 type Confirmation = { kind: 'install'; entry: Entry } | { kind: 'remove'; repository: Repository } | { kind: 'uninstall'; entry: Stored };
@@ -247,7 +248,7 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
               <SectionHeader id="native-extension-status" title="Native extension manager" />
               <span className="rounded-md border border-control bg-inset px-2 py-1 text-xs font-semibold text-warning">Experimental</span>
             </div>
-            <p className="m-0 text-sm text-muted">Manage repositories and verified packages on this server. Stock extension execution and source browsing are not available yet.</p>
+            <p className="m-0 text-sm text-muted">Manage repositories and verified packages on this server. {snapshot.runtimeAvailable ? 'Only approved sources are available for browsing.' : 'Stock extension execution and source browsing are not available yet.'}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {!snapshot.lockedOff && <Button disabled={busy || loading} onClick={() => void perform(async () => {
@@ -261,7 +262,7 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
           <StatusCard label="Repository manager" value={snapshot.enabled ? 'Enabled' : 'Disabled'} positive={snapshot.enabled} icon={Server} />
           <StatusCard label="APK signature verification" value={snapshot.verificationAvailable ? 'Available' : 'Unavailable'}
             positive={snapshot.verificationAvailable} icon={ShieldCheck} />
-          <StatusCard label="Extension runtime" value="Unavailable" positive={false} icon={Package} />
+          <StatusCard label="Extension runtime" value={snapshot.runtimeAvailable ? 'Limited' : 'Unavailable'} positive={snapshot.runtimeAvailable} icon={Package} />
         </div>
         {snapshot.status && <p className="m-0 text-sm text-muted" role="status">{snapshot.status}</p>}
         {!snapshot.verificationAvailable && <p className="m-0 flex items-start gap-2 text-sm text-warning">
@@ -270,6 +271,8 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
         {!snapshot.enabled && <p className="m-0 text-sm text-warning">{snapshot.lockedOff ? 'The server administrator has disabled repository management.' :
           'Enable the manager to inspect repositories. Disabling it keeps saved repositories and packages.'}</p>}
       </section>
+      {snapshot.enabled && snapshot.runtimeAvailable && !!snapshot.browseSources?.length &&
+        <SourceBrowser key={JSON.stringify(snapshot.browseSources)} sources={snapshot.browseSources} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl label="Extension manager views" value={tab} options={tabs} onChange={setTab} />
         <span className="text-sm text-muted">{snapshot.repositories.length.toLocaleString()} {snapshot.repositories.length === 1 ? 'repository' : 'repositories'} ·

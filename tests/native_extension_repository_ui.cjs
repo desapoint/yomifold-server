@@ -224,6 +224,8 @@ async function setVariant(value) {
     await page.getByText('No installed packages.', { exact: true }).waitFor();
     assert.equal((await snapshot()).installed.length, 0);
     record('Explicit uninstall');
+    await reviewBrowser(page, button);
+    record('Runtime disabled checks and presentation-only browser fixture');
     pass();
   } catch (error) {
     results.failure = String(error);
@@ -234,3 +236,64 @@ async function setVariant(value) {
     await browser.close();
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+// Presentation fixture only. SourceWorkerSmoke exercises the signed worker and database separately.
+async function reviewBrowser(page, button) {
+  const routes = ['/browse', '/review', '/link'];
+  const rejected = await page.evaluate(async paths => {
+    const { token } = await (await fetch('/api/csrf')).json();
+    const statuses = [];
+    for (const path of paths) {
+      for (const header of [{}, { 'X-CSRF-Token': token }]) {
+        const response = await fetch('/api/extensions' + path, { method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...header }, body: '{}' });
+        statuses.push(response.status);
+      }
+    }
+    return statuses;
+  }, routes);
+  assert.deepEqual(rejected, [400, 409, 400, 409, 400, 409]);
+  const sources = ['23', '-23'].map(sourceId => ({
+    identity: { package: 'org.synthetic.test', sourceId, signer: 'a'.repeat(64), packageSha256: 'b'.repeat(64) },
+    name: 'Synthetic', language: 'en', modes: { popular: true, latest: true, search: true }
+  }));
+  let linked;
+  await page.route('**/api/extensions**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/extensions') {
+      const response = await route.fetch();
+      return route.fulfill({ response, json: { ...await response.json(), runtimeAvailable: true,
+        browseSources: sources, status: 'Synthetic UI fixture' } });
+    }
+    if (!routes.some(x => path === '/api/extensions' + x)) return route.continue();
+    assert(request.headers()['x-csrf-token']);
+    const data = request.postDataJSON();
+    if (path.endsWith('/browse')) {
+      const offline = data.identity.sourceId === '-23';
+      return route.fulfill({ json: { status: offline ? 'Failed' : 'Success', hasNext: false,
+        hits: offline ? [] : [{ title: 'Alpha', remoteId: '/series/a', selection: 'retained' }] } });
+    }
+    if (path.endsWith('/review')) return route.fulfill({ json: [{ workId: 'work', title: 'Alpha' }] });
+    linked = data;
+    return route.fulfill({ json: 'Added' });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(new URL('/tools/extensions', page.url()).href);
+  const region = page.getByRole('region', { name: 'Browse approved sources' });
+  await button('Popular').click();
+  await region.getByText('Alpha', { exact: true }).waitFor();
+  await button('Latest').click();
+  await region.getByText('Alpha', { exact: true }).waitFor();
+  await region.getByRole('combobox').selectOption('-1');
+  await region.getByRole('searchbox').fill('Alpha');
+  await region.getByRole('button', { name: 'Search', exact: true }).click();
+  await region.getByText('Source unavailable').waitFor();
+  await region.getByRole('button', { name: 'Review' }).click();
+  assert(await button('Link to series').isDisabled());
+  await page.getByRole('radio', { name: /Alpha/ }).check();
+  await button('Link to series').click();
+  await region.getByText('Linked to Alpha').waitFor();
+  assert.deepEqual(linked, { selection: 'retained', workId: 'work' });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+}

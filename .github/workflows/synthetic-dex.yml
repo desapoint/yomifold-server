@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/synthetic-dex.yml'
       - 'prototypes/native-extension-worker/**'
+      - 'tests/publication_evidence/SourceWorkerSmoke.cs'
+      - 'src/MangaOrganizer.Server/Extensions/NativeExtensionBrowser.cs'
 permissions:
   contents: read
 jobs:

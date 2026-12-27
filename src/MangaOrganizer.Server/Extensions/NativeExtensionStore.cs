@@ -13,12 +13,13 @@ internal sealed record NativeCatalogItem(string RepositoryId, string PackageName
     bool Installed, bool UpdateAvailable, bool Compatible, bool CatalogOnly, bool HasIcon);
 internal sealed record NativeRepositorySnapshot(bool Enabled, bool VerificationAvailable, bool RuntimeAvailable, string Status,
     IReadOnlyList<NativeRepository> Repositories, IReadOnlyList<NativeCatalogItem> Catalog, IReadOnlyList<NativeStoredExtension> Installed,
-    int CatalogTotal, bool CatalogTruncated, IReadOnlyList<string> CatalogLanguages, bool LockedOff = false);
+    int CatalogTotal, bool CatalogTruncated, IReadOnlyList<string> CatalogLanguages, bool LockedOff = false, IReadOnlyList<BrowseOption>? BrowseSources = null);
 
-internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration config, IWebHostEnvironment environment) : IDisposable
+internal sealed partial class NativeExtensionStore(string dataDirectory, IConfiguration config, IWebHostEnvironment environment,
+    ApprovedDiscovery? discovery = null) : IDisposable
 {
     private readonly NativeExtensionIcons icons = new();
-    public void Dispose() { icons.Dispose(); mutation.Dispose(); }
+    public void Dispose() { icons.Dispose(); selections.Dispose(); mutation.Dispose(); }
 
     private readonly NativeExtensionTransport transport = new(config, environment);
     private readonly NativeExtensionVerifier verifier = new(config);
@@ -47,6 +48,7 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
         try
         {
             using var db = Open();
+            selections.Clear();
             Execute(db, null, """
                 INSERT INTO native_extension_settings(singleton,enabled) VALUES(1,$enabled)
                 ON CONFLICT(singleton) DO UPDATE SET enabled=excluded.enabled
@@ -160,10 +162,13 @@ internal sealed class NativeExtensionStore(string dataDirectory, IConfiguration 
                 catalog.Add(new(id, entry.PackageName, entry.Name, entry.VersionCode, entry.VersionName, entry.LibraryVersion,
                     signer, languages, entry.Sources, same, same && entry.VersionCode > prior!.VersionCode, entry.Compatible && (!has || same), entry.ApkUrl.Length == 0, entry.IconUrl != null));
             }
-        return new(true, verifier.Available, false, verifier.Available
+        var options = installed.SelectMany(Options).ToArray();
+        return new(true, verifier.Available, options.Length != 0, options.Length != 0
+            ? "Browsing is available for individually approved sources only."
+            : verifier.Available
             ? "Experimental repositories and verified APK storage only. Source identities are declared by the repository; execution is unavailable."
             : "Experimental repository browsing only. Signed APK verifier is unavailable; install and update are disabled. Execution is unavailable.",
-            repositories, catalog, installed, total, total > catalog.Count, catalogLanguages.Order().ToArray());
+            repositories, catalog, installed, total, total > catalog.Count, catalogLanguages.Order().ToArray(), BrowseSources: options);
     }
 
     private void RequireEnabled()

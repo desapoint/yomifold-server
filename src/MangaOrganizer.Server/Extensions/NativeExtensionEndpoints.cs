@@ -26,6 +26,18 @@ internal static class NativeExtensionEndpoints
                     var png = await store.IconAsync(id.ToString("D"), package, context.RequestAborted);
                     return png == null ? Results.NoContent() : Results.File(png, "image/png");
                 }, log));
+        group.MapPost("/browse", (BrowseRequest request, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
+                async () => Results.Ok(await store.BrowseAsync(request, context.RequestAborted)), log))
+            .WithMetadata(new RequestSizeLimitAttribute(4096));
+        group.MapPost("/review", (ReviewRequest request, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
+                () => Task.FromResult<IResult>(Results.Ok(store.Review(request))), log))
+            .WithMetadata(new RequestSizeLimitAttribute(4096));
+        group.MapPost("/link", (LinkRequest request, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
+                async () => Results.Ok(await store.LinkAsync(request, context.RequestAborted)), log))
+            .WithMetadata(new RequestSizeLimitAttribute(4096));
         group.MapPost("/settings", (NativeManagerSetting request, HttpContext context, IAntiforgery csrf, NativeExtensionStore store, ILoggerFactory log) =>
             WriteAsync(context, csrf, IsOwner(context), async () =>
             {
@@ -70,7 +82,7 @@ internal static class NativeExtensionEndpoints
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or System.Text.Json.JsonException)
         {
             logs.CreateLogger("NativeExtensionRepositories").LogWarning("Extension repository operation failed ({Type}).", e.GetType().Name);
-            return Results.Problem("Extension repository operation failed. No extension code was executed.", statusCode: 503);
+            return Results.Problem("Extension operation failed.", statusCode: 503);
         }
     }
 }
