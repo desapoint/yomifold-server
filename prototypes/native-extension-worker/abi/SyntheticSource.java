@@ -7,6 +7,19 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 public final class SyntheticSource implements eu.kanade.tachiyomi.source.SourceFactory {
+    public void exercisePreferences(android.content.Context context, String name) {
+        android.content.SharedPreferences prefs = context.getSharedPreferences(name, android.content.Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("enabled",true) || prefs.getLong("age",0) != 0 ||
+                prefs.getString("label",null) != null) throw new IllegalStateException();
+        android.content.SharedPreferences.Editor editor = prefs.edit().putString("label", "ok")
+                .putBoolean("enabled",false).putLong("age",19);
+        if (prefs.getString("label",null) != null) throw new IllegalStateException();
+        editor.apply();
+        if (prefs.getBoolean("enabled",true) || prefs.getLong("age",0) != 19 ||
+                !"ok".equals(context.getSharedPreferences(name,0).getString("label",null)))
+            throw new IllegalStateException();
+    }
+
     public java.util.List<Source> createSources() {
         return java.util.Arrays.<Source>asList(new ReferenceCatalogue(0L),
                 new ReferenceCatalogue(-712345678901234567L));
@@ -46,6 +59,16 @@ final class ReferenceCatalogue extends eu.kanade.tachiyomi.source.online.HttpSou
         if (text != null) url.addQueryParameter("q", text);
         return new Request.Builder().url(url.build()).build();
     }
+    @Override public Object getPopularManga(int number,
+            kotlin.coroutines.Continuation<? super MangasPage> call) {
+        if (getHeaders().size() != 0 || getNetwork().getClient() != getClient()) throw new IllegalStateException();
+        okhttp3.Call one = getClient().newCall(popularMangaRequest(number));
+        try (Response response = one.execute()) {
+            if (!one.isExecuted()) throw new IllegalStateException();
+            return popularMangaParse(response);
+        } catch (java.io.IOException failure) { throw new IllegalStateException(failure); }
+    }
+
     protected Request popularMangaRequest(int number) { return build("popular", number, null); }
     protected Request latestUpdatesRequest(int number) { return build("latest", number, null); }
     protected Request searchMangaRequest(int number, String text, FilterList filters) {

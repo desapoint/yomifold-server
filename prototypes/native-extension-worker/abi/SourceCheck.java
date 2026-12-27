@@ -16,6 +16,22 @@ public final class SourceCheck implements Continuation<MangasPage> {
     }
 
     public static String check(Object instance, java.io.InputStream input, long id, int mode, int page, String query) throws java.io.IOException {
+        android.content.Context context = new android.content.Context();
+        try {
+            java.lang.reflect.Method exercise = instance.getClass().getMethod("exercisePreferences",
+                    android.content.Context.class, String.class);
+            exercise.invoke(instance,context,"first");
+            exercise.invoke(instance,context,"second");
+            exercise.invoke(instance,new android.content.Context(),"first");
+        } catch (ReflectiveOperationException failure) { throw new SecurityException(failure); }
+        try {
+            context.getSharedPreferences("first",1);
+            throw new AssertionError("Non-private preferences allowed");
+        } catch (SecurityException expected) { }
+        try {
+            context.getSharedPreferences("first",0).edit().putString("k",new String(new char[2049]));
+            throw new AssertionError("Unbounded preferences allowed");
+        } catch (IllegalArgumentException expected) { }
         Source source = null;
         for (Source candidate : ((eu.kanade.tachiyomi.source.SourceFactory)instance).createSources()) {
             if (candidate.getId() != id) continue;

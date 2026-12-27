@@ -30,6 +30,22 @@ public final class FixtureFeed {
         reject(new Request.Builder().url(expected.newBuilder().addQueryParameter("extra", "1").build()).build());
         reject(new Request.Builder().url(expected).header("Cookie", "denied").build());
         reject(new Request.Builder().url(expected).head().build());
+        okhttp3.Call cancelled = new okhttp3.OkHttpClient().newCall(new Request.Builder().url(expected).build());
+        cancelled.cancel();
+        try {
+            cancelled.execute();
+            throw new AssertionError("Cancelled request accepted");
+        } catch (IOException denied) {
+            if (!cancelled.isCanceled()) throw new AssertionError();
+        }
+        try {
+            cancelled.execute();
+            throw new AssertionError("Replayed request accepted");
+        } catch (IllegalStateException denied) {
+            // Each call can be consumed only once.
+        } catch (IOException unexpected) {
+            throw new AssertionError(unexpected);
+        }
     }
 
     private static boolean permitted(Request value) {
@@ -38,7 +54,15 @@ public final class FixtureFeed {
     }
 
     private static void reject(Request value) {
-        if (permitted(value)) throw new AssertionError("Unexpected HTTP request accepted");
+        okhttp3.Call call = new okhttp3.OkHttpClient().newCall(value);
+        try {
+            call.execute();
+            throw new AssertionError("Unexpected HTTP request accepted");
+        } catch (SecurityException expectedDenial) {
+            if (!call.isExecuted()) throw new AssertionError();
+        } catch (IOException unexpected) {
+            throw new AssertionError(unexpected);
+        }
     }
 
     static String title() {
@@ -61,6 +85,13 @@ public final class FixtureFeed {
     }
 
     private static MangasPage receive() {
+        try (okhttp3.Response response = exchange(request)) {
+            return pending.onReply(mode, response);
+        }
+    }
+
+    public static okhttp3.Response exchange(Request value) {
+        if (expected == null || !permitted(value)) throw new SecurityException();
         if (title != null) throw new SecurityException();
         System.out.write(1);
         System.out.write(0);
@@ -74,10 +105,8 @@ public final class FixtureFeed {
         }
         title = new String(reply, java.nio.charset.StandardCharsets.US_ASCII);
         if (!title.matches("[0-9a-f]{32}")) throw new SecurityException("Unexpected fixture response");
-        try (okhttp3.Response response = new okhttp3.Response.Builder().request(request)
+        return new okhttp3.Response.Builder().request(value)
                 .protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body(ResponseBody.create(reply, null)).build()) {
-            return pending.onReply(mode, response);
-        }
+                .body(ResponseBody.create(reply, null)).build();
     }
 }

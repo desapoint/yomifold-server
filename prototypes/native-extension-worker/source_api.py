@@ -62,7 +62,7 @@ def compile_api(javac, dest, cache):
     return jar
 
 
-def compile_reference(dest):
+def compile_reference(dest, android):
     # Build against upstream declarations only. Neither JAR enters the runtime.
     cache = dest.parent
     contract = "https://jitpack.io/com/github/mihonapp/tachiyomix/1.6.0/tachiyomix-1.6.0"
@@ -85,10 +85,10 @@ def compile_reference(dest):
         raise ValueError("Unexpected upstream class archive")
     api = cache / "tachiyomix-classes.jar"
     api.write_bytes(classes)
-    cp = [api, cache / "rxjava-1.3.8.jar", kotlin(cache), *http_inputs(cache)]
+    cp = [android, api, cache / "rxjava-1.3.8.jar", kotlin(cache), *http_inputs(cache)]
     subprocess.run(["javac", "--release", "8", "-proc:none", "-g:none", "-cp", os.pathsep.join(map(str, cp)),
                     "-d", dest, HERE / "abi" / "SyntheticSource.java"], check=True)
 
 
 if __name__ == "__main__":
-    compile_reference(Path(sys.argv[1]))
+    compile_reference(Path(sys.argv[1]), Path(sys.argv[2]))

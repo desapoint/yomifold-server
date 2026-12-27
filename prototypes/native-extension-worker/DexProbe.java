@@ -25,6 +25,9 @@ public final class DexProbe extends ClassLoader {
             TimeZone.getTimeZone("GMT");
             for (String path : List.of("eu/kanade/tachiyomi/source/Source", "eu/kanade/tachiyomi/source/SourceFactory",
                     "eu/kanade/tachiyomi/source/CatalogueSource",
+                    "android/content/SharedPreferences", "android/content/SharedPreferences$Editor",
+                    "android/content/Context", "android/content/Context$Store", "android/content/Context$Changes",
+                    "eu/kanade/tachiyomi/network/NetworkHelper", "okhttp3/OkHttpClient", "okhttp3/OkHttpClient$Slot",
                     "eu/kanade/tachiyomi/source/model/FilterList", "eu/kanade/tachiyomi/source/model/MangasPage",
                     "eu/kanade/tachiyomi/source/model/SManga$Companion", "eu/kanade/tachiyomi/source/model/SManga$Entry",
                     "eu/kanade/tachiyomi/source/model/SManga", "fixture/FixtureFeed",
@@ -35,6 +38,7 @@ public final class DexProbe extends ClassLoader {
                 try (var dependency = new ZipFile(jar)) {
                     for (var entry : Collections.list(dependency.entries())) {
                         String path = entry.getName();
+                        if (path.equals("okhttp3/OkHttpClient.class") || path.startsWith("okhttp3/OkHttpClient$")) continue;
                         if (!(path.startsWith("kotlin/") || path.startsWith("okhttp3/") || path.startsWith("okio/"))
                                 || !path.endsWith(".class")) continue;
                         try (var input = dependency.getInputStream(entry)) {
@@ -93,7 +97,7 @@ public final class DexProbe extends ClassLoader {
             }
         }
         if (dex == null || !HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(dex))
-                .equals(source ? "544892f983219df698d0a1610e49606350244fe532ae9f7cd9cc29e0832c0e2a"
+                .equals(source ? "932d472ef74663b359fcc52e86a20d9e14c2605b20c9e2ff9254b2bbb02c2c8c"
                         : "7c81b474b97a7616f024d4d613b38408cb4a5c1b7b41ef2bb4f60a44d9a0f5d3"))
             throw new SecurityException("Not a reviewed fixture");
         @SuppressWarnings("unchecked")
