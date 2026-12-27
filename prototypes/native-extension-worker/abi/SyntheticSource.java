@@ -6,7 +6,7 @@ import eu.kanade.tachiyomi.source.model.*;
 import kotlin.coroutines.Continuation;
 import fixture.FixtureFeed;
 
-public final class SyntheticSource implements Source, SManga, eu.kanade.tachiyomi.source.SourceFactory {
+public final class SyntheticSource implements FixtureFeed.Response, Source, SManga, eu.kanade.tachiyomi.source.SourceFactory {
     private final long id;
     public SyntheticSource() { this(0); }
     private SyntheticSource(long id) { this.id = id; }
@@ -27,8 +27,21 @@ public final class SyntheticSource implements Source, SManga, eu.kanade.tachiyom
         return new MangasPage(match ? Collections.<SManga>singletonList(this) : Collections.<SManga>emptyList(), false);
     }
     public Object getPopularManga(int page, Continuation<? super MangasPage> call) { return results(page == 1); }
-    public Object getLatestUpdates(int page, Continuation<? super MangasPage> call) { return results(page == 1); }
+    public Object getLatestUpdates(int page, Continuation<? super MangasPage> call) {
+        return awaitReply(page, null, call);
+    }
+    private int requestedPage;
+    private String requestedText;
+    private Object awaitReply(int page, String text, Continuation<? super MangasPage> call) {
+        requestedPage = page;
+        requestedText = text;
+        return FixtureFeed.defer(this, call);
+    }
+    public MangasPage onReply() {
+        return results(requestedPage == 1 && (requestedText == null || getTitle().equals(requestedText)));
+    }
     public Object getSearchManga(int page, String query, FilterList filters, Continuation<? super MangasPage> call) {
-        return results(page == 1 && filters.isEmpty() && getTitle().equals(query));
+        if (!filters.isEmpty()) throw new IllegalArgumentException();
+        return awaitReply(page, query, call);
     }
 }
