@@ -6,7 +6,7 @@ import eu.kanade.tachiyomi.source.model.*;
 import okhttp3.Request;
 import okhttp3.Response;
 
-public final class SyntheticSource extends eu.kanade.tachiyomi.source.online.HttpSource implements SManga, eu.kanade.tachiyomi.source.SourceFactory {
+public final class SyntheticSource extends eu.kanade.tachiyomi.source.online.HttpSource implements eu.kanade.tachiyomi.source.SourceFactory {
     private final long id;
     public SyntheticSource() { this(0); }
     private SyntheticSource(long id) { this.id = id; }
@@ -19,12 +19,11 @@ public final class SyntheticSource extends eu.kanade.tachiyomi.source.online.Htt
     public String getLang() { return "en"; }
     public String getLanguage() { return getLang(); }
     public boolean getSupportsLatest() { return true; }
-    public FilterList getFilterList() { return new FilterList(); }
-    public String getUrl() { return "/series/a"; }
-    public String getTitle() { return title; }
-
     private MangasPage results(boolean match) {
-        return new MangasPage(match ? Collections.<SManga>singletonList(this) : Collections.<SManga>emptyList(), false);
+        SManga item = SManga.Companion.create();
+        item.setUrl("/series/a");
+        item.setTitle(title);
+        return new MangasPage(match ? Collections.singletonList(item) : Collections.<SManga>emptyList(), false);
     }
     private String title;
     private int page;

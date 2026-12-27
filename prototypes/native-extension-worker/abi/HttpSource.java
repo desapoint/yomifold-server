@@ -9,6 +9,7 @@ import okhttp3.*;
 // Original adapter for the six protected request/parse hooks. No socket client.
 public abstract class HttpSource implements Source, FixtureFeed.Response {
     public abstract String getBaseUrl();
+    public FilterList getFilterList() { return new FilterList(); }
     protected abstract Request popularMangaRequest(int page);
     protected abstract Request latestUpdatesRequest(int page);
     protected abstract Request searchMangaRequest(int page, String query, FilterList filters);
