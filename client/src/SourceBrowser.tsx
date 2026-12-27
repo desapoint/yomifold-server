@@ -16,6 +16,8 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
   const response = await csrfFetch('/api/extensions/' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal
   });
+  if (path === 'series' && response.status === 409)
+    throw new Error('This title or source already exists, or the selection changed. Review library matches before linking.');
   if (!response.ok) throw new Error(response.status === 409
     ? 'The selection has expired, changed or is already linked elsewhere. Search again.'
     : 'The request failed. Please try again.');
@@ -100,19 +102,20 @@ export function SourceBrowser({ sources, builtIn }: { sources: BrowseOption[]; b
           </div>}
         </>}
     </div>)}
-    {review && <Review {...review} close={() => setReview(undefined)} linked={title => {
+    {review && <Review {...review} close={() => setReview(undefined)} linked={(title, created) => {
       setRows(current => current.map(row => row.page ? { ...row, page: { ...row.page,
         hits: row.page.hits.map(h => h.selection === review.hit.selection ? { ...h, linked: true } : h)
       } } : row));
-      setReview(undefined); setNotice('Linked to ' + title);
+      setReview(undefined); setNotice(created ? 'Added ' + title + ' to Library > Source series' : 'Linked to ' + title);
     }} />}
     </>}
   </section>;
 }
 
-function Review({ source, hit, close, linked }: { source: BrowseOption; hit: Hit; close: () => void; linked: (title: string) => void }) {
+function Review({ source, hit, close, linked }: { source: BrowseOption; hit: Hit; close: () => void; linked: (title: string, created?: boolean) => void }) {
   const [text, setText] = useState(hit.title.slice(0, 256));
   const [targets, setTargets] = useState<Target[]>();
+  const [create, setCreate] = useState(false);
   const [choice, setChoice] = useState<Target>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -126,11 +129,16 @@ function Review({ source, hit, close, linked }: { source: BrowseOption; hit: Hit
     return () => { clearTimeout(timer); controller.abort(); };
   }, [hit.selection, text]);
   async function link() {
-    if (!choice || busy) return;
+    if ((!create && !choice) || busy) return;
     setBusy(true);
     try {
-      await post('link', { selection: hit.selection, workId: choice.workId });
-      linked(choice.title);
+      if (create) {
+        const saved = await post<Target>('series', { selection: hit.selection, confirmNew: true });
+        linked(saved.title, true);
+      } else if (choice) {
+        await post('link', { selection: hit.selection, workId: choice.workId });
+        linked(choice.title);
+      }
     } catch (e) { setError((e as Error).message); setBusy(false); }
   }
   return <Modal title="Review source link" onClose={() => { if (!busy) close(); }}>
@@ -141,19 +149,25 @@ function Review({ source, hit, close, linked }: { source: BrowseOption; hit: Hit
         Signer SHA-256 {source.identity.signer}<br />APK SHA-256 {source.identity.packageSha256}</details>
       <label className="grid gap-1">Find an existing library series
         <input type="search" maxLength={256} disabled={busy} value={text}
-          onChange={e => { setText(e.target.value); setTargets(undefined); setChoice(undefined); setError(''); }} />
+          onChange={e => { setText(e.target.value); setCreate(false); setTargets(undefined); setChoice(undefined); setError(''); }} />
       </label>
       {targets?.length === 0 && <span>No matches. Try another title.</span>}
       {targets?.map(t => <label key={t.workId} className="flex items-center gap-2">
-        <input type="radio" name="work" disabled={busy} checked={choice?.workId === t.workId} onChange={() => setChoice(t)} />
+        <input type="radio" name="work" disabled={busy} checked={choice?.workId === t.workId} onChange={() => { setChoice(t); setCreate(false); setError(''); }} />
         <span className="break-all">{t.title} <small>{t.workId}</small></span>
       </label>)}
+      {targets && hit.title.length <= 256 && <label className="flex items-start gap-2">
+        <input type="radio" name="work" disabled={busy} checked={create}
+          onChange={() => { setChoice(undefined); setCreate(true); setError(''); }} />
+        <span>Add new series to Library <strong className="break-words">{hit.title}</strong></span>
+      </label>}
+      {create && <p className="text-sm">Save the title and source under Library &gt; Source series. Check for alternate titles before creating a new work.</p>}
       <p className="text-sm text-muted">Linking keeps your local files, metadata and reading position. No chapters will be downloaded.</p>
       {error && <p role="alert">{error}</p>}
     </div>
     <ModalFooter>
       <Button variant="secondary" disabled={busy} onClick={close}>Cancel</Button>
-      <Button disabled={!choice || busy} onClick={link}>Link to series</Button>
+      <Button disabled={(!choice && !create) || busy} onClick={link}>{create ? 'Add to library' : 'Link to series'}</Button>
     </ModalFooter>
   </Modal>;
 }

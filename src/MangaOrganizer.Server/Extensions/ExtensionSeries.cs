@@ -1,0 +1,90 @@
+namespace MangaOrganizer.Server;
+
+internal sealed record SavedSourceLink(string WorkId, string Title, string Package, string SourceId, string RemoteId);
+internal sealed record SavedSourcePage(IReadOnlyList<SavedSourceLink> Items, bool HasNext);
+
+internal sealed partial class NativeExtensionStore
+{
+    internal Task<WorkChoice> AddSeriesAsync(AddSeriesRequest request, CancellationToken token) => MutateAsync(() =>
+    {
+        if (!request.ConfirmNew) throw new NativeExtensionFailure(400, "Confirm new series creation.");
+        var hit = Selection(request.Selection);
+        var selected = hit.Selection;
+        RequireOption(selected.Source, true);
+        var title = hit.Title.Trim();
+        var normalized = SeriesSuggestions.Normalize(title);
+        if (normalized.Length == 0 || title.Length > 256)
+            throw new NativeExtensionFailure(400, "Choose an existing series for this source title.");
+        using var db = Open();
+        using var tx = db.BeginTransaction();
+        using var existing = Command(db, tx, """
+            SELECT work_id FROM extension_work_link
+            WHERE package_name=$pkg AND signer=$signer AND remote_id=$remote
+                AND (source_id=$source OR package_name=$mangadex) LIMIT 1
+            """, ("$pkg", selected.Source.Package), ("$signer", selected.Source.Signer),
+            ("$remote", selected.RemoteId), ("$source", selected.Source.SourceId), ("$mangadex", MangaDexDiscovery.Package));
+        if (existing.ExecuteScalar() != null) throw new NativeExtensionFailure(409, "Review the existing source link.");
+        // Only on explicit creation. Never merge based on a title or change a local file binding.
+        using (var check = Command(db, tx, """
+            SELECT title FROM series_metadata
+            UNION ALL SELECT alternate_title FROM series_metadata WHERE alternate_title IS NOT NULL
+            UNION ALL SELECT j.value FROM series_metadata m, json_each(m.alternate_titles) j WHERE j.type='text'
+            UNION ALL SELECT DISTINCT series_title FROM library_file WHERE series_title IS NOT NULL AND series_key IS NOT NULL
+            """))
+        using (var reader = check.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                if (SeriesSuggestions.Normalize(reader.GetString(0)) == normalized)
+                    throw new NativeExtensionFailure(409, "A matching title exists. Review the library matches.");
+            }
+        }
+        var metadata = Guid.NewGuid().ToString("N");
+        var work = Guid.NewGuid().ToString("N");
+        Execute(db, tx, """
+            INSERT INTO series_metadata(id,series_key,title,kind,updated_at)
+                VALUES($metadata,'extension/'||$metadata,$title,'manga',$now);
+            INSERT INTO catalog_work(id,first_key) VALUES($work,$metadata);
+            INSERT INTO catalog_work_alias(work_key,work_id) VALUES($metadata,$work);
+            """, ("$metadata", metadata), ("$title", title), ("$now", Now()), ("$work", work));
+        if (ExtensionWorkLinks.Attach(tx, work, selected).Outcome != WorkLinkOutcome.Added)
+            throw new NativeExtensionFailure(409, "Source entry changed. Search again.");
+        token.ThrowIfCancellationRequested();
+        tx.Commit();
+        return Task.FromResult(new WorkChoice(work, title));
+    }, token);
+
+    internal SavedSourcePage SourceSeries(int page, string? query)
+    {
+        const int size = 30;
+        if (page is < 1 or > 100000 || query?.Length > 256)
+            throw new NativeExtensionFailure(400, "Invalid page or title.");
+        using var db = Open();
+        using var command = Command(db, null, """
+            WITH links AS (
+                SELECT coalesce(r.work_id,l.work_id) AS work, l.package_name,l.source_id,l.remote_id
+                FROM extension_work_link l LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
+            ), titled AS (
+                SELECT work,package_name,source_id,remote_id,coalesce(
+                    (SELECT min(m.title) FROM catalog_work_alias a JOIN series_metadata m ON m.id=a.work_key
+                        WHERE a.work_id=links.work),
+                    (SELECT min(f.series_title) FROM catalog_work_alias a JOIN library_file f
+                        ON a.work_key=lower(f.root_id)||'/'||f.series_key WHERE a.work_id=links.work),
+                    'Unavailable series') AS title
+                FROM links
+            )
+            SELECT work,title,package_name,source_id,remote_id FROM titled
+            WHERE instr(lower(title),lower($query))>0
+            ORDER BY title COLLATE NOCASE,work,package_name,source_id,remote_id LIMIT $limit OFFSET $offset
+            """, ("$query",query?.Trim() ?? ""), ("$limit",size+1), ("$offset",(page-1)*size));
+        using var reader = command.ExecuteReader();
+        List<SavedSourceLink> items = [];
+        while (reader.Read())
+        {
+            if (items.Count == size) return new(items, true);
+            items.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4)));
+        }
+        return new(items, false);
+    }
+}

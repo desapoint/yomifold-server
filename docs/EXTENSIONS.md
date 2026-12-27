@@ -87,7 +87,7 @@ Tools > Extensions exposes a source browser only when the server supplies an exp
 
 The owner can request Popular, Latest or Search for an approved source. All-source search is limited to 24 sources and three parallel requests. Results appear independently. No extension request is made during normal library reads. A result has a server-retained selection ID valid for up to ten minutes. Review searches local series and saved metadata in SQLite. The owner chooses an existing series explicitly. The server rechecks the installed revision and the target before linking. Conflicts roll back. This operation never merges metadata, downloads chapters or changes progress.
 
-The signed worker test covers the store with two source IDs, including modified APK rejection. Browser tests separately exercise disabled production routes and use presentation fixtures for the enabled controls. A released runtime, reviewed new-series creation and chapter acquisition remain pending. A runtime registration requires independently qualified isolation, distribution, package-specific permission and an explicit owner opt-in.
+The signed worker test covers the store with two source IDs, including modified APK rejection. Browser tests separately exercise disabled production routes and use presentation fixtures for the enabled controls. A released APK runtime and chapter acquisition remain pending. A runtime registration requires independently qualified isolation, distribution, package-specific permission and an explicit owner opt-in.
 
 ## MangaDex metadata adapter
 
@@ -96,3 +96,9 @@ The owner can install the verified Keiyoushi MangaDex 1.6.8 or 1.6.9 package and
 Popular, Latest and Search send bounded anonymous GET requests to the public MangaDex manga endpoint on owner action only. Latest orders by latest uploaded chapter. All languages, English and French have independent source identities. English and French filter by available translations. Only safe-rated metadata is requested and accepted. No account, cookies, covers or chapter pages are fetched. A matching result can be linked to an existing canonical work after review. Results use MangaDex UUIDs. This does not establish page equivalence.
 
 This adapter does not execute DEX. The [Keiyoushi source inspected](https://github.com/keiyoushi/extensions-source/blob/c7833cf159309b52be3d6bb47d23732fadf0403b/src/all/mangadex/src/eu/kanade/tachiyomi/extension/all/mangadex/MangaDex.kt) uses KeiSource, Android preferences, asynchronous client calls and serialization beyond the independently tested TachiyomiX subset. No third-party source implementation is copied.
+
+## Reviewing a new series
+
+From a result, review existing matches before choosing Add new series. The server uses the retained source title to create one manga metadata record and canonical work with a reviewed source link in a single SQLite transaction. No placeholder files or folders are created. A normalized title collision or a MangaDex UUID already attached through another language blocks new creation. Review and link to the intended work explicitly. This does not infer that different translations have interchangeable pages.
+
+Library > Source series reads saved links from SQLite only when opened. It remains available to the owner if the repository manager is disabled or a package is removed. It is a metadata view and does not imply chapter availability.

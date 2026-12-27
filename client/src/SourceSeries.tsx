@@ -1,0 +1,53 @@
+import { useEffect, useState } from 'react';
+import { ActionLink, Button } from './ui';
+
+type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string };
+type SavedPage = { items: SavedLink[]; hasNext: boolean };
+
+export function SourceSeries() {
+  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState('');
+  const [result, setResult] = useState<SavedPage>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch('/api/extensions/series?' + new URLSearchParams({ page: String(page), query }),
+          { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) throw new Error();
+        const data: SavedPage = await response.json();
+        if (!controller.signal.aborted) setResult(data);
+      } catch {
+        if (!controller.signal.aborted) setError('Unable to load source series. Sign in as the server owner.');
+      }
+    }, 200);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [query, page]);
+  function changePage(value: number) { setPage(value); setResult(undefined); setError(''); }
+  return <section aria-label="Source series" className="surface grid min-w-0 gap-3 p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="m-0 text-lg font-semibold">Source series</h2>
+      <ActionLink href="/tools/extensions" variant="secondary">Browse extensions</ActionLink>
+    </div>
+    <p className="m-0 text-sm text-muted">Saved source links. Local files remain in their library folders.</p>
+    <input type="search" aria-label="Find saved source series" placeholder="Search saved titles"
+      maxLength={256} value={query} onChange={e => { setQuery(e.target.value); changePage(1); }} />
+    {error ? <p role="alert">{error}</p> : !result ? <p role="status">Loading saved links.</p> : <>
+      {!result.items.length && <span>{query ? 'No matches.' : 'No linked series yet.'}</span>}
+      {result.items.map(item => <details className="min-w-0 break-all border-t border-line py-2"
+        key={JSON.stringify([item.package, item.sourceId, item.remoteId])}>
+        <summary className="cursor-pointer">{item.title} <small className="text-muted">{item.package.split('.').pop()} / {item.sourceId}</small></summary>
+        <dl className="grid gap-1 text-sm">
+          <dt>Library work</dt><dd>{item.workId}</dd>
+          <dt>Package</dt><dd>{item.package}</dd>
+          <dt>Source entry</dt><dd>{item.remoteId}</dd>
+        </dl>
+      </details>)}
+      {(page > 1 || result.hasNext) && <div className="flex gap-2">
+        <Button variant="secondary" disabled={page === 1} onClick={() => changePage(page - 1)}>Previous</Button>
+        <Button variant="secondary" disabled={!result.hasNext} onClick={() => changePage(page + 1)}>Next</Button>
+      </div>}
+    </>}
+  </section>;
+}
