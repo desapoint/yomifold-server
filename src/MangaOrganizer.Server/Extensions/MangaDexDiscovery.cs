@@ -49,7 +49,7 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
             _ => throw new ArgumentException("Unsupported MangaDex mode.")
         };
         string offset = ((query.Page - 1) * Size).ToString(CultureInfo.InvariantCulture);
-        var path = $"manga?limit={Size}&offset={offset}&contentRating%5B%5D=safe&order%5B{order}%5D=desc";
+        var path = $"manga?limit={Size}&offset={offset}&contentRating%5B%5D=safe&includes%5B%5D=cover_art&order%5B{order}%5D=desc";
         if (lang != "all") path += "&availableTranslatedLanguage%5B%5D=" + lang;
         if (query.Mode == DiscoveryMode.Search) path += "&title=" + Uri.EscapeDataString(query.Text);
         return new Uri(Origin, path);
@@ -89,7 +89,28 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
             var title = titles.TryGetProperty("en", out var en) ? en.GetString()
                 : titles.EnumerateObject().Select(x => x.Value.GetString()).FirstOrDefault();
             if (!string.IsNullOrWhiteSpace(title) && title.Length <= 512 && !title.Any(char.IsControl))
-                items.Add(new(id.ToString("D"), title.Trim()));
+            {
+                static string? Text(JsonElement obj, string field, int limit) =>
+                    obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(field, out var value) &&
+                    value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text &&
+                    text.Length <= limit ? text : null;
+                string? cover = null;
+                if (row.TryGetProperty("relationships", out var relations) && relations.ValueKind == JsonValueKind.Array)
+                    foreach (var rel in relations.EnumerateArray())
+                        if (Text(rel,"type",32) == "cover_art" && rel.TryGetProperty("attributes", out var art) &&
+                            Text(art,"fileName",200) is { } file && MangaDexClient.IsCoverFilename(file))
+                        {
+                            cover = MangaDexPolicies.ValidateCover($"https://uploads.mangadex.org/covers/{id:D}/{file}");
+                            break;
+                        }
+                var description = attributes.TryGetProperty("description", out var desc) ? Text(desc,"en",4096) : null;
+                int? year = attributes.TryGetProperty("year", out var date) && date.ValueKind == JsonValueKind.Number &&
+                    date.TryGetInt32(out var y) && y is > 0 and <= 9999 ? y : null;
+                var metadata = new SourceMetadata(description,Text(attributes,"status",64),year,
+                    Text(attributes,"originalLanguage",32),cover);
+                items.Add(new(id.ToString("D"), title.Trim(), metadata == new SourceMetadata(null,null,null,null,null)
+                    ? null : metadata));
+            }
         }
         return new(items, page < 3333 && data.GetArrayLength() == Size && root.GetProperty("total").GetInt32() > page * Size);
     }

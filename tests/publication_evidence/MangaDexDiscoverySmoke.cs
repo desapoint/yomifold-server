@@ -54,11 +54,17 @@ internal static class MangaDexDiscoverySmoke
         }
         var result = MangaDexDiscovery.Parse("""
             {"result":"ok","offset":0,"total":4,"data":[
-                {"type":"manga","id":"11111111-1111-1111-1111-111111111111","attributes":{"contentRating":"safe","title":{"ja-ro":"Alpha"}}},
+                {"type":"manga","id":"11111111-1111-1111-1111-111111111111","attributes":{"contentRating":"safe","title":{"ja-ro":"Alpha"},
+                    "year":2020,"description":{"en":"Generated summary"},"originalLanguage":"ja","status":"completed"},
+                    "relationships":[{"type":"cover_art","attributes":{"fileName":"../wrong.jpg"}},
+                        {"type":"cover_art","attributes":{"fileName":"test.png"}}]},
                 {"type":"manga","id":"22222222-2222-2222-2222-222222222222","attributes":{"contentRating":"suggestive","title":{"en":"Beta"}}},
                 {"type":"manga","id":"not-an-id","attributes":{"contentRating":"safe","title":{"en":"Gamma"}}}]}
             """u8.ToArray(), 1);
         if (!result.HasNext || result.Items.Single().Title != "Alpha") throw new Exception("Metadata filtering failed.");
+        if (result.Items.Single().Metadata != new SourceMetadata("Generated summary","completed",2020,"ja",
+            "https://uploads.mangadex.org/covers/11111111-1111-1111-1111-111111111111/test.png"))
+            throw new Exception("Source metadata or cover validation failed.");
         Console.WriteLine("Passed MangaDex plan, identity and metadata checks.");
     }
 

@@ -10,7 +10,8 @@ internal sealed record DiscoveryCapabilities(bool Popular, bool Latest, bool Sea
 internal enum DiscoveryMode { Popular, Latest, Search }
 internal sealed record DiscoveryQuery(DiscoveryMode Mode, int Page, string Text = "",
     IReadOnlyDictionary<string, string>? Filters = null);
-internal sealed record DiscoveryItem(string RemoteId, string Title);
+internal sealed record DiscoveryItem(string RemoteId, string Title, SourceMetadata? Metadata = null);
+internal sealed record SourceMetadata(string? Description, string? Status, int? Year, string? OriginalLanguage, string? Cover);
 internal sealed record DiscoveryPage(IReadOnlyList<DiscoveryItem> Items, bool HasNext);
 internal enum DiscoveryStatus { Success, Unavailable, Unsupported, Timeout, Failed }
 internal sealed record DiscoveryResult(DiscoverySource Source, DiscoveryStatus Status, DiscoveryPage? Page = null)
