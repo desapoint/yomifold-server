@@ -17,7 +17,7 @@ internal static class DiscoveryBrokerSmoke
         throw new Exception("Expected source request rejection.");
     }
 
-    internal static async Task<byte[]> Run(DiscoverySource? verified = null)
+    internal static async Task<byte[]> Run(DiscoverySource? verified = null, string? sharedTitle = null)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var token = deadline.Token;
@@ -45,7 +45,7 @@ internal static class DiscoveryBrokerSmoke
             return new NativeExtensionTransport(config, builder.Environment);
         }
         var source = verified ?? new DiscoverySource("org.synthetic.broker", new string('a', 64), "1", new string('b', 64));
-        string title = Guid.NewGuid().ToString("N");
+        string title = sharedTitle ?? Guid.NewGuid().ToString("N");
         byte[]? received = null;
         var transport = Create("Development");
         var paths = new[] { "search?q=one", "next", "large", "redirect" };

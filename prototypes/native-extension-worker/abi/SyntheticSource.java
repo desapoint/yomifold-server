@@ -6,8 +6,15 @@ import eu.kanade.tachiyomi.source.model.*;
 import kotlin.coroutines.Continuation;
 import fixture.FixtureFeed;
 
-public final class SyntheticSource implements Source, SManga {
-    public long getId() { return 712345678901234567L; }
+public final class SyntheticSource implements Source, SManga, eu.kanade.tachiyomi.source.SourceFactory {
+    private final long id;
+    public SyntheticSource() { this(0); }
+    private SyntheticSource(long id) { this.id = id; }
+    public java.util.List<Source> createSources() {
+        return java.util.Arrays.<Source>asList(new SyntheticSource(712345678901234567L),
+                new SyntheticSource(-712345678901234567L));
+    }
+    public long getId() { return id; }
     public String getName() { return "Synthetic"; }
     public String getLang() { return "en"; }
     public String getLanguage() { return getLang(); }
