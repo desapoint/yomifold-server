@@ -1,7 +1,8 @@
-"""Developer-only Linux experiment using a freshly signed repository smoke fixture."""
+"""Developer-only experiment using a freshly signed repository smoke fixture."""
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -29,9 +30,14 @@ def run(args, body):
                           stderr=subprocess.PIPE, timeout=25, env={"LANG": "C.UTF-8", "MALLOC_ARENA_MAX": "1"})
 
 
-verified = run(["VerifyPackage", meta["signers"]["trusted"], "org.yomifold.synthetic.fixture", "1", "1.4.1"], apk)
-if verified.returncode or verified.stdout != digest.encode():
-    raise ValueError("Fixture signature or identity failed")
+if sys.platform == "win32":
+    # Signature verification and execution must both go through WindowsVerifier.
+    if len(sys.argv) != 5:
+        raise SystemExit("Use the hosted AppContainer test on Windows")
+else:
+    verified = run(["VerifyPackage", meta["signers"]["trusted"], "org.yomifold.synthetic.fixture", "1", "1.4.1"], apk)
+    if verified.returncode or verified.stdout != digest.encode():
+        raise ValueError("Fixture signature or identity failed")
 if len(sys.argv) == 5:
     javac = Path(sys.argv[4]).resolve()
     if (stage / "files.sha256").exists():
@@ -41,6 +47,8 @@ if len(sys.argv) == 5:
         f.write('interface FixturePin { String APK = "' + digest + '"; }')
     subprocess.run([javac, "--release", "21", "-proc:none", "-cp", jar, "-d", stage,
                     pin, here / "DexProbe.java", here / "ConvertFixture.java"], check=True)
+    if sys.platform == "win32":
+        shutil.copyfile(jar, stage / "upstream.jar")
     sys.exit(0)
 if len(sys.argv) != 4:
     raise ValueError("Expected disposable payload, synthetic fixtures and reviewed converter")

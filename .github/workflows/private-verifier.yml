@@ -172,13 +172,18 @@ jobs:
             -v "$PWD/probe:/probe:ro" -v "$PWD/fixtures:/fixtures:ro" -v "$PWD/tests/verifier_linux.py:/test.py:ro" \
             python:3.12-bookworm python /test.py /probe --probe /fixtures
       - name: Convert only the pinned synthetic DEX in memory
-        if: inputs.dex_fixture && runner.os == 'Linux' && github.event_name == 'pull_request'
+        if: inputs.dex_fixture && github.event_name == 'pull_request'
         shell: bash
         run: |
           probe=prototypes/native-extension-worker/probe_dex.py
           curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 \
             https://github.com/Suwayomi/Suwayomi-Server/releases/download/v2.4.2373/Suwayomi-Server-v2.4.2373.jar -o upstream.jar
           cp -R candidate/apk-verifier dex-stage
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python "$probe" dex-stage fixtures upstream.jar qualification-jdk/jdk-21.0.13.1+2/bin/javac.exe
+            dotnet run --project tests/publication_evidence -- --dex-probe
+            exit 0
+          fi
           python "$probe" dex-stage fixtures upstream.jar qualification-jdk/jdk-21.0.13.1+2/bin/javac
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user 1654:1654 --memory 768m --memory-swap 768m --cpus 2 --pids-limit 160 \

@@ -6,6 +6,12 @@ if (args is ["--appcontainer-probe", var probeRoot] && OperatingSystem.IsWindows
     return;
 }
 
+if (args is ["--dex-probe"] && OperatingSystem.IsWindows())
+{
+    AppContainerSmoke.RunDex().GetAwaiter().GetResult();
+    return;
+}
+
 DiscoverySmoke.Run().GetAwaiter().GetResult();
 
 // Direct public address policy coverage without making external connections.
