@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 // Only an explicitly provisioned, isolated transport can supply opted-in, revision-specific approvals.
 // The built-in adapter never loads APK code.
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
-    Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false);
+    Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked);

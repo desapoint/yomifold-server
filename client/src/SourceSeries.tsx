@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { csrfFetch } from './api';
 import { ActionLink, Button } from './ui';
 
 type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string };
@@ -43,6 +44,7 @@ export function SourceSeries() {
           <dt>Package</dt><dd>{item.package}</dd>
           <dt>Source entry</dt><dd>{item.remoteId}</dd>
         </dl>
+        <Chapters link={item} />
       </details>)}
       {(page > 1 || result.hasNext) && <div className="flex gap-2">
         <Button variant="secondary" disabled={page === 1} onClick={() => changePage(page - 1)}>Previous</Button>
@@ -50,4 +52,54 @@ export function SourceSeries() {
       </div>}
     </>}
   </section>;
+}
+
+type Release = { id: string; revision: number; language: string; pages: number;
+  number?: string; volume?: string; title?: string };
+type Snapshot = { refreshedAt?: string; currentPackage: boolean; canRefresh: boolean;
+  feed: { partial: boolean; releases: Release[] } };
+
+function Chapters({ link }: { link: SavedLink }) {
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function load(refresh: boolean) {
+    setBusy(true);
+    setError('');
+    const key = { workId: link.workId, package: link.package, sourceId: link.sourceId, remoteId: link.remoteId };
+    try {
+      const response = refresh
+        ? await csrfFetch('/api/extensions/chapters/refresh', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(key) })
+        : await fetch('/api/extensions/chapters?' + new URLSearchParams(key), { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      setSnapshot(await response.json());
+    } catch {
+      setError(refresh ? 'Refresh failed. The saved list may be out of date.' : 'Unable to load saved chapters.');
+    } finally { setBusy(false); }
+  }
+  return <div className="grid gap-2 text-sm" aria-busy={busy}>
+    <Button variant="secondary" disabled={busy} onClick={() => snapshot ? setSnapshot(undefined) : void load(false)}>
+      {snapshot ? 'Hide chapters' : 'Chapters'}
+    </Button>
+    {error && <span role="alert">{error}</span>}
+    {snapshot && <>
+      {snapshot.canRefresh ? <Button disabled={busy} onClick={() => void load(true)}>
+        {busy ? 'Refreshing...' : 'Refresh chapters'}
+      </Button> : <span>Refresh requires a supported, verified installation.</span>}
+      {snapshot.refreshedAt ? <>
+        <span>Saved {new Date(snapshot.refreshedAt).toLocaleString()} &middot; Metadata only</span>
+        {!snapshot.currentPackage && <strong>Source unavailable or changed. Showing saved releases.</strong>}
+        {snapshot.feed.partial && <span>Only the newest releases are listed.</span>}
+        {!snapshot.feed.releases.length && <span>No eligible releases in this feed.</span>}
+        <ul className="m-0 max-h-96 overflow-y-auto p-0">
+          {snapshot.feed.releases.map(r => <li key={r.id} className="border-t border-line py-2">
+            {r.volume && 'Vol. ' + r.volume + ' / '}{r.number ? 'Ch. ' + r.number : 'Unnumbered'}
+            {r.title && ' - ' + r.title} ({r.language}, {r.pages} pages)
+            <small className="block text-muted">{r.id} &middot; revision {r.revision}</small>
+          </li>)}
+        </ul>
+      </> : <span>No chapter list saved yet.</span>}
+    </>}
+  </div>;
 }

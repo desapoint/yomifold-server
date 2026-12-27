@@ -6,6 +6,30 @@ internal static class MangaDexDiscoverySmoke
     {
         var source = new DiscoverySource(MangaDexDiscovery.Package, MangaDexDiscovery.Signer,
             "2499283573021220255", MangaDexDiscovery.Revision);
+        SnapshotTest().GetAwaiter().GetResult();
+        var seriesId = Guid.NewGuid();
+        var releaseId = Guid.NewGuid();
+        var feedUrl = MangaDexDiscovery.ChapterUrl(source, seriesId, 3);
+        if (feedUrl.GetLeftPart(UriPartial.Path) != $"https://api.mangadex.org/manga/{seriesId:D}/feed" ||
+            !feedUrl.Query.Contains("offset=150&") || !feedUrl.Query.Contains("translatedLanguage%5B%5D=en"))
+            throw new Exception("Unexpected chapter plan.");
+        byte[] Page(Guid parent, string? external = null) => System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new {
+            result = "ok", total = 1, offset = 0,
+            data = new[] { new { id = releaseId, type = "chapter",
+                relationships = new[] { new { type = "manga", id = parent } },
+                attributes = new { chapter = "2.5", volume = "1", translatedLanguage = "en",
+                    title = "Generated", pages = 3, version = 2, externalUrl = external } } }
+        });
+        var feed = MangaDexDiscovery.ChapterPage(Page(seriesId), source, seriesId, 0);
+        if (feed.Partial || feed.Releases.Single() != new SourceRelease(releaseId.ToString(), 2, "2.5", "1", "en", "Generated", 3)
+            || MangaDexDiscovery.ChapterPage(Page(seriesId, "https://example.invalid"), source, seriesId, 0).Releases.Length != 0)
+            throw new Exception("Release identity or external reader failure.");
+        try
+        {
+            MangaDexDiscovery.ChapterPage(Page(Guid.NewGuid()), source, seriesId, 0);
+            throw new Exception("Accepted another work's release.");
+        }
+        catch (InvalidDataException) { }
         var english = new NativeExtensionSource(source.SourceId, "MangaDex", "en");
         var package = new NativeStoredExtension("fixture", "https://example.invalid", source.Package, "MangaDex",
             106009, "1.6.9", "1.6", source.Signer, MangaDexDiscovery.Revision169, [english], "now", "verified-stored-runtime-unavailable");
@@ -36,5 +60,70 @@ internal static class MangaDexDiscoverySmoke
             """u8.ToArray(), 1);
         if (!result.HasNext || result.Items.Single().Title != "Alpha") throw new Exception("Metadata filtering failed.");
         Console.WriteLine("Passed MangaDex plan, identity and metadata checks.");
+    }
+
+    private sealed class Generated : IDiscoveryTransport, IChapterFeed
+    {
+        public bool Offline;
+        public Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
+            => throw new NotSupportedException();
+
+        public Task<SourceFeed> ReadAsync(DiscoverySource source, Guid series, CancellationToken token)
+        {
+            if (Offline && source.SourceId == "1") throw new IOException();
+            return Task.FromResult(new SourceFeed([new(Guid.NewGuid().ToString(), 1, "2", null, "en", source.SourceId, 4)], false));
+        }
+    }
+
+    private static async Task SnapshotTest()
+    {
+        var directory = Directory.CreateTempSubdirectory("chapter-cache-");
+        try
+        {
+            DatabaseMigrations.Apply(directory.FullName);
+            using var db = ServerStore.CreateConnection(directory.FullName);
+            db.Open();
+            using var cmd = db.CreateCommand();
+            byte[] bytes = [1, 2, 3];
+            var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+            var artifacts = Directory.CreateDirectory(Path.Combine(directory.FullName, "native-extension-artifacts"));
+            var file = Path.Combine(artifacts.FullName, hash + ".apk");
+            await File.WriteAllBytesAsync(file, bytes);
+            var a = new ChapterLink("work", "org.synthetic.dual", "1", Guid.NewGuid().ToString());
+            var b = a with { SourceId = "2" };
+            cmd.Parameters.AddWithValue("$hash", hash);
+            cmd.Parameters.AddWithValue("$signer", new string('a', 64));
+            cmd.Parameters.AddWithValue("$remote", a.RemoteId);
+            cmd.CommandText = """
+                INSERT INTO catalog_work(id,first_key) VALUES ('work','generated');
+                INSERT INTO native_extension_installed VALUES
+                    ('org.synthetic.dual','fixture','https://example.invalid','Synthetic',1,'1.4.1','1.4',$signer,$hash,
+                     '[{"id":"1","name":"A","language":"en"},{"id":"2","name":"B","language":"en"}]',
+                     'now','verified-stored-runtime-unavailable');
+                INSERT INTO extension_work_link VALUES
+                    ('org.synthetic.dual','1',$remote,$signer,$hash,'work','now'),
+                    ('org.synthetic.dual','2',$remote,$signer,$hash,'work','now');
+                """;
+            cmd.ExecuteNonQuery();
+            var builder = Microsoft.AspNetCore.Builder.WebApplication.CreateBuilder();
+            var generated = new Generated();
+            using var store = new NativeExtensionStore(directory.FullName, builder.Configuration, builder.Environment,
+                new ApprovedDiscovery(new ExtensionDiscovery(generated), _ => new(true,true,true,false), Chapters: generated));
+            await store.SetEnabledAsync(true, default);
+            var saved = await store.RefreshChaptersAsync(a, default);
+            generated.Offline = true;
+            try { await store.RefreshChaptersAsync(a, default); throw new Exception("Outage accepted."); }
+            catch (NativeExtensionFailure e) when (e.Status == 502) { }
+            await store.RefreshChaptersAsync(b, default);
+            await store.RefreshChaptersAsync(b, default);
+            if (store.Chapters(a).Feed.Releases.Single() != saved.Feed.Releases.Single() ||
+                store.Chapters(b).Feed.Releases.Single().Title != "2") throw new Exception("Source cache collision.");
+            try { store.Chapters(a with { WorkId = "other" }); throw new Exception("Cross-work read."); }
+            catch (NativeExtensionFailure e) when (e.Status == 404) { }
+            await File.WriteAllBytesAsync(file, [4]);
+            try { await store.RefreshChaptersAsync(b, default); throw new Exception("Changed package accepted."); }
+            catch (NativeExtensionFailure e) when (e.Status == 409) { }
+        }
+        finally { directory.Delete(true); }
     }
 }
