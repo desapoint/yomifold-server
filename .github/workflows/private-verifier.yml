@@ -128,6 +128,8 @@ jobs:
           & "./qualification-jdk/jdk-21.0.13.1+2/bin/javac.exe" -d probe tests/WindowsProbe.java
           if ($LASTEXITCODE) { throw "Probe build failed" }
           dotnet run --project tests/publication_evidence -- --appcontainer-probe probe
+          if ($LASTEXITCODE) { throw "AppContainer qualification failed" }
+          dotnet run --no-build --project tests/publication_evidence -- --source-request-probe
       - name: Windows job-object lifecycle
         if: runner.os == 'Windows'
         shell: pwsh
