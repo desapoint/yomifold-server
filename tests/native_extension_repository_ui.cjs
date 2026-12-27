@@ -257,7 +257,9 @@ async function reviewBrowser(page, button) {
     identity: { package: 'org.synthetic.test', sourceId, signer: 'a'.repeat(64), packageSha256: 'b'.repeat(64) },
     name: 'Synthetic', language: 'en', modes: { popular: true, latest: true, search: true }
   }));
-  let linked;
+  let linked, added;
+  await page.route('**/cover-preview?**', route => route.fulfill({ status: 200, contentType: 'image/png',
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') }));
   await page.route('**/api/extensions**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -272,9 +274,15 @@ async function reviewBrowser(page, button) {
     if (path.endsWith('/browse')) {
       const offline = data.identity.sourceId === '-23';
       return route.fulfill({ json: { status: offline ? 'Failed' : 'Success', hasNext: false,
-        hits: offline ? [] : [{ title: 'Alpha', remoteId: '/series/a', selection: 'retained' }] } });
+        hits: offline ? [] : [{ title: 'Alpha', remoteId: '/series/a', selection: 'retained',
+          metadata: { year: 2020, description: 'Generated summary', status: 'completed',
+            cover: 'https://uploads.mangadex.org/covers/11111111-1111-1111-1111-111111111111/test.png' } }] } });
     }
     if (path.endsWith('/review')) return route.fulfill({ json: [{ workId: 'work', title: 'Alpha' }] });
+    if (path.endsWith('/series')) {
+      added = data;
+      return route.fulfill({ json: { workId: 'generated', title: 'Alpha' } });
+    }
     linked = data;
     return route.fulfill({ json: 'Added' });
   });
@@ -289,13 +297,36 @@ async function reviewBrowser(page, button) {
   await region.getByRole('searchbox').fill('Alpha');
   await region.getByRole('button', { name: 'Search', exact: true }).click();
   await region.getByText('Source unavailable').waitFor();
-  await region.getByRole('button', { name: 'Review' }).click();
+  await button('List').click();
+  await button('View series Alpha').click();
+  await region.getByText('Generated summary').waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('article img')].some(image => image.naturalWidth > 0));
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await button('Add to library').click();
+  await page.getByRole('radio', { name: /Add new series/ }).waitFor();
+  assert(await button('Confirm add to library').isEnabled());
+  await button('Cancel').click();
+  await button('Back to results').click();
+  await button('Covers').click();
+  await button('View series Alpha').click();
+  await button('Link to existing series').click();
   assert(await button('Link to series').isDisabled());
   await page.getByRole('radio', { name: /Add new series/ }).check();
-  assert(await button('Add to library').isEnabled());
+  assert(await button('Confirm add to library').isEnabled());
   await page.getByRole('radio', { name: /^Alpha/ }).check();
   await button('Link to series').click();
   await region.getByText('Linked to Alpha').waitFor();
   assert.deepEqual(linked, { selection: 'retained', workId: 'work' });
+  await button('View series Alpha').click();
+  await region.getByText('Linked to library', { exact: true }).last().waitFor();
+  assert.equal(await button('Add to library').count(), 0);
+  await button('Back to results').click();
+  await region.getByRole('combobox').selectOption('0');
+  await button('Popular').click();
+  await button('View series Alpha').click();
+  await button('Add to library').click();
+  await button('Confirm add to library').click();
+  await region.getByText('Added Alpha to Library > Source series').waitFor();
+  assert.deepEqual(added, { selection: 'retained', confirmNew: true });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 }

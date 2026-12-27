@@ -54,3 +54,7 @@ Place the publication progress refresh action beside release totals for linked s
 Use shared React controls and accessibility primitives. Prefer named variants, visible focus, composable content, and Lucide icons with accessible names. Keep pagination, long Unicode titles and paths, narrow widths and unavailable states in acceptance checks. [WebUI requirements](ARCHITECTURE.md#webui-design-requirements) · [Reader roadmap](ROADMAP.md#webui-mvp)
 
 Tools is the shared entry for duplicate and version decisions, associations, organization and maintenance. Library favors browsing and reading. Import favors scan, issue filters and readiness. Reuse the compact same-span comparison and full map through deep links to Tools. [Tools hierarchy](TOOLS-AND-INTAKE.md#navigation-and-ownership)
+
+## Extension discovery and series review
+
+Use Library card frames, responsive grid density, list layout, typography and a series detail view for both one source and federated search. Show the source, language and linked state. Use the Library cover fallback when trusted artwork is missing. Do not request images from arbitrary result URLs. Keep progressive results grouped by source so a slow or unavailable source cannot block others. Source detail must keep ownership separate until the owner reviews Add to library or Link to existing series. Preserve existing metadata matching, duplicate protection and local progress. Never add source requests to ordinary Library rendering.

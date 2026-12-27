@@ -9,7 +9,7 @@ internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query);
-internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked);
+internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
 internal sealed record ReviewRequest(Guid Selection, string? Query);
 internal sealed record RetainedHit(ExtensionSelection Selection, string Title);
@@ -91,7 +91,8 @@ internal sealed partial class NativeExtensionStore
                 if (selections.Count >= 2300) selections.Compact(0.25);
                 selections.Set(id, new RetainedHit(result.SelectItem(item.RemoteId)!, item.Title), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
-                hits.Add(new(id, item.Title, item.RemoteId, linked.Contains(item.RemoteId)));
+                hits.Add(new(id, item.Title, item.RemoteId, linked.Contains(item.RemoteId),
+                    discovery.BuiltIn ? item.Metadata : null));
             }
         }
         return new(result.Status.ToString(), result.Page?.HasNext == true, hits);
