@@ -52,7 +52,7 @@ internal static class SourceWorkerSmoke
                 {
                     if (child.ExitCode == 1 && (await stderr).Contains("Unexpected fixture"))
                         throw new NativeExtensionFailure(400, "Private verifier rejected the package (1).");
-                    throw new Exception("Fixture worker failed: " + await stderr);
+                    throw new Exception($"Fixture worker exited {child.ExitCode}: " + await stderr);
                 }
                 return await stdout;
             }

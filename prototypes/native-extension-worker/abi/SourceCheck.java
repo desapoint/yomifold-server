@@ -25,6 +25,7 @@ public final class SourceCheck implements Continuation<MangasPage> {
         if (source == null || !"Synthetic".equals(source.getName()) ||
                 !"en".equals(source.getLanguage()) || !source.getSupportsLatest()) throw new SecurityException();
         SourceCheck call = new SourceCheck();
+        FixtureFeed.prepare(input, mode, page, query);
         Object returned;
         switch (mode) {
             case 1: returned = source.getPopularManga(page, call); break;
@@ -34,20 +35,9 @@ public final class SourceCheck implements Continuation<MangasPage> {
         }
         boolean suspended = returned == kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED();
         if (suspended != (mode != 1)) throw new SecurityException();
-        System.out.write(1);
-        System.out.write(0);
-        System.out.flush();
-        byte[] reply = new byte[32];
-        try {
-            new java.io.DataInputStream(input).readFully(reply);
-        } catch (java.io.EOFException truncated) {
-            throw new SecurityException("Unexpected fixture response", truncated);
-        }
-        String title = new String(reply, java.nio.charset.StandardCharsets.US_ASCII);
-        if (input.read() != -1 || !title.matches("[0-9a-f]{32}"))
-            throw new SecurityException("Unexpected fixture response");
         call.awaiting = suspended;
-        FixtureFeed.deliver(title, suspended);
+        if (suspended) FixtureFeed.resume();
+        String title = FixtureFeed.title();
         call.awaiting = false;
         MangasPage result = suspended ? call.completed : (MangasPage)returned;
         if (result == null || result.getHasNextPage() || result.getMangas().size() > 1) throw new SecurityException();
