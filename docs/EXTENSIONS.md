@@ -102,3 +102,9 @@ This adapter does not execute DEX. The [Keiyoushi source inspected](https://gith
 From a result, review existing matches before choosing Add new series. The server uses the retained source title to create one manga metadata record and canonical work with a reviewed source link in a single SQLite transaction. No placeholder files or folders are created. A normalized title collision or a MangaDex UUID already attached through another language blocks new creation. Review and link to the intended work explicitly. This does not infer that different translations have interchangeable pages.
 
 Library > Source series reads saved links from SQLite only when opened. It remains available to the owner if the repository manager is disabled or a package is removed. It is a metadata view and does not imply chapter availability.
+
+## Linked chapter availability
+
+Library > Source series > Chapters reads only SQLite. Refresh is an explicit owner action on one installed, verified source. A refresh replaces that link's cached metadata only after all requested pages validate. Other sources and local reading remain independent. The MangaDex adapter uses a bounded newest-first feed of up to 200 releases, excludes external readers and retains the original language, chapter UUID, revision, label and volume. It fetches no page images. A partial listing cannot establish that a chapter is unavailable.
+
+Chapter labels are display text. This list does not establish canonical matches, local coverage or page correspondence. Reviewed chapter association, local-first release selection and downloads remain separate work.

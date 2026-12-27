@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 // A fixed public metadata adapter. No installed code, user credentials or repository URLs enter a request.
-internal sealed class MangaDexDiscovery(NativeExtensionTransport transport) : IDiscoveryTransport
+internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transport) : IDiscoveryTransport, IChapterFeed
 {
     internal const string Package = "eu.kanade.tachiyomi.extension.all.mangadex";
     internal const string Signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
@@ -15,9 +15,12 @@ internal sealed class MangaDexDiscovery(NativeExtensionTransport transport) : ID
     private readonly SemaphoreSlim gate = new(1, 1);
     private long nextRequest;
 
-    internal static ApprovedDiscovery Create(NativeExtensionTransport transport) =>
-        new(new ExtensionDiscovery(new MangaDexDiscovery(transport)),
-            key => Language(key) == null ? null : new(true, true, true, false), BuiltIn: true);
+    internal static ApprovedDiscovery Create(NativeExtensionTransport transport)
+    {
+        var adapter = new MangaDexDiscovery(transport);
+        return new(new ExtensionDiscovery(adapter),
+            key => Language(key) == null ? null : new(true, true, true, false), BuiltIn: true, Chapters: adapter);
+    }
 
     internal static bool Matches(NativeStoredExtension entry, NativeExtensionSource source) =>
         (entry.Sha256, entry.VersionCode, entry.VersionName) is (Revision, 106008, "1.6.8") or (Revision169, 106009, "1.6.9") &&
