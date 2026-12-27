@@ -133,6 +133,7 @@ internal static class DatabaseMigrations
         new("0119-extension-icons"),
         new("0120-extension-work-links"),
         new("0121-linked-chapter-availability"),
+        new("0122-linked-release-review"),
     ];
 
     public static int Apply(string dataDirectory)

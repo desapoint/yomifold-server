@@ -113,6 +113,7 @@ def drop_simple_chapter_mapping_schema(database):
 
 
 def drop_native_extension_repository_schema(database):
+    database.execute("DROP TABLE IF EXISTS extension_chapter_match")
     database.execute("DROP TABLE IF EXISTS extension_chapter_snapshot")
     database.execute("DROP TABLE IF EXISTS extension_work_link")
     database.execute("DROP TABLE IF EXISTS native_extension_settings")

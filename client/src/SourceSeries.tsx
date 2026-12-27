@@ -59,14 +59,49 @@ type Release = { id: string; revision: number; language: string; pages: number;
 type Snapshot = { refreshedAt?: string; currentPackage: boolean; canRefresh: boolean;
   feed: { partial: boolean; releases: Release[] } };
 
+type Target = { id: string; label: string; volume: string; edition: string; local: boolean };
+type Review = { refreshedAt: string; targets: Target[]; matches: Record<string, string> };
+function describe(t: Target) {
+  return [t.edition, t.volume && 'Vol. ' + t.volume, 'Ch. ' + t.label,
+    t.local ? 'Local first' : 'Gap candidate', t.id].filter(Boolean).join(' / ');
+}
+
 function Chapters({ link }: { link: SavedLink }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [review, setReview] = useState<Review>();
+  const [editing, setEditing] = useState('');
+  const [target, setTarget] = useState('');
+  const key = { workId: link.workId, package: link.package, sourceId: link.sourceId, remoteId: link.remoteId };
+
+  async function reviewMatches(save = false) {
+    setBusy(true);
+    setError('');
+    try {
+      if (save) {
+        const response = await csrfFetch('/api/extensions/chapters/match', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+            link: key, refreshedAt: snapshot?.refreshedAt, releaseId: editing,
+            expected: review?.matches[editing] ?? null, chapterId: target || null
+          }) });
+        if (!response.ok) throw new Error();
+      }
+      const response = await fetch('/api/extensions/chapters/review?' + new URLSearchParams(key), { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const data: Review = await response.json();
+      if (data.refreshedAt !== snapshot?.refreshedAt) throw new Error();
+      setReview(data);
+    } catch {
+      setReview(undefined);
+      setError('Unable to confirm current matches. Close and reopen the chapter list.');
+    } finally { setEditing(''); setBusy(false); }
+  }
+
   async function load(refresh: boolean) {
     setBusy(true);
     setError('');
-    const key = { workId: link.workId, package: link.package, sourceId: link.sourceId, remoteId: link.remoteId };
+    setReview(undefined); setEditing('');
     try {
       const response = refresh
         ? await csrfFetch('/api/extensions/chapters/refresh', { method: 'POST',
@@ -92,11 +127,32 @@ function Chapters({ link }: { link: SavedLink }) {
         {!snapshot.currentPackage && <strong>Source unavailable or changed. Showing saved releases.</strong>}
         {snapshot.feed.partial && <span>Only the newest releases are listed.</span>}
         {!snapshot.feed.releases.length && <span>No eligible releases in this feed.</span>}
+        {snapshot.currentPackage && snapshot.feed.releases.length > 0 && !review &&
+          <Button disabled={busy} onClick={() => void reviewMatches()}>Review chapter matches</Button>}
+        {review && <p>{review.targets.length
+          ? 'Match only the same chapter. A match never moves your reading position or downloads pages.'
+          : 'No identified or declared chapters for this work yet.'}</p>}
         <ul className="m-0 max-h-96 overflow-y-auto p-0">
           {snapshot.feed.releases.map(r => <li key={r.id} className="border-t border-line py-2">
             {r.volume && 'Vol. ' + r.volume + ' / '}{r.number ? 'Ch. ' + r.number : 'Unnumbered'}
             {r.title && ' - ' + r.title} ({r.language}, {r.pages} pages)
             <small className="block text-muted">{r.id} &middot; revision {r.revision}</small>
+            {review && review.targets.length > 0 && <div className="grid min-w-0 gap-2 py-1">
+              {review.targets.filter(t => t.id === review.matches[r.id]).map(t =>
+                <strong key={t.id}>{describe(t)}</strong>)}
+              {editing === r.id ? <>
+                <select className="min-w-0 max-w-full" aria-label="Library chapter" disabled={busy}
+                  value={target} onChange={e => setTarget(e.target.value)}>
+                  <option value="">No match</option>
+                  {review.targets.map(t => <option key={t.id} value={t.id}>{describe(t)}</option>)}
+                </select>
+                <Button disabled={busy || target === (review.matches[r.id] ?? '')}
+                  onClick={() => void reviewMatches(true)}>{target ? 'Confirm match' : 'Remove match'}</Button>
+                <Button variant="secondary" disabled={busy} onClick={() => setEditing('')}>Cancel</Button>
+              </> : <Button variant="secondary" disabled={busy} onClick={() => {
+                setTarget(review.matches[r.id] ?? ''); setEditing(r.id);
+              }}>{review.matches[r.id] ? 'Change match' : 'Match chapter'}</Button>}
+            </div>}
           </li>)}
         </ul>
       </> : <span>No chapter list saved yet.</span>}

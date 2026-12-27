@@ -65,13 +65,14 @@ internal static class MangaDexDiscoverySmoke
     private sealed class Generated : IDiscoveryTransport, IChapterFeed
     {
         public bool Offline;
+        public int Revision = 1;
         public Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
             => throw new NotSupportedException();
 
         public Task<SourceFeed> ReadAsync(DiscoverySource source, Guid series, CancellationToken token)
         {
             if (Offline && source.SourceId == "1") throw new IOException();
-            return Task.FromResult(new SourceFeed([new(Guid.NewGuid().ToString(), 1, "2", null, "en", source.SourceId, 4)], false));
+            return Task.FromResult(new SourceFeed([new(series.ToString(), Revision, "2", null, "en", source.SourceId, 4)], false));
         }
     }
 
@@ -94,8 +95,25 @@ internal static class MangaDexDiscoverySmoke
             cmd.Parameters.AddWithValue("$hash", hash);
             cmd.Parameters.AddWithValue("$signer", new string('a', 64));
             cmd.Parameters.AddWithValue("$remote", a.RemoteId);
+            cmd.Parameters.AddWithValue("$root", Guid.NewGuid());
             cmd.CommandText = """
                 INSERT INTO catalog_work(id,first_key) VALUES ('work','generated');
+                INSERT INTO catalog_work_alias(work_key,work_id) VALUES ('generated','work');
+                INSERT INTO canonical_chapter(id,work_key,source,volume,label,kind)
+                    VALUES ('gap','generated','','','2','chapter');
+                INSERT INTO chapter_publication_declaration VALUES ('gap','owner',1,1,'now');
+                INSERT INTO library_root(id,path_key,state) VALUES ($root,'generated-root','complete');
+                INSERT INTO library_folder(root_id,path,kind) VALUES ($root,'generated-root','both');
+                INSERT INTO library_content(id,sha256) VALUES ('content',zeroblob(32));
+                INSERT INTO library_file(id,root_id,relative_path,extension,size,modified_at,content_id,series_key,chapter_hint)
+                    VALUES ('file',$root,'Sample/Ch.1.cbz','cbz',30,'2026-01-01','content','sample','1');
+                INSERT INTO series_metadata(id,series_key,title,kind,updated_at)
+                    VALUES ('generated','sample','Sample','manga','now');
+                INSERT INTO series_metadata_binding VALUES ($root,'sample','generated');
+                INSERT INTO canonical_chapter(id,work_key,source,volume,label,kind)
+                    VALUES ('local','generated','','','1','chapter');
+                INSERT INTO content_metadata(content_id,metadata_id) VALUES ('content','generated');
+                INSERT INTO content_chapter VALUES ('content','','1');
                 INSERT INTO native_extension_installed VALUES
                     ('org.synthetic.dual','fixture','https://example.invalid','Synthetic',1,'1.4.1','1.4',$signer,$hash,
                      '[{"id":"1","name":"A","language":"en"},{"id":"2","name":"B","language":"en"}]',
@@ -120,6 +138,40 @@ internal static class MangaDexDiscoverySmoke
                 store.Chapters(b).Feed.Releases.Single().Title != "2") throw new Exception("Source cache collision.");
             try { store.Chapters(a with { WorkId = "other" }); throw new Exception("Cross-work read."); }
             catch (NativeExtensionFailure e) when (e.Status == 404) { }
+            var owner = Guid.NewGuid();
+            cmd.Parameters.AddWithValue("$owner", owner);
+            cmd.CommandText = """
+                INSERT INTO reading_progress(owner_id,content_id,page_index,page_count,revision,updated_at,scroll_offset,manifest)
+                VALUES ($owner,'content',2,4,3,'2026-01-01',57,$hash)
+                """;
+            cmd.ExecuteNonQuery();
+            var match = new ReleaseMatch(a, saved.RefreshedAt!, saved.Feed.Releases.Single().Id, null, "gap");
+            await store.MatchReleaseAsync(match, owner, default);
+            var review = store.ReviewReleases(a, owner);
+            if (!review.Targets.Any(x => x.Id == "local" && x.Local) || review.Targets.Single(x => x.Id == "gap").Local || review.Matches[match.ReleaseId] != "gap" ||
+                store.ReviewReleases(b, owner).Matches.Count != 0) throw new Exception("Gap or source identity lost.");
+            var other = match with { Link = b, RefreshedAt = store.Chapters(b).RefreshedAt! };
+            await store.MatchReleaseAsync(other, owner, default);
+            if (store.ReviewReleases(b, owner).Matches[match.ReleaseId] != "gap")
+                throw new Exception("Second source could not fill the same gap.");
+            foreach (var invalid in new[] { match, match with { Expected = "gap", ChapterId = "other" },
+                match with { Expected = "gap", ChapterId = null, RefreshedAt = "old" } })
+            {
+                try { await store.MatchReleaseAsync(invalid, owner, default); throw new Exception("Invalid review accepted."); }
+                catch (NativeExtensionFailure e) when (e.Status == 409) { }
+            }
+            await store.MatchReleaseAsync(match with { Expected = "gap", ChapterId = null }, owner, default);
+            if (store.ReviewReleases(a, owner).Matches.Count != 0) throw new Exception("Undo failed.");
+            if (store.ReviewReleases(b, owner).Matches[match.ReleaseId] != "gap")
+                throw new Exception("Undo crossed sources.");
+            generated.Revision++;
+            await store.RefreshChaptersAsync(b, default);
+            if (store.ReviewReleases(b, owner).Matches.Count != 0) throw new Exception("Old revision reused.");
+            cmd.CommandText = """
+                SELECT COUNT(*) FROM reading_progress WHERE owner_id=$owner AND content_id='content'
+                  AND page_index=2 AND page_count=4 AND revision=3 AND scroll_offset=57 AND manifest=$hash
+                """;
+            if ((long)cmd.ExecuteScalar()! != 1) throw new Exception("Review changed local progress.");
             await File.WriteAllBytesAsync(file, [4]);
             try { await store.RefreshChaptersAsync(b, default); throw new Exception("Changed package accepted."); }
             catch (NativeExtensionFailure e) when (e.Status == 409) { }
