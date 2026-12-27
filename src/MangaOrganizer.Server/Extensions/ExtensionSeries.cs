@@ -40,14 +40,18 @@ internal sealed partial class NativeExtensionStore
                     throw new NativeExtensionFailure(409, "A matching title exists. Review the library matches.");
             }
         }
+        var proposed = request.IncludeMetadata ? hit.Metadata : null;
+        var summary = proposed?.Description is { Length: > 0 and <= 4096 } text ? text : null;
+        var status = proposed?.Status is { Length: > 0 and <= 40 } value ? value : null;
         var metadata = Guid.NewGuid().ToString("N");
         var work = Guid.NewGuid().ToString("N");
         Execute(db, tx, """
-            INSERT INTO series_metadata(id,series_key,title,kind,updated_at)
-                VALUES($metadata,'extension/'||$metadata,$title,'manga',$now);
+            INSERT INTO series_metadata(id,series_key,title,kind,updated_at,summary,status)
+                VALUES($metadata,'extension/'||$metadata,$title,'manga',$now,$summary,$status);
             INSERT INTO catalog_work(id,first_key) VALUES($work,$metadata);
             INSERT INTO catalog_work_alias(work_key,work_id) VALUES($metadata,$work);
-            """, ("$metadata", metadata), ("$title", title), ("$now", Now()), ("$work", work));
+            """, ("$metadata", metadata), ("$title", title), ("$summary", (object?)summary ?? DBNull.Value),
+                ("$status", (object?)status ?? DBNull.Value), ("$now", Now()), ("$work", work));
         if (ExtensionWorkLinks.Attach(tx, work, selected).Outcome != WorkLinkOutcome.Added)
             throw new NativeExtensionFailure(409, "Source entry changed. Search again.");
         token.ThrowIfCancellationRequested();

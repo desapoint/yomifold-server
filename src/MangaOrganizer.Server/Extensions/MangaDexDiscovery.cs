@@ -10,6 +10,7 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
     internal const string Signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
     internal const string Revision = "302230f24066ef0ddd5c954d9c0a66e5386d7eba8b7beab8361e8204f9a4e729";
     internal const string Revision169 = "e9049cc86d2289565f228420777c2f09d1970b4753ed0dd999beb33719044b96";
+    internal static string[] StatusOptions => ["ongoing", "completed", "hiatus", "cancelled"];
     private const int Size = 3;
     private static readonly Uri Origin = new("https://api.mangadex.org/");
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -19,7 +20,7 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
     {
         var adapter = new MangaDexDiscovery(transport);
         return new(new ExtensionDiscovery(adapter),
-            key => Language(key) == null ? null : new(true, true, true, false), BuiltIn: true, Chapters: adapter);
+            key => Language(key) == null ? null : new(true, true, true, true), BuiltIn: true, Chapters: adapter);
     }
 
     internal static bool Matches(NativeStoredExtension entry, NativeExtensionSource source) =>
@@ -40,7 +41,7 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
     internal static Uri Plan(DiscoverySource source, DiscoveryQuery query)
     {
         var lang = Language(source) ?? throw new InvalidOperationException();
-        if (query.Page is < 1 or > 3333 || query.Filters?.Count > 0 || query.Text.Length > 256)
+        if (query.Page is < 1 or > 3333 || query.Text.Length > 256)
             throw new ArgumentException("Unsupported MangaDex request.");
         string order = query.Mode switch {
             DiscoveryMode.Popular => "followedCount",
@@ -50,6 +51,13 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
         };
         string offset = ((query.Page - 1) * Size).ToString(CultureInfo.InvariantCulture);
         var path = $"manga?limit={Size}&offset={offset}&contentRating%5B%5D=safe&includes%5B%5D=cover_art&order%5B{order}%5D=desc";
+        if (query.Filters?.Count > 0)
+        {
+            if (query.Mode != DiscoveryMode.Search || query.Filters.Count != 1 ||
+                !query.Filters.TryGetValue("status", out var status) || !StatusOptions.Contains(status))
+                throw new ArgumentException("Unsupported search filter.");
+            path += "&status%5B%5D=" + status;
+        }
         if (lang != "all") path += "&availableTranslatedLanguage%5B%5D=" + lang;
         if (query.Mode == DiscoveryMode.Search) path += "&title=" + Uri.EscapeDataString(query.Text);
         return new Uri(Origin, path);

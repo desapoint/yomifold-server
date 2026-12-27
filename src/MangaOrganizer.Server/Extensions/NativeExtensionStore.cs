@@ -111,16 +111,17 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
         return icon == null ? null : await icons.GetAsync(transport, icon, token);
     }
 
-    internal NativeRepositorySnapshot Snapshot(string? query, string? language, bool? installedFilter)
+    internal object BrowseSources()
     {
-        if (!Enabled) return new(false, false, false, "Native extension repositories are experimental and disabled.", [], [], [], 0, false, [], LockedOff);
-        if (query?.Length > 256 || language?.Length > 24) throw new NativeExtensionFailure(400, "Search filter is too long.");
-        query = query?.Trim(); language = language?.Trim();
+        var enabled = Enabled;
         using var db = Open();
-        List<NativeRepository> repositories = [];
-        using (var command = Command(db, null, $"SELECT {RepositoryFields} FROM native_extension_repository ORDER BY name,id"))
-        using (var reader = command.ExecuteReader())
-            while (reader.Read()) repositories.Add(ReadRepository(reader));
+        var packages = enabled ? InstalledPackages(db) : [];
+        return new { enabled, builtIn = discovery?.BuiltIn == true, installed = packages.Count,
+            sources = packages.SelectMany(Options).ToArray() };
+    }
+
+    private List<NativeStoredExtension> InstalledPackages(SqliteConnection db)
+    {
         List<NativeStoredExtension> installed = [];
         using (var command = Command(db, null, $"""
             SELECT {StoredFields}, EXISTS(SELECT 1 FROM native_extension_catalog c
@@ -137,6 +138,20 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
                 catch (InvalidOperationException) { entry = entry with { State = "stored-artifact-missing" }; }
                 installed.Add(entry);
             }
+        return installed;
+    }
+
+    internal NativeRepositorySnapshot Snapshot(string? query, string? language, bool? installedFilter)
+    {
+        if (!Enabled) return new(false, false, false, "Native extension repositories are experimental and disabled.", [], [], [], 0, false, [], LockedOff);
+        if (query?.Length > 256 || language?.Length > 24) throw new NativeExtensionFailure(400, "Search filter is too long.");
+        query = query?.Trim(); language = language?.Trim();
+        using var db = Open();
+        List<NativeRepository> repositories = [];
+        using (var command = Command(db, null, $"SELECT {RepositoryFields} FROM native_extension_repository ORDER BY name,id"))
+        using (var reader = command.ExecuteReader())
+            while (reader.Read()) repositories.Add(ReadRepository(reader));
+        var installed = InstalledPackages(db);
         var byPackage = installed.ToDictionary(i => i.PackageName, StringComparer.Ordinal);
         var signerByRepo = repositories.ToDictionary(r => r.Id, r => r.Signer, StringComparer.Ordinal);
         var catalog = new List<NativeCatalogItem>();

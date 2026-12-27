@@ -29,7 +29,7 @@ export function SourceSeries() {
   return <section aria-label="Source series" className="surface grid min-w-0 gap-3 p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="m-0 text-lg font-semibold">Source series</h2>
-      <ActionLink href="/tools/extensions" variant="secondary">Browse extensions</ActionLink>
+      <ActionLink href="/browse" variant="secondary">Browse extensions</ActionLink>
     </div>
     <p className="m-0 text-sm text-muted">Saved source links. Local files remain in their library folders.</p>
     <input type="search" aria-label="Find saved source series" placeholder="Search saved titles"
