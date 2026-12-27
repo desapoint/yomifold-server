@@ -98,7 +98,7 @@ def main():
             jars.append(checked(args.dependencies / name, digest))
     missing = False
     for package in packages:
-        print(package.name)
+        print(package.name, package.stat().st_size, "APK bytes")
         with ZipFile(package) as archive:
             refs = set(methods(archive.read("classes.dex")))
         selected = {r for r in refs if r[0].startswith((

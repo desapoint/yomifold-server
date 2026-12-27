@@ -250,7 +250,7 @@ Static comparison at [Keiyoushi b7e8d35](https://github.com/keiyoushi/extensions
 
 Reviewed Suwayomi-Server at c10e0a66367bf4053de972d4f55dfeaa27f5ac41. AndroidCompat includes Apache-2.0 Android declarations, but JavaSharedPreferences.kt is MPL-2.0 and uses PropertiesSettings. JsonSharedPreferences also introduces backing storage. The MPL-2.0 server NetworkHelper owns a real network client. Importing these directly would expand filesystem, network and dependency scope. No upstream implementation is copied or distributed here. The development worker implements private per-invocation preferences and one brokered GET with original code. See the prototype README for its exact scope.
 
-Keiyoushi core b7e8d357b1ede708f592bac9c6256c49302af900 uses reflective headers delegation, injected services and coroutine APIs. The released verifier accepted Pepper&Carrot 1.6.2 (DEX 94,372 bytes, 89 classes) and xkcd 1.6.2 (92,836 bytes, 83 classes). Neither is admitted by the two-class, 65,536-byte signed fixture gate. Both still need audited dependency injection, AndroidX preferences, coroutine and parser support and policy-controlled client configuration. Qualify those dependencies and conversion limits independently before admitting a reviewed revision. Never substitute a package name for signer and revision validation. Browse and reviewed library links remain unchanged.
+Keiyoushi core b7e8d357b1ede708f592bac9c6256c49302af900 uses reflective headers delegation, injected services and coroutine APIs. The released verifier accepted Pepper&Carrot 1.6.2 (DEX 94,372 bytes, 89 classes) and xkcd 1.6.2 (92,836 bytes, 83 classes). Neither is admitted by the two-class signed fixture gate (65,536-byte APK, 16,384-byte DEX). Both still need audited dependency injection, AndroidX preferences, coroutine and parser support and policy-controlled client configuration. Qualify those dependencies and conversion limits independently before admitting a reviewed revision. Never substitute a package name for signer and revision validation. Browse and reviewed library links remain unchanged.
 
 ### Stock method review and runtime selection
 
@@ -271,7 +271,9 @@ A method reference alone does not establish that a browse operation executes it.
 * Restrict jsoup to in-memory parsing, without URL fetching. Audit class initialization
   and resources in the minimal JVM before considering distribution.
 
-The DEX inputs exceed the current cap by 28,836 and 27,300 bytes respectively and
+The APKs exceed the 65,536-byte input cap by 44,367 and 60,720 bytes.
+The DEX inputs exceed the 16,384-byte cap by 77,988 and 76,452 bytes respectively and
 require 87 and 81 more classes than the signed reference. File sizes alone say nothing
-about converter peak memory or CPU. Retain both limits until confined conversion-only
+about converter peak memory or CPU. Converted output has a separate 65,536-byte cap.
+Retain all limits until confined conversion-only
 measurements and boundary regressions justify a separate qualified policy.
