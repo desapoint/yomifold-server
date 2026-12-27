@@ -12,7 +12,7 @@ with jar.open("rb") as stream:
     sha = hashlib.sha256()
     while chunk := stream.read(1024 * 1024):
         sha.update(chunk)
-if sha.hexdigest() != "dd05d523cc785b7acf90c9feac0bc84c53d5fb3af5ab2a33653646e2076e5217":
+if sha.hexdigest() != "57cc8006149e3715f4606c1c5d6ad60f722e9908e8b79be72188b5eb0dcb7fb5":
     raise ValueError("Unreviewed converter")
 meta = json.loads((fixtures / "public-fixture.json").read_text())
 apk = (fixtures / "v1.apk").read_bytes()
@@ -48,7 +48,7 @@ if len(sys.argv) == 5:
     subprocess.run([javac, "--release", "21", "-proc:none", "-cp", jar, "-d", stage,
                     pin, here / "DexProbe.java", here / "ConvertFixture.java"], check=True)
     if sys.platform == "win32":
-        shutil.copyfile(jar, stage / "upstream.jar")
+        shutil.copyfile(jar, stage / "converter.jar")
     sys.exit(0)
 if len(sys.argv) != 4:
     raise ValueError("Expected disposable payload, synthetic fixtures and reviewed converter")

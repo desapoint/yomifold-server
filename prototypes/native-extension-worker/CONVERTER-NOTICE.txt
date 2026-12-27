@@ -1,0 +1,18 @@
+Yomifold synthetic converter qualification
+
+dex2jar 2.4.39 (de.femtopedia.dex2jar), Apache License 2.0
+https://github.com/ThexXTURBOXx/dex2jar
+Authors include Bob Pan and Nico Mexis. Original source notices include
+Copyright (c) 2009-2014 Panxiaobo, The Android Open Source Project
+and Ben Gruver. See each unmodified source for exact years and attribution.
+
+ASM 9.11.1 (org.ow2.asm), BSD-3-Clause
+Copyright (c) 2000-2011 INRIA, France Telecom
+https://asm.ow2.io/ — full terms in ASM-LICENSE.txt.
+
+Build with the pinned Temurin 21.0.13.1+2 javac and Python 3.12.
+From this extracted source kit run python build_converter.py /path/to/javac . out
+with an absent output directory. The source JARs and SHA-256 pins are included.
+Only Constants.java from d2j-base-cmd is used. The translator's res/Hex.java
+and the Android dx and repackaged ASM payload in d2j-external are excluded.
+No upstream server application or plugin is part of this build.
