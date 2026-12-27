@@ -1,14 +1,28 @@
 package eu.kanade.tachiyomi.source.online;
 
-import eu.kanade.tachiyomi.source.Source;
+import eu.kanade.tachiyomi.source.CatalogueSource;
 import eu.kanade.tachiyomi.source.model.*;
 import fixture.FixtureFeed;
 import kotlin.coroutines.Continuation;
 import okhttp3.*;
 
 // Original adapter for the six protected request/parse hooks. No socket client.
-public abstract class HttpSource implements Source, FixtureFeed.Response {
+public abstract class HttpSource implements CatalogueSource, FixtureFeed.Response {
     public abstract String getBaseUrl();
+    public int getVersionId() { return 1; }
+    public long getId() { return generateId(getName(), getLang(), getVersionId()); }
+
+    // Legacy source identity only. Package trust still requires the verified signer and SHA-256.
+    protected final long generateId(String name, String language, int version) {
+        String identity = name.toLowerCase(java.util.Locale.ROOT) + "/" + language + "/" + version;
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("MD5")
+                    .digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.nio.ByteBuffer.wrap(digest).getLong() & Long.MAX_VALUE;
+        } catch (java.security.NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
+    }
     public FilterList getFilterList() { return new FilterList(); }
     protected abstract Request popularMangaRequest(int page);
     protected abstract Request latestUpdatesRequest(int page);

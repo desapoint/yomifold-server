@@ -105,7 +105,8 @@ def build_apks(args, folder, *, source_fixture=False):
         command(sys.executable, "prototypes/native-extension-worker/source_api.py", source_classes)
         command(tool / "d8", "--lib", args.android_jar.resolve(), "--min-api", "26", "--output", source_dex,
                 "--classpath", folder / "tachiyomix-classes.jar", "--classpath", folder / "kotlin-stdlib-2.2.21.jar",
-                source_classes / "org/yomifold/synthetic/fixture/SyntheticSource.class")
+                source_classes / "org/yomifold/synthetic/fixture/SyntheticSource.class",
+                source_classes / "org/yomifold/synthetic/fixture/ReferenceCatalogue.class")
         artifacts["source.apk"] = apk("source", 1, "1.4.1")
     tampered = bytearray(artifacts["v2.apk"])
     tampered[len(tampered) // 3] ^= 1

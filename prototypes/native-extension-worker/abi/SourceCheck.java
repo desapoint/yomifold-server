@@ -23,7 +23,7 @@ public final class SourceCheck implements Continuation<MangasPage> {
             source = candidate;
         }
         if (source == null || !"Synthetic".equals(source.getName()) ||
-                !"en".equals(source.getLanguage()) || !source.getSupportsLatest()) throw new SecurityException();
+                !"en".equals(((eu.kanade.tachiyomi.source.CatalogueSource)source).getLang()) || !source.getSupportsLatest()) throw new SecurityException();
         SourceCheck call = new SourceCheck();
         FixtureFeed.prepare(input, mode, page, query);
         Object returned;
@@ -44,6 +44,11 @@ public final class SourceCheck implements Continuation<MangasPage> {
         if (result.getMangas().isEmpty()) return source.getId() + "|empty";
         SManga item = result.getMangas().get(0);
         if (!title.equals(item.getTitle()) || !"/series/a".equals(item.getUrl())) throw new SecurityException();
+        if (!"Generated author".equals(item.getAuthor()) || !"Generated artist".equals(item.getArtist()) ||
+                !("Generated description: " + title).equals(item.getDescription()) ||
+                !("/art/" + title + ".png").equals(item.getThumbnail_url()) ||
+                item.getStatus() != 1 || !"Test".equals(item.getGenre()) || !item.getInitialized())
+            throw new SecurityException();
         return source.getId() + "|" + item.getUrl() + "|" + item.getTitle();
     }
 }
