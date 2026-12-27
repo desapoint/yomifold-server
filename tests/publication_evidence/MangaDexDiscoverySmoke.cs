@@ -39,6 +39,15 @@ internal static class MangaDexDiscoverySmoke
             MangaDexDiscovery.Matches(package, english with { Language = "fr" }))
             throw new Exception("MangaDex version or source mismatch.");
         var search = new DiscoveryQuery(DiscoveryMode.Search, 2, "x&offset=77#fragment");
+        var filtered = search with { Filters = new Dictionary<string,string> { ["status"] = "completed" } };
+        if (!MangaDexDiscovery.Plan(source,filtered).Query.Contains("status%5B%5D=completed"))
+            throw new Exception("Missing publication status.");
+        try
+        {
+            MangaDexDiscovery.Plan(source, search with { Filters = new Dictionary<string,string> { ["status"] = "completed&limit=20" } });
+            throw new Exception("Unvalidated search filter.");
+        }
+        catch (ArgumentException) { }
         var plan = MangaDexDiscovery.Plan(source, search);
         if (plan.GetLeftPart(UriPartial.Path) != "https://api.mangadex.org/manga" ||
             !plan.Query.Contains("title=x%26offset%3D77%23fragment") || !plan.Query.Contains("offset=3&") ||

@@ -1,4 +1,4 @@
-import { ChevronDown, Ellipsis, Folders, Inbox, LayoutGrid, Library, LogOut, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, Wrench } from 'lucide-react';
+import { ChevronDown, Compass, Ellipsis, Folders, Inbox, LayoutGrid, Library, LogOut, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { lazy, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -14,13 +14,15 @@ import { toolsNavigation } from './toolsNavigation';
 import { Brand, Button, SectionHeader, SegmentedControl, WorkspacePanel } from './ui';
 import { navigate, readerOrigin, webPath, WebLink } from './navigation';
 
+const Browse = lazy(() => import('./SourceBrowser').then(module => ({ default: module.Browse })));
 const Reader = lazy(() => import('./Reader').then(module => ({ default: module.Reader })));
 
-type Destination = { id: CatalogView; href: string; label: string; title: string; section: string; icon: LucideIcon };
+type Destination = { id: CatalogView | 'browse'; href: string; label: string; title: string; section: string; icon: LucideIcon };
 
 const destinations = [
   { id: 'overview', href: '/', label: 'Overview', title: 'Your next chapter awaits.', section: 'Library', icon: LayoutGrid },
   { id: 'library', href: '/library', label: 'Library', title: 'Library catalog', section: 'Library', icon: Library },
+  { id: 'browse', href: '/browse', label: 'Browse', title: 'Browse', section: 'Library', icon: Compass },
   { id: 'import', href: '/intake', label: 'Import intake', title: 'Import intake', section: 'Management', icon: Inbox },
   { id: 'settings', href: '/settings', label: 'Settings', title: 'Library settings', section: 'System', icon: SlidersHorizontal },
   { id: 'collections', href: '/collections', label: 'Collections', title: 'Collections', section: 'Library', icon: Folders },
@@ -28,12 +30,12 @@ const destinations = [
 ] as const satisfies readonly Destination[];
 
 const sidebarSections = ['Library', 'Management', 'System'] as const;
-const overflowDestinations = [destinations[5], destinations[4], destinations[3]];
+const overflowDestinations = [destinations[6], destinations[5], destinations[4]];
 
 function currentDestination(path: string) {
   if (seriesLocation(path)) return destinations[1];
-  if (seriesLocation(path, 'intake')) return destinations[2];
-  if (toolsLocation(path)) return destinations[5];
+  if (seriesLocation(path, 'intake')) return destinations[3];
+  if (toolsLocation(path)) return destinations[6];
   return destinations.find(item => item.href === path) ?? destinations[0];
 }
 
@@ -85,7 +87,7 @@ function ToolsMenu({ active, compact, onNavigate }: { active?: ToolsModule; comp
 }
 
 function MobileNavigation({ location, view, tools, signingOut, onSignOut }: {
-  location: string; view: CatalogView; tools?: ToolsModule; signingOut: boolean; onSignOut: () => void;
+  location: string; view: Destination['id']; tools?: ToolsModule; signingOut: boolean; onSignOut: () => void;
 }) {
   const overflow = useRef<HTMLDetailsElement>(null);
 
@@ -96,7 +98,7 @@ function MobileNavigation({ location, view, tools, signingOut, onSignOut }: {
   useEffect(closeOverflow, [location]);
 
   return (
-    <nav aria-label="Library views" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 gap-1 border-t border-line bg-sidebar
+    <nav aria-label="Library views" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 gap-1 border-t border-line bg-sidebar
       px-[max(.5rem,env(safe-area-inset-left))] pt-1.5 pb-[max(.5rem,env(safe-area-inset-bottom))] desktop:hidden">
       {destinations.filter(item => !overflowDestinations.some(destination => destination.id === item.id)).map(item => (
         <NavigationItem key={item.id} destination={item} current={view === item.id} mobile />
@@ -271,11 +273,11 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
       </aside>
       <main className="min-w-0 px-[clamp(1rem,3vw,3rem)] pt-[clamp(1.5rem,4vw,3rem)]
         pb-[calc(6rem+env(safe-area-inset-bottom))] wrap-anywhere desktop:pb-10">
-        <Catalog view={view.id} title={view.title} section={view.section} onSignedOut={onSignedOut} series={series}
+        {view.id === 'browse' ? <Browse /> : <Catalog view={view.id} title={view.title} section={view.section} onSignedOut={onSignedOut} series={series}
           intakeSeries={intakeSeries} tools={tools} serverUnavailable={serverUnavailable}>
           {view.id === 'settings' && <SettingsDetails appearance={appearance} appearanceSaving={appearanceSaving}
             onAppearanceChange={onAppearanceChange} serverId={serverId} onSignedOut={onSignedOut} />}
-        </Catalog>
+        </Catalog>}
       </main>
       <MobileNavigation location={workspaceLocation} view={view.id} tools={tools?.module} signingOut={signingOut} onSignOut={onSignOut} />
     </div>}

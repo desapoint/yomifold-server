@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { LibraryCoverFrame } from './LibraryCoverSettings';
 import { CoverImage } from './SeriesCover';
 import { csrfFetch } from './api';
-import { Button, Modal, ModalFooter } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, PageHeader, SearchField } from './ui';
 
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
-  name: string; language: string; modes: Record<Mode, boolean>;
+  name: string; language: string; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
 type Hit = { selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
@@ -31,9 +31,41 @@ function label(source: BrowseOption) {
   return source.name + ' (' + source.language + ') / ' + source.identity.sourceId;
 }
 
-export function SourceBrowser({ sources, builtIn }: { sources: BrowseOption[]; builtIn: boolean }) {
-  const [opened, setOpened] = useState(!builtIn);
-  const [index, setIndex] = useState(0);
+type SourceState = { enabled: boolean; builtIn: boolean; installed: number; sources: BrowseOption[] };
+
+export function Browse() {
+  const [state, setState] = useState<SourceState>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/extensions/sources', { cache: 'no-store', signal: controller.signal })
+      .then(async response => {
+        if (response.status === 401 || response.status === 403) throw new Error('Sign in as the server owner to browse extensions.');
+        if (!response.ok) throw new Error('Could not load installed sources.');
+        const next: SourceState = await response.json();
+        if (!controller.signal.aborted) setState(next);
+      }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [attempt]);
+  return <div className="grid min-w-0 gap-5">
+    <PageHeader id="browse-heading" section="Library" title="Browse">
+      <ActionLink variant="secondary" href="/tools/extensions">Manage extensions</ActionLink>
+    </PageHeader>
+    {error ? <div role="alert">{error} <Button onClick={() => { setError(''); setAttempt(attempt + 1); }}>Retry</Button></div>
+      : !state ? <p role="status">Loading installed sources...</p>
+      : !state.sources.length ? <section className="surface grid gap-3 p-5">
+        <h2 className="m-0 text-lg font-semibold">No sources available</h2>
+        <p className="m-0 text-muted">{!state.enabled ? 'Enable the repository manager in Tools to get started.'
+          : state.installed ? 'Your installed packages have no supported browsing sources. Verification alone does not enable execution.'
+          : 'Install a supported extension in Tools to browse its series.'}</p>
+      </section> : <SourceBrowser {...state} />}
+  </div>;
+}
+
+function SourceBrowser({ sources, builtIn }: SourceState) {
+  const [index, setIndex] = useState(-1);
+  const [status, setStatus] = useState('');
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
   const [detail, setDetail] = useState<{ hit: Hit; source: BrowseOption }>();
@@ -49,13 +81,16 @@ export function SourceBrowser({ sources, builtIn }: { sources: BrowseOption[]; b
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   const selected = sources[index];
-  const searchable = sources.filter(s => s.modes.search);
+  function available(mode: Mode) {
+    return (selected ? [selected] : sources).filter(s => s.modes[mode]);
+  }
 
   function browse(mode: Mode, page = 1, text = mode === 'search' ? query.trim() : '') {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
-    const group = selected ? [selected] : searchable;
+    const group = available(mode);
+    if (!group.length || group.length > 24) return;
     setRows(group.map(source => ({ source })));
     setLast({ mode, page, text });
     setNotice('');
@@ -63,7 +98,8 @@ export function SourceBrowser({ sources, builtIn }: { sources: BrowseOption[]; b
     async function load() {
       while (!controller.signal.aborted && next < group.length) {
         const source = group[next++]!;
-        const result = await post<Page>('browse', { identity: source.identity, mode, page, query: text },
+        const result = await post<Page>('browse', { identity: source.identity, mode, page, query: text,
+          ...(mode === 'search' && selected && status ? { status } : {}) },
           controller.signal).catch(() => ({ status: 'Unavailable', hits: [], hasNext: false }));
         if (!controller.signal.aborted) setRows(current => current.map(r =>
           r.source === source ? { source, page: result } : r));
@@ -73,35 +109,48 @@ export function SourceBrowser({ sources, builtIn }: { sources: BrowseOption[]; b
   }
 
   return <section className="surface grid min-w-0 gap-3 p-4" aria-label="Browse approved sources">
-    <h2 className="m-0 text-lg font-semibold">Browse sources</h2>
-    {builtIn && <p className="m-0 text-sm text-muted">Built-in MangaDex adapter. Browsing sends your requests and search terms to MangaDex for safe-rated titles. Covers use Library preview settings. The server never runs the APK.</p>}
-    {!opened && <Button className="justify-self-start" onClick={() => setOpened(true)}>Browse MangaDex</Button>}
-    {opened && <div hidden={!!detail}>
-    <div className="grid min-w-0 gap-3">
-    <label className="grid gap-1">Source
-      <select value={index} onChange={e => {
-        active.current?.abort(); setIndex(Number(e.target.value)); setRows([]); setNotice('');
-      }}>
-        {sources.map((s, i) => <option key={i} value={i}>{label(s)}</option>)}
-        {searchable.length > 1 && searchable.length <= 24 && <option value={-1}>All searchable sources</option>}
-      </select>
-    </label>
-    <div className="flex flex-wrap gap-2">
-      {selected?.modes.popular && <Button variant="secondary" onClick={() => browse('popular')}>Popular</Button>}
-      {selected?.modes.latest && <Button variant="secondary" onClick={() => browse('latest')}>Latest</Button>}
-    </div>
-    {(!selected || selected.modes.search) && <form className="flex flex-wrap gap-2"
-      onSubmit={e => { e.preventDefault(); if (query.trim()) browse('search'); }}>
-      <input className="min-w-0 flex-1" type="search" aria-label="Search series" placeholder="Search series"
-        maxLength={256} value={query} onChange={e => setQuery(e.target.value)} />
-      <Button type="submit" disabled={!query.trim()}>Search</Button>
-    </form>}
-    {rows.length > 0 && <div className="flex gap-2" role="group" aria-label="Results layout">
-      <Button variant="secondary" aria-pressed={grid} onClick={() => setGrid(true)}>Covers</Button>
-      <Button variant="secondary" aria-pressed={!grid} onClick={() => setGrid(false)}>List</Button>
-    </div>}
+    <div hidden={!!detail}>
+    <div className="grid min-w-0 gap-4">
+      <div className="grid min-w-0 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">Extension
+          <select className="w-full min-w-0" value={index} onChange={e => {
+            active.current?.abort(); setIndex(Number(e.target.value)); setStatus(''); setRows([]); setNotice('');
+          }}>
+            <option value={-1}>All extensions</option>
+            {sources.map((s, i) => <option key={i} value={i}>{label(s)}</option>)}
+          </select>
+        </label>
+        {!!available('search').length && <form className="flex min-w-0 gap-2"
+          onSubmit={e => { e.preventDefault(); if (query.trim()) browse('search'); }}>
+          <SearchField className="min-w-0 flex-1" aria-label="Search series" placeholder="Search series"
+            maxLength={256} value={query} onChange={e => setQuery(e.target.value)} />
+          <Button type="submit" disabled={!query.trim() || available('search').length > 24}>Search</Button>
+        </form>}
+      </div>
+      {!!selected?.statusOptions?.length && <label className="grid gap-1 text-sm sm:max-w-xs">Search status
+        <select value={status} onChange={e => {
+          active.current?.abort(); setStatus(e.target.value); setRows([]); setNotice('');
+        }}>
+          <option value="">Any publication status</option>
+          {selected.statusOptions.map(value => <option key={value} value={value}>{value}</option>)}
+        </select>
+      </label>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-2">
+          {(['popular', 'latest'] as const).map(mode => !!available(mode).length &&
+            <Button key={mode} variant="secondary" aria-pressed={!!rows.length && last.mode === mode}
+              disabled={available(mode).length > 24} onClick={() => browse(mode)}>{mode === 'popular' ? 'Popular' : 'Latest'}</Button>)}
+        </div>
+        <div className="flex gap-2" role="group" aria-label="Results layout">
+          <Button variant="secondary" aria-pressed={grid} onClick={() => setGrid(true)}>Covers</Button>
+          <Button variant="secondary" aria-pressed={!grid} onClick={() => setGrid(false)}>List</Button>
+        </div>
+      </div>
+      {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
+      {builtIn && <p className="m-0 text-sm text-muted">The built-in MangaDex adapter sends searches to MangaDex for safe-rated titles. Covers use Library preview settings. APK execution is disabled.</p>}
+      {!rows.length && <p className="m-0 text-sm text-muted">Choose a view or search to discover series. Only reviewed additions appear in your library.</p>}
     {notice && <p role="status">{notice}</p>}
-    {rows.map(({ source, page }, i) => <div key={i} className="grid gap-2">
+    {rows.map(({ source, page }, i) => <div key={i} className="grid min-w-0 gap-2">
       <h3 className="m-0 break-all text-sm font-semibold">{label(source)}</h3>
       {!page ? <span role="status">Searching...</span> : page.status !== 'Success'
         ? <span role="status">Source unavailable</span> : <>
@@ -129,7 +178,7 @@ export function SourceBrowser({ sources, builtIn }: { sources: BrowseOption[]; b
           </div>}
         </>}
     </div>)}
-    </div></div>}
+    </div></div>
     {detail && <SourceDetail key={detail.hit.selection} {...detail} back={back} review={setReview} />}
     {review && detail && <Review {...detail} adding={review === 'add'} close={() => setReview(undefined)} linked={(title, created) => {
       setRows(current => current.map(row => row.page ? { ...row, page: { ...row.page,
@@ -175,6 +224,8 @@ function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseO
 function Review({ source, hit, close, linked, adding }: { adding: boolean; source: BrowseOption; hit: Hit; close: () => void; linked: (title: string, created?: boolean) => void }) {
   const [text, setText] = useState(hit.title.slice(0, 256));
   const [targets, setTargets] = useState<Target[]>();
+  const hasMetadata = !!(hit.metadata?.description || hit.metadata?.status);
+  const [includeMetadata, setIncludeMetadata] = useState(hasMetadata);
   const [create, setCreate] = useState(adding);
   const [choice, setChoice] = useState<Target>();
   const [busy, setBusy] = useState(false);
@@ -193,7 +244,7 @@ function Review({ source, hit, close, linked, adding }: { adding: boolean; sourc
     setBusy(true);
     try {
       if (create) {
-        const saved = await post<Target>('series', { selection: hit.selection, confirmNew: true });
+        const saved = await post<Target>('series', { selection: hit.selection, confirmNew: true, ...(includeMetadata ? { includeMetadata: true } : {}) });
         linked(saved.title, true);
       } else if (choice) {
         await post('link', { selection: hit.selection, workId: choice.workId });
@@ -221,6 +272,12 @@ function Review({ source, hit, close, linked, adding }: { adding: boolean; sourc
           onChange={() => { setChoice(undefined); setCreate(true); setError(''); }} />
         <span>Add new series to Library <strong className="break-words">{hit.title}</strong></span>
       </label>}
+      {create && hasMetadata && <div className="grid min-w-0 gap-1">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={includeMetadata} disabled={busy}
+          onChange={e => setIncludeMetadata(e.target.checked)} />Include source metadata</label>
+        {hit.metadata?.status && <span className="text-sm">Status: {hit.metadata.status}</span>}
+        {hit.metadata?.description && <p className="m-0 max-h-32 overflow-auto text-sm wrap-anywhere">{hit.metadata.description}</p>}
+      </div>}
       {create && <p className="text-sm">Save the title and source under Library &gt; Source series. Check for alternate titles before creating a new work.</p>}
       <p className="text-sm text-muted">Linking keeps your local files, metadata and reading position. No chapters will be downloaded.</p>
       {error && <p role="alert">{error}</p>}

@@ -52,6 +52,9 @@ internal static class NativeExtensionEndpoints
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.RefreshChaptersAsync(request, context.RequestAborted)), log))
             .WithMetadata(new RequestSizeLimitAttribute(4096));
+        group.MapGet("/sources", (HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
+            IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(Results.Ok(store.BrowseSources())), log)
+                : Task.FromResult<IResult>(Results.Forbid()));
         group.MapGet("/series", (int? page, string? query, HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
             IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(Results.Ok(store.SourceSeries(page ?? 1, query))), log)
                 : Task.FromResult<IResult>(Results.Forbid()));

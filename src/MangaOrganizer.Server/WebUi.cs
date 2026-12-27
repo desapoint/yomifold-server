@@ -50,7 +50,7 @@ internal static class WebUi
         const string file = "{fileId:length(32):regex(^[0-9a-f]+$)}";
         foreach (var path in new[]
         {
-            "/library", "/intake", "/collections", "/settings", "/setup",
+            "/library", "/browse", "/intake", "/collections", "/settings", "/setup",
             $"/series/{root}/{series}", $"/series/{root}/{series}/linked", $"/intake/{root}/{series}",
             $"/read/{content}", $"/read/{content}/intake", $"/read/{content}/intake/{root}/{series}", $"/read/{content}/series/{root}/{series}",
             "/tools", "/tools/metadata", "/tools/maintenance", "/tools/extensions", "/tools/duplicates", "/tools/releases", "/tools/versions", "/tools/organize",

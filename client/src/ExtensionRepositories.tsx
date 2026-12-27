@@ -1,11 +1,11 @@
-import { SourceBrowser, type BrowseOption } from './SourceBrowser';
+import type { BrowseOption } from './SourceBrowser';
 import { AlertTriangle, Download, Package, Plus, RefreshCw, Server, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { csrfFetch } from './api';
 import { Select } from './Select';
 import { useToast } from './Toast';
-import { Button, FormGroup, Modal, ModalFooter, SearchField, SectionHeader, SegmentedControl, WorkspaceLoading } from './ui';
+import { ActionLink, Button, FormGroup, Modal, ModalFooter, SearchField, SectionHeader, SegmentedControl, WorkspaceLoading } from './ui';
 
 const endpoint = '/api/extensions';
 const tabs = [{ value: 'catalog', label: 'Catalog' }, { value: 'installed', label: 'Installed' },
@@ -272,7 +272,7 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
           'Enable the manager to inspect repositories. Disabling it keeps saved repositories and packages.'}</p>}
       </section>
       {snapshot.enabled && !!snapshot.browseSources?.length &&
-        <SourceBrowser builtIn={!snapshot.runtimeAvailable} key={JSON.stringify(snapshot.browseSources)} sources={snapshot.browseSources} />}
+        <ActionLink href="/browse" variant="secondary">Browse installed sources</ActionLink>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl label="Extension manager views" value={tab} options={tabs} onChange={setTab} />
         <span className="text-sm text-muted">{snapshot.repositories.length.toLocaleString()} {snapshot.repositories.length === 1 ? 'repository' : 'repositories'} ·

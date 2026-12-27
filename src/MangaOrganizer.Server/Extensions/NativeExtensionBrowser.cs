@@ -7,13 +7,13 @@ namespace MangaOrganizer.Server;
 // The built-in adapter never loads APK code.
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
-internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes);
-internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query);
+internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null);
+internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
 internal sealed record ReviewRequest(Guid Selection, string? Query);
-internal sealed record RetainedHit(ExtensionSelection Selection, string Title);
-internal sealed record AddSeriesRequest(Guid Selection, bool ConfirmNew);
+internal sealed record RetainedHit(ExtensionSelection Selection, string Title, SourceMetadata? Metadata = null);
+internal sealed record AddSeriesRequest(Guid Selection, bool ConfirmNew, bool IncludeMetadata = false);
 internal sealed record LinkRequest(Guid Selection, string? WorkId);
 internal sealed record WorkChoice(string WorkId, string Title);
 
@@ -29,7 +29,7 @@ internal sealed partial class NativeExtensionStore
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256);
             if (discovery.BuiltIn && !MangaDexDiscovery.Matches(package, source)) continue;
             if (discovery.Resolve(key) is { } modes)
-                yield return new(key, source.Name, source.Language, modes);
+                yield return new(key, source.Name, source.Language, modes, discovery.BuiltIn && modes.Filters ? MangaDexDiscovery.StatusOptions : null);
         }
     }
 
@@ -62,7 +62,10 @@ internal sealed partial class NativeExtensionStore
             "popular" => DiscoveryMode.Popular, "latest" => DiscoveryMode.Latest, "search" => DiscoveryMode.Search,
             _ => throw new NativeExtensionFailure(400, "Invalid discovery mode.")
         };
-        var query = new DiscoveryQuery(mode, request.Page, request.Query?.Trim() ?? "");
+        if (request.Status != null && (mode != DiscoveryMode.Search || option.StatusOptions?.Contains(request.Status) != true))
+            throw new NativeExtensionFailure(400, "Unsupported status filter.");
+        var query = new DiscoveryQuery(mode, request.Page, request.Query?.Trim() ?? "",
+            request.Status == null ? null : new Dictionary<string,string> { ["status"] = request.Status });
         var enabled = new Dictionary<DiscoverySource, DiscoveryCapabilities> { [option.Identity] = option.Modes };
         DiscoveryResult result;
         try
@@ -89,7 +92,7 @@ internal sealed partial class NativeExtensionStore
             {
                 var id = Guid.NewGuid();
                 if (selections.Count >= 2300) selections.Compact(0.25);
-                selections.Set(id, new RetainedHit(result.SelectItem(item.RemoteId)!, item.Title), new MemoryCacheEntryOptions()
+                selections.Set(id, new RetainedHit(result.SelectItem(item.RemoteId)!, item.Title, discovery.BuiltIn ? item.Metadata : null), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
                 hits.Add(new(id, item.Title, item.RemoteId, linked.Contains(item.RemoteId),
                     discovery.BuiltIn ? item.Metadata : null));

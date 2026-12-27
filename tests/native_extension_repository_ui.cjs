@@ -255,14 +255,16 @@ async function reviewBrowser(page, button) {
   assert.deepEqual(rejected, [400, 409, 400, 409, 400, 409, 400, 400]);
   const sources = ['23', '-23'].map(sourceId => ({
     identity: { package: 'org.synthetic.test', sourceId, signer: 'a'.repeat(64), packageSha256: 'b'.repeat(64) },
-    name: 'Synthetic', language: 'en', modes: { popular: true, latest: true, search: true }
+    name: 'Synthetic', language: 'en', statusOptions: ['ongoing', 'completed'], modes: { popular: true, latest: true, search: true }
   }));
-  let linked, added;
+  let linked, added, lastFilter;
   await page.route('**/cover-preview?**', route => route.fulfill({ status: 200, contentType: 'image/png',
     body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') }));
   await page.route('**/api/extensions**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path === '/api/extensions/sources')
+      return route.fulfill({ json: { enabled: true, sources, installed: 1, builtIn: false } });
     if (path === '/api/extensions') {
       const response = await route.fetch();
       return route.fulfill({ response, json: { ...await response.json(), runtimeAvailable: true,
@@ -272,6 +274,7 @@ async function reviewBrowser(page, button) {
     assert(request.headers()['x-csrf-token']);
     const data = request.postDataJSON();
     if (path.endsWith('/browse')) {
+      lastFilter = data.status;
       const offline = data.identity.sourceId === '-23';
       return route.fulfill({ json: { status: offline ? 'Failed' : 'Success', hasNext: false,
         hits: offline ? [] : [{ title: 'Alpha', remoteId: '/series/a', selection: 'retained',
@@ -287,16 +290,28 @@ async function reviewBrowser(page, button) {
     return route.fulfill({ json: 'Added' });
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(new URL('/tools/extensions', page.url()).href);
+  assert.equal(await page.getByRole('region', { name: 'Browse approved sources' }).count(), 0);
+  await page.getByRole('link', { name: 'Browse', exact: true }).click();
+  await page.waitForURL('**/browse');
+  await page.reload();
   const region = page.getByRole('region', { name: 'Browse approved sources' });
+  assert.equal(await region.getByRole('combobox', { name: 'Extension', exact: true }).inputValue(), '-1');
+  await region.getByRole('combobox', { name: 'Extension', exact: true }).selectOption('0');
   await button('Popular').click();
   await region.getByText('Alpha', { exact: true }).waitFor();
   await button('Latest').click();
   await region.getByText('Alpha', { exact: true }).waitFor();
-  await region.getByRole('combobox').selectOption('-1');
+  await region.getByRole('combobox', { name: 'Search status' }).selectOption('completed');
+  await region.getByRole('searchbox').fill('Alpha');
+  await button('Search').click();
+  await region.getByText('Alpha', { exact: true }).waitFor();
+  assert.equal(lastFilter, 'completed');
+  await region.getByRole('combobox', { name: 'Extension', exact: true }).selectOption('-1');
+  assert.equal(await region.getByRole('combobox', { name: 'Search status' }).count(), 0);
   await region.getByRole('searchbox').fill('Alpha');
   await region.getByRole('button', { name: 'Search', exact: true }).click();
   await region.getByText('Source unavailable').waitFor();
+  assert.equal(lastFilter, undefined);
   await button('List').click();
   await button('View series Alpha').click();
   await region.getByText('Generated summary').waitFor();
@@ -321,12 +336,12 @@ async function reviewBrowser(page, button) {
   await region.getByText('Linked to library', { exact: true }).last().waitFor();
   assert.equal(await button('Add to library').count(), 0);
   await button('Back to results').click();
-  await region.getByRole('combobox').selectOption('0');
+  await region.getByRole('combobox', { name: 'Extension', exact: true }).selectOption('0');
   await button('Popular').click();
   await button('View series Alpha').click();
   await button('Add to library').click();
   await button('Confirm add to library').click();
   await region.getByText('Added Alpha to Library > Source series').waitFor();
-  assert.deepEqual(added, { selection: 'retained', confirmNew: true });
+  assert.deepEqual(added, { selection: 'retained', confirmNew: true, includeMetadata: true });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 }

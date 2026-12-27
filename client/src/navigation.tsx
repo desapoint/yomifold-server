@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react';
 import { readerLocation, seriesLocation, toolsLocation } from './library';
 
 const navigationEvent = 'manga-organizer:navigate';
-const pages = new Set(['/', '/library', '/intake', '/collections', '/settings', '/setup']);
+const pages = new Set(['/', '/library', '/browse', '/intake', '/collections', '/settings', '/setup']);
 let renderedLocation: string | undefined;
 
 export function webPath(path: string) {
