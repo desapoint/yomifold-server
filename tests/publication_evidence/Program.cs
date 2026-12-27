@@ -12,7 +12,14 @@ if (args is ["--dex-probe"] && OperatingSystem.IsWindows())
     return;
 }
 
+if (args is ["--source-request-probe"])
+{
+    DiscoveryBrokerSmoke.Run().GetAwaiter().GetResult();
+    return;
+}
+
 DiscoverySmoke.Run().GetAwaiter().GetResult();
+DiscoveryBrokerSmoke.Run().GetAwaiter().GetResult();
 
 // Direct public address policy coverage without making external connections.
 foreach (var denied in new[] {
