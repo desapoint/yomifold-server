@@ -42,12 +42,14 @@ if len(sys.argv) == 5:
     javac = Path(sys.argv[4]).resolve()
     if (stage / "files.sha256").exists():
         raise ValueError("Use a disposable copy of the published test payload")
-    from source_api import compile_api
+    from source_api import compile_api, http_inputs
     source_apk = (fixtures / "source.apk").read_bytes()
     source_digest = hashlib.sha256(source_apk).hexdigest()
     if source_digest != meta["digests"]["source.apk"] or not 0 < len(source_apk) <= 65536:
         raise ValueError("Wrong source fixture revision")
     stdlib = compile_api(javac, stage / "api", stage.parent)
+    for dep in http_inputs(stage.parent):
+        shutil.copyfile(dep, stage / dep.name)
     shutil.copyfile(stdlib, stage / "kotlin.jar")
     shutil.copyfile(jar, stage / "converter.jar")
     pin = stage / "FixturePin.java"

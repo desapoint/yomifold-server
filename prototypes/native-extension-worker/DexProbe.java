@@ -21,18 +21,23 @@ public final class DexProbe extends ClassLoader {
         var sourceLoader = new DexProbe();
         boolean source = args.length == 2 && args[1].equals("source");
         if (source) {
+            // OkHttp asks the JDK for GMT. Load the bundled timezone table before open is denied.
+            TimeZone.getTimeZone("GMT");
             for (String path : List.of("eu/kanade/tachiyomi/source/Source", "eu/kanade/tachiyomi/source/SourceFactory",
                     "eu/kanade/tachiyomi/source/model/FilterList", "eu/kanade/tachiyomi/source/model/MangasPage",
                     "eu/kanade/tachiyomi/source/model/SManga", "fixture/FixtureFeed",
-                    "fixture/FixtureFeed$Response", "fixture/SourceCheck")) {
+                    "fixture/FixtureFeed$Response", "eu/kanade/tachiyomi/source/online/HttpSource", "fixture/SourceCheck")) {
                 sourceLoader.dependencies.put(path.replace('/', '.'), Files.readAllBytes(Path.of("api", path + ".class")));
             }
-            try (var kotlin = new ZipFile("kotlin.jar")) {
-                for (var entry : Collections.list(kotlin.entries())) {
-                    String path = entry.getName();
-                    if (!path.startsWith("kotlin/") || !path.endsWith(".class")) continue;
-                    try (var input = kotlin.getInputStream(entry)) {
-                        sourceLoader.dependencies.put(path.substring(0, path.length()-6).replace('/', '.'), input.readAllBytes());
+            for (String jar : List.of("kotlin.jar", "okhttp-4.12.0.jar", "okio-jvm-3.6.0.jar")) {
+                try (var dependency = new ZipFile(jar)) {
+                    for (var entry : Collections.list(dependency.entries())) {
+                        String path = entry.getName();
+                        if (!(path.startsWith("kotlin/") || path.startsWith("okhttp3/") || path.startsWith("okio/"))
+                                || !path.endsWith(".class")) continue;
+                        try (var input = dependency.getInputStream(entry)) {
+                            sourceLoader.dependencies.put(path.substring(0, path.length()-6).replace('/', '.'), input.readAllBytes());
+                        }
                     }
                 }
             }
@@ -86,7 +91,7 @@ public final class DexProbe extends ClassLoader {
             }
         }
         if (dex == null || !HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(dex))
-                .equals(source ? "ad07f966dae817b9dc3dd52f759541ac5edfe945b69104b8e4b365f4f7dc57c2"
+                .equals(source ? "183c82a17b32086c3367359ad7551ac785f5508daeff518eb8cdb4607d3081ef"
                         : "7c81b474b97a7616f024d4d613b38408cb4a5c1b7b41ef2bb4f60a44d9a0f5d3"))
             throw new SecurityException("Not the reviewed single-class fixture");
         byte[] code = (byte[])loader.loadClass("ConvertFixture").getMethod("convert", byte[].class).invoke(null, dex);
