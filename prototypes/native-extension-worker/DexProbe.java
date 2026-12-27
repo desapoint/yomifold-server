@@ -21,7 +21,7 @@ public final class DexProbe extends ClassLoader {
         var sourceLoader = new DexProbe();
         boolean source = args.length == 2 && args[1].equals("source");
         if (source) {
-            for (String path : List.of("eu/kanade/tachiyomi/source/Source",
+            for (String path : List.of("eu/kanade/tachiyomi/source/Source", "eu/kanade/tachiyomi/source/SourceFactory",
                     "eu/kanade/tachiyomi/source/model/FilterList", "eu/kanade/tachiyomi/source/model/MangasPage",
                     "eu/kanade/tachiyomi/source/model/SManga", "fixture/FixtureFeed", "fixture/SourceCheck")) {
                 sourceLoader.dependencies.put(path.replace('/', '.'), Files.readAllBytes(Path.of("api", path + ".class")));
@@ -53,6 +53,21 @@ public final class DexProbe extends ClassLoader {
         isolate.setAccessible(true);
         isolate.invoke(null);
         var input = new FileInputStream(FileDescriptor.in);
+        long sourceId = 0;
+        int mode = 0, page = 0;
+        String query = "";
+        if (source) {
+            var frame = new DataInputStream(input);
+            sourceId = frame.readLong();
+            mode = frame.readUnsignedByte();
+            page = frame.readUnsignedShort();
+            int length = frame.readUnsignedByte();
+            if (sourceId == 0 || page < 1 || page > 10000 || length > 64 ||
+                    mode < 1 || mode > 3 || (mode == 3) != (length > 0)) throw new SecurityException();
+            byte[] text = new byte[length];
+            frame.readFully(text);
+            query = new String(text, java.nio.charset.StandardCharsets.UTF_8);
+        }
         byte[] reply = new byte[32];
         if (source && input.readNBytes(reply, 0, reply.length) != reply.length) throw new EOFException();
         byte[] buffer = new byte[65537];
@@ -69,7 +84,7 @@ public final class DexProbe extends ClassLoader {
             }
         }
         if (dex == null || !HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(dex))
-                .equals(source ? "9974d62bf39a9200fd7a76f3c43e6f1777172bc0ba3dd2480156eab24305a3b4"
+                .equals(source ? "361dfe77d180d027592b8002dc0bf41ca6e4aedd2330623b8826a12707e7c9d0"
                         : "7c81b474b97a7616f024d4d613b38408cb4a5c1b7b41ef2bb4f60a44d9a0f5d3"))
             throw new SecurityException("Not the reviewed single-class fixture");
         byte[] code = (byte[])loader.loadClass("ConvertFixture").getMethod("convert", byte[].class).invoke(null, dex);
@@ -79,8 +94,8 @@ public final class DexProbe extends ClassLoader {
         if (source) {
             String title = new String(reply, java.nio.charset.StandardCharsets.US_ASCII);
             if (!title.matches("[0-9a-f]{32}")) throw new SecurityException();
-            Object result = sourceLoader.loadClass("fixture.SourceCheck").getMethod("check", Object.class, String.class)
-                    .invoke(null, instance, title);
+            Object result = sourceLoader.loadClass("fixture.SourceCheck").getMethod("check", Object.class, String.class,
+                    long.class, int.class, int.class, String.class).invoke(null, instance, title, sourceId, mode, page, query);
             System.out.print(result);
             return;
         }

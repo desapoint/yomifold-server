@@ -12,7 +12,8 @@ internal static class SourceWorkerSmoke
         var apk = await File.ReadAllBytesAsync("fixtures/v1.apk");
         if (apk.Length is 0 or > 65536 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
             throw new Exception("Wrong test revision");
-        async Task<string> RunChild(byte[] bytes, params string[] args)
+        Task<string> RunChild(byte[] bytes, params string[] args) => Launch(bytes, CancellationToken.None, args);
+        async Task<string> Launch(byte[] bytes, CancellationToken cancellation, params string[] args)
         {
             var start = new ProcessStartInfo(Path.Combine(root, "runtime", "bin", "java.exe"))
                 { WorkingDirectory = root, UseShellExecute = false };
@@ -22,7 +23,8 @@ internal static class SourceWorkerSmoke
                 "-Xss512k", "-XX:+ExitOnOutOfMemoryError", "-XX:-CreateCoredumpOnCrash", "-cp", root })
                 start.ArgumentList.Add(arg);
             foreach (var arg in args) start.ArgumentList.Add(arg);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeout.CancelAfter(TimeSpan.FromSeconds(25));
             using var input = new MemoryStream(bytes, writable: false);
             if (OperatingSystem.IsWindows()) return await WindowsVerifier.RunAsync(start, input, timeout.Token);
             if (!OperatingSystem.IsLinux() ||
@@ -71,18 +73,117 @@ internal static class SourceWorkerSmoke
             await RunChild(sourceApk, "VerifyPackage", signer, "org.yomifold.synthetic.fixture", "1", "1.4.1") != revision)
             throw new Exception("Signed source verification failed.");
         var source = new DiscoverySource("org.yomifold.synthetic.fixture", signer, "712345678901234567", revision);
+        var second = source with { SourceId = "-" + source.SourceId };
         byte[] title = await DiscoveryBrokerSmoke.Run(source);
-        if (title.Length != 32) throw new Exception("Wrong response length.");
-        byte[] frame = [.. title, .. sourceApk];
+        string text = System.Text.Encoding.ASCII.GetString(title);
+        var otherTitle = await DiscoveryBrokerSmoke.Run(second, text);
+        if (title.Length != 32 || !title.SequenceEqual(otherTitle)) throw new Exception("Invalid broker response.");
+        byte[] frame = Frame(source, new(DiscoveryMode.Popular, 1), title, sourceApk);
         try
         {
             await RunChild(frame[..^1], "DexProbe", "converter.jar", "source");
             throw new Exception("Changed source accepted");
         }
         catch (NativeExtensionFailure failure) when (failure.Message == "Private verifier rejected the package (1).") { }
-        var response = await RunChild(frame, "DexProbe", "converter.jar", "source");
-        if (response != source.SourceId + "|/series/a|" + System.Text.Encoding.ASCII.GetString(title))
-            throw new Exception("Unexpected brokered discovery result.");
-        Console.WriteLine("Passed isolated signed Source popular/latest/search and pinned TLS response pipe.");
+
+        var transport = new SignedTransport(async (selected, query, token) =>
+        {
+            var body = selected == source ? title : selected == second ? otherTitle : throw new Exception();
+            byte[] request = Frame(selected, query, body, sourceApk);
+            var response = await Launch(request, token, "DexProbe", "converter.jar", "source");
+            if (response == selected.SourceId + "|empty") return new DiscoveryPage([], false);
+            var fields = response.Split('|');
+            if (fields.Length != 3 || fields[0] != selected.SourceId || fields[1] != "/series/a" || fields[2] != text)
+                throw new Exception("Unexpected brokered discovery result.");
+            return new DiscoveryPage([new(fields[1], fields[2])], false);
+        });
+        var service = new ExtensionDiscovery(transport);
+        var enabled = new[] { source, second }.ToDictionary(x => x, _ => new DiscoveryCapabilities(true, true, true, false));
+        async Task Expect(DiscoveryQuery query, int count)
+        {
+            var result = await service.BrowseAsync(enabled, [source], query).SingleAsync();
+            if (result.Status != DiscoveryStatus.Success || result.Page?.Items.Count != count)
+                throw new Exception("Unexpected signed source result for " + query.Mode);
+        }
+        await Expect(new(DiscoveryMode.Popular, 1), 1);
+        await Expect(new(DiscoveryMode.Latest, 1), 1);
+        await Expect(new(DiscoveryMode.Popular, 2), 0);
+        await Expect(new(DiscoveryMode.Search, 1, "absent"), 0);
+        var search = new DiscoveryQuery(DiscoveryMode.Search, 1, text);
+        var matches = await service.BrowseAsync(enabled, [source, second], search).ToListAsync();
+        var selections = matches.Select(result => result.SelectItem("/series/a")
+            ?? throw new Exception("Missing signed result.")).ToArray();
+        if (selections.Length != 2 || selections[0].Source == selections[1].Source)
+            throw new Exception("Lost distinct source identities.");
+        transport.Offline = source;
+        var degraded = await service.BrowseAsync(enabled, [source, second], search).ToListAsync();
+        if (degraded.Single(x => x.Source == source).Status != DiscoveryStatus.Failed ||
+            degraded.Single(x => x.Source == second).SelectItem("/series/a") != selections.Single(x => x.Source == second))
+            throw new Exception("Source outage changed the other result.");
+        Review(selections);
+        Console.WriteLine("Passed signed factory discovery, source outage and SQLite reviewed association.");
+    }
+
+    private sealed class SignedTransport(Func<DiscoverySource, DiscoveryQuery, CancellationToken, Task<DiscoveryPage>> fetch)
+        : IDiscoveryTransport
+    {
+        public DiscoverySource? Offline { get; set; }
+        public Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token) =>
+            Offline == source ? throw new IOException("Synthetic outage") : fetch(source, query, token);
+    }
+
+    private static byte[] Frame(DiscoverySource source, DiscoveryQuery query, byte[] reply, byte[] apk)
+    {
+        byte[] text = System.Text.Encoding.UTF8.GetBytes(query.Text);
+        if (text.Length > 64 || reply.Length != 32 || apk.Length > 65536) throw new ArgumentException();
+        var frame = new byte[12 + text.Length + reply.Length + apk.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(frame,
+            long.Parse(source.SourceId, System.Globalization.CultureInfo.InvariantCulture));
+        frame[8] = query.Mode switch { DiscoveryMode.Popular => 1, DiscoveryMode.Latest => 2,
+            DiscoveryMode.Search => 3, _ => throw new ArgumentException() };
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(9), checked((ushort)query.Page));
+        frame[11] = (byte)text.Length;
+        text.CopyTo(frame, 12);
+        reply.CopyTo(frame, 12 + text.Length);
+        apk.CopyTo(frame, 12 + text.Length + reply.Length);
+        return frame;
+    }
+
+    private static void Review(ExtensionSelection[] selections)
+    {
+        var directory = Directory.CreateTempSubdirectory("signed-review-");
+        try
+        {
+            DatabaseMigrations.Apply(directory.FullName);
+            using var db = ServerStore.CreateConnection(directory.FullName);
+            db.Open();
+            using var tx = db.BeginTransaction();
+            using var cmd = db.CreateCommand();
+            cmd.Transaction = tx;
+            var source = selections[0].Source;
+            cmd.Parameters.AddWithValue("$signer", source.Signer);
+            cmd.Parameters.AddWithValue("$hash", source.PackageSha256);
+            cmd.Parameters.AddWithValue("$package", source.Package);
+            cmd.Parameters.AddWithValue("$ids", System.Text.Json.JsonSerializer.Serialize(
+                selections.Select(s => new { id = s.Source.SourceId })));
+            cmd.CommandText = """
+                INSERT INTO catalog_work(id,first_key) VALUES ('work','original'),('other','unrelated');
+                INSERT INTO native_extension_installed VALUES
+                    ($package,'fixture','https://example.invalid','Synthetic',1,'1.4.1','1.4',$signer,$hash,$ids,
+                     'now','verified-stored-runtime-unavailable');
+                """;
+            cmd.ExecuteNonQuery();
+            foreach (var selected in selections)
+            {
+                if (ExtensionWorkLinks.Attach(tx, "work", selected).Outcome != WorkLinkOutcome.Added ||
+                    ExtensionWorkLinks.Attach(tx, "work", selected).Outcome != WorkLinkOutcome.AlreadyLinked ||
+                    ExtensionWorkLinks.Attach(tx, "other", selected).Outcome != WorkLinkOutcome.Conflict)
+                    throw new Exception("Unexpected reviewed association.");
+            }
+            cmd.CommandText = "SELECT COUNT(*) FROM extension_work_link WHERE work_id='work' AND package_sha256=$hash";
+            if ((long)cmd.ExecuteScalar()! != 2) throw new Exception("Missing signed associations.");
+            tx.Rollback();
+        }
+        finally { directory.Delete(recursive: true); }
     }
 }

@@ -8,20 +8,27 @@ public final class SourceCheck implements Continuation<MangasPage> {
     public CoroutineContext getContext() { return EmptyCoroutineContext.INSTANCE; }
     public void resumeWith(Object value) { throw new UnsupportedOperationException(); }
 
-    public static String check(Object instance, String title) {
-        Source source = (Source)instance;
-        if (source.getId() != 712345678901234567L || !"Synthetic".equals(source.getName()) ||
+    public static String check(Object instance, String title, long id, int mode, int page, String query) {
+        Source source = null;
+        for (Source candidate : ((eu.kanade.tachiyomi.source.SourceFactory)instance).createSources()) {
+            if (candidate.getId() != id) continue;
+            if (source != null) throw new SecurityException();
+            source = candidate;
+        }
+        if (source == null || !"Synthetic".equals(source.getName()) ||
                 !"en".equals(source.getLanguage()) || !source.getSupportsLatest()) throw new SecurityException();
         FixtureFeed.title = title;
         SourceCheck call = new SourceCheck();
-        MangasPage popular = (MangasPage)source.getPopularManga(1, call);
-        MangasPage latest = (MangasPage)source.getLatestUpdates(1, call);
-        MangasPage found = (MangasPage)source.getSearchManga(1, title, source.getFilterList(), call);
-        MangasPage absent = (MangasPage)source.getSearchManga(1, "absent", source.getFilterList(), call);
-        if (popular.getMangas().size() != 1 || latest.getMangas().size() != 1 ||
-                found.getMangas().size() != 1 || found.getHasNextPage() || !absent.getMangas().isEmpty())
-            throw new SecurityException();
-        SManga item = found.getMangas().get(0);
+        MangasPage result;
+        switch (mode) {
+            case 1: result = (MangasPage)source.getPopularManga(page, call); break;
+            case 2: result = (MangasPage)source.getLatestUpdates(page, call); break;
+            case 3: result = (MangasPage)source.getSearchManga(page, query, source.getFilterList(), call); break;
+            default: throw new SecurityException();
+        }
+        if (result.getHasNextPage() || result.getMangas().size() > 1) throw new SecurityException();
+        if (result.getMangas().isEmpty()) return source.getId() + "|empty";
+        SManga item = result.getMangas().get(0);
         if (!title.equals(item.getTitle()) || !"/series/a".equals(item.getUrl())) throw new SecurityException();
         return source.getId() + "|" + item.getUrl() + "|" + item.getTitle();
     }
