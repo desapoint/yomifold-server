@@ -3,15 +3,10 @@ using MangaOrganizer.Server;
 
 internal static class SourceWorkerSmoke
 {
-    internal static async Task RunDex()
+    internal static async Task RunDex(bool live = false)
     {
+        await StockMetadataSmoke.Controls();
         var root = Path.GetFullPath("dex-stage");
-        using var metadata = System.Text.Json.JsonDocument.Parse(await File.ReadAllBytesAsync("fixtures/public-fixture.json"));
-        var signer = metadata.RootElement.GetProperty("signers").GetProperty("trusted").GetString()!;
-        var digest = metadata.RootElement.GetProperty("digests").GetProperty("v1.apk").GetString()!;
-        var apk = await File.ReadAllBytesAsync("fixtures/v1.apk");
-        if (apk.Length is 0 or > 65536 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
-            throw new Exception("Wrong test revision");
         Task<string> RunChild(byte[] bytes, params string[] args) => Launch(bytes, CancellationToken.None, null, args);
         async Task<string> Launch(byte[] bytes, CancellationToken cancellation, DiscoveryReplySlot? reply, params string[] args)
         {
@@ -50,7 +45,7 @@ internal static class SourceWorkerSmoke
                 await Task.WhenAll(stdout, stderr, child.WaitForExitAsync(timeout.Token));
                 if (child.ExitCode != 0)
                 {
-                    if (child.ExitCode == 1 && (await stderr).Contains("Unexpected fixture"))
+                    if (child.ExitCode == 1 && (args[0] == "VerifyPackage" || (await stderr).Contains("Unexpected fixture")))
                         throw new NativeExtensionFailure(400, "Private verifier rejected the package (1).");
                     throw new Exception($"Fixture worker exited {child.ExitCode}: " + await stderr);
                 }
@@ -58,6 +53,20 @@ internal static class SourceWorkerSmoke
             }
             finally { if (!child.HasExited) child.Kill(entireProcessTree: true); }
         }
+        if (live)
+        {
+            root = Path.GetFullPath("stock-stage");
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            var responses = await StockMetadataSmoke.Read(Console.OpenStandardInput(), deadline.Token);
+            await CheckStockPackage((bytes, args) => Launch(bytes, deadline.Token, null, args), responses);
+            return;
+        }
+        using var metadata = System.Text.Json.JsonDocument.Parse(await File.ReadAllBytesAsync("fixtures/public-fixture.json"));
+        var signer = metadata.RootElement.GetProperty("signers").GetProperty("trusted").GetString()!;
+        var digest = metadata.RootElement.GetProperty("digests").GetProperty("v1.apk").GetString()!;
+        var apk = await File.ReadAllBytesAsync("fixtures/v1.apk");
+        if (apk.Length is 0 or > 65536 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
+            throw new Exception("Wrong test revision");
         if (await RunChild(apk, "VerifyPackage", signer, "org.yomifold.synthetic.fixture", "1", "1.4.1") != digest)
             throw new Exception("Synthetic verifier result mismatch");
         try
@@ -139,7 +148,7 @@ internal static class SourceWorkerSmoke
         }
     }
 
-    private static async Task CheckStockPackage(Func<byte[], string[], Task<string>> run)
+    private static async Task CheckStockPackage(Func<byte[], string[], Task<string>> run, byte[]? live = null)
     {
         const string signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
         const string digest = "9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7";
@@ -156,15 +165,23 @@ internal static class SourceWorkerSmoke
         if (await run(apk, ["VerifyPackage", signer, package, "106002", "1.6.2"]) != digest)
             throw new Exception("Stock signer verification failed");
 
-        var replies = await File.ReadAllBytesAsync("stock-inputs/replies.bin");
-        if (replies.Length is 0 or > 4096) throw new Exception("Invalid offline transcript");
+        var replies = live ?? await File.ReadAllBytesAsync("stock-inputs/replies.bin");
+        if (replies.Length == 0 || replies.Length > (live is null ? 4096 : 212992 + 24)) throw new Exception("Invalid offline transcript");
         var frame = new byte[4 + apk.Length + replies.Length];
         System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(frame, apk.Length);
         apk.CopyTo(frame, 4);
         replies.CopyTo(frame, 4 + apk.Length);
-        if (await run(frame, ["StockProbe"]) != "\u0001\u0002\u0003\u0004\u0005\u0006OK")
-            throw new Exception("Unexpected stock request sequence or result");
-        Console.WriteLine("AppContainer passed stock Popular, language filtering and details offline.");
+        var result = await run(frame, ["StockProbe"]);
+        const string prefix = "\u0001\u0002\u0003\u0004\u0005\u0006V1\t";
+        if (!result.StartsWith(prefix, StringComparison.Ordinal) || result.Length > 256)
+            throw new InvalidDataException("Unexpected stock request sequence or result");
+        var fields = result[prefix.Length..].Split('\t');
+        if (fields.Length != 4) throw new InvalidDataException();
+        DiscoveryItem popular = new(fields[0], fields[1]);
+        DiscoveryItem details = new(fields[2], fields[3]);
+        if (popular != new DiscoveryItem("en", "Pepper&Carrot") ||
+            details != new DiscoveryItem("fr", "Pepper&Carrot (FR)")) throw new InvalidDataException();
+        Console.WriteLine($"Stock Popular {popular.Title}, filtered details {details.Title}, live metadata = {live != null}.");
     }
 
     private sealed class SignedTransport(Func<DiscoverySource, DiscoveryQuery, CancellationToken, Task<DiscoveryPage>> fetch)

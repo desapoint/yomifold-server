@@ -6,6 +6,18 @@ if (args is ["--appcontainer-probe", var probeRoot] && OperatingSystem.IsWindows
     return;
 }
 
+if (args is ["--stock-metadata"])
+{
+    StockMetadataSmoke.Fetch().GetAwaiter().GetResult();
+    return;
+}
+
+if (args is ["--stock-live"])
+{
+    SourceWorkerSmoke.RunDex(live: true).GetAwaiter().GetResult();
+    return;
+}
+
 if (args is ["--dex-probe"])
 {
     SourceWorkerSmoke.RunDex().GetAwaiter().GetResult();

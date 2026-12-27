@@ -15,7 +15,7 @@ public final class StockCheck<T> implements Continuation<T> {
         kotlin.ResultKt.throwOnFailure(value);
         result = (T)value;
     }
-    public static void check(Object instance, java.io.InputStream input) throws Exception {
+    public static String check(Object instance, java.io.InputStream input) throws Exception {
         WorkerDispatcher bounded = new WorkerDispatcher();
         for (int i = 0; i < 8; i++) bounded.dispatch(EmptyCoroutineContext.INSTANCE, () -> {});
         try {
@@ -64,6 +64,9 @@ public final class StockCheck<T> implements Continuation<T> {
         } catch (Exception unsupported) {
             if (!"No search".equals(unsupported.getMessage())) throw unsupported;
         }
+        SManga updatedItem = details.result.getManga();
+        return "V1\t" + item.getUrl() + "\t" + item.getTitle() + "\t" +
+                updatedItem.getUrl() + "\t" + updatedItem.getTitle();
     }
 
     private void finish(Object value) throws Exception {

@@ -122,9 +122,9 @@ public final class StockProbe extends ClassLoader {
         if (!"Pepper&Carrot".equals(api.getMethod("getName").invoke(instance)) ||
                 !Long.valueOf(279282683217001983L).equals(api.getMethod("getId").invoke(instance)))
             throw new SecurityException("Wrong source identity");
-        sourceLoader.loadClass("fixture.StockCheck").getMethod("check", Object.class, InputStream.class)
+        String result = (String)sourceLoader.loadClass("fixture.StockCheck").getMethod("check", Object.class, InputStream.class)
                 .invoke(null, instance, input);
-        System.out.print("OK");
+        System.out.print(result);
     }
 
     private static String hash(byte[] data) throws Exception {

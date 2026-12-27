@@ -156,7 +156,7 @@ getMangaUpdate for details only. Assert English and French identities, a 13-item
 initial result and the source's rejection of free-text search. Test inputs are
 generated JSON, HTML and timestamps. No remote content is fetched by the worker.
 The host only accepts six ordered slot bytes. No child-provided URL, header, body,
-cookie, redirect or proxy can be forwarded. Each reply is at most 4096 bytes.
+cookie, redirect or proxy can be forwarded. The measured stock slot ceilings are 128 bytes per timestamp, 48 KiB for episodes, 160 KiB for project HTML and 24 KiB for languages, with 208 KiB total.
 The dispatcher executes on the owning thread with eight queued and 64 dispatched
 tasks per operation. Negative cases include a wrong signer, modified package,
 invalid frame lengths, short and oversize replies, unplanned requests, queue
@@ -171,4 +171,13 @@ identity encoding. The host chooses the user agent and refuses access challenges
 See stock-inputs.sha256 and source_api.py for digests. These tests grant no
 redistribution approval for the runtime or dependencies.
 
-On Windows the same preparation step also writes the six generated length-prefixed replies to stock-inputs/replies.bin. The hosted --dex-probe test uses WindowsVerifier to check both signer cases and launch the pinned package inside AppContainer. It requires the exact six slot acknowledgments and success marker. This offline check grants no live HTTP access.
+On Windows the same preparation step also writes the six generated length-prefixed replies to stock-inputs/replies.bin. The hosted --dex-probe test uses WindowsVerifier to check both signer cases and launch the pinned package inside AppContainer. It requires the exact six slot acknowledgments and a bounded V1 result containing the English Popular and filtered French detail identities and titles. This offline check grants no live HTTP access.
+
+For a same-repository qualification PR, include [live stock] in its title at
+creation. The hosted .NET metadata host fetches only the six fixed resources
+through NativeExtensionTransport under a 15-second deadline. A binary pipe
+feeds the validated snapshot into --stock-live, which independently checks
+the framing, metadata and budgets before running signer checks and the worker.
+The child stays in AppContainer or network-disabled non-root Docker. The host
+prefetches this fixed plan. This is not interactive Browse, a production RPC
+protocol, or general APK support. Do not expose the test program as a service.

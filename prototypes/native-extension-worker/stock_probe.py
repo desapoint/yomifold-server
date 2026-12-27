@@ -108,7 +108,7 @@ def probe(stage, body, negative=None, replies=REPLIES):
                     child.stdin.write(struct.pack(">I", len(reply)) + reply)
                     child.stdin.flush()
             child.stdin.close()
-            result = child.stdout.read(4)
+            result = child.stdout.read(257)
             error = child.stderr.read(4097)
             code = child.wait(timeout=2)
             if negative:
@@ -116,7 +116,7 @@ def probe(stage, body, negative=None, replies=REPLIES):
                             "truncated": b"Incomplete reply"}[negative]
                 if code == 0 or result or expected not in error:
                     raise ValueError("Missing rejection", negative, error[:600])
-            elif result != b"OK" or error or code:
+            elif result != b"V1\ten\tPepper&Carrot\tfr\tPepper&Carrot (FR)" or error or code:
                 raise ValueError("Discovery failed", error[:800])
         finally:
             if child.poll() is None:
