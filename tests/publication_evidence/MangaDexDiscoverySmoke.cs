@@ -147,6 +147,7 @@ internal static class MangaDexDiscoverySmoke
             cmd.ExecuteNonQuery();
             var match = new ReleaseMatch(a, saved.RefreshedAt!, saved.Feed.Releases.Single().Id, null, "gap");
             await store.MatchReleaseAsync(match, owner, default);
+            await ReviewedTransferSmoke.Run(directory.FullName, store, owner, new(a, match.RefreshedAt, match.ReleaseId, "gap"));
             var review = store.ReviewReleases(a, owner);
             if (!review.Targets.Any(x => x.Id == "local" && x.Local) || review.Targets.Single(x => x.Id == "gap").Local || review.Matches[match.ReleaseId] != "gap" ||
                 store.ReviewReleases(b, owner).Matches.Count != 0) throw new Exception("Gap or source identity lost.");
@@ -161,6 +162,12 @@ internal static class MangaDexDiscoverySmoke
                 catch (NativeExtensionFailure e) when (e.Status == 409) { }
             }
             await store.MatchReleaseAsync(match with { Expected = "gap", ChapterId = null }, owner, default);
+            try
+            {
+                store.AuthorizeTransfer(new(a, match.RefreshedAt, match.ReleaseId, "gap"), owner);
+                throw new Exception("Removed match authorized.");
+            }
+            catch (NativeExtensionFailure e) when (e.Status == 409) { }
             if (store.ReviewReleases(a, owner).Matches.Count != 0) throw new Exception("Undo failed.");
             if (store.ReviewReleases(b, owner).Matches[match.ReleaseId] != "gap")
                 throw new Exception("Undo crossed sources.");

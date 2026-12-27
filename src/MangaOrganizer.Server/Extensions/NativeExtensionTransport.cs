@@ -158,7 +158,8 @@ internal sealed class NativeExtensionTransport
         return stream.ToArray();
     }
 
-    internal async Task FetchAsync(Uri uri, Stream output, long maximum, TimeSpan timeout, CancellationToken cancellation, Uri? apkIndex = null)
+    internal async Task FetchAsync(Uri uri, Stream output, long maximum, TimeSpan timeout, CancellationToken cancellation, Uri? apkIndex = null,
+        string? requiredMediaType = null)
     {
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timer.CancelAfter(timeout);
@@ -178,6 +179,10 @@ internal sealed class NativeExtensionTransport
             var response = asset ?? first;
             if (response.StatusCode != HttpStatusCode.OK)
                 throw new NativeExtensionFailure(502, "Repository returned an unavailable or redirected response.");
+            if (requiredMediaType != null && (!string.Equals(requiredMediaType,
+                response.Content.Headers.ContentType?.MediaType, StringComparison.OrdinalIgnoreCase)
+                || response.Content.Headers.ContentRange != null))
+                throw new NativeExtensionFailure(502, "Unexpected transfer content type or range.");
             if (response.Content.Headers.ContentLength is long declared && (declared < 1 || declared > maximum))
                 throw new NativeExtensionFailure(400, "Repository response exceeds the allowed size.");
             // The qualified subset intentionally rejects compressed encodings to avoid
