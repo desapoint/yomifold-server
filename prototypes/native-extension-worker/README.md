@@ -104,3 +104,22 @@ The parent lookup covers the observed single-parent chains only. It does not che
 fields, invoke kind, reflective access, reachability, class initialization, transitive
 linkage or runtime behavior. Host lines include AndroidX requirements even when the
 upstream signature matches. This tool cannot grant execution or replace verification.
+
+### Worker-scoped services and deferred broker calls
+
+The signed reference still compiles with Kotlin 2.2.21. The worker uses Kotlin
+stdlib 2.3.20 and kotlinx serialization core, JSON and protobuf 1.11.0
+(JetBrains, Apache-2.0). source_api.py pins each binary, matching source and POM.
+No new artifacts ship. The original service registry follows the method shapes
+reviewed in null2264/injekt at 4135455a2a. No registrar or upstream implementation
+is bundled. A fresh worker shares one Application/Context and network helper.
+JSON and ProtoBuf use library defaults. Unregistered types fail closed.
+
+Latest and Search enqueue one call and return suspended before the owner thread
+dispatches the callback. This is deferred delivery on a single thread. Host
+deadlines and cancellation still control a blocked pipe. Cancellation before
+dispatch, queue overflow, duplicate delivery, and unregistered services are
+negative cases. No connection pool, dispatcher threads or direct sockets are added.
+The signed fixture exercises the host path. It does not prove that a converted
+third-party class retains usable generic reflection metadata or can run its own
+coroutine dispatcher, interceptor stack or serializers.

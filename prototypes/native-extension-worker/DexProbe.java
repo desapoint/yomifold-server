@@ -25,6 +25,10 @@ public final class DexProbe extends ClassLoader {
             TimeZone.getTimeZone("GMT");
             for (String path : List.of("eu/kanade/tachiyomi/source/Source", "eu/kanade/tachiyomi/source/SourceFactory",
                     "eu/kanade/tachiyomi/source/CatalogueSource",
+                    "android/app/Application", "fixture/SourceCheck$AppRef", "fixture/FixtureFeed$Reply",
+                    "fixture/FixtureFeed$CancelCheck",
+                    "uy/kohesive/injekt/InjektKt", "uy/kohesive/injekt/api/InjektScope",
+                    "uy/kohesive/injekt/api/InjektFactory", "uy/kohesive/injekt/api/FullTypeReference",
                     "android/content/SharedPreferences", "android/content/SharedPreferences$Editor",
                     "android/content/Context", "android/content/Context$Store", "android/content/Context$Changes",
                     "eu/kanade/tachiyomi/network/NetworkHelper", "okhttp3/OkHttpClient", "okhttp3/OkHttpClient$Slot",
@@ -34,12 +38,15 @@ public final class DexProbe extends ClassLoader {
                     "fixture/FixtureFeed$Response", "eu/kanade/tachiyomi/source/online/HttpSource", "fixture/SourceCheck")) {
                 sourceLoader.dependencies.put(path.replace('/', '.'), Files.readAllBytes(Path.of("api", path + ".class")));
             }
-            for (String jar : List.of("kotlin.jar", "okhttp-4.12.0.jar", "okio-jvm-3.6.0.jar")) {
+            for (String jar : List.of("kotlin.jar", "kotlinx-serialization-core-jvm-1.11.0.jar",
+                    "kotlinx-serialization-json-jvm-1.11.0.jar", "kotlinx-serialization-protobuf-jvm-1.11.0.jar",
+                    "okhttp-4.12.0.jar", "okio-jvm-3.6.0.jar")) {
                 try (var dependency = new ZipFile(jar)) {
                     for (var entry : Collections.list(dependency.entries())) {
                         String path = entry.getName();
                         if (path.equals("okhttp3/OkHttpClient.class") || path.startsWith("okhttp3/OkHttpClient$")) continue;
-                        if (!(path.startsWith("kotlin/") || path.startsWith("okhttp3/") || path.startsWith("okio/"))
+                        if (!(path.startsWith("kotlin/") || path.startsWith("kotlinx/serialization/")
+                                || path.startsWith("okhttp3/") || path.startsWith("okio/"))
                                 || !path.endsWith(".class")) continue;
                         try (var input = dependency.getInputStream(entry)) {
                             sourceLoader.dependencies.put(path.substring(0, path.length()-6).replace('/', '.'), input.readAllBytes());

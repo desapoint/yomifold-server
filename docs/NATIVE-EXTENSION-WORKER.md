@@ -288,3 +288,16 @@ in 0.90-0.95 seconds wall time including startup. xkcd produced 169,539 bytes in
 This excludes retained bytecode, class loading, dependency initialization and execution.
 Do not size a production worker from these numbers. Windows, ARM64, malformed-input
 and concurrent library load measurements remain outstanding.
+
+### Service and callback qualification
+
+A confined conversion-only inspection of the pinned Pepper&Carrot DEX found
+FullTypeReference signature strings for Application, Json and ProtoBuf. The
+entry class is keiyoushi.source.Generated, a configurable HttpSource. The
+development worker supplies these three services, a shared network helper and
+single-thread deferred broker callbacks. The signed factory test exercises the
+host implementation, including JSON parsing and protobuf module initialization.
+The stock package remains outside the fixture gate. No runtime permission follows
+from constant-pool strings. Verify actual converted type signatures, ConfigurableSource,
+AndroidX and source models, OkHttp 5 interceptors and cancellation, and parser inputs
+before requesting a stock browse operation. Retain independent size and class gates.

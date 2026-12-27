@@ -4,7 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 // One context per invocation. Names are opaque map keys, never paths.
-public final class Context {
+public class Context {
     private final Map<String, Store> stores = new HashMap<>();
 
     private static void check(String name) {

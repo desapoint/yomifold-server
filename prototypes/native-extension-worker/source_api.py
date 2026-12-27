@@ -29,9 +29,33 @@ HTTP = {
 }
 
 
-def http_inputs(cache):
+WORKER = {
+    "org/jetbrains/kotlin/kotlin-stdlib/2.3.20/kotlin-stdlib-2.3.20": (
+        "0ae12504a5040ebaf37703908483420d1a5624dd1d93f357665f8c77c848a01e",
+        "5c9707bb04725260c2c03d88a218dd4ea87749aefcc4663e71afa9559430f661",
+        "c83c02d9a7e2e954730491c33c2f1dc03c27662e27b566ec2b44d2d018639b98",
+    ),
+    "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.11.0/kotlinx-serialization-core-jvm-1.11.0": (
+        "f4a801c647d4351327cd9e1ac4113e2be9ea37a64ab0abae269c25a52e28f35d",
+        "9c9b7d4aabc03e671b5297ca5d50931f7c961f3d7e36a67ce945921b08a7be40",
+        "83039385976fdc494241f4572558a136e7b21116d7279b26daf335478bfacb57",
+    ),
+    "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.11.0/kotlinx-serialization-json-jvm-1.11.0": (
+        "563a25b4eb5c9128ae9c2479f3d1a5c44dcd176112b91cf03682e906eba5c935",
+        "8a0eae6ac1a42a0fbe1b850ea4e21ad71d2a8aa896ee2257b1492b471bd5c5fe",
+        "dc6ffce390f328d9bca740a63b91092afd09f4473a1f2a80d77d64b3c5b505d3",
+    ),
+    "org/jetbrains/kotlinx/kotlinx-serialization-protobuf-jvm/1.11.0/kotlinx-serialization-protobuf-jvm-1.11.0": (
+        "3a48b3959b6ddf54d9674bd4b4e3302694a24d24141b38ca98b6ac4fc657675f",
+        "5e0da8595762ef9f077587434c939af582d7f9daa62518d9ca68f03f482a00da",
+        "e2f74b9b7067ef7f91e5c5afb7657ea9a951692f7dbd0b10c8de14175ec3b66a",
+    ),
+}
+
+
+def http_inputs(cache, pins=HTTP):
     jars = []
-    for coordinate, digests in HTTP.items():
+    for coordinate, digests in pins.items():
         for suffix, digest in zip((".jar", "-sources.jar", ".pom"), digests):
             file = cache / (coordinate.split("/")[-1] + suffix)
             if not file.exists():
@@ -55,10 +79,10 @@ def kotlin(cache):
 
 
 def compile_api(javac, dest, cache):
-    jar = kotlin(cache)
+    jar, *serialization = http_inputs(cache, WORKER)
     files = sorted(f for f in (HERE / "abi").glob("*.java") if f.name != "SyntheticSource.java")
     subprocess.run([javac, "--release", "8", "-proc:none", "-g:none", "-cp",
-                    os.pathsep.join(map(str, [jar, *http_inputs(cache)])), "-d", dest, *files], check=True)
+                    os.pathsep.join(map(str, [jar, *serialization, *http_inputs(cache)])), "-d", dest, *files], check=True)
     return jar
 
 

@@ -14,9 +14,9 @@ public final class FixtureFeed {
     private static InputStream input;
     private static int mode;
     private static HttpUrl expected;
-    private static Request request;
 
-    static void prepare(InputStream stream, int operation, int page, String query) {
+
+    static void prepare(InputStream stream, int operation, int page, String query) throws IOException {
         if (input != null) throw new SecurityException();
         input = stream;
         mode = operation;
@@ -30,6 +30,21 @@ public final class FixtureFeed {
         reject(new Request.Builder().url(expected.newBuilder().addQueryParameter("extra", "1").build()).build());
         reject(new Request.Builder().url(expected).header("Cookie", "denied").build());
         reject(new Request.Builder().url(expected).head().build());
+        Call deferred = new OkHttpClient().newCall(new Request.Builder().url(expected).build());
+        CancelCheck check = new CancelCheck();
+        deferred.enqueue(check);
+        if (check.done) throw new AssertionError("Inline callback");
+        try {
+            new OkHttpClient().newCall(deferred.request()).enqueue(check);
+            throw new AssertionError("Second outstanding call accepted");
+        } catch (IllegalStateException denied) { }
+        deferred.cancel();
+        OkHttpClient.dispatch();
+        if (!check.done) throw new AssertionError("Cancellation was not delivered");
+        try {
+            OkHttpClient.dispatch();
+            throw new AssertionError("Repeated callback");
+        } catch (IllegalStateException denied) { }
         okhttp3.Call cancelled = new okhttp3.OkHttpClient().newCall(new Request.Builder().url(expected).build());
         cancelled.cancel();
         try {
@@ -74,20 +89,42 @@ public final class FixtureFeed {
         if (pending != null || handler == null || call == null || operation != mode || !permitted(value))
             throw new SecurityException();
         pending = handler;
-        request = value;
         continuation = call;
-        return operation == 1 ? receive() : IntrinsicsKt.getCOROUTINE_SUSPENDED();
-    }
-
-    static void resume() {
-        if (pending == null || mode == 1) throw new SecurityException();
-        continuation.resumeWith(receive());
-    }
-
-    private static MangasPage receive() {
-        try (okhttp3.Response response = exchange(request)) {
-            return pending.onReply(mode, response);
+        if (mode == 1) {
+            try (okhttp3.Response response = exchange(value)) {
+                return handler.onReply(mode, response);
+            }
         }
+        uy.kohesive.injekt.InjektKt.getInjekt()
+                .<eu.kanade.tachiyomi.network.NetworkHelper>getInstance(
+                        eu.kanade.tachiyomi.network.NetworkHelper.class)
+                .getClient().newCall(value).enqueue(new Reply());
+        return IntrinsicsKt.getCOROUTINE_SUSPENDED();
+    }
+
+    static final class CancelCheck implements Callback {
+        boolean done;
+        CancelCheck() { }
+        public void onFailure(Call call, IOException error) {
+            if (done || !call.isCanceled()) throw new AssertionError();
+            done = true;
+        }
+        public void onResponse(Call call, okhttp3.Response response) { throw new AssertionError(); }
+    }
+
+    static final class Reply implements Callback {
+        Reply() { }
+        public void onFailure(Call call, IOException error) {
+            throw new SecurityException("Broker call failed", error);
+        }
+        public void onResponse(Call call, okhttp3.Response response) {
+            continuation.resumeWith(pending.onReply(mode, response));
+        }
+    }
+
+    static void resume() throws IOException {
+        if (pending == null || mode == 1) throw new SecurityException();
+        OkHttpClient.dispatch();
     }
 
     public static okhttp3.Response exchange(Request value) {
