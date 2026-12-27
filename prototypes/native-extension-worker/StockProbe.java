@@ -1,0 +1,133 @@
+// Development test only. No general APK entry point or filesystem output.
+import java.io.*;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.zip.*;
+
+public final class StockProbe extends ClassLoader {
+    private final Map<String, byte[]> dependencies = new HashMap<>();
+
+    private StockProbe() { super(ClassLoader.getPlatformClassLoader()); }
+
+    @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
+        byte[] bytes = dependencies.get(name);
+        if (bytes == null) throw new ClassNotFoundException(name);
+        return defineClass(name, bytes, 0, bytes.length);
+    }
+
+    public static void main(String[] args) throws Exception {
+        var loader = new StockProbe();
+        var sourceLoader = new StockProbe();
+        if (args.length != 0) throw new IllegalArgumentException();
+        {
+            // OkHttp asks the JDK for GMT. Load the bundled timezone table before open is denied.
+            TimeZone.getTimeZone("GMT");
+            for (String path : List.of("eu/kanade/tachiyomi/source/ConfigurableSource", "eu/kanade/tachiyomi/source/Source", "eu/kanade/tachiyomi/source/SourceFactory",
+                    "eu/kanade/tachiyomi/source/CatalogueSource",
+                    "androidx/preference/Preference", "androidx/preference/SwitchPreferenceCompat",
+                    "androidx/preference/PreferenceScreen", "fixture/WorkerDispatcher", "fixture/StockCheck", "android/os/LocaleList", "android/util/Base64", "android/app/Application", "fixture/SourceCheck$AppRef", "fixture/FixtureFeed$Reply",
+                    "fixture/FixtureFeed$CancelCheck",
+                    "uy/kohesive/injekt/InjektKt", "uy/kohesive/injekt/api/InjektScope",
+                    "uy/kohesive/injekt/api/InjektFactory", "uy/kohesive/injekt/api/FullTypeReference",
+                    "android/content/SharedPreferences", "android/content/SharedPreferences$Editor",
+                    "android/content/Context", "android/content/Context$Store", "android/content/Context$Changes",
+                    "eu/kanade/tachiyomi/network/NetworkHelper$UncaughtExceptionInterceptor",
+                    "eu/kanade/tachiyomi/network/NetworkHelper$UserAgentInterceptor",
+                    "eu/kanade/tachiyomi/network/NetworkHelper$CloudflareInterceptor",
+                    "eu/kanade/tachiyomi/network/HttpException", "eu/kanade/tachiyomi/network/NetworkHelper", "okhttp3/OkHttpClient", "okhttp3/OkHttpClient$Slot",
+                    "okhttp3/OkHttpClient$Builder", "okhttp3/OkHttpClient$Step",
+                    "eu/kanade/tachiyomi/source/model/Filter", "eu/kanade/tachiyomi/source/model/Filter$CheckBox",
+                    "eu/kanade/tachiyomi/source/model/Filter$Header", "eu/kanade/tachiyomi/source/model/FilterList", "eu/kanade/tachiyomi/source/model/MangasPage",
+                    "eu/kanade/tachiyomi/source/model/SManga$Companion", "eu/kanade/tachiyomi/source/model/SManga$Entry",
+                    "eu/kanade/tachiyomi/source/model/SManga$ContentRating",
+                    "eu/kanade/tachiyomi/source/model/SManga$ReadingMode",
+                    "eu/kanade/tachiyomi/source/model/SManga$Tracker",
+                    "eu/kanade/tachiyomi/source/model/SManga$Stats",
+                    "eu/kanade/tachiyomi/source/model/SManga$Rating",
+                    "eu/kanade/tachiyomi/source/model/SManga$ExternalLink",
+                    "eu/kanade/tachiyomi/source/model/SManga$ExtraInfo",
+                    "eu/kanade/tachiyomi/source/model/UpdateStrategy",
+                    "eu/kanade/tachiyomi/source/model/Page", "eu/kanade/tachiyomi/source/model/SMangaUpdate", "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess",
+                    "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess$Open",
+                    "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess$Locked",
+                    "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess$Unlocked",
+                    "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess$Scheduled",
+                    "eu/kanade/tachiyomi/source/model/SChapter", "eu/kanade/tachiyomi/source/model/SManga", "fixture/FixtureFeed",
+                    "fixture/FixtureFeed$Response", "eu/kanade/tachiyomi/source/online/HttpSource", "fixture/SourceCheck")) {
+                sourceLoader.dependencies.put(path.replace('/', '.'), Files.readAllBytes(Path.of("api", path + ".class")));
+            }
+            for (String jar : List.of("kotlinx-serialization-json-okio-jvm-1.11.0.jar", "jsoup-1.22.2.jar", "kotlinx-coroutines-core-jvm-1.11.0.jar", "kotlin.jar", "kotlinx-serialization-core-jvm-1.11.0.jar",
+                    "kotlinx-serialization-json-jvm-1.11.0.jar", "kotlinx-serialization-protobuf-jvm-1.11.0.jar",
+                    "okhttp-jvm-5.4.0.jar", "okio-jvm-3.17.0.jar", "okhttp-brotli-5.4.0.jar", "okhttp-zstd-5.4.0.jar")) {
+                try (var dependency = new ZipFile(jar)) {
+                    for (var entry : Collections.list(dependency.entries())) {
+                        String path = entry.getName();
+                        if (path.equals("okhttp3/OkHttpClient.class") || path.startsWith("okhttp3/OkHttpClient$")) continue;
+                        if (!(path.startsWith("org/jsoup/") || path.startsWith("kotlinx/coroutines/") || path.startsWith("kotlin/") || path.startsWith("kotlinx/serialization/")
+                                || path.startsWith("okhttp3/") || path.startsWith("okio/"))
+                                || !path.endsWith(".class")) continue;
+                        try (var input = dependency.getInputStream(entry)) {
+                            sourceLoader.dependencies.put(path.substring(0, path.length()-6).replace('/', '.'), input.readAllBytes());
+                        }
+                    }
+                }
+            }
+        }
+        // Only trusted, pinned build inputs are opened before lockdown.
+        try (var zip = new ZipFile("converter.jar")) {
+            for (var file : Collections.list(zip.entries())) {
+                String path = file.getName();
+                if (!path.endsWith(".class") || !(path.startsWith("com/googlecode/d2j/") ||
+                        path.startsWith("com/googlecode/dex2jar/") || path.startsWith("org/objectweb/asm/"))) continue;
+                try (var input = zip.getInputStream(file)) {
+                    loader.dependencies.put(path.substring(0, path.length()-6).replace('/', '.'), input.readAllBytes());
+                }
+            }
+        }
+        loader.dependencies.put("StockConversion", Files.readAllBytes(Path.of("StockConversion.class")));
+        loader.dependencies.put("StockConversion$Constructors", Files.readAllBytes(Path.of("StockConversion$Constructors.class")));
+        // Resolve the pinned legacy ASM type while the JVM can still load libverify.
+        loader.loadClass("org.objectweb.asm.Type").getDeclaredMethods();
+        var isolate = Class.forName("VerifyPackage").getDeclaredMethod("isolate");
+        isolate.setAccessible(true);
+        isolate.invoke(null);
+        var input = new FileInputStream(FileDescriptor.in);
+        var frame = new DataInputStream(input);
+        if (frame.readInt() != 109903) throw new SecurityException("Unreviewed APK");
+        byte[] apk = new byte[109903];
+        frame.readFully(apk);
+        if (apk.length != 109903 || !hash(apk).equals("9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7"))
+            throw new SecurityException("Unreviewed APK");
+        byte[] dex = null;
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(apk))) {
+            for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
+                if (!entry.getName().equals("classes.dex")) continue;
+                if (dex != null) throw new SecurityException();
+                dex = zip.readNBytes(94373);
+            }
+        }
+        if (dex == null || !hash(dex).equals("75619cce1961265bbe35e8a00cebc57c2ee336105599f66140959d9f5d22d5cb"))
+            throw new SecurityException("Unreviewed DEX");
+        @SuppressWarnings("unchecked")
+        var classes = (Map<String,byte[]>)loader.loadClass("StockConversion")
+                .getMethod("convert", byte[].class).invoke(null, dex);
+        for (var entry : classes.entrySet())
+            if (sourceLoader.dependencies.putIfAbsent(entry.getKey(), entry.getValue()) != null)
+                throw new SecurityException();
+        var type = Class.forName("keiyoushi.source.Generated", false, sourceLoader);
+        var instance = type.getConstructor().newInstance();
+        Class<?> api = sourceLoader.loadClass("eu.kanade.tachiyomi.source.online.HttpSource");
+        if (!api.isInstance(instance)) throw new SecurityException();
+        if (!"Pepper&Carrot".equals(api.getMethod("getName").invoke(instance)) ||
+                !Long.valueOf(279282683217001983L).equals(api.getMethod("getId").invoke(instance)))
+            throw new SecurityException("Wrong source identity");
+        sourceLoader.loadClass("fixture.StockCheck").getMethod("check", Object.class, InputStream.class)
+                .invoke(null, instance, input);
+        System.out.print("OK");
+    }
+
+    private static String hash(byte[] data) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+    }
+}

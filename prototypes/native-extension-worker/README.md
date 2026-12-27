@@ -123,3 +123,52 @@ negative cases. No connection pool, dispatcher threads or direct sockets are add
 The signed fixture exercises the host path. It does not prove that a converted
 third-party class retains usable generic reflection metadata or can run its own
 coroutine dispatcher, interceptor stack or serializers.
+
+### Confined stock discovery test (Linux development only)
+
+Run from the checkout using the trusted dex-stage and qualification JDK created by
+the signed synthetic workflow. Use a fresh stock-stage directory.
+
+```sh
+worker=prototypes/native-extension-worker
+python3 "$worker/stock_probe.py" dex-stage stock-inputs --prepare stock-stage --javac "$javac"
+python3 "$worker/stock_probe.py" stock-stage stock-inputs
+```
+
+The first command only prepares the test. It checks the published Keiyoushi
+0a06b5f-0 APK digest, Maven binaries, and the pinned converter. The second runs
+unprivileged with a trusted read-only stage. Use the network-disabled Docker command
+in private-verifier.yml for CI. The APK is a local test input only. Never redistribute
+it or add the worker to release artifacts via this test.
+
+The verifier checks package, version code and name, exact signer and APK digest before
+the worker receives the bytes. After OS lockdown the child independently checks length,
+APK, DEX and the 89 expected class paths. The 192 KiB translated stream ceiling covers
+the approximately 188,000 bytes observed after translation with under 5% headroom.
+StockConversion recognizes only direct trivial Object, ContinuationImpl and enum
+constructor forwarding patterns, preserves Kotlin method names and adds runtime
+receiver casts at internal branch joins. JVM verification remains fully enabled.
+This converter path only applies to the fixed test input. Other optimizer patterns
+need independent qualification.
+
+The stock APK runs Popular, a language filter through empty-query Search, and
+getMangaUpdate for details only. Assert English and French identities, a 13-item
+initial result and the source's rejection of free-text search. Test inputs are
+generated JSON, HTML and timestamps. No remote content is fetched by the worker.
+The host only accepts six ordered slot bytes. No child-provided URL, header, body,
+cookie, redirect or proxy can be forwarded. Each reply is at most 4096 bytes.
+The dispatcher executes on the owning thread with eight queued and 64 dispatched
+tasks per operation. Negative cases include a wrong signer, modified package,
+invalid frame lengths, short and oversize replies, unplanned requests, queue
+overflow and conversion overflow. Synthetic fixture limits remain separate.
+
+Additional test-only inputs are jsoup 1.22.2 (MIT), coroutines and serialization
+JSON/Okio 1.11.0, OkHttp JVM/Brotli/Zstd 5.4.0 and Okio JVM 3.17.0 (Apache-2.0).
+Compile the narrow client against the pinned 4.12 Call/Chain interfaces. At runtime
+only the observed subset of 5.4 methods is supported. No socket client, decompression
+engines or challenge-solving browser are provided. The response transcript uses
+identity encoding. The host chooses the user agent and refuses access challenges.
+See stock-inputs.sha256 and source_api.py for digests. These tests grant no
+redistribution approval for the runtime or dependencies.
+
+On Windows the same preparation step also writes the six generated length-prefixed replies to stock-inputs/replies.bin. The hosted --dex-probe test uses WindowsVerifier to check both signer cases and launch the pinned package inside AppContainer. It requires the exact six slot acknowledgments and success marker. This offline check grants no live HTTP access.

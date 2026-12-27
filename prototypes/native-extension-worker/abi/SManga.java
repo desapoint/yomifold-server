@@ -2,6 +2,83 @@ package eu.kanade.tachiyomi.source.model;
 
 // Discovery-only model. The field and nested class are both part of the Kotlin ABI.
 public interface SManga extends java.io.Serializable {
+    enum ContentRating { Everyone, Teen, Mature, Adults }
+    enum ReadingMode { RightToLeft, LeftToRight, LongStrip }
+    enum Tracker { AniList, AnimePlanet, Bangumi, Comick, Hikka, Kitsu, MangaBaka, MangaUpdates, MyAnimeList, NovelUpdates, Shikimori }
+    final class Stats {
+        private final Long views;
+        private final Long likes;
+        private final Long followers;
+        public Stats(Long views, Long likes, Long followers) {
+            this.views = views;
+            this.likes = likes;
+            this.followers = followers;
+        }
+        public Long getViews() { return views; }
+        public Long getLikes() { return likes; }
+        public Long getFollowers() { return followers; }
+    }
+    final class Rating {
+        private final int score;
+        private final Integer votes;
+        public Rating(int score, Integer votes) {
+            this.score = score;
+            this.votes = votes;
+        }
+        public int getScore() { return score; }
+        public Integer getVotes() { return votes; }
+    }
+    final class ExternalLink {
+        private final String label;
+        private final String url;
+        private final String language;
+        public ExternalLink(String label, String url, String language) {
+            this.label = label;
+            this.url = url;
+            this.language = language;
+        }
+        public String getLabel() { return label; }
+        public String getUrl() { return url; }
+        public String getLanguage() { return language; }
+    }
+    final class ExtraInfo {
+        private final String label;
+        private final String value;
+        public ExtraInfo(String label, String value) {
+            this.label = label;
+            this.value = value;
+        }
+        public String getLabel() { return label; }
+        public String getValue() { return value; }
+    }
+    String getBanner();
+    void setBanner(String value);
+    String getLanguage();
+    void setLanguage(String value);
+    String getOriginalLanguage();
+    void setOriginalLanguage(String value);
+    java.util.List<String> getAltTitles();
+    void setAltTitles(java.util.List<String> value);
+    java.util.List<String> getGenres();
+    void setGenres(java.util.List<String> value);
+    java.util.List<ExternalLink> getExternalLinks();
+    void setExternalLinks(java.util.List<ExternalLink> value);
+    java.util.List<ExtraInfo> getExtraInfo();
+    void setExtraInfo(java.util.List<ExtraInfo> value);
+    java.util.Map<Tracker,String> getTrackers();
+    void setTrackers(java.util.Map<Tracker,String> value);
+    ContentRating getContentRating();
+    void setContentRating(ContentRating value);
+    ReadingMode getReadingMode();
+    void setReadingMode(ReadingMode value);
+    Stats getStats();
+    void setStats(Stats value);
+    Rating getRating();
+    void setRating(Rating value);
+    UpdateStrategy getUpdate_strategy();
+    void setUpdate_strategy(UpdateStrategy value);
+    kotlinx.serialization.json.JsonObject getMemo();
+    void setMemo(kotlinx.serialization.json.JsonObject value);
     Companion Companion = new Companion();
     final class Companion {
         Companion() {}
@@ -55,5 +132,47 @@ public interface SManga extends java.io.Serializable {
         public String getTitle() { return title; }
         public void setUrl(String value) { url = value; }
         public void setTitle(String value) { title = value; }
+        private String banner;
+        public String getBanner() { return banner; }
+        public void setBanner(String value) { banner = value; }
+        private String language;
+        public String getLanguage() { return language; }
+        public void setLanguage(String value) { language = value; }
+        private String originalLanguage;
+        public String getOriginalLanguage() { return originalLanguage; }
+        public void setOriginalLanguage(String value) { originalLanguage = value; }
+        private java.util.List<String> altTitles;
+        public java.util.List<String> getAltTitles() { return altTitles; }
+        public void setAltTitles(java.util.List<String> value) { altTitles = value; }
+        private java.util.List<String> genres;
+        public java.util.List<String> getGenres() { return genres; }
+        public void setGenres(java.util.List<String> value) { genres = value; }
+        private java.util.List<ExternalLink> externalLinks;
+        public java.util.List<ExternalLink> getExternalLinks() { return externalLinks; }
+        public void setExternalLinks(java.util.List<ExternalLink> value) { externalLinks = value; }
+        private java.util.List<ExtraInfo> extraInfo;
+        public java.util.List<ExtraInfo> getExtraInfo() { return extraInfo; }
+        public void setExtraInfo(java.util.List<ExtraInfo> value) { extraInfo = value; }
+        private java.util.Map<Tracker,String> trackers;
+        public java.util.Map<Tracker,String> getTrackers() { return trackers; }
+        public void setTrackers(java.util.Map<Tracker,String> value) { trackers = value; }
+        private ContentRating contentRating;
+        public ContentRating getContentRating() { return contentRating; }
+        public void setContentRating(ContentRating value) { contentRating = value; }
+        private ReadingMode readingMode;
+        public ReadingMode getReadingMode() { return readingMode; }
+        public void setReadingMode(ReadingMode value) { readingMode = value; }
+        private Stats stats;
+        public Stats getStats() { return stats; }
+        public void setStats(Stats value) { stats = value; }
+        private Rating rating;
+        public Rating getRating() { return rating; }
+        public void setRating(Rating value) { rating = value; }
+        private UpdateStrategy update_strategy;
+        public UpdateStrategy getUpdate_strategy() { return update_strategy; }
+        public void setUpdate_strategy(UpdateStrategy value) { update_strategy = value; }
+        private kotlinx.serialization.json.JsonObject memo;
+        public kotlinx.serialization.json.JsonObject getMemo() { return memo; }
+        public void setMemo(kotlinx.serialization.json.JsonObject value) { memo = value; }
     }
 }

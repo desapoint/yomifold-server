@@ -301,3 +301,25 @@ The stock package remains outside the fixture gate. No runtime permission follow
 from constant-pool strings. Verify actual converted type signatures, ConfigurableSource,
 AndroidX and source models, OkHttp 5 interceptors and cancellation, and parser inputs
 before requesting a stock browse operation. Retain independent size and class gates.
+
+### Exact stock execution checkpoint after #295
+
+The offline Linux x64 development worker executed the signed Pepper&Carrot 1.6.2
+APK, source 279282683217001983, against generated replies. Actual source code
+produced Popular results, changed the selection from English to French, and
+returned French details. Latest is disabled by this source and a nonempty search
+raises "No search". Do not advertise either operation. The successful child took
+about 2.0 seconds including startup. The highest child RSS for the stock test
+including verifier and rejection runs was about 150,000 KiB. The host deadline
+remains 20 seconds with 192 MiB JVM heap and existing OS memory and CPU controls.
+No execution limit changed for the installed product.
+
+Before product activation qualify Windows AppContainer execution, normal live
+broker transport with independent host authorization for every resource, real
+response limits and cancellation, policy for optional origins, checked result
+framing and identity/revision revalidation through Browse. Account for larger
+real settings and serialized language lists. Review dependency distribution,
+compare concurrent local reading and keep the product closed to all unqualified
+revisions. Do not use the generated-response harness as an adapter. Shared Library
+presentation and Import review, one Link to library action, grouped package and
+language selectors, and subsequent direct Browse reading remain separate work.
