@@ -42,13 +42,19 @@ if len(sys.argv) == 5:
     javac = Path(sys.argv[4]).resolve()
     if (stage / "files.sha256").exists():
         raise ValueError("Use a disposable copy of the published test payload")
+    from source_api import compile_api
+    source_apk = (fixtures / "source.apk").read_bytes()
+    source_digest = hashlib.sha256(source_apk).hexdigest()
+    if source_digest != meta["digests"]["source.apk"] or not 0 < len(source_apk) <= 65536:
+        raise ValueError("Wrong source fixture revision")
+    stdlib = compile_api(javac, stage / "api", stage.parent)
+    shutil.copyfile(stdlib, stage / "kotlin.jar")
+    shutil.copyfile(jar, stage / "converter.jar")
     pin = stage / "FixturePin.java"
     with pin.open("x") as f:
-        f.write('interface FixturePin { String APK = "' + digest + '"; }')
+        f.write('interface FixturePin { String APK = "' + digest + '"; String SOURCE = "' + source_digest + '"; }')
     subprocess.run([javac, "--release", "21", "-proc:none", "-cp", jar, "-d", stage,
                     pin, here / "DexProbe.java", here / "ConvertFixture.java"], check=True)
-    if sys.platform == "win32":
-        shutil.copyfile(jar, stage / "converter.jar")
     sys.exit(0)
 if len(sys.argv) != 4:
     raise ValueError("Expected disposable payload, synthetic fixtures and reviewed converter")

@@ -1,0 +1,27 @@
+package org.yomifold.synthetic.fixture;
+
+import java.util.Collections;
+import eu.kanade.tachiyomi.source.Source;
+import eu.kanade.tachiyomi.source.model.*;
+import kotlin.coroutines.Continuation;
+import fixture.FixtureFeed;
+
+public final class SyntheticSource implements Source, SManga {
+    public long getId() { return 712345678901234567L; }
+    public String getName() { return "Synthetic"; }
+    public String getLang() { return "en"; }
+    public String getLanguage() { return getLang(); }
+    public boolean getSupportsLatest() { return true; }
+    public FilterList getFilterList() { return new FilterList(); }
+    public String getUrl() { return "/series/a"; }
+    public String getTitle() { return FixtureFeed.read(); }
+
+    private MangasPage results(boolean match) {
+        return new MangasPage(match ? Collections.<SManga>singletonList(this) : Collections.<SManga>emptyList(), false);
+    }
+    public Object getPopularManga(int page, Continuation<? super MangasPage> call) { return results(page == 1); }
+    public Object getLatestUpdates(int page, Continuation<? super MangasPage> call) { return results(page == 1); }
+    public Object getSearchManga(int page, String query, FilterList filters, Continuation<? super MangasPage> call) {
+        return results(page == 1 && filters.isEmpty() && getTitle().equals(query));
+    }
+}
