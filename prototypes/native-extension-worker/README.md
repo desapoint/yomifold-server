@@ -27,3 +27,11 @@ dotnet build src/MangaOrganizer.Server/MangaOrganizer.Server.csproj --no-self-co
 python prototypes/native-extension-worker/host-smoke.py --dotnet /path/to/dotnet --server src/MangaOrganizer.Server/bin/Debug/net10.0/MangaOrganizer.Server.dll --fixture-root /path/to/disposable/fixture --out /path/to/new/evidence
 ```
 This checks default/production absence, authentication/CSRF, missing fixture fail-closed, successful synthetic execution, unchanged local root response and healthy API. No end-user UI or package runtime yet.
+
+## Single-class DEX isolation check
+
+The Synthetic DEX qualification workflow runs the repository smoke test's signed storage fixture on Linux x64 and ARM64. Use its two invocations of probe_dex.py with a fresh disposable copy of the candidate apk-verifier directory, the CI public fixtures, the pinned developer JAR and the pinned JDK compiler. The first invocation checks signature, manifest, signer and APK revision and builds the test harness. The second rechecks those inputs and runs the experiment with the copy mounted read-only in a non-root, offline container. Never compile into the packaged stage.
+
+The child opens trusted dependencies before locking down, resolves ASM Type while the JVM can still link its verifier, and reads the APK through stdin only after seccomp and resource checks. It accepts only the exact test revision and independently pinned synthetic classes.dex, converts into memory, and constructs the single expected class in a separate loader with JVM verification enabled. A changed input must fail before conversion. The original class only has a marker and a constructor. It does not implement a Mihon source.
+
+This is a developer test. The upstream application is never started and its JAR must not be distributed. No Windows DEX path, Android API compatibility, general bytecode safety, source HTTP broker or third-party activation is established. Larger inputs would require separate conversion budgets and a qualified worker. The existing Kotlin prototype remains independent.

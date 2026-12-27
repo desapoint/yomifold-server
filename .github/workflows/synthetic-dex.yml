@@ -1,0 +1,13 @@
+name: Synthetic DEX qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/synthetic-dex.yml'
+      - 'prototypes/native-extension-worker/**'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    uses: ./.github/workflows/private-verifier.yml
+    with:
+      dex_fixture: true
