@@ -7,7 +7,7 @@ export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
   name: string; language: string; modes: Record<Mode, boolean>;
 };
-type Hit = { selection: string; title: string; remoteId: string };
+type Hit = { selection: string; title: string; remoteId: string; linked: boolean };
 type Page = { status: string; hasNext: boolean; hits: Hit[] };
 type Row = { source: BrowseOption; page?: Page };
 type Target = { workId: string; title: string };
@@ -26,7 +26,8 @@ function label(source: BrowseOption) {
   return source.name + ' (' + source.language + ') / ' + source.identity.sourceId;
 }
 
-export function SourceBrowser({ sources }: { sources: BrowseOption[] }) {
+export function SourceBrowser({ sources, builtIn }: { sources: BrowseOption[]; builtIn: boolean }) {
+  const [opened, setOpened] = useState(!builtIn);
   const [index, setIndex] = useState(0);
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
@@ -61,6 +62,9 @@ export function SourceBrowser({ sources }: { sources: BrowseOption[] }) {
 
   return <section className="surface grid min-w-0 gap-3 p-4" aria-label="Browse approved sources">
     <h2 className="m-0 text-lg font-semibold">Browse sources</h2>
+    {builtIn && <p className="m-0 text-sm text-muted">Built-in MangaDex adapter. Browsing sends your requests and search terms to MangaDex for safe-rated titles. The server never runs the APK.</p>}
+    {!opened && <Button className="justify-self-start" onClick={() => setOpened(true)}>Browse MangaDex</Button>}
+    {opened && <>
     <label className="grid gap-1">Source
       <select value={index} onChange={e => {
         active.current?.abort(); setIndex(Number(e.target.value)); setRows([]); setNotice('');
@@ -87,7 +91,8 @@ export function SourceBrowser({ sources }: { sources: BrowseOption[] }) {
           {!page.hits.length && <span>No results</span>}
           {page.hits.map(hit => <div key={hit.selection} className="flex flex-wrap items-center justify-between gap-2">
             <span className="min-w-0 break-words">{hit.title}</span>
-            <Button variant="secondary" onClick={() => setReview({ hit, source })}>Review</Button>
+            {hit.linked ? <span className="text-sm font-semibold text-positive">Linked to library</span>
+              : <Button variant="secondary" onClick={() => setReview({ hit, source })}>Review</Button>}
           </div>)}
           {selected && <div className="flex gap-2">
             {last.page > 1 && <Button variant="secondary" onClick={() => browse(last.mode, last.page - 1, last.text)}>Previous page</Button>}
@@ -96,8 +101,12 @@ export function SourceBrowser({ sources }: { sources: BrowseOption[] }) {
         </>}
     </div>)}
     {review && <Review {...review} close={() => setReview(undefined)} linked={title => {
+      setRows(current => current.map(row => row.page ? { ...row, page: { ...row.page,
+        hits: row.page.hits.map(h => h.selection === review.hit.selection ? { ...h, linked: true } : h)
+      } } : row));
       setReview(undefined); setNotice('Linked to ' + title);
     }} />}
+    </>}
   </section>;
 }
 

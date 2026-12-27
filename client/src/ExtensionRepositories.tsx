@@ -248,7 +248,7 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
               <SectionHeader id="native-extension-status" title="Native extension manager" />
               <span className="rounded-md border border-control bg-inset px-2 py-1 text-xs font-semibold text-warning">Experimental</span>
             </div>
-            <p className="m-0 text-sm text-muted">Manage repositories and verified packages on this server. {snapshot.runtimeAvailable ? 'Only approved sources are available for browsing.' : 'Stock extension execution and source browsing are not available yet.'}</p>
+            <p className="m-0 text-sm text-muted">Manage repositories and verified packages on this server. {snapshot.browseSources?.length ? 'Only reviewed sources are available for browsing.' : 'Built-in metadata browsing supports verified Keiyoushi MangaDex 1.6.8 and 1.6.9. APK execution is disabled.'}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {!snapshot.lockedOff && <Button disabled={busy || loading} onClick={() => void perform(async () => {
@@ -271,8 +271,8 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
         {!snapshot.enabled && <p className="m-0 text-sm text-warning">{snapshot.lockedOff ? 'The server administrator has disabled repository management.' :
           'Enable the manager to inspect repositories. Disabling it keeps saved repositories and packages.'}</p>}
       </section>
-      {snapshot.enabled && snapshot.runtimeAvailable && !!snapshot.browseSources?.length &&
-        <SourceBrowser key={JSON.stringify(snapshot.browseSources)} sources={snapshot.browseSources} />}
+      {snapshot.enabled && !!snapshot.browseSources?.length &&
+        <SourceBrowser builtIn={!snapshot.runtimeAvailable} key={JSON.stringify(snapshot.browseSources)} sources={snapshot.browseSources} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl label="Extension manager views" value={tab} options={tabs} onChange={setTab} />
         <span className="text-sm text-muted">{snapshot.repositories.length.toLocaleString()} {snapshot.repositories.length === 1 ? 'repository' : 'repositories'} ·
@@ -361,7 +361,8 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
                   <span className="text-sm text-muted">Version {entry.versionName} · {repository?.name ?? 'Original repository removed'}</span>
                   {entry.state === 'verified-stored-runtime-unavailable' ? <span className="text-sm font-semibold text-positive">Verified and stored</span>
                     : <span className="text-sm font-semibold text-warning">{entry.state === 'stored-artifact-missing' ? 'Stored APK missing' : 'Package state unavailable'}</span>}
-                  <span className="text-xs text-muted">State: {entry.state}</span>
+                  <span className="text-xs text-muted">{snapshot.browseSources?.some(s => s.identity.package === entry.packageName)
+                    ? 'Metadata browsing available above' : 'No supported source adapter for this package'}</span>
                 </div>
                 <Button variant="secondary" icon={Trash2} disabled={!available}
                   onClick={() => openConfirmation({ kind: 'uninstall', entry })} aria-label={`Uninstall ${entry.name}`}>Uninstall</Button>
@@ -439,7 +440,7 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
           <p className="m-0 text-sm text-muted">Version {confirm.entry.versionName} · {byRepository.get(confirm.entry.repositoryId)?.name ?? 'Repository'}</p>
           {byRepository.get(confirm.entry.repositoryId)?.url && <code className="break-all text-xs text-muted">{byRepository.get(confirm.entry.repositoryId)?.url}</code>}
           <Signer signer={confirm.entry.signer} />
-          <p className="m-0 text-sm">The server verifies and stores the signed APK without executing it. Source functionality remains unavailable.</p>
+          <p className="m-0 text-sm">The server verifies and stores the signed APK without executing it. Only reviewed package revisions support built-in metadata browsing.</p>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={installConfirmed} disabled={busy} onChange={event => setInstallConfirmed(event.target.checked)} />
             <span>I authorize this signed package and version from the displayed repository signer.</span>

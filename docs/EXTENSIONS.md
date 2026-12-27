@@ -83,8 +83,16 @@ This internal persistence API operates inside the caller's review transaction. T
 
 ## Approved source browsing and existing-series review
 
-Tools > Extensions exposes a source browser only when the server supplies an explicit approval for the installed package, signer, APK SHA-256 and source ID. Production registers no runtime. Repository declarations cannot grant approval. There is no environment switch for execution.
+Tools > Extensions exposes a source browser only when the server supplies an explicit approval for the installed package, signer, APK SHA-256 and source ID. Production registers no APK runtime. A built-in metadata adapter can provide browsing independently of APK execution. Repository declarations cannot grant approval. There is no environment switch for execution.
 
 The owner can request Popular, Latest or Search for an approved source. All-source search is limited to 24 sources and three parallel requests. Results appear independently. No extension request is made during normal library reads. A result has a server-retained selection ID valid for up to ten minutes. Review searches local series and saved metadata in SQLite. The owner chooses an existing series explicitly. The server rechecks the installed revision and the target before linking. Conflicts roll back. This operation never merges metadata, downloads chapters or changes progress.
 
 The signed worker test covers the store with two source IDs, including modified APK rejection. Browser tests separately exercise disabled production routes and use presentation fixtures for the enabled controls. A released runtime, reviewed new-series creation and chapter acquisition remain pending. A runtime registration requires independently qualified isolation, distribution, package-specific permission and an explicit owner opt-in.
+
+## MangaDex metadata adapter
+
+The owner can install the verified Keiyoushi MangaDex 1.6.8 or 1.6.9 package and explicitly use the built-in Yomifold adapter from Tools > Extensions. Reviewed releases are 9b6656f-0 (106008) and c7833cf (106009). The repository signer, package name, SHA-256 and source IDs are pinned in MangaDexDiscovery. A different revision disables this adapter until separately reviewed. Changing the package cannot grant code execution. Existing links remain stored.
+
+Popular, Latest and Search send bounded anonymous GET requests to the public MangaDex manga endpoint on owner action only. Latest orders by latest uploaded chapter. All languages, English and French have independent source identities. English and French filter by available translations. Only safe-rated metadata is requested and accepted. No account, cookies, covers or chapter pages are fetched. A matching result can be linked to an existing canonical work after review. Results use MangaDex UUIDs. This does not establish page equivalence.
+
+This adapter does not execute DEX. The [Keiyoushi source inspected](https://github.com/keiyoushi/extensions-source/blob/c7833cf159309b52be3d6bb47d23732fadf0403b/src/all/mangadex/src/eu/kanade/tachiyomi/extension/all/mangadex/MangaDex.kt) uses KeiSource, Android preferences, asynchronous client calls and serialization beyond the independently tested TachiyomiX subset. No third-party source implementation is copied.
