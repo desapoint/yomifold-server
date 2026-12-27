@@ -34,11 +34,11 @@ internal static class AppContainerSmoke
             throw new Exception("Synthetic verifier result mismatch");
         try
         {
-            await RunChild(apk[..^1], "DexProbe", "upstream.jar");
+            await RunChild(apk[..^1], "DexProbe", "converter.jar");
             throw new Exception("Changed fixture accepted");
         }
         catch (NativeExtensionFailure failure) when (failure.Message == "Private verifier rejected the package (1).") { }
-        if (await RunChild(apk, "DexProbe", "upstream.jar") != "synthetic-instance")
+        if (await RunChild(apk, "DexProbe", "converter.jar") != "synthetic-instance")
             throw new Exception("Synthetic DEX construction failed");
         Console.WriteLine("Verified fixed signed DEX in Windows AppContainer and rejected changed input.");
     }
