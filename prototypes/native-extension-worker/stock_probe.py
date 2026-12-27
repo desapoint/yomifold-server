@@ -21,7 +21,7 @@ JAVA = """runtime/bin/java -XX:+DisableAttachMechanism -XX:-UsePerfData -XX:+Use
 -XX:+ExitOnOutOfMemoryError -XX:-CreateCoredumpOnCrash --disable-@files -cp .:apksig.jar""".split()
 UPDATED = b"1700000000"
 REPLIES = [
-    UPDATED, b'[{"translated_languages":["en","fr"]}]', b"<div class='search-results'></div>",
+    UPDATED, b'[{"name":"test","translated_languages":["en","fr"]}]', b"<div class='search-results'></div>",
     b'{"en":{"local_name":"English","iso_code":"en","translators":[]},'
     b'"fr":{"local_name":"French","iso_code":"fr","translators":[]}}', UPDATED, UPDATED,
 ]
@@ -70,7 +70,7 @@ def prepare(stage, deps, javac, pins):
                     "-d", stage, HERE / "StockProbe.java", HERE / "StockConversion.java"], check=True)
 
 
-def probe(stage, body, negative=None):
+def probe(stage, body, negative=None, replies=REPLIES):
     # Never accept a URL, arbitrary message length or log stream from the child.
     with subprocess.Popen(JAVA + ["StockProbe"], cwd=stage,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -83,23 +83,36 @@ def probe(stage, body, negative=None):
                 child.stdin.write(body)
             child.stdin.flush()
             if negative != "APK":
-                for index, reply in enumerate(REPLIES, 1):
+                replies = iter(replies)
+                for index in range(1, 7):
                     if child.stdout.read(1) != bytes([index]):
-                        raise ValueError("Unexpected slot", child.stderr.read(800))
+                        raise ValueError("Unexpected or missing slot", index)
+                    if index == 1 and negative == "cancel":
+                        child.kill()
+                        if child.wait(timeout=2) == 0:
+                            raise ValueError("Cancelled operation succeeded")
+                        return
+                    reply = next(replies)
+                    if negative == "aggregate":
+                        if index == 2:
+                            reply = reply.ljust(49152)
+                        if index == 3:
+                            child.stdin.write(struct.pack(">I", 163840))
+                            break
                     if index == 1 and negative == "oversize":
-                        child.stdin.write(struct.pack(">H", 4097))
+                        child.stdin.write(struct.pack(">I", 4097))
                         break
                     if index == 1 and negative == "truncated":
-                        child.stdin.write(b"\x00\x05x")
+                        child.stdin.write(b"\x00\x00\x00\x05x")
                         break
-                    child.stdin.write(struct.pack(">H", len(reply)) + reply)
+                    child.stdin.write(struct.pack(">I", len(reply)) + reply)
                     child.stdin.flush()
             child.stdin.close()
             result = child.stdout.read(4)
             error = child.stderr.read(4097)
             code = child.wait(timeout=2)
             if negative:
-                expected = {"APK": b"Unreviewed APK", "oversize": b"Invalid reply size",
+                expected = {"aggregate": b"Invalid reply size", "APK": b"Unreviewed APK", "oversize": b"Invalid reply size",
                             "truncated": b"Incomplete reply"}[negative]
                 if code == 0 or result or expected not in error:
                     raise ValueError("Missing rejection", negative, error[:600])
@@ -118,6 +131,7 @@ def main():
     parser.add_argument("--prepare", type=Path, metavar="OUTPUT",
                         help="Fetch hash-pinned inputs and compile only. No extension runs in this step.")
     parser.add_argument("--javac", default="javac")
+    parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
     pins = {name: digest for digest, name in (line.split() for line in
             (HERE / "stock-inputs.sha256").read_text().splitlines())}
@@ -127,7 +141,7 @@ def main():
         prepare(args.prepare, args.inputs, args.javac, pins)
         # WindowsVerifier owns AppContainer process creation and pipe bounds.
         # Supply a fixed offline transcript and require the exact slot acknowledgments.
-        (args.inputs / "replies.bin").write_bytes(b"".join(struct.pack(">H", len(r)) + r for r in REPLIES))
+        (args.inputs / "replies.bin").write_bytes(b"".join(struct.pack(">I", len(r)) + r for r in REPLIES))
         return
     if os.name != "posix":
         raise SystemExit("Use the hosted WindowsVerifier AppContainer test")
@@ -146,8 +160,26 @@ def main():
             raise ValueError("Wrong signer accepted")
     for invalid in (body[:-1], body + b"x", bytes([body[0] ^ 1]) + body[1:]):
         probe(stage, invalid, "APK")
-    for error in ("oversize", "truncated"):
+    from stock_metadata import controls
+    controls()
+    for error in ("oversize", "truncated", "aggregate", "cancel"):
         probe(stage, body, error)
+    if args.live:
+        from stock_metadata import live
+        import signal
+
+        def expire(*_):
+            raise TimeoutError("Live metadata deadline")
+
+        start = time.monotonic()
+        previous = signal.signal(signal.SIGALRM, expire)
+        try:
+            signal.alarm(20)
+            probe(stage, body, replies=live())
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+        print("Live metadata passed in", round(time.monotonic() - start, 3), "seconds")
     start = time.monotonic()
     probe(stage, body)
     print("Stock Popular, language filter, details and rejection checks passed.",

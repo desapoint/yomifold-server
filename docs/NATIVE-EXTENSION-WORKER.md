@@ -323,3 +323,41 @@ compare concurrent local reading and keep the product closed to all unqualified
 revisions. Do not use the generated-response harness as an adapter. Shared Library
 presentation and Import review, one Link to library action, grouped package and
 language selectors, and subsequent direct Browse reading remain separate work.
+
+### Live metadata qualification after #296
+
+The offline stock check passed Windows AppContainer and non-root Docker on
+Linux x64 and ARM64 in #296. On Linux x64, run the same non-root stock_probe.py
+command with --live to exercise the exact signed APK with real public metadata.
+CI keeps the six generated responses and no external worker network.
+
+The development host accepts six ordered byte slots. It chooses fixed paths,
+pins checked public IPv4 destinations with normal TLS hostname verification,
+does not forward child headers or credentials, and rejects redirects, encoding,
+invalid framing, content types, unexpected structure and size overflow. The
+project-specific Framagit search page is required by this APK. Returning 403
+stopped the operation. Treat that second origin as a separate permission in
+any product integration. No API accepts an arbitrary destination.
+
+| Resource | Observed bytes | Ceiling |
+| --- | ---: | ---: |
+| Update marker (three requests) | 31 each | 128 each |
+| Episodes | 34,703 | 49,152 |
+| Public project HTML | 143,229 | 163,840 |
+| Languages | 18,299 | 24,576 |
+| Total | 196,324 | 212,992 |
+
+The host and child enforce the byte ceilings before forwarding and allocating
+respectively. The host has a 15-second metadata budget and a 20-second hard
+watchdog including startup. The ephemeral stock preference value measured
+8,304 UTF-16 units. Cap each at 12,288 and each store at 32,768 combined.
+Keep the synthetic profile's 2,048-unit per-value limit. Kotlin deserialization
+tolerates additive JSON fields. Unknown URLs, invalid signatures, truncated
+frames, aggregate overflow and cancellation while awaiting a reply are tested.
+
+The Tools-installed APK passed live Popular, French filtering and details in
+4.081 seconds in the separate Linux x64 worker. The suite child high-water RSS
+was 147,980 KiB. No Latest or free-text search. No product execution or live
+Windows/ARM claim. Production still needs host policy, per-operation result
+validation, cancellation through the server, packaging review and Browse
+revalidation. Keep shared Library/Import review and direct reading on the roadmap.

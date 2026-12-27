@@ -45,6 +45,9 @@ public class Context {
                 else next.put(e.getKey(), e.getValue());
             }
             if (next.size() > 64) throw new IllegalStateException();
+            int units = 0;
+            for (Object value : next.values()) if (value instanceof String) units += ((String)value).length();
+            if (units > 32768) throw new IllegalStateException();
             values = next;
         }
     }
@@ -60,7 +63,7 @@ public class Context {
             return this;
         }
         public SharedPreferences.Editor putString(String key, String value) {
-            if (value != null && value.length() > 2048) throw new IllegalArgumentException();
+            if (value != null && value.length() > fixture.FixtureFeed.preferenceLimit()) throw new IllegalArgumentException();
             return put(key,value);
         }
         public SharedPreferences.Editor putLong(String key, long value) { return put(key,value); }
