@@ -78,13 +78,18 @@ internal static class SourceWorkerSmoke
         string text = System.Text.Encoding.ASCII.GetString(title);
         var otherTitle = await DiscoveryBrokerSmoke.Run(second, text);
         if (title.Length != 32 || !title.SequenceEqual(otherTitle)) throw new Exception("Invalid broker response.");
-        byte[] frame = Frame(source, new(DiscoveryMode.Popular, 1), title, sourceApk);
-        try
+        byte[] frame = Frame(source, new(DiscoveryMode.Latest, 1), title, sourceApk);
+        foreach (byte[] invalid in new byte[][] {
+            Frame(source, new(DiscoveryMode.Latest, 1), title, sourceApk[..^1]),
+            frame[..^1], [.. frame, 0], [.. frame[..^1], (byte)'z'] })
         {
-            await RunChild(frame[..^1], "DexProbe", "converter.jar", "source");
-            throw new Exception("Changed source accepted");
+            try
+            {
+                await RunChild(invalid, "DexProbe", "converter.jar", "source");
+                throw new Exception("Changed source or invalid response accepted");
+            }
+            catch (NativeExtensionFailure failure) when (failure.Message == "Private verifier rejected the package (1).") { }
         }
-        catch (NativeExtensionFailure failure) when (failure.Message == "Private verifier rejected the package (1).") { }
 
         var transport = new SignedTransport(async (selected, query, token) =>
         {
@@ -136,7 +141,7 @@ internal static class SourceWorkerSmoke
     {
         byte[] text = System.Text.Encoding.UTF8.GetBytes(query.Text);
         if (text.Length > 64 || reply.Length != 32 || apk.Length > 65536) throw new ArgumentException();
-        var frame = new byte[12 + text.Length + reply.Length + apk.Length];
+        var frame = new byte[16 + text.Length + reply.Length + apk.Length];
         System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(frame,
             long.Parse(source.SourceId, System.Globalization.CultureInfo.InvariantCulture));
         frame[8] = query.Mode switch { DiscoveryMode.Popular => 1, DiscoveryMode.Latest => 2,
@@ -144,8 +149,9 @@ internal static class SourceWorkerSmoke
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(9), checked((ushort)query.Page));
         frame[11] = (byte)text.Length;
         text.CopyTo(frame, 12);
-        reply.CopyTo(frame, 12 + text.Length);
-        apk.CopyTo(frame, 12 + text.Length + reply.Length);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(12 + text.Length), apk.Length);
+        apk.CopyTo(frame, 16 + text.Length);
+        reply.CopyTo(frame, 16 + text.Length + apk.Length);
         return frame;
     }
 

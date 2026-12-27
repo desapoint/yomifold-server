@@ -23,14 +23,16 @@ public final class DexProbe extends ClassLoader {
         if (source) {
             for (String path : List.of("eu/kanade/tachiyomi/source/Source", "eu/kanade/tachiyomi/source/SourceFactory",
                     "eu/kanade/tachiyomi/source/model/FilterList", "eu/kanade/tachiyomi/source/model/MangasPage",
-                    "eu/kanade/tachiyomi/source/model/SManga", "fixture/FixtureFeed", "fixture/SourceCheck")) {
+                    "eu/kanade/tachiyomi/source/model/SManga", "fixture/FixtureFeed",
+                    "fixture/FixtureFeed$Response", "fixture/SourceCheck")) {
                 sourceLoader.dependencies.put(path.replace('/', '.'), Files.readAllBytes(Path.of("api", path + ".class")));
             }
             try (var kotlin = new ZipFile("kotlin.jar")) {
-                for (String type : List.of("Continuation", "CoroutineContext", "EmptyCoroutineContext")) {
-                    String path = "kotlin/coroutines/" + type;
-                    try (var input = kotlin.getInputStream(kotlin.getEntry(path + ".class"))) {
-                        sourceLoader.dependencies.put(path.replace('/', '.'), input.readAllBytes());
+                for (var entry : Collections.list(kotlin.entries())) {
+                    String path = entry.getName();
+                    if (!path.startsWith("kotlin/") || !path.endsWith(".class")) continue;
+                    try (var input = kotlin.getInputStream(entry)) {
+                        sourceLoader.dependencies.put(path.substring(0, path.length()-6).replace('/', '.'), input.readAllBytes());
                     }
                 }
             }
@@ -68,9 +70,9 @@ public final class DexProbe extends ClassLoader {
             frame.readFully(text);
             query = new String(text, java.nio.charset.StandardCharsets.UTF_8);
         }
-        byte[] reply = new byte[32];
-        if (source && input.readNBytes(reply, 0, reply.length) != reply.length) throw new EOFException();
-        byte[] buffer = new byte[65537];
+        int size = source ? new DataInputStream(input).readInt() : 65537;
+        if (source && (size < 1 || size > 65536)) throw new SecurityException();
+        byte[] buffer = new byte[size];
         byte[] apk = Arrays.copyOf(buffer, input.readNBytes(buffer, 0, buffer.length));
         if (apk.length > 65536 || !HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(apk))
                 .equals(source ? FixturePin.SOURCE : FixturePin.APK)) throw new SecurityException("Unexpected fixture");
@@ -84,7 +86,7 @@ public final class DexProbe extends ClassLoader {
             }
         }
         if (dex == null || !HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(dex))
-                .equals(source ? "361dfe77d180d027592b8002dc0bf41ca6e4aedd2330623b8826a12707e7c9d0"
+                .equals(source ? "ad07f966dae817b9dc3dd52f759541ac5edfe945b69104b8e4b365f4f7dc57c2"
                         : "7c81b474b97a7616f024d4d613b38408cb4a5c1b7b41ef2bb4f60a44d9a0f5d3"))
             throw new SecurityException("Not the reviewed single-class fixture");
         byte[] code = (byte[])loader.loadClass("ConvertFixture").getMethod("convert", byte[].class).invoke(null, dex);
@@ -92,10 +94,8 @@ public final class DexProbe extends ClassLoader {
         var fixture = sourceLoader.defineClass(name, code, 0, code.length);
         Object instance = fixture.getConstructor().newInstance();
         if (source) {
-            String title = new String(reply, java.nio.charset.StandardCharsets.US_ASCII);
-            if (!title.matches("[0-9a-f]{32}")) throw new SecurityException();
-            Object result = sourceLoader.loadClass("fixture.SourceCheck").getMethod("check", Object.class, String.class,
-                    long.class, int.class, int.class, String.class).invoke(null, instance, title, sourceId, mode, page, query);
+            Object result = sourceLoader.loadClass("fixture.SourceCheck").getMethod("check", Object.class, InputStream.class,
+                    long.class, int.class, int.class, String.class).invoke(null, instance, input, sourceId, mode, page, query);
             System.out.print(result);
             return;
         }
