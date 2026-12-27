@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
 HERE = Path(__file__).resolve().parent
 BASE = "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.2.21/"
@@ -53,12 +54,41 @@ def kotlin(cache):
     return cache / "kotlin-stdlib-2.2.21.jar"
 
 
-def compile_api(javac, dest, cache, include_source=False):
+def compile_api(javac, dest, cache):
     jar = kotlin(cache)
-    files = sorted(f for f in (HERE / "abi").glob("*.java") if include_source or f.name != "SyntheticSource.java")
-    subprocess.run([javac, "--release", "8", "-proc:none", "-g:none", "-cp", os.pathsep.join(map(str, [jar, *http_inputs(cache)])), "-d", dest, *files], check=True)
+    files = sorted(f for f in (HERE / "abi").glob("*.java") if f.name != "SyntheticSource.java")
+    subprocess.run([javac, "--release", "8", "-proc:none", "-g:none", "-cp",
+                    os.pathsep.join(map(str, [jar, *http_inputs(cache)])), "-d", dest, *files], check=True)
     return jar
 
 
+def compile_reference(dest):
+    # Build against upstream declarations only. Neither JAR enters the runtime.
+    cache = dest.parent
+    contract = "https://jitpack.io/com/github/mihonapp/tachiyomix/1.6.0/tachiyomix-1.6.0"
+    rx = "https://repo.maven.apache.org/maven2/io/reactivex/rxjava/1.3.8/rxjava-1.3.8"
+    for url, pin in (
+        (contract + ".aar", "4cc1ec3ecadf7d741322795fff36e639cc6da24aa01dbc391445b2c49c8a899a"),
+        (contract + ".pom", "3f9f5d09c4a0cf303539be07ef394b68319b53341eb9bc282b29e3f8d6978802"),
+        (rx + ".jar", "387df880f226b01cea4b1026d96d34e1da27d5801562742cfce0413c21ef7690"),
+        (rx + ".pom", "96fdaec881d636743b667d1974ad3fddd384137b3c7038f28f9720c16216002e"),
+        (rx + "-sources.jar", "00036f911a23becd239d1d2870886f3d18ea22f08ce5d33eb05c4ae5009a62f1"),
+    ):
+        path = cache / url.split("/")[-1]
+        if not path.exists():
+            subprocess.run(["curl", "-fsS", "--retry", "3", url, "-o", path], check=True)
+        if hashlib.sha256(path.read_bytes()).hexdigest() != pin:
+            raise ValueError("Unreviewed reference compiler input")
+    with zipfile.ZipFile(cache / "tachiyomix-1.6.0.aar") as archive:
+        classes = archive.read("classes.jar")
+    if hashlib.sha256(classes).hexdigest() != "46e4e596af9a277096e5c317752c84cc2271e325fe4355ccda60e428a800df1f":
+        raise ValueError("Unexpected upstream class archive")
+    api = cache / "tachiyomix-classes.jar"
+    api.write_bytes(classes)
+    cp = [api, cache / "rxjava-1.3.8.jar", kotlin(cache), *http_inputs(cache)]
+    subprocess.run(["javac", "--release", "8", "-proc:none", "-g:none", "-cp", os.pathsep.join(map(str, cp)),
+                    "-d", dest, HERE / "abi" / "SyntheticSource.java"], check=True)
+
+
 if __name__ == "__main__":
-    compile_api("javac", Path(sys.argv[1]), Path(sys.argv[1]).parent, True)
+    compile_reference(Path(sys.argv[1]))

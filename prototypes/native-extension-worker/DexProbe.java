@@ -25,6 +25,7 @@ public final class DexProbe extends ClassLoader {
             TimeZone.getTimeZone("GMT");
             for (String path : List.of("eu/kanade/tachiyomi/source/Source", "eu/kanade/tachiyomi/source/SourceFactory",
                     "eu/kanade/tachiyomi/source/model/FilterList", "eu/kanade/tachiyomi/source/model/MangasPage",
+                    "eu/kanade/tachiyomi/source/model/SManga$Companion", "eu/kanade/tachiyomi/source/model/SManga$Entry",
                     "eu/kanade/tachiyomi/source/model/SManga", "fixture/FixtureFeed",
                     "fixture/FixtureFeed$Response", "eu/kanade/tachiyomi/source/online/HttpSource", "fixture/SourceCheck")) {
                 sourceLoader.dependencies.put(path.replace('/', '.'), Files.readAllBytes(Path.of("api", path + ".class")));
@@ -91,7 +92,7 @@ public final class DexProbe extends ClassLoader {
             }
         }
         if (dex == null || !HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(dex))
-                .equals(source ? "183c82a17b32086c3367359ad7551ac785f5508daeff518eb8cdb4607d3081ef"
+                .equals(source ? "c8291e921867e4651a17a6dad760502c33e0579d4a6d3fa3c61420886697d08e"
                         : "7c81b474b97a7616f024d4d613b38408cb4a5c1b7b41ef2bb4f60a44d9a0f5d3"))
             throw new SecurityException("Not the reviewed single-class fixture");
         byte[] code = (byte[])loader.loadClass("ConvertFixture").getMethod("convert", byte[].class).invoke(null, dex);
