@@ -72,3 +72,35 @@ The known synthetic/en/1 identifier is 8557254305307731218. The legacy name/lang
 Compile the signed reference against the real Android SDK before TachiyomiX (which includes a placeholder Context), and genuine pinned OkHttp. Only the worker substitutes its own okhttp3.OkHttpClient and excludes that class and its nested classes from the dependency loader. Request, response, Call and body types remain upstream. The full client initialized a connection pool requiring java.util.logging, absent from the minimal image. The replacement has no connection pool, builder, interceptors or transport. Popular uses synchronous newCall().execute() through NetworkHelper. Latest and Search still use the fixture continuation. The host supplies one fixed 32-byte reply. A different origin, extra query, cookie, HEAD, cancellation and replay are negative cases. This is a method compatibility test, not an arbitrary HTTP proxy.
 
 Preference state lasts only for this invocation. The test passes a fresh Context directly, checks isolation between stores and contexts, and rejects non-private access and oversize values. There is no persistent settings service or Android UI.
+
+### Reproduce the offline stock method review
+
+Use JDK 21 javap on PATH and Python 3. Run
+`python stock_abi.py APK_DIRECTORY DEPENDENCY_DIRECTORY` from this directory.
+Supply the two previously verified Keiyoushi 1.6.2 APKs named in stock-inputs.sha256.
+The script checks exact file hashes before parsing. It never loads the APK as JVM code.
+Supply these Maven Central JARs under their standard filenames in DEPENDENCY_DIRECTORY.
+
+- org.jsoup:jsoup:1.22.2
+- org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0
+- org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.11.0
+- org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.11.0
+- org.jetbrains.kotlinx:kotlinx-serialization-json-okio-jvm:1.11.0
+- com.squareup.okhttp3:okhttp-jvm:5.4.0
+- com.squareup.okio:okio-jvm:3.17.0
+
+Also extract classes.jar as preference-1.2.1.jar from Google Maven
+androidx.preference:preference:1.2.1 (AAR SHA-256
+40ca8adfdb7effb61facb39bd9ca2e2f3a40d106743b0cd6dc9e21e8bedd4f85).
+This is a candidate API comparison, not identification of the original AndroidX build.
+The remaining versions follow the Keiyoushi catalog reviewed in docs/NATIVE-EXTENSION-WORKER.md
+and the OkHttp JVM POM. The published POMs declare MIT for jsoup and Apache-2.0
+for the other candidates. No dependency is shipped by this audit. Before redistribution
+review transitives, corresponding sources, licenses, notices and update policy.
+
+For these fixed inputs the audit matches public name and JVM descriptor for 139/139
+Pepper&Carrot and 133/133 xkcd external method references in the five selected families.
+The parent lookup covers the observed single-parent chains only. It does not check
+fields, invoke kind, reflective access, reachability, class initialization, transitive
+linkage or runtime behavior. Host lines include AndroidX requirements even when the
+upstream signature matches. This tool cannot grant execution or replace verification.

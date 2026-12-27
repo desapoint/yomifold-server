@@ -251,3 +251,27 @@ Static comparison at [Keiyoushi b7e8d35](https://github.com/keiyoushi/extensions
 Reviewed Suwayomi-Server at c10e0a66367bf4053de972d4f55dfeaa27f5ac41. AndroidCompat includes Apache-2.0 Android declarations, but JavaSharedPreferences.kt is MPL-2.0 and uses PropertiesSettings. JsonSharedPreferences also introduces backing storage. The MPL-2.0 server NetworkHelper owns a real network client. Importing these directly would expand filesystem, network and dependency scope. No upstream implementation is copied or distributed here. The development worker implements private per-invocation preferences and one brokered GET with original code. See the prototype README for its exact scope.
 
 Keiyoushi core b7e8d357b1ede708f592bac9c6256c49302af900 uses reflective headers delegation, injected services and coroutine APIs. The released verifier accepted Pepper&Carrot 1.6.2 (DEX 94,372 bytes, 89 classes) and xkcd 1.6.2 (92,836 bytes, 83 classes). Neither is admitted by the two-class, 65,536-byte signed fixture gate. Both still need audited dependency injection, AndroidX preferences, coroutine and parser support and policy-controlled client configuration. Qualify those dependencies and conversion limits independently before admitting a reviewed revision. Never substitute a package name for signer and revision validation. Browse and reviewed library links remain unchanged.
+
+### Stock method review and runtime selection
+
+See prototypes/native-extension-worker/stock_abi.py and its README for the pinned
+offline comparison. Prefer Pepper&Carrot for initial confined qualification. It needs
+LocaleList and Base64 but avoids xkcd's additional Canvas, Bitmap and StaticLayout
+method references. Both reference Injekt, filters, source models and network services.
+A method reference alone does not establish that a browse operation executes it.
+
+* Model AndroidX switch/list preferences as bounded settings declarations. The reviewed
+  AAR depends on AppCompat, fragments and RecyclerView and is unsuitable as a headless runtime.
+* Evaluate coroutine cancellation, mutexes, deferred results and serialization with a
+  host-controlled dispatcher. Disallow free scheduling and unbounded parser input.
+* OkHttp 5 includes builder and interceptor APIs absent from the isolated facade.
+  A full library client would reintroduce transport. Keep final request admission,
+  deadlines, redirects and byte accounting in the host after any request mutation.
+  Qualify enqueue/cancel races and compression expansion before enabling these calls.
+* Restrict jsoup to in-memory parsing, without URL fetching. Audit class initialization
+  and resources in the minimal JVM before considering distribution.
+
+The DEX inputs exceed the current cap by 28,836 and 27,300 bytes respectively and
+require 87 and 81 more classes than the signed reference. File sizes alone say nothing
+about converter peak memory or CPU. Retain both limits until confined conversion-only
+measurements and boundary regressions justify a separate qualified policy.
