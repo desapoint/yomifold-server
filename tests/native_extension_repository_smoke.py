@@ -102,7 +102,7 @@ def build_apks(args, folder, *, source_fixture=False):
         source_classes = folder / "source-classes"
         source_dex = folder / "source-dex"
         source_dex.mkdir()
-        command(sys.executable, "prototypes/native-extension-worker/source_api.py", source_classes)
+        command(sys.executable, "prototypes/native-extension-worker/source_api.py", source_classes, args.android_jar.resolve())
         command(tool / "d8", "--lib", args.android_jar.resolve(), "--min-api", "26", "--output", source_dex,
                 "--classpath", folder / "tachiyomix-classes.jar", "--classpath", folder / "kotlin-stdlib-2.2.21.jar",
                 source_classes / "org/yomifold/synthetic/fixture/SyntheticSource.class",

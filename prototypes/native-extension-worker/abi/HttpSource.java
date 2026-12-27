@@ -8,6 +8,15 @@ import okhttp3.*;
 
 // Original adapter for the six protected request/parse hooks. No socket client.
 public abstract class HttpSource implements CatalogueSource, FixtureFeed.Response {
+    private eu.kanade.tachiyomi.network.NetworkHelper network;
+    protected final eu.kanade.tachiyomi.network.NetworkHelper getNetwork() {
+        if (network == null) network = new eu.kanade.tachiyomi.network.NetworkHelper();
+        return network;
+    }
+    public OkHttpClient getClient() { return getNetwork().getClient(); }
+    protected Headers.Builder headersBuilder() { return new Headers.Builder(); }
+    private final kotlin.Lazy<Headers> headers$delegate = kotlin.LazyKt.lazy(() -> headersBuilder().build());
+    public final Headers getHeaders() { return headers$delegate.getValue(); }
     public abstract String getBaseUrl();
     public int getVersionId() { return 1; }
     public long getId() { return generateId(getName(), getLang(), getVersionId()); }
