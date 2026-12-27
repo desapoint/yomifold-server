@@ -212,13 +212,38 @@ internal static class SourceWorkerSmoke
                 try { await store.LinkAsync(new(hit.Selection, "other"), default); throw new Exception("Conflict accepted."); }
                 catch (NativeExtensionFailure e) when (e.Status == 409) { }
             }
+            if (store.SourceSeries(1, "Alpha").Items.Count != 2)
+                throw new Exception("Linked source listing lost a source.");
+            // Separate scenario, retaining the verified package and both original works.
+            cmd.CommandText = "SELECT COUNT(*) FROM extension_work_link WHERE work_id='work' AND package_sha256=$hash";
+            if ((long)cmd.ExecuteScalar()! != 2) throw new Exception("Missing signed associations.");
+            cmd.CommandText = "DELETE FROM extension_work_link";
+            cmd.ExecuteNonQuery();
+            var first = (await store.BrowseAsync(new(source, "popular", 1, ""), default)).Hits.Single();
+            try { await store.AddSeriesAsync(new(first.Selection, false), default); throw new Exception("Confirmation skipped."); }
+            catch (NativeExtensionFailure e) when (e.Status == 400) { }
+            var created = await store.AddSeriesAsync(new(first.Selection, true), default);
+            try { await store.AddSeriesAsync(new(first.Selection, true), default); throw new Exception("Duplicate accepted."); }
+            catch (NativeExtensionFailure e) when (e.Status == 409) { }
+            var alternate = selections.Single(x => x.Source != source);
+            var other = (await store.BrowseAsync(new(alternate.Source, "latest", 1, ""), default)).Hits.Single();
+            try { await store.AddSeriesAsync(new(other.Selection, true), default); throw new Exception("Title collision accepted."); }
+            catch (NativeExtensionFailure e) when (e.Status == 409) { }
+            if (store.Review(new(other.Selection, title)).Single() != created ||
+                await store.LinkAsync(new(other.Selection, created.WorkId), default) != "Added")
+                throw new Exception("Missing new series in reviewed targets.");
+            var saved = store.SourceSeries(1, title).Items;
+            if (saved.Count != 2 || saved.Any(x => x.WorkId != created.WorkId || x.Title != title))
+                throw new Exception("New series lost a source.");
+            cmd.CommandText = "SELECT COUNT(*) FROM series_metadata";
+            if ((long)cmd.ExecuteScalar()! != 3) throw new Exception("Duplicate metadata created.");
             await File.WriteAllBytesAsync(file, apk[..^1]);
             try { await store.BrowseAsync(new(source, "popular", 1, ""), default); throw new Exception("Modified APK accepted."); }
             catch (NativeExtensionFailure e) when (e.Status == 409) { }
             try { store.Review(new(Guid.NewGuid(), "")); throw new Exception("Unknown selection accepted."); }
             catch (NativeExtensionFailure e) when (e.Status == 409) { }
-            cmd.CommandText = "SELECT COUNT(*) FROM extension_work_link WHERE work_id='work' AND package_sha256=$hash";
-            if ((long)cmd.ExecuteScalar()! != 2) throw new Exception("Missing signed associations.");
+            await store.SetEnabledAsync(false, default);
+            if (store.SourceSeries(1, null).Items.Count != 2) throw new Exception("Disabling hid saved series.");
 
         }
         finally { directory.Delete(recursive: true); }

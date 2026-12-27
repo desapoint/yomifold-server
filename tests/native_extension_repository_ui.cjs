@@ -239,7 +239,7 @@ async function setVariant(value) {
 
 // Presentation fixture only. SourceWorkerSmoke exercises the signed worker and database separately.
 async function reviewBrowser(page, button) {
-  const routes = ['/browse', '/review', '/link'];
+  const routes = ['/browse', '/review', '/link', '/series'];
   const rejected = await page.evaluate(async paths => {
     const { token } = await (await fetch('/api/csrf')).json();
     const statuses = [];
@@ -252,7 +252,7 @@ async function reviewBrowser(page, button) {
     }
     return statuses;
   }, routes);
-  assert.deepEqual(rejected, [400, 409, 400, 409, 400, 409]);
+  assert.deepEqual(rejected, [400, 409, 400, 409, 400, 409, 400, 400]);
   const sources = ['23', '-23'].map(sourceId => ({
     identity: { package: 'org.synthetic.test', sourceId, signer: 'a'.repeat(64), packageSha256: 'b'.repeat(64) },
     name: 'Synthetic', language: 'en', modes: { popular: true, latest: true, search: true }
@@ -291,7 +291,9 @@ async function reviewBrowser(page, button) {
   await region.getByText('Source unavailable').waitFor();
   await region.getByRole('button', { name: 'Review' }).click();
   assert(await button('Link to series').isDisabled());
-  await page.getByRole('radio', { name: /Alpha/ }).check();
+  await page.getByRole('radio', { name: /Add new series/ }).check();
+  assert(await button('Add to library').isEnabled());
+  await page.getByRole('radio', { name: /^Alpha/ }).check();
   await button('Link to series').click();
   await region.getByText('Linked to Alpha').waitFor();
   assert.deepEqual(linked, { selection: 'retained', workId: 'work' });

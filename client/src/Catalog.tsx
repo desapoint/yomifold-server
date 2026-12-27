@@ -13,6 +13,7 @@ import { usePersistentToast, useToast } from './Toast';
 import { ActionLink, Button, PageHeader, SectionHeader, WorkspaceLoading, WorkspacePanel } from './ui';
 import { navigate } from './navigation';
 
+const SourceSeries = lazy(() => import('./SourceSeries').then(module => ({ default: module.SourceSeries })));
 const Collections = lazy(() => import('./Collections').then(module => ({ default: module.Collections })));
 const LibrarySettings = lazy(() => import('./LibrarySettings').then(module => ({ default: module.LibrarySettings })));
 const ToolsHub = lazy(() => import('./ToolsHub').then(module => ({ default: module.ToolsHub })));
@@ -35,6 +36,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   usePersistentToast('library-folders', 'error', rootsStatus === 'ready' ? null : rootsStatus && 'Could not load library folders. Retrying…',
     rootsStatus === 'failed' && !serverUnavailable);
 
+  const [sourceLibrary, setSourceLibrary] = useState(false);
   const catalogView = view === 'library' || view === 'import';
   const visibleRoots = catalogView ? roots?.filter(root => root.kind === view || root.kind === 'both') : [];
   const selected = intakeSeries ? visibleRoots?.find(root => root.id === intakeSeries.rootId)
@@ -168,6 +170,11 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   return (
     <section className="workspace-page" aria-labelledby="catalog-heading">
       <PageHeader id="catalog-heading" section={section} title={title} />
+      {view === 'library' && <div className="grid gap-3">
+        <Button variant="secondary" className="justify-self-start" aria-expanded={sourceLibrary}
+          onClick={() => setSourceLibrary(open => !open)}>{sourceLibrary ? 'Hide source series' : 'Source series'}</Button>
+        {sourceLibrary && <WorkspacePanel loading="Loading source series."><SourceSeries /></WorkspacePanel>}
+      </div>}
       {!roots && !rootsStatus && !serverUnavailable && <p role="status">Loading library folders…</p>}
       {roots && intakeSeries && !selected && <div className="action-row">
         <p className="m-0">This Import folder is unavailable.</p><ActionLink variant="secondary" href="/intake">Back to Import</ActionLink>
