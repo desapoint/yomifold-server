@@ -34,6 +34,9 @@ public final class SourceCheck implements Continuation<MangasPage> {
         }
         boolean suspended = returned == kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED();
         if (suspended != (mode != 1)) throw new SecurityException();
+        System.out.write(1);
+        System.out.write(0);
+        System.out.flush();
         byte[] reply = new byte[32];
         try {
             new java.io.DataInputStream(input).readFully(reply);

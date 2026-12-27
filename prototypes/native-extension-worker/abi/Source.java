@@ -3,7 +3,7 @@ package eu.kanade.tachiyomi.source;
 import eu.kanade.tachiyomi.source.model.*;
 import kotlin.coroutines.Continuation;
 
-// Minimal JVM descriptors for immediate completion. No coroutine scheduler.
+// Minimal JVM descriptors for immediate or suspended completion. No coroutine scheduler.
 public interface Source {
     long getId();
     String getName();

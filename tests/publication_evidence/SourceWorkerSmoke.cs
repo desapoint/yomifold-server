@@ -12,8 +12,8 @@ internal static class SourceWorkerSmoke
         var apk = await File.ReadAllBytesAsync("fixtures/v1.apk");
         if (apk.Length is 0 or > 65536 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
             throw new Exception("Wrong test revision");
-        Task<string> RunChild(byte[] bytes, params string[] args) => Launch(bytes, CancellationToken.None, args);
-        async Task<string> Launch(byte[] bytes, CancellationToken cancellation, params string[] args)
+        Task<string> RunChild(byte[] bytes, params string[] args) => Launch(bytes, CancellationToken.None, null, args);
+        async Task<string> Launch(byte[] bytes, CancellationToken cancellation, DiscoveryReplySlot? reply, params string[] args)
         {
             var start = new ProcessStartInfo(Path.Combine(root, "runtime", "bin", "java.exe"))
                 { WorkingDirectory = root, UseShellExecute = false };
@@ -26,7 +26,7 @@ internal static class SourceWorkerSmoke
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timeout.CancelAfter(TimeSpan.FromSeconds(25));
             using var input = new MemoryStream(bytes, writable: false);
-            if (OperatingSystem.IsWindows()) return await WindowsVerifier.RunAsync(start, input, timeout.Token);
+            if (OperatingSystem.IsWindows()) return await WindowsVerifier.RunAsync(start, input, timeout.Token, reply);
             if (!OperatingSystem.IsLinux() ||
                 File.ReadLines("/proc/self/status").First(line => line.StartsWith("Uid:"))
                     .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Skip(1).Any(id => id == "0"))
@@ -40,10 +40,13 @@ internal static class SourceWorkerSmoke
             using var child = Process.Start(start)!;
             try
             {
-                var stdout = NativeExtensionVerifier.ReadBounded(child.StandardOutput, timeout.Token);
+                var stdout = reply is null ? NativeExtensionVerifier.ReadBounded(child.StandardOutput, timeout.Token) : null;
                 var stderr = NativeExtensionVerifier.ReadBounded(child.StandardError, timeout.Token);
                 await input.CopyToAsync(child.StandardInput.BaseStream, timeout.Token);
+                if (reply is not null)
+                    await reply.ExchangeAsync(child.StandardOutput.BaseStream, child.StandardInput.BaseStream, timeout.Token);
                 child.StandardInput.Close();
+                stdout ??= NativeExtensionVerifier.ReadBounded(child.StandardOutput, timeout.Token);
                 await Task.WhenAll(stdout, stderr, child.WaitForExitAsync(timeout.Token));
                 if (child.ExitCode != 0)
                 {
@@ -74,13 +77,13 @@ internal static class SourceWorkerSmoke
             throw new Exception("Signed source verification failed.");
         var source = new DiscoverySource("org.yomifold.synthetic.fixture", signer, "712345678901234567", revision);
         var second = source with { SourceId = "-" + source.SourceId };
-        byte[] title = await DiscoveryBrokerSmoke.Run(source);
-        string text = System.Text.Encoding.ASCII.GetString(title);
-        var otherTitle = await DiscoveryBrokerSmoke.Run(second, text);
-        if (title.Length != 32 || !title.SequenceEqual(otherTitle)) throw new Exception("Invalid broker response.");
-        byte[] frame = Frame(source, new(DiscoveryMode.Latest, 1), title, sourceApk);
+        await DiscoveryBrokerSmoke.Run(source);
+        await DiscoveryBrokerSmoke.CheckSlot();
+        string text = Guid.NewGuid().ToString("N");
+        byte[] title = System.Text.Encoding.ASCII.GetBytes(text);
+        byte[] frame = Frame(source, new(DiscoveryMode.Latest, 1), sourceApk, title);
         foreach (byte[] invalid in new byte[][] {
-            Frame(source, new(DiscoveryMode.Latest, 1), title, sourceApk[..^1]),
+            Frame(source, new(DiscoveryMode.Latest, 1), sourceApk[..^1], title),
             frame[..^1], [.. frame, 0], [.. frame[..^1], (byte)'z'] })
         {
             try
@@ -93,9 +96,10 @@ internal static class SourceWorkerSmoke
 
         var transport = new SignedTransport(async (selected, query, token) =>
         {
-            var body = selected == source ? title : selected == second ? otherTitle : throw new Exception();
-            byte[] request = Frame(selected, query, body, sourceApk);
-            var response = await Launch(request, token, "DexProbe", "converter.jar", "source");
+            if (selected != source && selected != second) throw new Exception();
+            byte[] request = Frame(selected, query, sourceApk);
+            var slot = new DiscoveryReplySlot(ct => DiscoveryBrokerSmoke.Run(selected, text, ct, operation: query));
+            var response = await Launch(request, token, slot, "DexProbe", "converter.jar", "source");
             if (response == selected.SourceId + "|empty") return new DiscoveryPage([], false);
             var fields = response.Split('|');
             if (fields.Length != 3 || fields[0] != selected.SourceId || fields[1] != "/series/a" || fields[2] != text)
@@ -137,11 +141,11 @@ internal static class SourceWorkerSmoke
             Offline == source ? throw new IOException("Synthetic outage") : fetch(source, query, token);
     }
 
-    private static byte[] Frame(DiscoverySource source, DiscoveryQuery query, byte[] reply, byte[] apk)
+    private static byte[] Frame(DiscoverySource source, DiscoveryQuery query, byte[] apk, byte[]? reply = null)
     {
         byte[] text = System.Text.Encoding.UTF8.GetBytes(query.Text);
-        if (text.Length > 64 || reply.Length != 32 || apk.Length > 65536) throw new ArgumentException();
-        var frame = new byte[16 + text.Length + reply.Length + apk.Length];
+        if (text.Length > 64 || reply is { Length: not 32 } || apk.Length > 65536) throw new ArgumentException();
+        var frame = new byte[16 + text.Length + (reply?.Length ?? 0) + apk.Length];
         System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(frame,
             long.Parse(source.SourceId, System.Globalization.CultureInfo.InvariantCulture));
         frame[8] = query.Mode switch { DiscoveryMode.Popular => 1, DiscoveryMode.Latest => 2,
@@ -151,7 +155,7 @@ internal static class SourceWorkerSmoke
         text.CopyTo(frame, 12);
         System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(12 + text.Length), apk.Length);
         apk.CopyTo(frame, 16 + text.Length);
-        reply.CopyTo(frame, 16 + text.Length + apk.Length);
+        reply?.CopyTo(frame, 16 + text.Length + apk.Length);
         return frame;
     }
 

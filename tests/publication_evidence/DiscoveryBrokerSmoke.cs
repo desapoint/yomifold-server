@@ -17,9 +17,31 @@ internal static class DiscoveryBrokerSmoke
         throw new Exception("Expected source request rejection.");
     }
 
-    internal static async Task<byte[]> Run(DiscoverySource? verified = null, string? sharedTitle = null)
+    internal static async Task CheckSlot()
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        int calls = 0;
+        DiscoveryReplySlot Slot(int size) => new(_ => { calls++; return Task.FromResult(new byte[size]); });
+        Task Exchange(DiscoveryReplySlot slot, byte[] message, CancellationToken token = default) =>
+            slot.ExchangeAsync(new MemoryStream(message), Stream.Null, token);
+
+        await Reject<EndOfStreamException>(() => Exchange(Slot(1), [1]));
+        await Reject<InvalidDataException>(() => Exchange(Slot(1), [2, 0]));
+        await Reject<InvalidDataException>(() => Exchange(Slot(1), [1, 1]));
+        await Reject<OperationCanceledException>(() => Exchange(Slot(1), [1, 0], new CancellationToken(true)));
+        if (calls != 0) throw new Exception("Unapproved request reached broker.");
+        var valid = Slot(131072);
+        await Exchange(valid, [1, 0]);
+        await Reject<InvalidOperationException>(() => Exchange(valid, [1, 0]));
+        if (calls != 1) throw new Exception("Slot replay reached broker.");
+        await Reject<InvalidDataException>(() => Exchange(Slot(0), [1, 0]));
+        await Reject<InvalidDataException>(() => Exchange(Slot(131073), [1, 0]));
+    }
+
+    internal static async Task<byte[]> Run(DiscoverySource? verified = null, string? sharedTitle = null,
+        CancellationToken cancellation = default, DiscoveryQuery? operation = null)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(25));
         var token = deadline.Token;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -48,22 +70,31 @@ internal static class DiscoveryBrokerSmoke
         string title = sharedTitle ?? Guid.NewGuid().ToString("N");
         byte[]? received = null;
         var transport = Create("Development");
-        var paths = new[] { "search?q=one", "next", "large", "redirect" };
+        string[] paths = operation is null ? ["search?q=one", "next", "large", "redirect"] :
+            [operation.Mode switch {
+                DiscoveryMode.Popular => $"popular?page={operation.Page}",
+                DiscoveryMode.Latest => $"latest?page={operation.Page}",
+                DiscoveryMode.Search => $"search?page={operation.Page}&q={Uri.EscapeDataString(operation.Text)}",
+                _ => throw new ArgumentException()
+            }];
         var plan = paths.Select(x => new Uri(origin, x)).ToArray();
         using var broker = new DiscoveryRequestBroker(transport, source, origin, plan, token);
-        using var production = new DiscoveryRequestBroker(Create("Production"), source, origin, plan, token);
-        await Reject<NativeExtensionFailure>(() => production.ReadAsync(source, 0));
-        await Reject<InvalidOperationException>(() => broker.ReadAsync(source with { SourceId = "2" }, 0));
-        await Reject<InvalidOperationException>(() => broker.ReadAsync(source with { PackageSha256 = new string('c', 64) }, 0));
-        await Reject<InvalidOperationException>(() => broker.ReadAsync(source, 1));
-        foreach (var invalid in new[] { "https://other.invalid/", "http://127.0.0.1/", origin + "item#fragment",
-                     origin.AbsoluteUri.Replace("https://", "https://user@") })
+        if (operation is null)
         {
-            try { using var bad = new DiscoveryRequestBroker(transport, source, origin, [new Uri(invalid)], token); }
-            catch (ArgumentException) { continue; }
-            throw new Exception("Invalid destination accepted.");
+            using var production = new DiscoveryRequestBroker(Create("Production"), source, origin, plan, token);
+            await Reject<NativeExtensionFailure>(() => production.ReadAsync(source, 0));
+            await Reject<InvalidOperationException>(() => broker.ReadAsync(source with { SourceId = "2" }, 0));
+            await Reject<InvalidOperationException>(() => broker.ReadAsync(source with { PackageSha256 = new string('c', 64) }, 0));
+            await Reject<InvalidOperationException>(() => broker.ReadAsync(source, 1));
+            foreach (var invalid in new[] { "https://other.invalid/", "http://127.0.0.1/", origin + "item#fragment",
+                         origin.AbsoluteUri.Replace("https://", "https://user@") })
+            {
+                try { using var bad = new DiscoveryRequestBroker(transport, source, origin, [new Uri(invalid)], token); }
+                catch (ArgumentException) { continue; }
+                throw new Exception("Invalid destination accepted.");
+            }
+            if (listener.Pending()) throw new Exception("Unauthorized network activity.");
         }
-        if (listener.Pending()) throw new Exception("Unauthorized network activity.");
         plan[0] = new Uri("https://other.invalid/");
         for (int i = 0; i < paths.Length; ++i)
         {
@@ -95,6 +126,7 @@ internal static class DiscoveryBrokerSmoke
             }
             await Reject<InvalidOperationException>(() => broker.ReadAsync(source, i));
         }
+        if (operation is not null) return received ?? throw new Exception("No broker reply.");
         await Reject<InvalidOperationException>(() => broker.ReadAsync(source, 4));
         deadline.Cancel();
         await Reject<OperationCanceledException>(() => broker.ReadAsync(source, 4));

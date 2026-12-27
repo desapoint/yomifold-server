@@ -109,7 +109,8 @@ internal static class WindowsVerifier
         }
     }
 
-    internal static async Task<string> RunAsync(ProcessStartInfo start, Stream apk, CancellationToken token)
+    internal static async Task<string> RunAsync(ProcessStartInfo start, Stream apk, CancellationToken token,
+        DiscoveryReplySlot? reply = null)
     {
         var name = "Yomifold.Verify." + Guid.NewGuid().ToString("N");
         var hr = CreateAppContainerProfile(name, name, "Temporary APK signature check", 0, 0, out var sid);
@@ -138,7 +139,7 @@ internal static class WindowsVerifier
                 Require(cp >= 0 && cp + 1 < start.ArgumentList.Count && !root.Contains(';'));
                 start.ArgumentList[cp + 1] = root + Path.PathSeparator + Path.Combine(root, "apksig.jar");
                 token.ThrowIfCancellationRequested();
-                return await RunIsolatedAsync(start, sid, apk, token);
+                return await RunIsolatedAsync(start, sid, apk, token, reply);
             }
             finally { directory.Delete(recursive: true); }
         }
@@ -167,7 +168,8 @@ internal static class WindowsVerifier
         }
     }
 
-    private static async Task<string> RunIsolatedAsync(ProcessStartInfo start, nint sid, Stream apk, CancellationToken token)
+    private static async Task<string> RunIsolatedAsync(ProcessStartInfo start, nint sid, Stream apk, CancellationToken token,
+        DiscoveryReplySlot? reply = null)
     {
         using var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
         using var output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
@@ -187,10 +189,12 @@ internal static class WindowsVerifier
             using var kill = token.Register(() => TerminateProcess(child.Process, 1));
             using var stdout = new StreamReader(output);
             using var stderr = new StreamReader(error);
-            var digest = NativeExtensionVerifier.ReadBounded(stdout, token);
+            var digest = reply is null ? NativeExtensionVerifier.ReadBounded(stdout, token) : null;
             var diagnostic = NativeExtensionVerifier.ReadBounded(stderr, token);
             await apk.CopyToAsync(input, token);
+            if (reply is not null) await reply.ExchangeAsync(output, input, token);
             input.Close();
+            digest ??= NativeExtensionVerifier.ReadBounded(stdout, token);
             await Task.WhenAll(digest, diagnostic, worker.WaitForExitAsync(token));
             if (worker.ExitCode != 0) throw new NativeExtensionFailure(400, $"Private verifier rejected the package ({worker.ExitCode}).");
             return await digest;
