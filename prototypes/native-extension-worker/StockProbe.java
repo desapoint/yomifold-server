@@ -124,7 +124,7 @@ public final class StockProbe extends ClassLoader {
             throw new SecurityException("Wrong source identity");
         sourceLoader.loadClass("fixture.StockCheck").getMethod("check", Object.class, InputStream.class)
                 .invoke(null, instance, input);
-        System.out.println("OK");
+        System.out.print("OK");
     }
 
     private static String hash(byte[] data) throws Exception {

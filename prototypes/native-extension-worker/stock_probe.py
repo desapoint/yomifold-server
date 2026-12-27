@@ -2,7 +2,6 @@
 import argparse
 import os
 from pathlib import Path
-import resource
 import shutil
 import struct
 import subprocess
@@ -104,7 +103,7 @@ def probe(stage, body, negative=None):
                             "truncated": b"Incomplete reply"}[negative]
                 if code == 0 or result or expected not in error:
                     raise ValueError("Missing rejection", negative, error[:600])
-            elif result != b"OK\n" or error or code:
+            elif result != b"OK" or error or code:
                 raise ValueError("Discovery failed", error[:800])
         finally:
             if child.poll() is None:
@@ -126,7 +125,13 @@ def main():
         fetch(args.inputs, pins)
         shutil.copytree(args.stage, args.prepare)
         prepare(args.prepare, args.inputs, args.javac, pins)
+        # WindowsVerifier owns AppContainer process creation and pipe bounds.
+        # Supply a fixed offline transcript and require the exact slot acknowledgments.
+        (args.inputs / "replies.bin").write_bytes(b"".join(struct.pack(">H", len(r)) + r for r in REPLIES))
         return
+    if os.name != "posix":
+        raise SystemExit("Use the hosted WindowsVerifier AppContainer test")
+    import resource
     if os.geteuid() == 0:
         raise PermissionError("Run unprivileged")
     stage = args.stage

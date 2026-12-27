@@ -170,3 +170,5 @@ engines or challenge-solving browser are provided. The response transcript uses
 identity encoding. The host chooses the user agent and refuses access challenges.
 See stock-inputs.sha256 and source_api.py for digests. These tests grant no
 redistribution approval for the runtime or dependencies.
+
+On Windows the same preparation step also writes the six generated length-prefixed replies to stock-inputs/replies.bin. The hosted --dex-probe test uses WindowsVerifier to check both signer cases and launch the pinned package inside AppContainer. It requires the exact six slot acknowledgments and success marker. This offline check grants no live HTTP access.

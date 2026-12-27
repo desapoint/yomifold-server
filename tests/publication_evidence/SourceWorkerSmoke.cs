@@ -132,6 +132,39 @@ internal static class SourceWorkerSmoke
         transport.Offline = null;
         await Review(selections, service, sourceApk, text);
         Console.WriteLine("Passed signed factory discovery, source outage and SQLite reviewed association.");
+        if (OperatingSystem.IsWindows())
+        {
+            root = Path.GetFullPath("stock-stage");
+            await CheckStockPackage(RunChild);
+        }
+    }
+
+    private static async Task CheckStockPackage(Func<byte[], string[], Task<string>> run)
+    {
+        const string signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
+        const string digest = "9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7";
+        const string package = "eu.kanade.tachiyomi.extension.all.peppercarrot";
+        var apk = await File.ReadAllBytesAsync("stock-inputs/tachiyomi-all.peppercarrot-v1.6.2.apk");
+        if (apk.Length != 109903 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
+            throw new Exception("Unreviewed stock APK");
+        try
+        {
+            await run(apk, ["VerifyPackage", new string('0', 64), package, "106002", "1.6.2"]);
+            throw new Exception("Wrong signer accepted");
+        }
+        catch (NativeExtensionFailure e) when (e.Status == 400) { }
+        if (await run(apk, ["VerifyPackage", signer, package, "106002", "1.6.2"]) != digest)
+            throw new Exception("Stock signer verification failed");
+
+        var replies = await File.ReadAllBytesAsync("stock-inputs/replies.bin");
+        if (replies.Length is 0 or > 4096) throw new Exception("Invalid offline transcript");
+        var frame = new byte[4 + apk.Length + replies.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(frame, apk.Length);
+        apk.CopyTo(frame, 4);
+        replies.CopyTo(frame, 4 + apk.Length);
+        if (await run(frame, ["StockProbe"]) != "\u0001\u0002\u0003\u0004\u0005\u0006OK")
+            throw new Exception("Unexpected stock request sequence or result");
+        Console.WriteLine("AppContainer passed stock Popular, language filtering and details offline.");
     }
 
     private sealed class SignedTransport(Func<DiscoverySource, DiscoveryQuery, CancellationToken, Task<DiscoveryPage>> fetch)
