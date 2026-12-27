@@ -1,0 +1,135 @@
+using System.Security.Cryptography;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace MangaOrganizer.Server;
+
+// Only an explicitly provisioned, isolated transport can supply opted-in, revision-specific approvals.
+// No registration exists in the production composition root.
+internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
+    Func<DiscoverySource, DiscoveryCapabilities?> Resolve);
+internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes);
+internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query);
+internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId);
+internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
+internal sealed record ReviewRequest(Guid Selection, string? Query);
+internal sealed record LinkRequest(Guid Selection, string? WorkId);
+internal sealed record WorkChoice(string WorkId, string Title);
+
+internal sealed partial class NativeExtensionStore
+{
+    private readonly MemoryCache selections = new(new MemoryCacheOptions { SizeLimit = 2400 });
+
+    private IEnumerable<BrowseOption> Options(NativeStoredExtension package)
+    {
+        if (discovery == null || package.State != Stored) yield break;
+        foreach (var source in package.Sources)
+        {
+            var key = new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256);
+            if (discovery.Resolve(key) is { } modes)
+                yield return new(key, source.Name, source.Language, modes);
+        }
+    }
+
+    private BrowseOption RequireOption(DiscoverySource? identity, bool verifyFile = false)
+    {
+        RequireEnabled();
+        if (discovery != null && identity?.Package is { Length: > 0 and <= 255 })
+        {
+            using var db = Open();
+            if (FindInstalled(db, identity.Package) is { } current &&
+                Options(current).FirstOrDefault(x => x.Identity == identity) is { } option)
+            {
+                if (!verifyFile) return option;
+                var path = ArtifactPath(current.Sha256);
+                UpgradeBackup.RequireOrdinaryPath(artifacts);
+                UpgradeBackup.RequireOrdinaryPath(path);
+                using var file = File.OpenRead(path);
+                if (file.Length <= 50 * 1024 * 1024 &&
+                    Convert.ToHexStringLower(SHA256.HashData(file)) == identity.PackageSha256)
+                    return option;
+            }
+        }
+        throw new NativeExtensionFailure(409, "Source unavailable or changed. Refresh the extension list.");
+    }
+
+    internal async Task<BrowseResponse> BrowseAsync(BrowseRequest request, CancellationToken token)
+    {
+        var option = RequireOption(request.Identity, true);
+        var mode = request.Mode switch {
+            "popular" => DiscoveryMode.Popular, "latest" => DiscoveryMode.Latest, "search" => DiscoveryMode.Search,
+            _ => throw new NativeExtensionFailure(400, "Invalid discovery mode.")
+        };
+        var query = new DiscoveryQuery(mode, request.Page, request.Query?.Trim() ?? "");
+        var enabled = new Dictionary<DiscoverySource, DiscoveryCapabilities> { [option.Identity] = option.Modes };
+        DiscoveryResult result;
+        try
+        {
+            result = await discovery!.Service.BrowseAsync(enabled, [option.Identity], query, token).SingleAsync(token);
+        }
+        catch (ArgumentException) { throw new NativeExtensionFailure(400, "Invalid discovery query."); }
+        RequireOption(option.Identity);
+        List<BrowseHit> hits = [];
+        if (result.Page != null)
+            foreach (var item in result.Page.Items)
+            {
+                var id = Guid.NewGuid();
+                if (selections.Count >= 2300) selections.Compact(0.25);
+                selections.Set(id, result.SelectItem(item.RemoteId)!, new MemoryCacheEntryOptions()
+                    .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
+                hits.Add(new(id, item.Title, item.RemoteId));
+            }
+        return new(result.Status.ToString(), result.Page?.HasNext == true, hits);
+    }
+
+    private ExtensionSelection Selection(Guid id)
+    {
+        if (selections.Get<ExtensionSelection>(id) is not { } selected)
+            throw new NativeExtensionFailure(409, "Selection expired. Search again.");
+        RequireOption(selected.Source);
+        return selected;
+    }
+
+    internal IReadOnlyList<WorkChoice> Review(ReviewRequest request)
+    {
+        Selection(request.Selection);
+        string text = request.Query?.Trim() ?? "";
+        if (text.Length > 256) throw new NativeExtensionFailure(400, "Library search is too long.");
+        using var db = Open();
+        using var command = Command(db, null, """
+            WITH titles(key,title) AS (
+                SELECT id,title FROM series_metadata
+                UNION ALL
+                SELECT DISTINCT lower(root_id)||'/'||series_key,series_title FROM library_file
+                    WHERE series_key IS NOT NULL AND series_title IS NOT NULL
+            )
+            SELECT a.work_id, min(t.title) FROM titles t JOIN catalog_work_alias a ON a.work_key=t.key
+            WHERE instr(lower(t.title),lower($text))>0 AND NOT EXISTS
+                (SELECT 1 FROM catalog_work_redirect r WHERE r.previous_id=a.work_id)
+            GROUP BY a.work_id ORDER BY min(t.title) COLLATE NOCASE,a.work_id LIMIT 30
+            """, ("$text", text));
+        using var reader = command.ExecuteReader();
+        List<WorkChoice> matches = [];
+        while (reader.Read()) matches.Add(new(reader.GetString(0), reader.GetString(1)));
+        return matches;
+    }
+
+    internal Task<string> LinkAsync(LinkRequest request, CancellationToken token) => MutateAsync(() =>
+    {
+        var selected = Selection(request.Selection);
+        if (string.IsNullOrWhiteSpace(request.WorkId)) throw new NativeExtensionFailure(400, "Choose a series.");
+        RequireOption(selected.Source, true);
+        using var db = Open();
+        using var tx = db.BeginTransaction();
+        using var target = Command(db, tx, """
+            SELECT 1 FROM catalog_work_alias a WHERE a.work_id=$id AND (
+                EXISTS (SELECT 1 FROM series_metadata WHERE id=a.work_key)
+                OR EXISTS (SELECT 1 FROM library_file WHERE lower(root_id)||'/'||series_key=a.work_key))
+            """, ("$id", request.WorkId));
+        if (target.ExecuteScalar() == null) throw new NativeExtensionFailure(409, "Series unavailable.");
+        var linked = ExtensionWorkLinks.Attach(tx, request.WorkId, selected);
+        if (linked.Outcome is not (WorkLinkOutcome.Added or WorkLinkOutcome.AlreadyLinked) || linked.WorkId != request.WorkId)
+            throw new NativeExtensionFailure(409, "Series or source changed, or this entry is already linked elsewhere.");
+        tx.Commit();
+        return Task.FromResult(linked.Outcome.ToString());
+    }, token);
+}
