@@ -207,3 +207,9 @@ This supersedes the source-only rollout described above. Continue to service the
 ## Reviewed discovery selections
 
 A discovery request identifies the exact installed APK digest alongside package, signer and source ID. Retain successful results server-side and select only an exact opaque item ID from that page. Revalidate the installation in the canonical work transaction. A changed package requires a fresh search and review. The link identity remains stable across updates and the original provenance stays intact. This internal contract grants no execution or external API access. No background network calls are introduced.
+
+## Dynamic class containment probe
+
+The qualification jobs compile an original, benign Java fixture into a separate copy of the runtime. The launcher defines only those fixed class bytes in a child loader after Linux lockdown or inside the Windows AppContainer. A control must read and open a synthetic server file for writing and reach a live loopback listener. The isolated run must deny all three and still return its result. Nothing from this probe is added to the release stage.
+
+On Linux, JDK 21 can fail socket initialization with EPERM before connect. Preloading NioSocketImpl in the local WSL experiment instead caused isolation setup to reject the process. Do not relax descriptor checks or allow sockets. A future source transport must broker requests through bounded pipes, without giving source code access to a network stack. This probe does not establish DEX conversion safety, compatibility with the Android ABI, complete host data isolation or resistance to malicious bytecode. Separate qualification remains mandatory before enabling any extension runtime.

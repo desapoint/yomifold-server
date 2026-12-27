@@ -39,6 +39,35 @@ if image:
     sys.exit(0)
 
 
+def check_dynamic_fixture():
+    # Run only in the separate test copy. The production stage has no probe classes.
+    import select
+    with tempfile.TemporaryDirectory() as folder, socket.socket() as listener:
+        secret = Path(folder) / "server-private"
+        secret.write_text("synthetic")
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(2)
+        probe = command[:command.index("VerifyPackage")] + [
+            "WindowsProbe", str(secret), str(listener.getsockname()[1])]
+        for mode, expected in [("control", b"read=true,write=true,connect=true"),
+                               ("linux-isolated", b"read=false,write=false,connect=false")]:
+            result = subprocess.run(probe + [mode], cwd=root, env=environment,
+                                    input=b"", capture_output=True, timeout=25)
+            assert result.returncode == 0 and result.stdout == expected, (mode, result)
+            if mode == "control":
+                listener.accept()[0].close()
+            else:
+                assert not select.select([listener], [], [], 0)[0]
+            assert secret.read_text() == "synthetic"
+    print("Dynamically loaded fixture denied server file and loopback access.")
+
+
+if "--probe" in sys.argv:
+    check_dynamic_fixture()
+    sys.exit(0)
+
+
 def check_limits():
     # Keep stdin empty until the child has applied all limits.
     with subprocess.Popen(command, cwd=root, env=environment, stdin=subprocess.PIPE,
