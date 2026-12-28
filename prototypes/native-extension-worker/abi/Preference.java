@@ -3,6 +3,14 @@ package androidx.preference;
 import android.content.Context;
 
 public class Preference {
+    public interface OnPreferenceChangeListener {
+        boolean onPreferenceChange(Preference preference, Object value);
+    }
+    private OnPreferenceChangeListener listener;
+    public final void setOnPreferenceChangeListener(OnPreferenceChangeListener value) { listener = value; }
+    public final boolean callChangeListener(Object value) {
+        return listener == null || listener.onPreferenceChange(this, value);
+    }
     private final Context context;
     private String key, title, summary;
     private Object defaultValue;
@@ -22,5 +30,10 @@ public class Preference {
     private static String bounded(CharSequence value, int limit) {
         if (!(value instanceof String) || value.length() > limit) throw new IllegalArgumentException();
         return (String)value;
+    }
+    static CharSequence[] checkedEntries(CharSequence[] source) {
+        if (source.length > 256) throw new IllegalArgumentException();
+        for (CharSequence s : source) if (!(s instanceof String) || s.length() > 256) throw new IllegalArgumentException();
+        return source.clone();
     }
 }

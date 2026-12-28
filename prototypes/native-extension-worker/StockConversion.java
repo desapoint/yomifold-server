@@ -20,10 +20,11 @@ public final class StockConversion extends ByteArrayOutputStream implements DexE
     }
 
 
-    private static final int LIMIT = 192 * 1024;
+    private final int limit;
+    private StockConversion(int limit) { this.limit = limit; }
 
     private void checkSpace(int len) {
-        if (len < 0 || len > LIMIT - size()) throw new IllegalArgumentException("Conversion budget");
+        if (len < 0 || len > limit - size()) throw new IllegalArgumentException("Conversion budget");
     }
 
     @Override public void write(int value) {
@@ -37,15 +38,6 @@ public final class StockConversion extends ByteArrayOutputStream implements DexE
     }
 
     public static Map<String, byte[]> convert(byte[] dex) throws Exception {
-        var sink = new StockConversion();
-        try {
-            sink.write(new byte[LIMIT + 1], 0, LIMIT + 1);
-            throw new AssertionError("Missing conversion bound");
-        } catch (IllegalArgumentException denied) { }
-        Dex2jar.from(new Constructors(MultiDexFileReader.open(dex))).withExceptionHandler(sink)
-            .dontSanitizeNames(true).skipDebug(true).computeFrames(true).doTranslate(sink);
-        if (sink.size() == 0) throw new IOException();
-        var in = new DataInputStream(new ByteArrayInputStream(sink.toByteArray()));
         var approved = new HashSet<>(List.of(
                 "a", "a0", "a1", "a2", "b", "b0", "b1", "b2", "c", "c0", "c1", "c2",
                 "d", "d0", "d1", "d2", "e", "e0", "e1", "e2", "f", "f0", "f1", "f2",
@@ -55,6 +47,28 @@ public final class StockConversion extends ByteArrayOutputStream implements DexE
                 "q0", "q1", "r", "r0", "r1", "s", "s0", "s1", "t", "t0", "t1", "u",
                 "u0", "u1", "v", "v0", "v1", "w", "w0", "w1", "x", "x0", "x1", "y",
                 "y0", "y1", "z", "z0", "z1"));
+        return translate(dex, approved, 192 * 1024);
+    }
+
+    // Offline qualification only. No command in the packaged worker dispatches here.
+    public static Map<String, byte[]> factory(byte[] dex, Set<String> inventory) throws Exception {
+        if (dex.length != 164560 || inventory.size() != 186 ||
+                !HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(dex))
+                        .equals("1d6ba044c94a8b398a0e7c33b595c64e85e5177d9ab290550b5ff8afd3480ea9"))
+            throw new SecurityException();
+        return translate(dex, new HashSet<>(inventory), 384 * 1024);
+    }
+
+    private static Map<String, byte[]> translate(byte[] dex, Set<String> approved, int limit) throws Exception {
+        var sink = new StockConversion(limit);
+        try {
+            sink.write(new byte[limit + 1], 0, limit + 1);
+            throw new AssertionError("Missing conversion bound");
+        } catch (IllegalArgumentException denied) { }
+        Dex2jar.from(new Constructors(MultiDexFileReader.open(dex))).withExceptionHandler(sink)
+            .dontSanitizeNames(true).skipDebug(true).computeFrames(true).doTranslate(sink);
+        if (sink.size() == 0) throw new IOException();
+        var in = new DataInputStream(new ByteArrayInputStream(sink.toByteArray()));
         var result = new HashMap<String, byte[]>();
         while (in.available() > 0) {
             int length = in.readInt();
@@ -91,6 +105,25 @@ public final class StockConversion extends ByteArrayOutputStream implements DexE
             for (var type : file.clzs) if (type.methods != null) for (var method : type.methods) {
                 if (method.codeNode == null) continue;
                 var body = method.codeNode.stmts;
+                // R8 serializer singleton with an inlined one-reference superconstructor.
+                if (eligible.containsKey(type.className) && method.method.getName().equals("<clinit>") &&
+                    body.size() == 7 && body.get(0) instanceof TypeStmtNode make && make.op == Op.NEW_INSTANCE &&
+                    make.type.equals(type.className) && body.get(1) instanceof FieldStmtNode load &&
+                    load.op == Op.SGET_OBJECT && load.a != make.a && body.get(2) instanceof MethodStmtNode serializer &&
+                    (serializer.op == Op.INVOKE_VIRTUAL || serializer.op == Op.INVOKE_STATIC) &&
+                    serializer.method.getName().equals("serializer") && serializer.args.length == 1 &&
+                    serializer.args[0] == load.a && serializer.method.getDesc().endsWith(")Lkotlinx/serialization/KSerializer;") &&
+                    body.get(3) instanceof Stmt1RNode move && move.op == Op.MOVE_RESULT_OBJECT && move.a == load.a &&
+                    body.get(4) instanceof MethodStmtNode init && init.op == Op.INVOKE_DIRECT &&
+                    init.method.getName().equals("<init>") && init.method.getOwner().equals(type.superClass) &&
+                    init.method.getDesc().equals("(Lkotlinx/serialization/KSerializer;)V") &&
+                    Arrays.equals(init.args, new int[] { make.a, move.a }) &&
+                    body.get(5) instanceof FieldStmtNode put && put.op == Op.SPUT_OBJECT && put.a == make.a &&
+                    put.field.getOwner().equals(make.type) && put.field.getType().equals(make.type) &&
+                    body.get(6).op == Op.RETURN_VOID) {
+                    if (used.put(make.type, init.method) != null) throw new SecurityException();
+                    body.set(4,new MethodStmtNode(init.op, init.args, new Method(make.type, "<init>", init.method.getProto())));
+                }
                 for (int i = 1; i < body.size(); i++) {
                     int start = i - 1;
                     while (start > 0 && i - start <= 2 && body.get(start) instanceof ConstStmtNode) start--;

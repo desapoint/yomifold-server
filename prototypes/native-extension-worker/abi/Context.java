@@ -27,7 +27,8 @@ public class Context {
         private Map<String,Object> values = new HashMap<>();
         public synchronized String getString(String key, String fallback) {
             check(key);
-            return (String)values.getOrDefault(key, fallback);
+            String fixed = fixture.FixtureFeed.preference(key);
+            return fixed != null ? fixed : (String)values.getOrDefault(key, fallback);
         }
         public synchronized boolean getBoolean(String key, boolean fallback) {
             check(key);
@@ -36,6 +37,15 @@ public class Context {
         public synchronized long getLong(String key, long fallback) {
             check(key);
             return (Long)values.getOrDefault(key, fallback);
+        }
+        public synchronized boolean contains(String key) { check(key); return values.containsKey(key); }
+        public synchronized java.util.Set<String> getStringSet(String key, java.util.Set<String> fallback) {
+            check(key);
+            String fixed = fixture.FixtureFeed.preference(key);
+            if (fixed != null) return java.util.Collections.singleton(fixed);
+            // This ABI has no set writer. Never silently reinterpret another type.
+            if (values.containsKey(key)) throw new ClassCastException();
+            return fallback;
         }
         public Editor edit() { return new Changes(this); }
         synchronized void apply(Map<String,Object> changes) {
@@ -66,6 +76,7 @@ public class Context {
             if (value != null && value.length() > fixture.FixtureFeed.preferenceLimit()) throw new IllegalArgumentException();
             return put(key,value);
         }
+        public SharedPreferences.Editor remove(String key) { return put(key, null); }
         public SharedPreferences.Editor putLong(String key, long value) { return put(key,value); }
         public SharedPreferences.Editor putBoolean(String key, boolean value) { return put(key,value); }
         public synchronized void apply() { store.apply(changes); changes.clear(); }
