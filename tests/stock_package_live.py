@@ -42,6 +42,18 @@ def exercise(client, password):
     assert result["status"] == "Success", result["status"]
     assert [(h["remoteId"], h["title"], h["linked"]) for h in result["hits"]] == [
         ("en", "Pepper&Carrot", False), ("fr", "Pepper&Carrot (FR)", False)]
+    english, french = result["hits"]
+    assert english["language"] == "en" and french["language"] == "fr"
+    review = {"selection": english["selection"], "confirmNew": True,
+              "edited": {"title": english["title"], "kind": "manga", "summary": "Owner-reviewed metadata"}}
+    created = client.write("/series", review)
+    client.write("/series", review, status=409)
+    matches = client.write("/review", {"selection": french["selection"], "query": english["title"]})
+    assert [m["workId"] for m in matches] == [created["workId"]]
+    link = {"selection": french["selection"], "workId": created["workId"]}
+    client.write("/link", link)
+    client.write("/link", link)
+    assert len(client.state("/series")["items"]) == 2
     client.write("/settings", {"enabled": False})
     assert not client.state("/sources")["sources"]
     client.write("/browse", request, status=403)

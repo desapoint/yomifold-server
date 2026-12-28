@@ -11,6 +11,13 @@ internal sealed partial class LibraryStore
 {
     private sealed record LibraryMatchInput(string LocalKey, string Title, CatalogMetadataMatch[] Evidence, bool LocalEvidencePending);
 
+    // Reuse Import ranking without inventing local file evidence for a remote selection.
+    internal static LibraryMatchCandidate[] SourceLibraryMatches(SqliteConnection database, SqliteTransaction transaction, string title)
+    {
+        var index = ReadPageLibraryMatchIndex(database, transaction, [new LibraryMatchInput("", title, [], false)]);
+        return ResolveLibraryMatches(index, null, title, [], false);
+    }
+
     private sealed class LibraryMatchIndex
     {
         internal readonly Dictionary<string, AssociationSeries> Works = new(StringComparer.Ordinal);

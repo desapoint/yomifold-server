@@ -273,7 +273,7 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
       </aside>
       <main className="min-w-0 px-[clamp(1rem,3vw,3rem)] pt-[clamp(1.5rem,4vw,3rem)]
         pb-[calc(6rem+env(safe-area-inset-bottom))] wrap-anywhere desktop:pb-10">
-        {view.id === 'browse' ? <Browse /> : <Catalog view={view.id} title={view.title} section={view.section} onSignedOut={onSignedOut} series={series}
+        {view.id === 'browse' ? <Browse onSignedOut={onSignedOut} /> : <Catalog view={view.id} title={view.title} section={view.section} onSignedOut={onSignedOut} series={series}
           intakeSeries={intakeSeries} tools={tools} serverUnavailable={serverUnavailable}>
           {view.id === 'settings' && <SettingsDetails appearance={appearance} appearanceSaving={appearanceSaving}
             onAppearanceChange={onAppearanceChange} serverId={serverId} onSignedOut={onSignedOut} />}

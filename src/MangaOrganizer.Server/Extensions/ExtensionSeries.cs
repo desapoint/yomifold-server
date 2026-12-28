@@ -11,10 +11,27 @@ internal sealed partial class NativeExtensionStore
         var hit = Selection(request.Selection);
         var selected = hit.Selection;
         RequireOption(selected.Source, true);
-        var title = hit.Title.Trim();
+        SeriesMetadata? review = null;
+        if (request.Edited is { } fields)
+        {
+            if (request.IncludeMetadata || fields.Cover != null || fields.ReviewFiles != null || fields.ProviderReview != null ||
+                fields.ProviderLinks != null || fields.ReleaseBatch != null || fields.FieldReviews != null || fields.ClearMetadata ||
+                fields.Genres is { Length: > 100 } || fields.Genres?.Any(g => g?.Trim() is not { Length: > 0 and <= 100 } name ||
+                    name.Any(char.IsControl)) == true || MetadataEndpoints.ValidateFields(fields, out var valid, out var tags) != null ||
+                valid.Title.Any(char.IsControl))
+                throw new NativeExtensionFailure(400, "Review the series metadata.");
+            review = valid with { ManualTags = tags };
+            if (fields.Genres != null || fields.PublicationFacts != null)
+                review = MetadataRefreshPlan.WithEditableDetails(review, fields.Genres?.Select(g => g!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), fields.PublicationFacts);
+            review = SeriesStaff.PrepareWrite(null, review);
+            review = review with { FieldOrigins = MetadataRefreshPlan.TrackWrite(null, review) };
+        }
+        var title = review?.Title ?? hit.Title.Trim();
         var normalized = SeriesSuggestions.Normalize(title);
         if (normalized.Length == 0 || title.Length > 256)
             throw new NativeExtensionFailure(400, "Choose an existing series for this source title.");
+        var names = (review?.AlternateTitles ?? []).Append(hit.Title).Append(title)
+            .Select(SeriesSuggestions.Normalize).Where(value => value.Length != 0).ToHashSet(StringComparer.Ordinal);
         using var db = Open();
         using var tx = db.BeginTransaction();
         using var existing = Command(db, tx, """
@@ -36,7 +53,7 @@ internal sealed partial class NativeExtensionStore
             while (reader.Read())
             {
                 token.ThrowIfCancellationRequested();
-                if (SeriesSuggestions.Normalize(reader.GetString(0)) == normalized)
+                if (names.Contains(SeriesSuggestions.Normalize(reader.GetString(0))))
                     throw new NativeExtensionFailure(409, "A matching title exists. Review the library matches.");
             }
         }
@@ -45,13 +62,13 @@ internal sealed partial class NativeExtensionStore
         var status = proposed?.Status is { Length: > 0 and <= 40 } value ? value : null;
         var metadata = Guid.NewGuid().ToString("N");
         var work = Guid.NewGuid().ToString("N");
+        using (var row = Command(db, tx, "", ("$series", "extension/" + metadata)))
+            LibraryStore.WriteMetadataRow(row, review ?? new SeriesMetadata(title, "manga", null, summary, status, null, null, null),
+                metadata, DateTimeOffset.UtcNow);
         Execute(db, tx, """
-            INSERT INTO series_metadata(id,series_key,title,kind,updated_at,summary,status)
-                VALUES($metadata,'extension/'||$metadata,$title,'manga',$now,$summary,$status);
             INSERT INTO catalog_work(id,first_key) VALUES($work,$metadata);
             INSERT INTO catalog_work_alias(work_key,work_id) VALUES($metadata,$work);
-            """, ("$metadata", metadata), ("$title", title), ("$summary", (object?)summary ?? DBNull.Value),
-                ("$status", (object?)status ?? DBNull.Value), ("$now", Now()), ("$work", work));
+            """, ("$metadata", metadata), ("$work", work));
         if (ExtensionWorkLinks.Attach(tx, work, selected).Outcome != WorkLinkOutcome.Added)
             throw new NativeExtensionFailure(409, "Source entry changed. Search again.");
         token.ThrowIfCancellationRequested();

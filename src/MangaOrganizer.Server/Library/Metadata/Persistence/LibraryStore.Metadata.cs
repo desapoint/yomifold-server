@@ -631,6 +631,14 @@ internal sealed partial class LibraryStore
         if (metadata.FieldOrigins.GetValueOrDefault("volumes")?.Source == MangaBakaProvider.Definition.Id)
             metadata = MangaBakaMetadataProvider.RemoveLegacyVolumeCount(metadata);
         var id = previousId ?? Guid.NewGuid().ToString("N");
+        WriteMetadataRow(command, metadata, id, now);
+        SaveDiscoveredProviderLinks(command, id, metadata.ProviderIdentities);
+        BindMetadataToGroup(command, previousId, attachFiles, scoped);
+        return metadata;
+    }
+
+    internal static void WriteMetadataRow(SqliteCommand command, SeriesMetadata metadata, string id, DateTimeOffset now)
+    {
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$title", metadata.Title);
         command.Parameters.AddWithValue("$kind", metadata.Kind);
@@ -665,9 +673,6 @@ internal sealed partial class LibraryStore
                 staff_credits = excluded.staff_credits, title_variants = excluded.title_variants;
             """;
         command.ExecuteNonQuery();
-        SaveDiscoveredProviderLinks(command, id, metadata.ProviderIdentities);
-        BindMetadataToGroup(command, previousId, attachFiles, scoped);
-        return metadata;
     }
 
     private static void BindMetadataToGroup(SqliteCommand command, string? previousId, bool attachFiles, bool scoped)

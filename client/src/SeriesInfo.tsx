@@ -331,6 +331,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const published = !!context.published;
 
   useEffect(() => {
+    if (context.remote) { setLinksReady(true); return; }
     const request = new AbortController();
     void fetch(url + '/provider-links?published=' + published, { signal: request.signal }).then(async response => {
       if (response.status === 401) return context.onSignedOut();
@@ -377,7 +378,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [linkValidation, setLinkValidation] = useState<{ key: string; statuses?: { provider: string; id: string; status: string; message: string }[]; error?: boolean }>();
   const onValidationSignedOut = context.onSignedOut;
   useEffect(() => {
-    if (!linksReady) return;
+    if (context.remote || !linksReady) return;
     const request = new AbortController();
     const validate = async () => {
       try {
@@ -639,16 +640,16 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       alternateTitles: distinctAlternateTitles(fields.title, fields.alternateTitles),
       titleVariants: fields.titleVariants.filter(item => [fields.title, ...fields.alternateTitles]
         .some(title => metadataValueKey(title) === metadataValueKey(item.title))).slice(0, 64),
-      genres: genreEdited ? fields.genres : undefined,
-      publicationFacts: publicationEdited ? { format: fields.format, country: fields.country,
+      genres: genreEdited || context.remote ? fields.genres : undefined,
+      publicationFacts: publicationEdited || context.remote ? { format: fields.format, country: fields.country,
         startYear: Number(fields.startYear) || null, endYear: Number(fields.endYear) || null } : undefined,
-      staff: staffEdited ? uniqueValues(staff, credit => credit.name + '\u001f' + (credit.role ?? ''), 200)
+      staff: staffEdited || context.remote ? uniqueValues(staff, credit => credit.name + '\u001f' + (credit.role ?? ''), 200)
         .map(({ name, role }) => ({ name, role })) : undefined,
       totalChapters: Number(fields.totalChapters) || null,
       totalVolumes: Number(fields.totalVolumes) || null,
       providerReview,
       providerLinks: providerReview || linkEdits !== undefined ? edits : undefined,
-      fieldReviews,
+      fieldReviews: context.remote ? undefined : fieldReviews,
       clearMetadata,
       tags: tagMode === 'manual' ? tagsFromDraft(tagDraft) : undefined,
       useProviderTags: tagMode === 'provider',
@@ -685,7 +686,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
 
   return <>
     <form id={formId} onSubmit={handleSave} className="grid gap-3">
-      <section className="grid gap-2 rounded-xl border border-line p-3" aria-label="Provider links">
+      {!context.remote && <section className="grid gap-2 rounded-xl border border-line p-3" aria-label="Provider links">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="m-0 text-sm font-semibold">Provider links</h3>
           <Button type="button" variant="secondary" icon={Search} disabled={busy || !linksReady} onClick={() => setSearchOpen(true)}>Find provider links</Button>
@@ -738,7 +739,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
         {edits.filter(edit => edit.id === null).map(edit => <p key={edit.provider} className="m-0 text-xs text-warning">
           {providerNames[edit.provider] ?? edit.provider} · Removal pending
         </p>)}
-      </section>
+      </section>}
       <div className="grid gap-1">
         <label htmlFor={titleId}>Series title</label>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -803,16 +804,16 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
         fieldAction={fieldPicker('genres', 'Genres')} />
       <SeriesTagFields draft={tagDraft} disabled={busy} onChange={value => { setTagDraft(value); setTagMode('manual'); }}
         fieldAction={fieldPicker('tags', 'Tags')} />
-      <details className="border-t border-line" onToggle={event => setCoversOpen(event.currentTarget.open)}>
+      {!context.remote && <details className="border-t border-line" onToggle={event => setCoversOpen(event.currentTarget.open)}>
         <summary className="min-h-11 cursor-pointer py-3 font-semibold">Series cover</summary>
         {coversOpen && <SeriesCoverEditor {...context} url={url} title={fields.title || title} candidate={candidate} cachedProviderValues
           stage={stageCover} allowUpload={!context.intake && !!metadata}
           onSaved={context.onCoverSaved ?? context.onChange} />}
-      </details>
+      </details>}
       <ModalFooter>
         {localTitleError && <span className="text-xs text-warning" role="status">Could not load the original title. Reopen the editor to retry.</span>}
-        <Button type="button" variant="ghost" icon={Trash2} className="me-auto" disabled={busy || !localTitle}
-          onClick={resetMetadata}>Clear metadata</Button>
+        {!context.remote && <Button type="button" variant="ghost" icon={Trash2} className="me-auto" disabled={busy || !localTitle}
+          onClick={resetMetadata}>Clear metadata</Button>}
         {context.onIntakeDraft && <Button type="button" variant="secondary" icon={Bookmark} disabled={busy || !linksReady || !fields.title.trim()} onClick={async () => {
           setBusy(true);
           try { await context.onIntakeDraft?.({ candidate: candidate ?? context.intakeDraft?.candidate ?? suggestion, providerReview, pendingProvider,
@@ -824,7 +825,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
           Select for later
         </Button>}
         <Button type="submit" form={formId} icon={context.intake ? Check : Save} disabled={busy || !linksReady || !!pendingProvider || !fields.title.trim()}>
-          {context.intake ? 'Confirm match' : 'Save details'}
+          {context.remote ? 'Confirm new series' : context.intake ? 'Confirm match' : 'Save details'}
         </Button>
       </ModalFooter>
     </form>
@@ -895,6 +896,12 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
 }
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & IntakeDraftProps & {
+  remote?: {
+    search: (text: string, signal: AbortSignal) => Promise<SavedSeriesPage>;
+    select: (match: SavedSeriesMatch) => void;
+    edit: (metadata: Metadata) => void;
+    save: (values: object) => Promise<void>;
+  };
   reviewOrigins?: ReviewOrigins; providerReview?: string; searchSettings?: MetadataSearchSettings;
   metadata: Metadata | null; onChange: () => void; onMetadataSaved?: (metadata: Metadata, staffOnly?: boolean) => boolean | void; published?: boolean; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
   localFile?: ComparisonFile; intake?: boolean; onCoverSaved?: () => void;
@@ -943,6 +950,7 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
       return saved !== false;
     }) }} metadata={edit.metadata} suggestion={suggestion} linkSuggestion={linkSuggestion}
       save={async values => {
+        if (edit.remote) return edit.remote.save(values);
         const draftRevision = edit.intake && edit.readDraftRevision ? edit.readDraftRevision() ?? '' : edit.draftRevision;
         const saved = await saveMetadata({ ...edit, draftRevision, reviewFiles: edit.intakeDraft?.reviewFiles ?? edit.reviewFiles }, values);
         notify('success', edit.intake ? `Confirmed metadata for ${saved.title}.` : 'Series metadata saved.',
@@ -992,7 +1000,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   const [libraryOffset, setLibraryOffset] = useState(0);
   const [libraryTarget, setLibraryTarget] = useState<SavedSeriesMatch>();
   const pageSize = usePageSize();
-  const libraryAllowed = !!props.allowLibraryMatch && !!props.reviewFiles?.length && !props.published;
+  const libraryAllowed = !!props.remote || !!props.allowLibraryMatch && !!props.reviewFiles?.length && !props.published;
   const [groups, setGroups] = useState<RankedGroup[] | undefined>(props.initialGroups);
   const searchSession = useProviderSearchSession();
   const lastSearch = useRef<{ query: string; provider: string; exact: boolean } | null>(null);
@@ -1034,13 +1042,14 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
     let interrupted = false;
     try {
       if (libraryAllowed && !providersOnly) {
-        const page = await searchSavedSeries(searchQuery, provider, exact, 0, pageSize, props.onSignedOut, controller.signal);
+        const page = props.remote ? await props.remote.search(searchQuery, controller.signal)
+          : await searchSavedSeries(searchQuery, provider, exact, 0, pageSize, props.onSignedOut, controller.signal);
         if (!page || !searchSession.current(controller)) return;
         setLibraryPage(page); setLibraryOffset(0); setLibraryQuery(request);
         if (page.total > 0) return;
       }
       const result = await searchProviders(searchQuery, provider,
-        { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact,
+        props.remote ? {} : { root: props.rootId, seriesKey: props.seriesKey, published: String(!!props.published) }, props.onSignedOut, exact,
         (snapshot, pending, token) => {
           if (searchSession.accept(controller, snapshot, pending, provider, token)) setGroups(snapshot.groups);
         }, controller.signal, resume);
@@ -1064,7 +1073,13 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   }
 
   async function chooseLibrary(match: SavedSeriesMatch, defer = false) {
-    if (busy || !props.reviewFiles?.length || !libraryAllowed) return;
+    if (busy || !libraryAllowed) return;
+    if (props.remote) {
+      props.remote.select(match);
+      onClose();
+      return;
+    }
+    if (!props.reviewFiles?.length) return;
     searchSession.cancel();
     setBusy(true); setError('');
     try {
@@ -1082,6 +1097,11 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
 
   async function choose(group: RankedGroup, primary: RankedCandidate | undefined, action: 'review' | 'defer' | 'confirm') {
     if (busy || !primary || !preferences) return;
+    if (props.remote) {
+      props.remote.edit(primary.metadata);
+      onClose();
+      return;
+    }
     const { mode, combineLists } = group.preview ?? preferences;
     setError('');
     setBusy(true);
@@ -1140,24 +1160,25 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
         onSubmit={(provider, exact) => void search(provider, exact)} onSignedOut={props.onSignedOut} /></div>
       {libraryAllowed && <section aria-label="Existing Library series" className="grid gap-2">
         <h3 className="m-0 text-sm font-semibold">Existing Library series</h3>
-        <p className="m-0 text-sm text-muted">Attach reviewed files without replacing the saved series metadata, links or artwork.</p>
+        <p className="m-0 text-sm text-muted">{props.remote ? 'Link this source' : 'Attach reviewed files'} without replacing the saved series metadata, links or artwork.</p>
         <SavedSeriesRows label="Existing Library matches" matches={libraryPage?.items ?? (searchSession.searching ? [] : props.initialLibraryMatches ?? [])}
           actions={match => <Button variant="secondary" disabled={busy} onClick={() => setLibraryTarget(match)}>
             {libraryTarget?.id === match.id ? 'Selected for review' : 'Review attachment'}</Button>} />
         {libraryPage?.total === 0 && <p className="m-0 text-sm text-muted">No matching existing Library series.</p>}
-        {libraryPage && libraryPage.total > pageSize && <div className="action-row">
+        {!props.remote && libraryPage && libraryPage.total > pageSize && <div className="action-row">
           <Button variant="secondary" disabled={busy || searchSession.searching || libraryOffset === 0} onClick={() => void libraryPageAt(Math.max(0, libraryOffset - pageSize))}>Previous</Button>
           <span className="text-sm">{libraryOffset + 1}–{libraryOffset + libraryPage.items.length} of {libraryPage.total}</span>
           <Button variant="secondary" disabled={busy || searchSession.searching || libraryOffset + libraryPage.items.length >= libraryPage.total} onClick={() => void libraryPageAt(libraryOffset + pageSize)}>Next</Button>
         </div>}
         {libraryTarget && <div className="grid gap-2 rounded-lg border border-line p-3">
-          <strong>Attach {props.reviewFiles?.length ?? 0} reviewed files to {libraryTarget.title}?</strong>
-          <p className="m-0 text-sm text-muted">The destination work remains unchanged. Only the reviewed files and their import decisions are confirmed.</p>
+          <strong>{props.remote ? 'Link this source' : 'Attach ' + (props.reviewFiles?.length ?? 0) + ' reviewed files'} to {libraryTarget.title}?</strong>
+          <p className="m-0 text-sm text-muted">{props.remote ? 'Existing metadata and reading positions stay unchanged.' :
+            'The destination work remains unchanged. Only the reviewed files and their import decisions are confirmed.'}</p>
           <div className="action-row">
             {!!props.reviewFiles?.length && <IntakeReleaseButton rootId={props.rootId} seriesKey={props.seriesKey}
               sources={props.reviewFiles} metadataId={libraryTarget.id} onSignedOut={props.onSignedOut} />}
             {props.onIntakeDraft && <Button variant="secondary" disabled={busy} onClick={() => void chooseLibrary(libraryTarget, true)}>Select for later</Button>}
-            <Button disabled={busy} icon={Check} onClick={() => void chooseLibrary(libraryTarget)}>Confirm files and attach</Button>
+            <Button disabled={busy} icon={Check} onClick={() => void chooseLibrary(libraryTarget)}>{props.remote ? 'Select series' : 'Confirm files and attach'}</Button>
           </div>
         </div>}
         {!!libraryPage?.total && libraryQuery && !groups && <Button variant="secondary" disabled={busy || searchSession.searching || query !== libraryQuery.query}
@@ -1175,7 +1196,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
           return <MetadataResultCard key={`${first.provider}/${first.id ?? index}`} candidate={preview ? { ...first, metadata: preview } : first}
             providers={group.members.map(item => item.provider)} actions={<>
               <Button variant="secondary" disabled={busy || !preferences} onClick={() => void choose(group, first, 'review')}>
-                {group.members.length > 1 ? 'Review sources' : 'Review in editor'}
+                {!props.remote && group.members.length > 1 ? 'Review sources' : 'Review in editor'}
               </Button>
               {props.intake && props.onIntakeDraft && <Button variant="secondary" icon={Bookmark} disabled={busy || !preferences}
                 onClick={() => void choose(group, first, 'defer')}>Select for later</Button>}
