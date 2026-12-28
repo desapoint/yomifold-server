@@ -107,7 +107,7 @@ jobs:
           "$JAVA_HOME/bin/java" -version
           uname -m
           curl --fail --silent --show-error --retry 2 https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/9.0.0/apksig-9.0.0.jar -o apksig.jar
-          python packaging/apk-verifier/build.py "$JAVA_HOME" apksig.jar stage
+          python packaging/apk-verifier/build.py "$JAVA_HOME" apksig.jar stage --worker
           stage="$(python -c 'from pathlib import Path; print(Path("stage").resolve().as_posix())')"
           dotnet restore src/MangaOrganizer.Server --locked-mode
           PrivateApkVerifierDir="$stage" dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release --no-self-contained -o standard
@@ -236,6 +236,17 @@ jobs:
               -v "$PWD/stock-inputs:/check/stock-inputs:ro" -v "$DOTNET_ROOT:/dotnet:ro" \
               -v "$PWD/$(dirname "$suite"):/suite:ro" python:3.12-bookworm \
               /dotnet/dotnet /suite/PublicationEvidenceSmoke.dll --stock-live
+          fi
+      - name: Verify live owner discovery in the release candidate
+        if: inputs.dex_fixture && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.title, '[live stock]')
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tests/stock_package_live.py "portable test/MangaOrganizer.Server.exe"
+          else
+            python tests/stock_package_live.py candidate/MangaOrganizer.Server.dll
           fi
       - name: Non-root Docker lifecycle
         if: runner.os == 'Linux'

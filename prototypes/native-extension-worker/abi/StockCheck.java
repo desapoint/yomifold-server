@@ -15,14 +15,16 @@ public final class StockCheck<T> implements Continuation<T> {
         kotlin.ResultKt.throwOnFailure(value);
         result = (T)value;
     }
-    public static String check(Object instance, java.io.InputStream input) throws Exception {
-        WorkerDispatcher bounded = new WorkerDispatcher();
-        for (int i = 0; i < 8; i++) bounded.dispatch(EmptyCoroutineContext.INSTANCE, () -> {});
-        try {
-            bounded.dispatch(EmptyCoroutineContext.INSTANCE, () -> {});
-            throw new AssertionError("Queue limit ignored");
-        } catch (SecurityException denied) { }
-        bounded.drain();
+    public static String check(Object instance, java.io.InputStream input, boolean browse) throws Exception {
+        if (!browse) {
+            WorkerDispatcher bounded = new WorkerDispatcher();
+            for (int i = 0; i < 8; i++) bounded.dispatch(EmptyCoroutineContext.INSTANCE, () -> {});
+            try {
+                bounded.dispatch(EmptyCoroutineContext.INSTANCE, () -> {});
+                throw new AssertionError("Queue limit ignored");
+            } catch (SecurityException denied) { }
+            bounded.drain();
+        }
         Source source = (Source)instance;
         StockCheck<MangasPage> reply = new StockCheck<>();
         String base = "https://www.peppercarrot.com/0_sources/";
@@ -30,10 +32,12 @@ public final class StockCheck<T> implements Continuation<T> {
         FixtureFeed.script(input, updated, base + "episodes.json",
                 "https://framagit.org/search?project_id=76196&search=core/mod-header.php:4",
                 base + "langs.json", updated, updated);
-        try {
-            new OkHttpClient().newCall(new okhttp3.Request.Builder().url("https://other.invalid/").build()).execute();
-            throw new AssertionError("Unplanned URL accepted");
-        } catch (SecurityException denied) { }
+        if (!browse) {
+            try {
+                new OkHttpClient().newCall(new okhttp3.Request.Builder().url("https://other.invalid/").build()).execute();
+                throw new AssertionError("Unplanned URL accepted");
+            } catch (SecurityException denied) { }
+        }
         Object page = source.getPopularManga(1, reply);
         if (page != kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED()) throw new SecurityException();
         for (int i=0; i<4 && reply.result == null; i++) { OkHttpClient.dispatch(); reply.dispatcher.drain(); }
@@ -58,11 +62,13 @@ public final class StockCheck<T> implements Continuation<T> {
         if (!french.getTitle().equals(details.result.getManga().getTitle()) ||
                 !french.getUrl().equals(details.result.getManga().getUrl()) ||
                 !details.result.getChapters().isEmpty()) throw new SecurityException();
-        try {
-            source.getSearchManga(1, "example", filters, new StockCheck<MangasPage>());
-            throw new AssertionError("Unexpected text search");
-        } catch (Exception unsupported) {
-            if (!"No search".equals(unsupported.getMessage())) throw unsupported;
+        if (!browse) {
+            try {
+                source.getSearchManga(1, "example", filters, new StockCheck<MangasPage>());
+                throw new AssertionError("Unexpected text search");
+            } catch (Exception unsupported) {
+                if (!"No search".equals(unsupported.getMessage())) throw unsupported;
+            }
         }
         SManga updatedItem = details.result.getManga();
         return "V1\t" + item.getUrl() + "\t" + item.getTitle() + "\t" +

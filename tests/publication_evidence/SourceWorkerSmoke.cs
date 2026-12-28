@@ -57,7 +57,7 @@ internal static class SourceWorkerSmoke
         {
             root = Path.GetFullPath("stock-stage");
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            var responses = await StockMetadataSmoke.Read(Console.OpenStandardInput(), deadline.Token);
+            var responses = await WorkerMetadata.Read(Console.OpenStandardInput(), deadline.Token);
             await CheckStockPackage((bytes, args) => Launch(bytes, deadline.Token, null, args), responses);
             return;
         }
@@ -172,6 +172,7 @@ internal static class SourceWorkerSmoke
         apk.CopyTo(frame, 4);
         replies.CopyTo(frame, 4 + apk.Length);
         var result = await run(frame, ["StockProbe"]);
+        _ = InstalledSourceWorker.Parse(result);
         const string prefix = "\u0001\u0002\u0003\u0004\u0005\u0006V1\t";
         if (!result.StartsWith(prefix, StringComparison.Ordinal) || result.Length > 256)
             throw new InvalidDataException("Unexpected stock request sequence or result");

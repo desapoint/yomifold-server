@@ -82,7 +82,7 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
         catch (InvalidDataException) { throw new NativeExtensionFailure(400, "Invalid APK archive."); }
         catch (OverflowException) { throw new NativeExtensionFailure(400, "APK expanded size exceeds limit."); }
     }
-    private static async Task<string> RunAsync(string path, string[] arguments, CancellationToken token, Stream? apk = null)
+    internal static async Task<string> RunAsync(string path, string[] arguments, CancellationToken token, Stream? apk = null)
     {
         var start = new ProcessStartInfo(path) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         start.Environment.Clear();

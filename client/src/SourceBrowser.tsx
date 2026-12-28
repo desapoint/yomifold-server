@@ -7,7 +7,7 @@ import { ActionLink, Button, Modal, ModalFooter, PageHeader, SearchField } from 
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
-  name: string; language: string; statusOptions?: string[]; modes: Record<Mode, boolean>;
+  name: string; language: string; isolated?: boolean; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
 type Hit = { selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
@@ -81,8 +81,10 @@ function SourceBrowser({ sources, builtIn }: SourceState) {
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   const selected = sources[index];
+  const [allowWorker, setAllowWorker] = useState(false);
+  const hasWorker = (selected ? [selected] : sources).some(s => s.isolated);
   function available(mode: Mode) {
-    return (selected ? [selected] : sources).filter(s => s.modes[mode]);
+    return (selected ? [selected] : sources).filter(s => s.modes[mode] && (!s.isolated || allowWorker));
   }
 
   function browse(mode: Mode, page = 1, text = mode === 'search' ? query.trim() : '') {
@@ -99,6 +101,7 @@ function SourceBrowser({ sources, builtIn }: SourceState) {
       while (!controller.signal.aborted && next < group.length) {
         const source = group[next++]!;
         const result = await post<Page>('browse', { identity: source.identity, mode, page, query: text,
+          ...(source.isolated ? { runIsolated: allowWorker } : {}),
           ...(mode === 'search' && selected && status ? { status } : {}) },
           controller.signal).catch(() => ({ status: 'Unavailable', hits: [], hasNext: false }));
         if (!controller.signal.aborted) setRows(current => current.map(r =>
@@ -114,7 +117,7 @@ function SourceBrowser({ sources, builtIn }: SourceState) {
       <div className="grid min-w-0 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <label className="grid min-w-0 gap-1 text-sm font-semibold">Extension
           <select className="w-full min-w-0" value={index} onChange={e => {
-            active.current?.abort(); setIndex(Number(e.target.value)); setStatus(''); setRows([]); setNotice('');
+            active.current?.abort(); setAllowWorker(false); setIndex(Number(e.target.value)); setStatus(''); setRows([]); setNotice('');
           }}>
             <option value={-1}>All extensions</option>
             {sources.map((s, i) => <option key={i} value={i}>{label(s)}</option>)}
@@ -147,7 +150,13 @@ function SourceBrowser({ sources, builtIn }: SourceState) {
         </div>
       </div>
       {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
-      {builtIn && <p className="m-0 text-sm text-muted">The built-in MangaDex adapter sends searches to MangaDex for safe-rated titles. Covers use Library preview settings. APK execution is disabled.</p>}
+      {hasWorker && <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" checked={allowWorker} onChange={e => {
+          active.current?.abort(); setRows([]); setAllowWorker(e.target.checked);
+        }} />
+        Allow Popular to run verified Pepper&amp;Carrot 1.6.2 in isolation and request metadata from www.peppercarrot.com and framagit.org. English and French only.
+      </label>}
+      {builtIn && (selected ? !selected.isolated : sources.some(s => !s.isolated)) && <p className="m-0 text-sm text-muted">The built-in MangaDex adapter sends searches to MangaDex for safe-rated titles. Covers use Library preview settings. APK execution is disabled for MangaDex.</p>}
       {!rows.length && <p className="m-0 text-sm text-muted">Choose a view or search to discover series. Only reviewed additions appear in your library.</p>}
     {notice && <p role="status">{notice}</p>}
     {rows.map(({ source, page }, i) => <div key={i} className="grid min-w-0 gap-2">

@@ -1,4 +1,4 @@
-// Development test only. No general APK entry point or filesystem output.
+// Exact signed profile only. No general APK entry point or filesystem output.
 import java.io.*;
 import java.nio.file.*;
 import java.security.MessageDigest;
@@ -19,7 +19,8 @@ public final class StockProbe extends ClassLoader {
     public static void main(String[] args) throws Exception {
         var loader = new StockProbe();
         var sourceLoader = new StockProbe();
-        if (args.length != 0) throw new IllegalArgumentException();
+        boolean browse = args.length == 1 && args[0].equals("browse");
+        if (!browse && args.length != 0) throw new IllegalArgumentException();
         {
             // OkHttp asks the JDK for GMT. Load the bundled timezone table before open is denied.
             TimeZone.getTimeZone("GMT");
@@ -122,8 +123,8 @@ public final class StockProbe extends ClassLoader {
         if (!"Pepper&Carrot".equals(api.getMethod("getName").invoke(instance)) ||
                 !Long.valueOf(279282683217001983L).equals(api.getMethod("getId").invoke(instance)))
             throw new SecurityException("Wrong source identity");
-        String result = (String)sourceLoader.loadClass("fixture.StockCheck").getMethod("check", Object.class, InputStream.class)
-                .invoke(null, instance, input);
+        String result = (String)sourceLoader.loadClass("fixture.StockCheck").getMethod("check", Object.class, InputStream.class, boolean.class)
+                .invoke(null, instance, input, browse);
         System.out.print(result);
     }
 

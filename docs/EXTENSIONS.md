@@ -12,7 +12,7 @@ A Yomifold-managed, bundled private worker is now the intended direction; the An
 
 In official packages, the server owner opens **Tools → Extensions**, enables the repository manager, and adds a trusted HTTPS catalog. Refresh older catalogs once to retrieve icon metadata. Check the source and signer before approving an install or update. No separate Java installation or environment setting is needed. Removing a catalog keeps installed packages. Uninstall removes the package.
 
-Installation stores verified bytes only. Third-party execution, browsing and search remain unavailable. If the packaged verifier is absent, altered, or cannot establish isolation, verification fails closed. Local builds without a qualified payload do not include the bundled verifier.
+Installation stores verified bytes only. See the restricted Browse profile below for the separately authorized runtime. If the packaged verifier is absent, altered, or cannot establish isolation, verification fails closed. Local builds without a qualified payload do not include the bundled verifier.
 
 ## Initial workflow (historical)
 
@@ -83,7 +83,7 @@ This internal persistence API operates inside the caller's review transaction. T
 
 ## Approved source browsing and existing-series review
 
-The top-level Browse page lists a source only when the server supplies an explicit approval for the installed package, signer, APK SHA-256 and source ID. Production registers no APK runtime. A built-in metadata adapter can provide browsing independently of APK execution. Repository declarations cannot grant approval. There is no environment switch for execution.
+The top-level Browse page lists a source only when the server supplies an explicit approval for the installed package, signer, APK SHA-256 and source ID. Only a qualified package can offer the isolated Pepper&Carrot profile. A built-in metadata adapter can provide browsing independently of APK execution. Repository declarations cannot grant approval. There is no environment switch for execution.
 
 The owner can request Popular, Latest or Search for an approved source. All-source search is limited to 24 sources and three parallel requests. Results appear independently. No extension request is made during normal library reads. A result has a server-retained selection ID valid for up to ten minutes. Review searches local series and saved metadata in SQLite. The owner chooses an existing series explicitly. The server rechecks the installed revision and the target before linking. Conflicts roll back. This operation never merges metadata, downloads chapters or changes progress.
 
@@ -123,3 +123,22 @@ The generated test passes a complete CBZ to a temporary library root, runs norma
 Use Tools > Extensions to manage repositories and packages. Browse (/browse) reads installed source options from the owner-only /api/extensions/sources endpoint. No remote discovery starts until the owner uses Popular, Latest or Search. All extensions groups results by eligible source, with at most three simultaneous requests and a limit of 24 sources per action. Choose a single source for pagination or supported search filters. The built-in adapter accepts an allowlisted publication status only on search. Changing source clears that filter.
 
 Open a result to review the source identity, artwork and metadata. Add to library lets the owner include the retained source synopsis and status on a new work. Link to existing series attaches another source without writing existing metadata. Neither action creates files or changes progress. Local Library browsing never loads this discovery page.
+
+## Isolated Popular on packaged servers
+
+In Tools → Extensions enable the manager and review the repository and signer.
+Install verified Pepper&Carrot 1.6.2. In Browse select the source, review the two
+public hosts and check the isolation consent box, then choose Popular. Changing
+the selector or reopening Browse clears consent. Only the reviewed English Popular
+item and French filtered item are exposed. This version has no Latest or text
+search. A failure fetching either host, an updated APK, an altered runtime, a
+root Linux process or an unqualified build does not fall back to unrestricted
+execution. Recheck the installed version and connectivity before retrying.
+
+Keep Library database-backed. The next UI milestone shares actual Library
+catalog and detail components, groups packages with separate languages and
+distinct source identities, and reuses Import's metadata editor and automatic
+matching with one Link to library action and manual magnifying-glass search.
+Support multiple reviewed source links without overwriting metadata or progress.
+Direct Browse reading without a Library link, separate release-specific progress
+and subsequent server downloads remain future work for this profile.

@@ -11,6 +11,7 @@ cli = argparse.ArgumentParser()
 cli.add_argument("jdk", type=Path)
 cli.add_argument("apksig", type=Path)
 cli.add_argument("out", type=Path)
+cli.add_argument("--worker", action="store_true")
 args = cli.parse_args()
 if hashlib.sha256(args.apksig.read_bytes()).hexdigest() != "562cd0a88890960d2ece48e116c61f12872222f1dcc306890799382bc019b201":
     raise SystemExit("Expected official com.android.tools.build:apksig:9.0.0")
@@ -53,6 +54,9 @@ for path in (out / "runtime/legal").rglob("*"):
 for module in ("java.base", "jdk.crypto.ec"):
     if not (out / "runtime/legal" / module / "LICENSE").is_file():
         raise SystemExit("Missing OpenJDK module license")
+if args.worker:
+    from worker_stage import stage_worker
+    stage_worker(args.jdk, out)
 with (out / "files.sha256").open("x", encoding="utf8", newline="\n") as manifest:
     for path in sorted(out.rglob("*")):
         if path.is_symlink():

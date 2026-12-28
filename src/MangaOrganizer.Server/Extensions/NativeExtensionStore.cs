@@ -178,7 +178,10 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
                     signer, languages, entry.Sources, same, same && entry.VersionCode > prior!.VersionCode, entry.Compatible && (!has || same), entry.ApkUrl.Length == 0, entry.IconUrl != null));
             }
         var options = installed.SelectMany(Options).ToArray();
-        return new(true, verifier.Available, options.Length != 0 && discovery?.BuiltIn != true, options.Length != 0
+        bool isolated = options.Any(o => o.Isolated);
+        return new(true, verifier.Available, isolated || (options.Length != 0 && discovery?.BuiltIn != true), isolated
+            ? "Pepper&Carrot 1.6.2 supports isolated Popular browsing in English and French. Approve each session in Browse."
+            : options.Length != 0
             ? discovery?.BuiltIn == true
                 ? "MangaDex metadata browsing is available through Yomifold. APK execution remains disabled."
                 : "Browsing is available for individually approved sources only."
