@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 internal sealed partial class NativeExtensionStore
 {
     // Only server-retained metadata is eligible. Never accept an artwork URL from a form.
-    private static async Task<ProviderCoverDownload?> DownloadSourceCover(ProviderArtworkService? artwork,
+    internal static async Task<ProviderCoverDownload?> DownloadSourceCover(ProviderArtworkService? artwork,
         ExtensionSelection selected, string? url, CancellationToken token)
     {
         if (artwork == null || selected.Source.Package != MangaDexDiscovery.Package ||

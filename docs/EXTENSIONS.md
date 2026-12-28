@@ -179,3 +179,12 @@ Content credit: [Pepper&Carrot by David Revoy](https://www.peppercarrot.com/), [
 The owner's normal Library series query includes reviewed source works before sorting, filtering and pagination. They are independent of folders and appear alongside the selected folder. A confirmed published local copy takes precedence across the server, identified by work aliases and reviewed file associations, never a title match. The all-zero root in the owner series request is a query scope for an installation without a local folder. No root or file is created. Source-only rows are excluded from file operations and reading summaries. Metadata and link details remain available from SQLite when repositories are disabled. Opening details does not refresh any provider.
 
 Browse uses the Library page preference. A provider batch can be smaller than the displayed page. Accumulate in order by exact source and remote identifier, keeping the tail across page boundaries. Fetch at most 20 batches per selected-source action, four per source for federated discovery, with three concurrent source loaders. Retry the same batch on failure. Older pages replay from the corresponding provider batch and live catalog changes can alter ordering. The temporary MangaDex adapter still uses three items per network request to respect metadata limits. It must be retired only after the signed APK itself passes parity checks with preserved source identities, links, layouts and progress.
+
+### Pending Library performance investigation
+
+Before optimizing the series list, benchmark synthetic large local-only and mixed libraries with cold and warm caches.
+Measure SQLite query counts and plans, API time, first visible cards, responsive list rendering and artwork request counts
+on desktop and mobile. Check for repeated full-list fetches, per-row queries, unindexed joins or sorts, pagination and
+thumbnail fan-out. Trace Import and Link candidate search where they share these paths. Compare before and after with the
+same data, sort, filter and page, verifying reading positions and offline operation. Library first render must make no
+live source calls. Defer nonessential artwork and details. Never use a private library for these benchmarks.

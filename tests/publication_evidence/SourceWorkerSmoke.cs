@@ -238,6 +238,42 @@ internal static class SourceWorkerSmoke
         return frame;
     }
 
+    private static async Task<ProviderCoverDownload> AcquireCover(byte[] generated)
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = deadline.Token;
+        using var service = new ProviderArtworkService($"http://{listener.LocalEndpoint}",
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ProviderArtworkService>.Instance);
+        var source = new DiscoverySource(MangaDexDiscovery.Package, MangaDexDiscovery.Signer, "fixture", new string('a', 64));
+        var selection = new ExtensionSelection(source, Guid.NewGuid().ToString("D"));
+        var path = $"/covers/{selection.RemoteId}/generated.png";
+        var address = "https://uploads.mangadex.org" + path;
+        if (await NativeExtensionStore.DownloadSourceCover(service, selection with { RemoteId = "other" }, address, token) != null ||
+            await NativeExtensionStore.DownloadSourceCover(service, selection with { Source = source with { Signer = "other" } }, address, token) != null ||
+            await NativeExtensionStore.DownloadSourceCover(service, selection, "https://fixture.invalid" + path, token) != null ||
+            listener.Pending()) throw new Exception("Unapproved artwork request.");
+        async Task Serve()
+        {
+            using var connection = await listener.AcceptTcpClientAsync(token);
+            using var stream = connection.GetStream();
+            using var reader = new StreamReader(stream);
+            if (await reader.ReadLineAsync(token) != $"GET {path} HTTP/1.1") throw new Exception("Wrong artwork path.");
+            while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {generated.Length}\r\nConnection: close\r\n\r\n"), token);
+            await stream.WriteAsync(generated, token);
+        }
+        var serving = Serve();
+        var image = await NativeExtensionStore.DownloadSourceCover(service, selection, address, token)
+            ?? throw new Exception("Generated source artwork rejected.");
+        await serving;
+        if (!image.SourceSha256.SequenceEqual(System.Security.Cryptography.SHA256.HashData(generated)))
+            throw new Exception("Source artwork digest mismatch.");
+        return image;
+    }
+
     private static async Task Review(ExtensionSelection[] selections, ExtensionDiscovery service, byte[] apk, string title)
     {
         var directory = Directory.CreateTempSubdirectory("signed-review-");
@@ -346,10 +382,11 @@ internal static class SourceWorkerSmoke
                 "iVBORw0KGgoAAAANSUhEUgAAAAwAAAASCAIAAADgy6hbAAAAFUlEQVR4nGMQkdMgiBhGFY0qorciAL6oS/F3VggQAAAAAElFTkSuQmCC");
             cmd.CommandText = "SELECT work_key FROM catalog_work_alias WHERE work_id=$created";
             var artworkId = (string)cmd.ExecuteScalar()!;
+            var downloaded = await AcquireCover(picture);
+            picture = downloaded.Encoded;
             using (var coverTx = db.BeginTransaction())
             {
-                NativeExtensionStore.SaveSourceCover(coverTx, artworkId, new(picture,
-                    System.Security.Cryptography.SHA256.HashData(picture), "https://fixture.invalid/unused"));
+                NativeExtensionStore.SaveSourceCover(coverTx, artworkId, downloaded);
                 NativeExtensionStore.SaveSourceCover(coverTx, artworkId, new([1,2,3], new byte[32], "https://fixture.invalid/replacement"));
                 coverTx.Commit();
             }
