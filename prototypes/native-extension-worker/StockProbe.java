@@ -96,20 +96,26 @@ public final class StockProbe extends ClassLoader {
         isolate.invoke(null);
         var input = new FileInputStream(FileDescriptor.in);
         var frame = new DataInputStream(input);
-        if (frame.readInt() != 109903) throw new SecurityException("Unreviewed APK");
-        byte[] apk = new byte[109903];
+        int length = frame.readInt();
+        boolean rebuild = length == 109971;
+        if (!rebuild && length != 109903) throw new SecurityException("Unreviewed APK");
+        byte[] apk = new byte[length];
         frame.readFully(apk);
-        if (apk.length != 109903 || !hash(apk).equals("9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7"))
+        if (!hash(apk).equals(rebuild
+                ? "477762ecb7579319e6fb93725d36818b54e391779ddb677364fb90fbd48cd46b"
+                : "9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7"))
             throw new SecurityException("Unreviewed APK");
         byte[] dex = null;
         try (var zip = new ZipInputStream(new ByteArrayInputStream(apk))) {
             for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
                 if (!entry.getName().equals("classes.dex")) continue;
                 if (dex != null) throw new SecurityException();
-                dex = zip.readNBytes(94373);
+                dex = zip.readNBytes(rebuild ? 94665 : 94373);
             }
         }
-        if (dex == null || !hash(dex).equals("75619cce1961265bbe35e8a00cebc57c2ee336105599f66140959d9f5d22d5cb"))
+        if (dex == null || !hash(dex).equals(rebuild
+                ? "f0f2918aedf12c6151744530d7d3578a3544978e41706bf5662b21ea3bdab7d2"
+                : "75619cce1961265bbe35e8a00cebc57c2ee336105599f66140959d9f5d22d5cb"))
             throw new SecurityException("Unreviewed DEX");
         @SuppressWarnings("unchecked")
         var classes = (Map<String,byte[]>)loader.loadClass("StockConversion")

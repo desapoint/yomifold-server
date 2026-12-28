@@ -178,10 +178,10 @@ internal static class SourceWorkerSmoke
     private static async Task CheckStockPackage(Func<byte[], string[], Task<string>> run, byte[]? live = null)
     {
         const string signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
-        const string digest = "9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7";
+        const string digest = "477762ecb7579319e6fb93725d36818b54e391779ddb677364fb90fbd48cd46b";
         const string package = "eu.kanade.tachiyomi.extension.all.peppercarrot";
         var apk = await File.ReadAllBytesAsync("stock-inputs/tachiyomi-all.peppercarrot-v1.6.2.apk");
-        if (apk.Length != 109903 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
+        if (apk.Length != 109971 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
             throw new Exception("Unreviewed stock APK");
         try
         {
