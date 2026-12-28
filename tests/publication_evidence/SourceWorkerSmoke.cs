@@ -180,7 +180,28 @@ internal static class SourceWorkerSmoke
         {
             root = Path.GetFullPath("stock-stage");
             await CheckStockPackage(RunChild);
+            await CheckFactory(RunChild);
         }
+    }
+
+    private static async Task CheckFactory(Func<byte[], string[], Task<string>> run)
+    {
+        const string signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
+        const string digest = "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04";
+        const string package = "eu.kanade.tachiyomi.extension.all.mangadex";
+        var apk = await File.ReadAllBytesAsync("stock-inputs/tachiyomi-all.mangadex-v1.6.9.apk");
+        if (apk.Length != 118194 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest ||
+            await run(apk, ["VerifyPackage", signer, package, "106009", "1.6.9"]) != digest)
+            throw new InvalidDataException("Factory identity mismatch");
+        var replies = await File.ReadAllBytesAsync("stock-inputs/factory.bin");
+        if (replies.Length is < 1 or > 40980) throw new InvalidDataException();
+        var frame = new byte[4 + apk.Length + replies.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(frame, apk.Length);
+        apk.CopyTo(frame, 4);
+        replies.CopyTo(frame, 4 + apk.Length);
+        if (await run(frame, ["FactoryProbe"]) != "\u0001\u0002\u0003\u0004\u0005factory=62")
+            throw new InvalidDataException("Unexpected factory response");
+        Console.WriteLine("Signed stock factory passed offline Popular, Latest, search and sorted page checks.");
     }
 
     private static async Task CheckStockPackage(Func<byte[], string[], Task<string>> run, byte[]? live = null)

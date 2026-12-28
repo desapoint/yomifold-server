@@ -24,6 +24,9 @@ public final class NetworkHelper {
     static final class UserAgentInterceptor implements Interceptor {
         UserAgentInterceptor() { }
         public Response intercept(Chain chain) throws IOException {
+            if (fixture.FixtureFeed.offlineFactory() && chain.request().headers("User-Agent")
+                    .equals(java.util.Collections.singletonList("Tachiyomi null")))
+                return chain.proceed(chain.request().newBuilder().removeHeader("User-Agent").build());
             if (chain.request().header("User-Agent") != null) throw new SecurityException("User agent override");
             return chain.proceed(chain.request());
         }

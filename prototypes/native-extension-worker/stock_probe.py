@@ -14,6 +14,8 @@ from stock_abi import checked
 PACKAGE = "eu.kanade.tachiyomi.extension.all.peppercarrot"
 SIGNER = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2"
 APK = "tachiyomi-all.peppercarrot-v1.6.2.apk"
+FACTORY = "tachiyomi-all.mangadex-v1.6.9.apk"
+FACTORY_SHA = "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04"
 ENV = {"LANG": "C.UTF-8", "MALLOC_ARENA_MAX": "1"}
 JAVA = """runtime/bin/java -XX:+DisableAttachMechanism -XX:-UsePerfData -XX:+UseSerialGC
 -Xmx192m -XX:MaxMetaspaceSize=64m -XX:ActiveProcessorCount=2 -Xverify:all -Xshare:off
@@ -40,7 +42,7 @@ MAVEN = (
 
 def fetch(deps, pins):
     deps.mkdir(exist_ok=True)
-    urls = {APK: "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/" + APK}
+    urls = {name: "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/" + name for name in (APK, FACTORY)}
     for group, artifact, version in MAVEN:
         name = f"{artifact}-{version}.jar"
         urls[name] = f"https://repo.maven.apache.org/maven2/{group.replace('.', '/')}/{artifact}/{version}/{name}"
@@ -136,9 +138,19 @@ def main():
     pins = {name: digest for digest, name in (line.split() for line in
             (HERE / "stock-inputs.sha256").read_text().splitlines())}
     if args.prepare:
+        pins[FACTORY] = FACTORY_SHA
         fetch(args.inputs, pins)
         shutil.copytree(args.stage, args.prepare)
         prepare(args.prepare, args.inputs, args.javac, pins)
+        # Only the offline qualification stage receives factory entry points.
+        from factory.transcript import replies
+        stage = args.prepare
+        subprocess.run([args.javac, "--release", "21", "-proc:none", "-cp", stage,
+                        "-d", stage, HERE / "factory/FactoryProbe.java"], check=True)
+        subprocess.run([args.javac, "--release", "8", "-Xlint:-options", "-proc:none",
+                        "-cp", os.pathsep.join([str(stage / "api"), str(stage / "*")]),
+                        "-d", stage / "api", HERE / "factory/FactoryCheck.java"], check=True)
+        (args.inputs / "factory.bin").write_bytes(replies())
         # WindowsVerifier owns AppContainer process creation and pipe bounds.
         # Supply a fixed offline transcript and require the exact slot acknowledgments.
         (args.inputs / "replies.bin").write_bytes(b"".join(struct.pack(">I", len(r)) + r for r in REPLIES))
@@ -160,6 +172,10 @@ def main():
             raise ValueError("Wrong signer accepted")
     for invalid in (body[:-1], body + b"x", bytes([body[0] ^ 1]) + body[1:]):
         probe(stage, invalid, "APK")
+    if not args.live:
+        from factory.transcript import qualify
+        package = checked(args.inputs / FACTORY, FACTORY_SHA).read_bytes()
+        qualify(stage, JAVA, ENV, package, SIGNER, FACTORY_SHA)
     from stock_metadata import controls
     controls()
     for error in ("oversize", "truncated", "aggregate", "cancel"):

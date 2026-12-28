@@ -128,6 +128,11 @@ public final class FixtureFeed {
     }
 
     // A development transcript can only access numbered slots, never an arbitrary host URL.
+    // Installed only by the separate offline factory runner. No network implementation.
+    static java.util.function.BiPredicate<Integer, Request> transcript;
+    static java.util.Map<String, String> preferences = java.util.Collections.emptyMap();
+    public static String preference(String key) { return preferences.get(key); }
+    public static boolean offlineFactory() { return transcript != null; }
     private static String[] plan;
     private static int offset;
     public static int preferenceLimit() { return plan == null ? 2048 : 12288; }
@@ -140,14 +145,14 @@ public final class FixtureFeed {
     public static okhttp3.Response exchange(Request value) {
         if (plan != null) {
             if (offset >= plan.length || !value.method().equals("GET") || value.body() != null ||
-                    !value.url().isHttps() || !plan[offset].equals(value.url().toString()))
+                    !value.url().isHttps() || (transcript == null ? !plan[offset].equals(value.url().toString()) : !transcript.test(offset, value)))
                 throw new SecurityException("Unapproved request");
             System.out.write(++offset);
             System.out.flush();
             try {
                 DataInputStream data = new DataInputStream(input);
                 int size = data.readInt();
-                int limit = offset == 8 ? 65536 : offset == 7 ? 81920 : offset == 2 ? 49152 : offset == 3 ? 163840 : offset == 4 ? 24576 : 128;
+                int limit = transcript != null ? 8192 : offset == 8 ? 65536 : offset == 7 ? 81920 : offset == 2 ? 49152 : offset == 3 ? 163840 : offset == 4 ? 24576 : 128;
                 if (size < 1 || size > limit || (offset < 7 && size > remaining)) throw new SecurityException("Invalid reply size");
                 if (offset < 7) remaining -= size;
                 byte[] bytes = new byte[size];

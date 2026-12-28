@@ -398,3 +398,30 @@ before expanding a profile. Disable an affected revision until requalified.
 The installed 1.6.9 revision e9049cc86d2289565f228420777c2f09d1970b4753ed0dd999beb33719044b96 measures 118138 APK bytes and 164428 DEX bytes with 186 classes. Static method references alone do not establish which paths work. The current Pepper&Carrot worker accepts only its exact reviewed input. Do not enable MangaDex by raising the size checks.
 
 Use independent signed fixtures for the shared Filter.Group, Select, Sort.Selection, TriState, Text and CheckBox contracts and exact factory language IDs. Qualify bounded coroutineScope, async, awaitAll, cancellation and Mutex handling. Mediate final requests after interceptor changes including URL, header, redirect and cache handling. No child sockets or Android intents. Recheck dependency licensing and measured resource limits, then test the exact confined stock revision with authorized fixtures on Windows and non-root Linux x64 and ARM64. Keep the adapter explicit until Popular, Latest, search, extension-defined filters and sorting, paging and source identity migration are demonstrated. Server download work must retain local-first selection, exact source chapter and release identity, and separate progress absent verified correspondence.
+
+## Stock factory qualification, offline only
+
+The development stock stage also tests the Keiyoushi 19bb42f-0 MangaDex
+1.6.9 APK. Fetch it only by the digest in stock_probe.py. Verify the signer,
+package and version before running FactoryProbe in the existing sandbox.
+The runner and generated replies are excluded from the shipped stage. The
+APK is never redistributed. No new JAR or network capability is required.
+
+This build has a 164,560-byte DEX. The measured 383,566-byte conversion
+exceeds the 192 KiB single-source limit. Only the exact factory DEX can use
+384 KiB, with an exact 186-class inventory. Linux x64 qualification took
+3.24 seconds for a successful child and peaked below 160 MiB RSS locally.
+Keep the standard process, heap, time, file and network restrictions.
+
+Check 62 distinct source IDs, the aggregate, English and French identities,
+Latest and 13 top-level filters for each of those three. English Popular,
+Latest, search and a sorted second page use five generated responses of at
+most 8 KiB each. The tests check safe ratings, query ordering, offset and
+the observed request headers, without forwarding headers or contacting
+MangaDex. This proves neither live access nor full pagination or filter parity.
+
+Keep the temporary metadata route until the shared broker can validate
+user-selected operations, language, filters, page and ordering, return
+bounded progressive results, and preserve existing canonical links and
+progress. Verify a permitted live source through installed Browse before
+changing routing. Keep unsupported revisions disabled.
