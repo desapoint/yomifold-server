@@ -348,7 +348,14 @@ any product integration. No API accepts an arbitrary destination.
 | Total | 196,324 | 212,992 |
 
 The host and child enforce the byte ceilings before forwarding and allocating
-respectively. The host has a 15-second metadata budget and a 20-second hard
+respectively. The ordered host fetch retains a 15-second total deadline.
+A fresh measurement of the five static requests took 0.12 to 0.41 seconds
+each. The project search took 7.74 seconds on one request and 13.92 seconds
+to first byte on another. Reserve at most 14 seconds for that exact slot
+and 3 seconds per static request, always subject to the remaining total.
+A timeout or invalid response aborts the entire frame. Qualification logs
+only slot, hostname, elapsed time and bytes before forwarding validated data.
+The Python development probe also has a 20-second hard
 watchdog including startup. The ephemeral stock preference value measured
 8,304 UTF-16 units. Cap each at 12,288 and each store at 32,768 combined.
 Keep the synthetic profile's 2,048-unit per-value limit. Kotlin deserialization

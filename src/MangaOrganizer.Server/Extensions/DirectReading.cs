@@ -68,7 +68,7 @@ internal sealed partial class NativeExtensionStore
 
     private string CheckDirect(DiscoverySource source)
     {
-        if (source != InstalledSourceWorker.Profile || !RequireOption(source, true).Isolated)
+        if (!InstalledSourceWorker.Qualified(source) || !RequireOption(source, true).Isolated)
             throw new NativeExtensionFailure(409, "Direct reading unavailable.");
         return ArtifactPath(source.PackageSha256);
     }

@@ -13,6 +13,11 @@ internal sealed class InstalledSourceWorker(NativeExtensionTransport transport, 
     internal static readonly DiscoverySource Profile = new(Package,
         "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2", "279282683217001983", Digest);
 
+    private static readonly DiscoverySource Rebuild = Profile with { PackageSha256 =
+        "477762ecb7579319e6fb93725d36818b54e391779ddb677364fb90fbd48cd46b" };
+
+    internal static bool Qualified(DiscoverySource source) => source == Profile || source == Rebuild;
+
     private static bool SupportedUser()
     {
         if (OperatingSystem.IsWindows()) return true;
@@ -29,32 +34,32 @@ internal sealed class InstalledSourceWorker(NativeExtensionTransport transport, 
     internal static bool Matches(NativeStoredExtension package, NativeExtensionSource source) =>
         package.VersionCode == 106002 && package.VersionName == "1.6.2" && package.LibraryVersion == "1.6" &&
         source.Name == "Pepper&Carrot" && source.Language == "all" &&
-        Profile == new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256) &&
+        Qualified(new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256)) &&
         PrivateApkTool.Available && File.Exists(Path.Combine(PrivateApkTool.Root, "StockProbe.class")) && SupportedUser();
 
     public async Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
     {
-        if (source != Profile || query.Mode != DiscoveryMode.Popular || query.Page != 1 || query.Text.Length != 0 ||
+        if (!Qualified(source) || query.Mode != DiscoveryMode.Popular || query.Page != 1 || query.Text.Length != 0 ||
             query.Filters?.Count > 0) throw new InvalidOperationException();
         return Parse(await ExecuteAsync(source, null, null, token));
     }
 
     internal async Task<string> ExecuteAsync(DiscoverySource source, string? language, string? chapter, CancellationToken token)
     {
-        if (source != Profile || !SupportedUser() || !await Active.WaitAsync(0, token))
+        if (!Qualified(source) || !SupportedUser() || !await Active.WaitAsync(0, token))
             throw new InvalidOperationException();
         try
         {
             var path = artifact(source);
-            var apk = new byte[109903];
+            var apk = new byte[source == Profile ? 109903 : 109971];
             await using (var input = File.OpenRead(path))
             {
                 if (input.Length != apk.Length) throw new InvalidDataException();
                 await input.ReadExactlyAsync(apk, token);
             }
-            if (Convert.ToHexStringLower(SHA256.HashData(apk)) != Digest) throw new InvalidDataException();
+            if (Convert.ToHexStringLower(SHA256.HashData(apk)) != source.PackageSha256) throw new InvalidDataException();
             using var signed = new MemoryStream(apk, writable: false);
-            if (await Launch(signed, token, "VerifyPackage", source.Signer, Package, "106002", "1.6.2") != Digest)
+            if (await Launch(signed, token, "VerifyPackage", source.Signer, Package, "106002", "1.6.2") != source.PackageSha256)
                 throw new InvalidDataException();
             var metadata = await WorkerMetadata.Fetch(transport, token);
             _ = artifact(source);
