@@ -180,11 +180,40 @@ The owner's normal Library series query includes reviewed source works before so
 
 Browse uses the Library page preference. A provider batch can be smaller than the displayed page. Accumulate in order by exact source and remote identifier, keeping the tail across page boundaries. Fetch at most 20 batches per selected-source action, four per source for federated discovery, with three concurrent source loaders. Retry the same batch on failure. Older pages replay from the corresponding provider batch and live catalog changes can alter ordering. The temporary MangaDex adapter still uses three items per network request to respect metadata limits. It must be retired only after the signed APK itself passes parity checks with preserved source identities, links, layouts and progress.
 
-### Pending Library performance investigation
+### Library performance qualification
 
-Before optimizing the series list, benchmark synthetic large local-only and mixed libraries with cold and warm caches.
+For changes to the series list, benchmark synthetic large local-only and mixed libraries with cold and warm caches.
 Measure SQLite query counts and plans, API time, first visible cards, responsive list rendering and artwork request counts
 on desktop and mobile. Check for repeated full-list fetches, per-row queries, unindexed joins or sorts, pagination and
 thumbnail fan-out. Trace Import and Link candidate search where they share these paths. Compare before and after with the
 same data, sort, filter and page, verifying reading positions and offline operation. Library first render must make no
 live source calls. Defer nonessential artwork and details. Never use a private library for these benchmarks.
+
+#### Synthetic scan baseline
+
+Measured on Linux x64 under WSL with a Windows-mounted database. Treat the timings as local observations.
+Start a fresh server and owner account, stop it, seed a single published root, then restart. Use deterministic
+titles Book 00000 through Book 04999, unique series keys, five unique content records with matching metadata and
+bindings per local title. Every tenth work is remote-only and every tenth starting at index five has both a local
+and a remote source. Keep source requests disabled. This isolates catalog queries from image transfer.
+
+Measure the first Library navigation at 1440px and repeat at 390px, recording the series response separately from
+the first visible card. Request title order, 50 rows, linked works enabled, then repeat twice, change offset to 50,
+search for Book 0001 and reverse title order. Compare the initial titles, counts and page boundaries. Run published
+association search with the same text and a 20-row limit. Repeat with 2,000 local titles and null inferred file titles.
+Use tests/cover_reading_batch.py on both builds for independent progress and metadata parity with generated CBZs.
+
+| 5,000 mixed titles, milliseconds | Before (6bb4aa7) | Candidate |
+| --- | ---: | ---: |
+| First desktop series request | 2718 | 779 |
+| Two warm requests | 2708, 2687 | 790, 729 |
+| Second page | 2722 | 717 |
+| Search | 2631 | 730 |
+| Reverse title order | 2710 | 762 |
+| Mobile series request | 2630 | 734 |
+| Published association search | 2735, 2692 | 996, 965 |
+
+The exact count and page share one materialized Library query. Published association search now uses one query
+for count and page and one for all returned locations, previously two plus one per match. These counts exclude
+connection setup and cache pragmas. The 16 MiB SQLite target is per active unpooled scan connection and allocated
+on demand. Retest memory under concurrent readers, image-heavy pages and native Windows storage before generalizing.

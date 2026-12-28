@@ -227,6 +227,7 @@ internal sealed partial class LibraryStore
         var searchPublished = published && filters.Search.Length > 0;
         includeCoverRevision = includeCoverRevision && published;
         using var database = includeCoverRevision || view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
+        if (published) ConfigureCatalogScan(database);
         RegisterTitleSearch(database);
         RegisterTagMatch(database);
         includeReading = includeReading && published && owner.HasValue;
@@ -474,6 +475,16 @@ internal sealed partial class LibraryStore
     private static string AlternateTitleSearch(string alias) => $"""
         EXISTS(SELECT 1 FROM json_each({alias}.alternate_titles) alternate WHERE title_contains(alternate.value, $search))
         """;
+
+    // A page and its exact total visit the entire published catalog. A larger
+    // on-demand page cache reduces repeated reads of binding and content indexes.
+    // This is a KiB target on this unpooled connection only, not a persistent pragma.
+    private static void ConfigureCatalogScan(SqliteConnection database)
+    {
+        using var command = database.CreateCommand();
+        command.CommandText = "PRAGMA main.cache_size = -16384";
+        command.ExecuteNonQuery();
+    }
 
     private static void RegisterTitleSearch(SqliteConnection database) =>
         database.CreateFunction<string, string, bool>("title_contains", (title, query) =>

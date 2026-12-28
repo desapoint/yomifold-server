@@ -420,6 +420,12 @@ internal static class SourceWorkerSmoke
                 restarted.ReadSeriesDetails(rootId, "sample", Guid.NewGuid(), true, includeSources: true)?.HasLinkedSources != true ||
                 mixed.Total != 1 || mixed.Items.Single() is not { SourceWork: null, FileCount: 1, Key: "sample" })
                 throw new Exception("Two source links shadowed or duplicated the published file.");
+            var resultPage = library.ReadAssociationSeries("", 0, 10, publishedOnly: true);
+            var pastEnd = library.ReadAssociationSeries("", 10, 10, publishedOnly: true);
+            if (resultPage.Total != 1 || resultPage.Items.Single() is not { HasCover: true, SeriesKey: "sample" } ||
+                resultPage.Items.Single().RootId != rootId || pastEnd.Total != 1 || pastEnd.Items.Count != 0 ||
+                library.ReadAssociationSeries("absent fixture", 0, 10, publishedOnly: true).Total != 0)
+                throw new Exception("Association page totals, cover location or null file-title handling changed.");
 
 
         }
