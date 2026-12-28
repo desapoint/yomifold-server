@@ -189,6 +189,11 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
           {children}
         </WorkspacePanel>
       )}
+      {visibleRoots?.length === 0 && view === 'library' && (
+        <CatalogInventory rootId="00000000-0000-0000-0000-000000000000" rootPath="" scanComplete={false}
+          version={String(refresh)} coverVersion={String(refresh)} intake={false} hasCovers managedFolders={[]}
+          onSignedOut={onSignedOut} onInventoryChanged={refreshInventory} />
+      )}
       {visibleRoots?.length === 0 && catalogView && (
         <div className="surface catalog-surface">
           <p>{view === 'import' ? 'Add an intake folder to see files awaiting association.' : 'Add a folder on the server to start building your catalog.'}</p>

@@ -29,7 +29,8 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExistingMatchId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesFileReview[]? PendingMatchFiles = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LibraryMatchCandidate[]? LibraryMatches = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? SourceFolders = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? SourceFolders = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceWork = null);
 
 internal sealed partial class LibraryStore
 {
@@ -109,7 +110,7 @@ internal sealed partial class LibraryStore
         LEFT JOIN series_metadata linked ON linked.id = cm.metadata_id AND
         """ + " " + LinkedSeriesScope("f", "linked");
 
-    private static string SeriesQuery(string? view = null, string? sort = null, bool scopeToFolder = false)
+    private static string SeriesQuery(string? view = null, string? sort = null, bool scopeToFolder = false, bool withSources = false)
     {
         var published = view == "library";
         var firstAdded = sort == "first-added";
@@ -133,6 +134,24 @@ internal sealed partial class LibraryStore
             """;
         // Give a folder-specific Import request a root index lookup.
         var folderFilter = scopeToFolder ? "f.root_id = $id" : "(f.root_id = $id OR $id IS NULL AND folder.kind IN ('library', 'both'))";
+        // Project reviewed metadata only for the owner WebUI. No file, folder or reading identity is created.
+        // A matching local binding supersedes the remote row, regardless of title or language count.
+        var remote = withSources ? $$"""
+
+            UNION ALL
+            SELECT $id, 'source/' || a.work_id, min(m.title), 0, 0, max(m.updated_at), NULL, min(m.id), min(m.updated_at)
+            FROM (SELECT DISTINCT coalesce(r.work_id,l.work_id) AS id FROM extension_work_link l
+                  LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id) links
+            JOIN catalog_work_alias a ON a.work_id=links.id
+            JOIN series_metadata m ON m.id=a.work_key AND m.series_key='extension/'||m.id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM catalog_work_alias other
+                JOIN content_metadata cm ON cm.metadata_id=other.work_key
+                JOIN library_file f ON f.content_id=cm.content_id
+                WHERE other.work_id=links.id {{LibraryVisibility}}
+            )
+            GROUP BY a.work_id
+            """ : "";
         var groups = $$"""
         WITH file_groups AS (
             SELECT f.root_id, f.series_key, MIN(COALESCE(f.series_title, f.relative_path)) AS path_title, COUNT(*) AS file_count,
@@ -148,6 +167,8 @@ internal sealed partial class LibraryStore
         """ + (published ? "" : " AND ($seriesKey IS NULL OR f.series_key = $seriesKey)") + CatalogVisibility(view) + """
 
             GROUP BY f.root_id, f.series_key
+        """ + remote + """
+
         ), local_series AS (
             SELECT g.root_id, g.series_key, m.provider_details, m.manual_tags, COALESCE(m.manual_tags, m.provider_details -> '$.Tags') AS tags, COALESCE(m.title, g.path_title) AS title, g.path_title, m.alternate_title, m.alternate_titles, g.file_count,
                 g.suggested AND m.id IS NULL AS suggested, g.latest, g.addition_date, g.local_cover_id,
@@ -200,7 +221,7 @@ internal sealed partial class LibraryStore
 
     public CatalogPage<CatalogSeries> ReadSeries(Guid? id, int offset, int limit, SeriesFilters filters, string? sort = null,
         string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null, Guid? owner = null,
-        bool includeReading = false, bool includeCoverRevision = false, YomiCatalogFilters? readerFilters = null)
+        bool includeReading = false, bool includeCoverRevision = false, YomiCatalogFilters? readerFilters = null, bool withSources = false)
     {
         var published = view == "library";
         var searchPublished = published && filters.Search.Length > 0;
@@ -243,7 +264,7 @@ internal sealed partial class LibraryStore
         filter += BindYomiCatalogFilters(command, readerFilters);
         var seriesQuery = SeriesQuery(view,
             sort: readerFilters?.NeedsDate == true && sort is not ("added" or "oldest-added") ? "added" : sort,
-            scopeToFolder: includeMatches && id.HasValue);
+            scopeToFolder: includeMatches && id.HasValue, withSources: withSources && published);
         if (searchPublished)
         {
             // Any member can match the published group. Build the set once instead of probing the root for each result.
@@ -262,6 +283,8 @@ internal sealed partial class LibraryStore
         if (readingCache is not null)
         {
             if (!command.Parameters.Contains("$readingOwner")) command.Parameters.AddWithValue("$readingOwner", owner!.Value);
+            if (withSources && advanced?.Reading is "reading" or "waiting" or "completed")
+                filter += " AND candidate.file_count > 0";
             filter = readingCache.BindStatusFilter(command, query, filter, advanced?.Reading);
         }
         long total = 0;
@@ -352,8 +375,10 @@ internal sealed partial class LibraryStore
             }
             var displayTitle = lookupTitle switch { null => title, "" => "Unidentified series", _ => lookupTitle };
             var readingOffset = includeMatches ? 20 : 8;
-            var progress = includeReading ? ReadCoverReadingSummary(rows, readingOffset) : null;
-            if (includeReading && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, readingOffset + 4)));
+            var remoteWork = withSources && rows.GetInt64(3) == 0 && rows.GetString(1).StartsWith("source/", StringComparison.Ordinal)
+                ? rows.GetString(1)[7..] : null;
+            var progress = includeReading && remoteWork == null ? ReadCoverReadingSummary(rows, readingOffset) : null;
+            if (includeReading && remoteWork == null && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, readingOffset + 4)));
             var existingMatch = includeMatches && hasMetadata ? ReadText(rows, 15) : null;
             var pending = existingMatch is null ? null : JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(17));
             if (existingMatch is not null) savedWorks.Add((items.Count, existingMatch));
@@ -364,7 +389,7 @@ internal sealed partial class LibraryStore
                 published ? ReadText(rows, 7) : null, lookupTitle,
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(12)) ?? [] : null,
                 includeMatches && rows.GetBoolean(13), includeMatches ? ReadText(rows, 14) : null,
-                ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 2) : null,
+                SourceWork: remoteWork, ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 2) : null,
                 MetadataSuggestions: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, settled: !rows.GetBoolean(10) && !rows.GetBoolean(16)),
                 MetadataSuggestionRevision: proposals is null ? null : ReadText(rows, 8),
                 AutomaticSuggestion: proposals is null ? null : RankedSuggestions(proposals, configuration, rows.GetGuid(0), rows.GetString(1), title, automaticOnly: true, settled: !rows.GetBoolean(10) && !rows.GetBoolean(16))?.FirstOrDefault(),
@@ -428,11 +453,11 @@ internal sealed partial class LibraryStore
         return new(total, items, lookupQueued);
     }
 
-    public IReadOnlyList<string> ReadSeriesTags(Guid? root)
+    public IReadOnlyList<string> ReadSeriesTags(Guid? root, bool withSources = false)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
-        command.CommandText = SeriesQuery() + """
+        command.CommandText = SeriesQuery(withSources: withSources) + """
              SELECT DISTINCT json_extract(tag.value, '$.Name') COLLATE NOCASE AS name
              FROM folder_series, json_each(tags) tag
              WHERE COALESCE(json_extract(tag.value, '$.Spoiler'), 0) = 0 AND name IS NOT NULL

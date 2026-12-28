@@ -48,7 +48,7 @@ export function SeriesGrid({ coverColumns = defaultCoverColumns, children }: { c
   );
 }
 
-export const coverCardStyle = 'relative grid h-full content-start gap-1 rounded-xl border border-transparent p-1 text-ink no-underline hover:border-line hover:bg-panel';
+export const coverCardStyle = 'relative appearance-none bg-transparent grid h-full content-start gap-1 rounded-xl border border-transparent p-1 text-ink no-underline hover:border-line hover:bg-panel';
 
 export function CoverCard({ cover, title, summary }: { cover: ReactNode; title: string; summary: ReactNode }) {
   return <>
@@ -75,7 +75,7 @@ export function CatalogRow({ cover, title, summary, href, onOpen }: {
   </>;
   return <li className="surface relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 p-3 hover:bg-nav-hover sm:gap-3 sm:px-4">
     {cover}
-    {onOpen ? <button type="button" aria-label={'View series ' + title} className={style + ' cursor-pointer text-start'} onClick={onOpen}>{contents}</button>
+    {onOpen ? <button type="button" aria-label={'View series ' + title} className={style + ' appearance-none bg-transparent cursor-pointer text-start'} onClick={onOpen}>{contents}</button>
       : <WebLink className={style} href={href}>{contents}</WebLink>}
   </li>;
 }

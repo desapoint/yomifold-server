@@ -70,6 +70,14 @@ def exercise(client, password):
     assert len(client.state("/series")["items"]) == 2
     client.write("/settings", {"enabled": False})
     client.request(session + "/0", 410)
+    library = "/api/library/roots/00000000-0000-0000-0000-000000000000/series?view=library&linkedWorks=true"
+    saved = client.request(library + "&includeReading=true&search=Pepper")
+    assert saved["total"] == 1 and saved["items"][0]["sourceWork"] == created["workId"]
+    assert saved["items"][0]["fileCount"] == 0 and saved["items"][0]["title"] == english["title"]
+    assert client.request(library + "&search=nonmatching")["total"] == 0
+    assert client.request(library + "&coverOnly=true")["total"] == 0
+    details = client.state("/series?work=" + created["workId"])
+    assert len(details["items"]) == 2 and details["summary"] == "Owner-reviewed metadata"
     assert not client.state("/sources")["sources"]
     client.write("/browse", request, status=403)
     print("Packaged signed Popular passed with live metadata and owner consent, capability and revision controls.")

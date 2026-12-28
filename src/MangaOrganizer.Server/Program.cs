@@ -200,7 +200,7 @@ api.MapPost("/session", async (SignIn request, HttpContext context, IAntiforgery
 }).RequireRateLimiting("sign-in").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
 
 api.MapGet("/server", () => Results.Ok(new { id = identity.InstanceId, metadataProviders = MetadataProviderPresentation.All })).RequireAuthorization();
-api.MapLibrary(dataDirectory);
+api.MapLibrary(dataDirectory, identity.OwnerId);
 api.MapReader();
 api.MapYomiReading(identity.InstanceId);
 api.MapFileOperations();

@@ -80,7 +80,7 @@ function FiltersDialog({ rootId, version, onSignedOut, library, filters, onChang
   const formId = useId();
   const [draft, setDraft] = useState(filters);
   const [error, setError] = useState('');
-  const { tags, error: tagsError } = useTagNames(`${ROOTS_URL}/${rootId}/tags`, version, onSignedOut);
+  const { tags, error: tagsError } = useTagNames(`${ROOTS_URL}/${rootId}/tags${library ? '?linkedWorks=true' : ''}`, version, onSignedOut);
 
   function apply(event: FormEvent) {
     event.preventDefault();

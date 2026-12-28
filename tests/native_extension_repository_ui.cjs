@@ -258,6 +258,7 @@ async function reviewBrowser(page, button) {
     name: 'Synthetic', language: 'en', statusOptions: ['ongoing', 'completed'], modes: { popular: true, latest: true, search: true }
   }));
   const requested = [];
+  let failBatch = true;
   for (const [sourceId, language] of [['101', 'all'], ['102', 'en'], ['103', 'fr']])
     sources.push({ ...sources[0], name: 'MangaDex', language, aggregate: language === 'all',
       identity: { ...sources[0].identity, package: 'org.synthetic.languages', sourceId } });
@@ -282,6 +283,18 @@ async function reviewBrowser(page, button) {
       lastFilter = data.status;
       if (data.identity.sourceId.startsWith('10'))
         return route.fulfill({ json: { status: 'Success', hasNext: false, hits: [] } });
+      if (data.query === 'Pages') {
+        if (data.page === 2 && failBatch) {
+          failBatch = false;
+          return route.fulfill({ json: { status: 'Failed', hits: [], hasNext: false } });
+        }
+        const start = (data.page - 1) * 3;
+        const hits = Array.from({ length: 3 }, (_, i) => {
+          const id = Math.max(0, start + i - 1);
+          return { title: 'Series ' + id, selection: 'selection' + id, remoteId: 'item' + id };
+        });
+        return route.fulfill({ json: { status: 'Success', hasNext: data.page < 18, hits } });
+      }
       const offline = data.identity.sourceId === '-23';
       return route.fulfill({ json: { status: offline ? 'Failed' : 'Success', hasNext: false,
         hits: offline ? [] : [{ title: 'Alpha', remoteId: '/series/a', selection: 'retained',
@@ -315,7 +328,7 @@ async function reviewBrowser(page, button) {
   }
   assert.deepEqual(requested, ['101', '102', '103']);
   await pick('Extension', 'Synthetic');
-  await pick('Source', 'Synthetic (en) / 23');
+  await pick('Source', 'Synthetic (en) · Source 1');
   await button('Popular').click();
   await region.getByText('Alpha', { exact: true }).waitFor();
   await button('Latest').click();
@@ -325,6 +338,18 @@ async function reviewBrowser(page, button) {
   await button('Search').click();
   await region.getByText('Alpha', { exact: true }).waitFor();
   assert.equal(lastFilter, 'completed');
+  await region.getByRole('searchbox').fill('Pages');
+  await button('Search').click();
+  await button('Retry source').click();
+  await button('View series Series 49').waitFor();
+  const covers = region.getByRole('button', { name: /^View series Series / });
+  assert.equal(await covers.count(), 50);
+  assert.equal(await covers.first().evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+  await button('Next page').click();
+  await button('View series Series 52').waitFor();
+  assert.deepEqual(await covers.evaluateAll(nodes => nodes.map(n => n.ariaLabel)), [50, 51, 52].map(i => 'View series Series ' + i));
+  await button('Previous page').click();
+  await button('View series Series 0').waitFor();
   await pick('Extension', 'All extensions');
   assert.equal(await region.getByRole('combobox', { name: 'Search status' }).count(), 0);
   await region.getByRole('searchbox').fill('Alpha');
@@ -356,14 +381,14 @@ async function reviewBrowser(page, button) {
   assert.equal(await button('Link to library').count(), 0);
   await button('Back to results').click();
   await pick('Extension', 'Synthetic');
-  await pick('Source', 'Synthetic (en) / 23');
+  await pick('Source', 'Synthetic (en) · Source 1');
   await button('Popular').click();
   await button('View series Alpha').click();
   await button('Link to library').click();
   await button('Review new series').click();
   await page.getByLabel('Series title', { exact: true }).fill('Edited Alpha');
   await button('Confirm new series').click();
-  await region.getByText('Added Alpha to Library > Source series').waitFor();
+  await region.getByText('Added Alpha to Library').waitFor();
   assert.equal(added.edited.title, 'Edited Alpha');
   assert.equal(added.edited.summary, 'Generated summary');
   assert.equal(added.confirmNew, true);
