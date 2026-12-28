@@ -70,7 +70,8 @@ internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChap
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIdentity[]? ProviderLinks = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanRefreshPublicationProgress = false,
     ChapterCountSummary? ChapterSummary = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesFilesSnapshot? InitialFiles = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SeriesFilesSnapshot? InitialFiles = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasLinkedSources = false);
 
 internal sealed partial class LibraryStore
 {
@@ -169,9 +170,12 @@ internal sealed partial class LibraryStore
         if (!LibraryEndpoints.IsSeriesKey(key)) return null;
         command.Parameters.AddWithValue("$linkedWork", key[..32]);
         command.Parameters.AddWithValue("$linkedMetadata", key[32..]);
-        command.CommandText = """
+        command.CommandText = $$"""
             SELECT m.id FROM series_metadata m JOIN catalog_work_alias a ON a.work_key=m.id
             WHERE m.id=$linkedMetadata AND m.series_key='extension/'||m.id AND a.work_id=$linkedWork
+              AND NOT EXISTS (SELECT 1 FROM catalog_work_alias local
+                JOIN content_metadata cm ON cm.metadata_id=local.work_key
+                JOIN library_file f ON f.content_id=cm.content_id WHERE local.work_id=a.work_id {{LibraryVisibility}})
               AND EXISTS (SELECT 1 FROM extension_work_link l
                 LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
                 WHERE coalesce(r.work_id,l.work_id)=a.work_id)
@@ -180,7 +184,7 @@ internal sealed partial class LibraryStore
     }
 
     public SeriesDetails? ReadSeriesDetails(Guid root, string seriesKey, Guid owner, bool published, int? filesPageSize = null,
-        bool openFiles = false)
+        bool openFiles = false, bool includeSources = false)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
@@ -302,11 +306,23 @@ internal sealed partial class LibraryStore
                 ReadReleaseFolders(root, seriesKey, "library", null, transaction),
                 ReadReleaseLayouts(root, seriesKey, transaction));
         }
+        var hasLinkedSources = false;
+        if (published && includeSources && workId != null)
+        {
+            command.Parameters.AddWithValue("$sourceWork", workId);
+            command.CommandText = """
+                SELECT 1 FROM extension_work_link WHERE work_id=$sourceWork
+                UNION ALL
+                SELECT 1 FROM catalog_work_redirect r JOIN extension_work_link l ON l.work_id=r.previous_id
+                WHERE r.work_id=$sourceWork LIMIT 1
+                """;
+            hasLinkedSources = command.ExecuteScalar() != null;
+        }
         return new(metadata, chapterSummary.OwnedChapterCount, chapterSummary.OwnedReadChapterCount, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
             reading,
             indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
-            defaultView, workId, providerLinks, canRefreshProgress, chapterSummary, initialFiles);
+            defaultView, workId, providerLinks, canRefreshProgress, chapterSummary, initialFiles, hasLinkedSources);
     }
 
     private (List<LibraryChapter> Chapters, Dictionary<string, VolumeCoverage> Coverage, Dictionary<string, bool> Status,

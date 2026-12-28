@@ -96,7 +96,7 @@ internal static class MetadataEndpoints
             if (root == Guid.Empty && owner != ownerId) return Results.NotFound();
             if (!LibraryEndpoints.IsValidPage(null, filesPageSize)) return Results.BadRequest();
             return LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadSeriesDetails(root, seriesKey.ToLowerInvariant(), owner,
-                published == true, filesPageSize, openFiles == true) is { } details
+                published == true, filesPageSize, openFiles == true, includeSources: owner == ownerId) is { } details
                 ? Results.Ok(details) : Results.NotFound();
         });
         series.MapGet("/reviewed-chapter-volumes", (Guid root, string seriesKey, bool? published, LibraryStore store) =>

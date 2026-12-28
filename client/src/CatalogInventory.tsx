@@ -1093,7 +1093,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             onManageVolume={manageVolume} onBrowse={browseVolume} />}
         </div>
       </section>}
-      {published && details?.workId && (linkedOnly
+      {published && details?.workId && (linkedOnly || details.hasLinkedSources) && (linkedOnly
         ? <Suspense fallback={<p>Loading saved links.</p>}><LinkedSources work={details.workId} /></Suspense>
         : <details className="surface p-3" onToggle={event => setShowSources(event.currentTarget.open)}><summary className="cursor-pointer">Linked sources</summary>
           {showSources && <Suspense fallback={null}><LinkedSources work={details.workId} /></Suspense>}</details>)}

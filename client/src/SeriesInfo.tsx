@@ -71,6 +71,7 @@ type MetadataDetails = {
 
 export type Details = {
   workId?: string;
+  hasLinkedSources?: boolean;
   defaultInventoryView?: 'chapters' | 'volumes' | 'files';
   initialFiles?: SeriesFilesSnapshot;
   metadata: Metadata | null;
@@ -328,11 +329,12 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [tagMode, setTagMode] = useState<'preserve' | 'manual' | 'provider'>(snapshot?.tagMode ?? (stored?.tags ? 'manual' : !metadata && linkSuggestion && suggestion ? 'provider' : 'preserve'));
   const providerReview = context.providerReview ?? context.intakeDraft?.providerReview;
   const original = snapshot?.draftLink ?? suggestion ?? metadata ?? undefined;
+  const fileBacked = !context.remote && context.rootId !== '00000000-0000-0000-0000-000000000000';
   const url = metadataUrl(context);
   const published = !!context.published;
 
   useEffect(() => {
-    if (context.remote) { setLinksReady(true); return; }
+    if (!fileBacked) { setLinksReady(true); return; }
     const request = new AbortController();
     void fetch(url + '/provider-links?published=' + published, { signal: request.signal }).then(async response => {
       if (response.status === 401) return context.onSignedOut();
@@ -379,7 +381,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   const [linkValidation, setLinkValidation] = useState<{ key: string; statuses?: { provider: string; id: string; status: string; message: string }[]; error?: boolean }>();
   const onValidationSignedOut = context.onSignedOut;
   useEffect(() => {
-    if (context.remote || !linksReady) return;
+    if (!fileBacked || !linksReady) return;
     const request = new AbortController();
     const validate = async () => {
       try {
@@ -555,6 +557,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
   }
 
   function fieldPicker(field: string, label: string) {
+    if (!fileBacked && !context.remote) return null;
     const loading = choices.some(link => !(link.provider + '/' + link.id in sourceValues));
     return <Select label={`Choose provider for ${label}`} iconOnly showOptionCount value="" disabled={busy}
       emptyLabel={loading ? 'Loading available choices…' : 'No available choices'}
@@ -650,7 +653,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       totalVolumes: Number(fields.totalVolumes) || null,
       providerReview,
       providerLinks: providerReview || linkEdits !== undefined ? edits : undefined,
-      fieldReviews: context.remote ? undefined : fieldReviews,
+      fieldReviews: fileBacked ? fieldReviews : undefined,
       clearMetadata,
       tags: tagMode === 'manual' ? tagsFromDraft(tagDraft) : undefined,
       useProviderTags: tagMode === 'provider',
@@ -687,7 +690,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
 
   return <>
     <form id={formId} onSubmit={handleSave} className="grid gap-3">
-      {!context.remote && <section className="grid gap-2 rounded-xl border border-line p-3" aria-label="Provider links">
+      {fileBacked && <section className="grid gap-2 rounded-xl border border-line p-3" aria-label="Provider links">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="m-0 text-sm font-semibold">Provider links</h3>
           <Button type="button" variant="secondary" icon={Search} disabled={busy || !linksReady} onClick={() => setSearchOpen(true)}>Find provider links</Button>
@@ -805,7 +808,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
         fieldAction={fieldPicker('genres', 'Genres')} />
       <SeriesTagFields draft={tagDraft} disabled={busy} onChange={value => { setTagDraft(value); setTagMode('manual'); }}
         fieldAction={fieldPicker('tags', 'Tags')} />
-      {!context.remote && <details className="border-t border-line" onToggle={event => setCoversOpen(event.currentTarget.open)}>
+      {fileBacked && <details className="border-t border-line" onToggle={event => setCoversOpen(event.currentTarget.open)}>
         <summary className="min-h-11 cursor-pointer py-3 font-semibold">Series cover</summary>
         {coversOpen && <SeriesCoverEditor {...context} url={url} title={fields.title || title} candidate={candidate} cachedProviderValues
           stage={stageCover} allowUpload={!context.intake && !!metadata}
@@ -813,7 +816,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, sav
       </details>}
       <ModalFooter>
         {localTitleError && <span className="text-xs text-warning" role="status">Could not load the original title. Reopen the editor to retry.</span>}
-        {!context.remote && <Button type="button" variant="ghost" icon={Trash2} className="me-auto" disabled={busy || !localTitle}
+        {fileBacked && <Button type="button" variant="ghost" icon={Trash2} className="me-auto" disabled={busy || !localTitle}
           onClick={resetMetadata}>Clear metadata</Button>}
         {context.onIntakeDraft && <Button type="button" variant="secondary" icon={Bookmark} disabled={busy || !linksReady || !fields.title.trim()} onClick={async () => {
           setBusy(true);

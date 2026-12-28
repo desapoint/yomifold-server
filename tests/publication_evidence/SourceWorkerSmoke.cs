@@ -362,6 +362,11 @@ internal static class SourceWorkerSmoke
                 restarted.ReadCover(card.RootId, card.Key, highResolution: true)?.Data?.SequenceEqual(picture) != true ||
                 restarted.ReadCover(card.RootId, new string('0', 32) + artworkId) != null)
                 throw new Exception("Offline linked artwork or route isolation failed.");
+            var savedMetadata = restarted.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)!.Metadata!;
+            if (restarted.SaveLinkedMetadata(card.Key, savedMetadata with { Summary = "Offline synopsis" }, false, null, null) == null ||
+                library.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)?.Metadata?.Summary != "Offline synopsis" ||
+                library.ReadCover(card.RootId, card.Key, highResolution: true)?.Data?.SequenceEqual(picture) != true)
+                throw new Exception("Editing the linked series lost metadata or artwork.");
             if (remote.Total != 1 || remote.Items.Single().SourceWork != created.WorkId ||
                 library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library").Total != 0)
                 throw new Exception("Remote title absent or leaked into local-only inventory.");
@@ -374,7 +379,9 @@ internal static class SourceWorkerSmoke
                 """;
             cmd.ExecuteNonQuery();
             var mixed = library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library", withSources: true);
-            if (mixed.Total != 1 || mixed.Items.Single() is not { SourceWork: null, FileCount: 1, Key: "sample" })
+            if (restarted.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true) != null ||
+                restarted.ReadSeriesDetails(rootId, "sample", Guid.NewGuid(), true, includeSources: true)?.HasLinkedSources != true ||
+                mixed.Total != 1 || mixed.Items.Single() is not { SourceWork: null, FileCount: 1, Key: "sample" })
                 throw new Exception("Two source links shadowed or duplicated the published file.");
 
 
