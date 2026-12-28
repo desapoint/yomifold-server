@@ -15,7 +15,7 @@ public final class StockCheck<T> implements Continuation<T> {
         kotlin.ResultKt.throwOnFailure(value);
         result = (T)value;
     }
-    public static String check(Object instance, java.io.InputStream input, boolean browse) throws Exception {
+    public static String check(Object instance, java.io.InputStream input, boolean browse, boolean reading) throws Exception {
         if (!browse) {
             WorkerDispatcher bounded = new WorkerDispatcher();
             for (int i = 0; i < 8; i++) bounded.dispatch(EmptyCoroutineContext.INSTANCE, () -> {});
@@ -29,17 +29,35 @@ public final class StockCheck<T> implements Continuation<T> {
         StockCheck<MangasPage> reply = new StockCheck<>();
         String base = "https://www.peppercarrot.com/0_sources/";
         String updated = base + "last_updated.txt";
-        FixtureFeed.script(input, updated, base + "episodes.json",
+        String[] plan = { updated, base + "episodes.json",
                 "https://framagit.org/search?project_id=76196&search=core/mod-header.php:4",
-                base + "langs.json", updated, updated);
+                base + "langs.json", updated, updated };
+        String language = "fr";
+        String chapter = "";
+        if (reading) {
+            java.io.DataInputStream request = new java.io.DataInputStream(input);
+            int code = request.readUnsignedByte();
+            if (code != 1 && code != 2) throw new SecurityException();
+            language = code == 1 ? "en" : "fr";
+            int size = request.readUnsignedByte();
+            byte[] path = new byte[size];
+            request.readFully(path);
+            chapter = new String(path, java.nio.charset.StandardCharsets.US_ASCII);
+            if (size != 0 && !chapter.matches("/" + language + "/webcomic/ep[0-9]{2}_[A-Za-z0-9-]{1,96}\\.html"))
+                throw new SecurityException();
+            plan = java.util.Arrays.copyOf(plan, size == 0 ? 7 : 8);
+            plan[6] = "https://www.peppercarrot.com/" + language + "/webcomics/peppercarrot.html";
+            if (size != 0) plan[7] = "https://www.peppercarrot.com" + chapter;
+        }
+        FixtureFeed.script(input, plan);
         if (!browse) {
             try {
                 new OkHttpClient().newCall(new okhttp3.Request.Builder().url("https://other.invalid/").build()).execute();
                 throw new AssertionError("Unplanned URL accepted");
             } catch (SecurityException denied) { }
         }
-        Object page = source.getPopularManga(1, reply);
-        if (page != kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED()) throw new SecurityException();
+        Object popular = source.getPopularManga(1, reply);
+        if (popular != kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED()) throw new SecurityException();
         for (int i=0; i<4 && reply.result == null; i++) { OkHttpClient.dispatch(); reply.dispatcher.drain(); }
         if (reply.result == null || reply.result.getMangas().isEmpty()) throw new SecurityException();
         SManga item = reply.result.getMangas().get(0);
@@ -55,13 +73,48 @@ public final class StockCheck<T> implements Continuation<T> {
         SManga french = search.result.getMangas().get(0);
         if (!"Pepper&Carrot (FR)".equals(french.getTitle()) || !"fr".equals(french.getUrl()))
             throw new SecurityException();
+        SManga selected = language.equals("en") ? item : french;
         StockCheck<SMangaUpdate> details = new StockCheck<>();
         details.finish(instance.getClass().getMethod("getMangaUpdate", SManga.class, java.util.List.class,
                 boolean.class, boolean.class, Continuation.class)
-                .invoke(instance, french, java.util.Collections.emptyList(), true, false, details));
-        if (!french.getTitle().equals(details.result.getManga().getTitle()) ||
-                !french.getUrl().equals(details.result.getManga().getUrl()) ||
-                !details.result.getChapters().isEmpty()) throw new SecurityException();
+                .invoke(instance, selected, java.util.Collections.emptyList(), true, reading, details));
+        if (!selected.getTitle().equals(details.result.getManga().getTitle()) ||
+                !selected.getUrl().equals(details.result.getManga().getUrl()) ||
+                reading == details.result.getChapters().isEmpty()) throw new SecurityException();
+        if (reading) {
+            java.util.List<SChapter> rows = details.result.getChapters();
+            if (rows.size() > 100) throw new SecurityException();
+            StringBuilder output = new StringBuilder("C1");
+            SChapter match = null;
+            for (SChapter row : rows) {
+                if (row.getContentAccess() != SChapter.ContentAccess.Open.INSTANCE) continue;
+                String path = row.getUrl();
+                if (!path.matches("/" + language + "/webcomic/ep[0-9]{2}_[A-Za-z0-9-]{1,96}\\.html")) continue;
+                String title = row.getName();
+                if (title.trim().isEmpty() || title.length() > 256) throw new SecurityException();
+                output.append('\t').append(path).append('\t').append(java.util.Base64.getEncoder()
+                        .encodeToString(title.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                if (path.equals(chapter)) {
+                    if (match != null) throw new SecurityException();
+                    match = row;
+                }
+            }
+            if (chapter.isEmpty()) return output.toString();
+            if (match == null) throw new SecurityException();
+            StockCheck<java.util.List<Page>> pages = new StockCheck<>();
+            pages.finish(instance.getClass().getMethod("getPageList", SChapter.class, Continuation.class)
+                    .invoke(instance, match, pages));
+            if (pages.result.isEmpty() || pages.result.size() > 128) throw new SecurityException();
+            output = new StringBuilder("P1");
+            int index = 0;
+            for (Page page : pages.result) {
+                String image = page.getImageUrl();
+                if (page.getIndex() != index++ || image.length() > 256 || image.contains("\t"))
+                    throw new SecurityException();
+                output.append('\t').append(image);
+            }
+            return output.toString();
+        }
         if (!browse) {
             try {
                 source.getSearchManga(1, "example", filters, new StockCheck<MangasPage>());
@@ -77,9 +130,10 @@ public final class StockCheck<T> implements Continuation<T> {
 
     private void finish(Object value) throws Exception {
         if (value == kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED()) {
-            dispatcher.drain();
-            if (result == null) OkHttpClient.dispatch();
-            dispatcher.drain();
+            for (int i = 0; i < 6 && result == null; i++) {
+                dispatcher.drain();
+                if (result == null) OkHttpClient.dispatch();
+            }
         }
         else resumeWith(value);
         if (result == null) throw new SecurityException();

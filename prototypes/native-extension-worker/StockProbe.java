@@ -20,7 +20,8 @@ public final class StockProbe extends ClassLoader {
         var loader = new StockProbe();
         var sourceLoader = new StockProbe();
         boolean browse = args.length == 1 && args[0].equals("browse");
-        if (!browse && args.length != 0) throw new IllegalArgumentException();
+        boolean reading = args.length == 1 && args[0].equals("read");
+        if (!reading && !browse && args.length != 0) throw new IllegalArgumentException();
         {
             // OkHttp asks the JDK for GMT. Load the bundled timezone table before open is denied.
             TimeZone.getTimeZone("GMT");
@@ -49,7 +50,7 @@ public final class StockProbe extends ClassLoader {
                     "eu/kanade/tachiyomi/source/model/SManga$ExternalLink",
                     "eu/kanade/tachiyomi/source/model/SManga$ExtraInfo",
                     "eu/kanade/tachiyomi/source/model/UpdateStrategy",
-                    "eu/kanade/tachiyomi/source/model/Page", "eu/kanade/tachiyomi/source/model/SMangaUpdate", "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess",
+                    "android/net/Uri", "eu/kanade/tachiyomi/source/model/SChapter$Companion", "eu/kanade/tachiyomi/source/model/SChapter$Value", "eu/kanade/tachiyomi/source/model/SChapter$Stats", "eu/kanade/tachiyomi/source/model/SChapter$Thumbnail", "eu/kanade/tachiyomi/source/model/Page", "eu/kanade/tachiyomi/source/model/SMangaUpdate", "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess",
                     "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess$Open",
                     "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess$Locked",
                     "eu/kanade/tachiyomi/source/model/SChapter$ContentAccess$Unlocked",
@@ -123,8 +124,8 @@ public final class StockProbe extends ClassLoader {
         if (!"Pepper&Carrot".equals(api.getMethod("getName").invoke(instance)) ||
                 !Long.valueOf(279282683217001983L).equals(api.getMethod("getId").invoke(instance)))
             throw new SecurityException("Wrong source identity");
-        String result = (String)sourceLoader.loadClass("fixture.StockCheck").getMethod("check", Object.class, InputStream.class, boolean.class)
-                .invoke(null, instance, input, browse);
+        String result = (String)sourceLoader.loadClass("fixture.StockCheck").getMethod("check", Object.class, InputStream.class, boolean.class, boolean.class)
+                .invoke(null, instance, input, browse || reading, reading);
         System.out.print(result);
     }
 

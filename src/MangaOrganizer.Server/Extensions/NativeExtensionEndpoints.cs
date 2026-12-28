@@ -30,6 +30,19 @@ internal static class NativeExtensionEndpoints
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.BrowseAsync(request, context.RequestAborted)), log))
             .WithMetadata(new RequestSizeLimitAttribute(4096));
+        group.MapPost("/direct", (DirectRequest request, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
+                async () => Results.Ok(await store.DirectAsync(request, context.RequestAborted)), log))
+            .WithMetadata(new RequestSizeLimitAttribute(1024));
+        group.MapGet("/direct/{session:guid}/{index:int}", (Guid session, int index, HttpContext context,
+            NativeExtensionStore store, ILoggerFactory log) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+            return !IsOwner(context) || context.Request.Headers["Sec-Fetch-Site"] == "cross-site"
+                ? Task.FromResult<IResult>(Results.Forbid())
+                : ExecuteAsync(() => Task.FromResult<IResult>(Results.File(store.DirectPage(session, index), "image/jpeg")), log);
+        });
         group.MapPost("/review", (ReviewRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 () => Task.FromResult<IResult>(Results.Ok(store.Review(request))), log))

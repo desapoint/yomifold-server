@@ -4,11 +4,13 @@ import { ArrowLeft, Link2, Pencil } from 'lucide-react';
 import { Select } from './Select';
 import { defaultCoverColumns } from './LibraryCoverSettings';
 import { InventoryHeading, CatalogMessage, CatalogRow, CatalogSearch, CatalogShell, CoverCard, coverCardStyle, PageStep, SeriesGrid, SeriesHero, SeriesList } from './CatalogPresentation';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { LibraryCoverFrame } from './LibraryCoverSettings';
 import { CoverImage } from './SeriesCover';
 import { csrfFetch } from './api';
 import { ActionLink, Button, Modal, ModalFooter } from './ui';
+
+const DirectChapters = lazy(() => import('./DirectChapters'));
 
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
@@ -234,6 +236,10 @@ function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseO
         : <div className="action-row"><Button icon={Link2} onClick={review}>Link to library</Button></div>}
     </SeriesHero>
     {info?.description && <p className="m-0 max-w-prose whitespace-pre-line wrap-anywhere">{info.description}</p>}
+    {source.isolated && <Suspense fallback={<p>Loading reader…</p>}>
+      <DirectChapters key={hit.selection} request={(chapter, signal) =>
+        post('direct', { selection: hit.selection, chapter }, signal)} />
+    </Suspense>}
     <details className="break-all text-sm text-muted"><summary>Source information</summary>
       {label(source)}<br />{source.identity.package}<br />{hit.remoteId}</details>
   </article>;
@@ -288,7 +294,11 @@ function Review({ source, hit, close, linked, onSignedOut }: {
         <MetadataSearchAction {...context} initialLibraryMatches={matches} disabled={busy} iconOnly />
         <Button icon={Pencil} variant="secondary" disabled={busy || !matches} onClick={() => edit(initial)}>Review new series</Button>
       </div>
-      <details className="break-all text-sm text-muted"><summary>{label(source)}</summary>
+      {source.isolated && <Suspense fallback={<p>Loading reader…</p>}>
+      <DirectChapters key={hit.selection} request={(chapter, signal) =>
+        post('direct', { selection: hit.selection, chapter }, signal)} />
+    </Suspense>}
+    <details className="break-all text-sm text-muted"><summary>{label(source)}</summary>
         {source.identity.package}<br />{source.identity.signer}<br />{source.identity.packageSha256}<br />{hit.remoteId}</details>
       {!matches && !error && <CatalogMessage loading>Checking Library matches...</CatalogMessage>}
       {matches?.length === 0 && <CatalogMessage>No existing match found. Search before creating a new series.</CatalogMessage>}

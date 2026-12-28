@@ -1,0 +1,149 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace MangaOrganizer.Server;
+
+internal sealed record DirectRequest(Guid Selection, Guid? Chapter = null);
+internal sealed record DirectRow(Guid Id, string Title);
+internal sealed record DirectResponse(List<DirectRow>? Chapters, Guid? Session, DirectSize[]? Sizes);
+internal sealed record DirectSize(int Width, int Height);
+
+internal static class DirectReading
+{
+    private const string Ack = "\u0001\u0002\u0003\u0004\u0005\u0006\u0007";
+
+    internal static void CheckPath(string language, string path)
+    {
+        if (language is not ("en" or "fr") || path.Length > 128 ||
+            !Regex.IsMatch(path, @"\A/" + language + @"/webcomic/ep[0-9]{2}_[A-Za-z0-9-]{1,96}\.html\z",
+                RegexOptions.NonBacktracking)) throw new InvalidDataException();
+    }
+
+    internal static Dictionary<string,string> Chapters(string language, string output)
+    {
+        if (output.Length > 128000) throw new InvalidDataException();
+        var fields = output.Split('\t');
+        if (fields.Length is < 3 or > 201 || fields.Length % 2 != 1 || fields[0] != Ack + "C1")
+            throw new InvalidDataException();
+        Dictionary<string,string> rows = new(StringComparer.Ordinal);
+        for (int i = 1; i < fields.Length; i += 2)
+        {
+            CheckPath(language, fields[i]);
+            var title = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(fields[i+1]));
+            if (string.IsNullOrWhiteSpace(title) || title.Length > 256 || title.Any(char.IsControl) ||
+                !rows.TryAdd(fields[i], title)) throw new InvalidDataException();
+        }
+        return rows;
+    }
+
+    internal static Uri[] Pages(string language, string path, string output)
+    {
+        CheckPath(language, path);
+        if (output.Length > 33000) throw new InvalidDataException();
+        var fields = output.Split('\t');
+        if (fields.Length < 2 || fields.Length > ReviewedPageTransfer.MaxPages + 1 || fields[0] != Ack + "\bP1")
+            throw new InvalidDataException();
+        var episode = path[(path.LastIndexOf('/') + 1)..^5];
+        var prefix = $"https://www.peppercarrot.com/0_sources/{episode}/low-res/{language}_Pepper-and-Carrot_by-David-Revoy_E{episode[2..4]}";
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        List<Uri> pages = [];
+        foreach (var image in fields.Skip(1))
+        {
+            if (!image.StartsWith(prefix, StringComparison.Ordinal) ||
+                !Regex.IsMatch(image[prefix.Length..], @"\A(P[0-9]{2})?\.jpg\z", RegexOptions.NonBacktracking)
+                || !seen.Add(image)) throw new InvalidDataException();
+            pages.Add(new Uri(image));
+        }
+        return pages.ToArray();
+    }
+}
+
+internal sealed partial class NativeExtensionStore
+{
+    private sealed record OpenChapter(Guid Selection, string Path);
+    private sealed record OpenPages(ExtensionSelection Hit, byte[][] Images);
+    private readonly MemoryCache directPages = new(new MemoryCacheOptions { SizeLimit = 1 });
+    private readonly SemaphoreSlim directSlot = new(1, 1);
+
+    private string CheckDirect(DiscoverySource source)
+    {
+        if (source != InstalledSourceWorker.Profile || !RequireOption(source, true).Isolated)
+            throw new NativeExtensionFailure(409, "Direct reading unavailable.");
+        return ArtifactPath(source.PackageSha256);
+    }
+
+    internal byte[] DirectPage(Guid session, int index)
+    {
+        if (directPages.Get<OpenPages>(session) is not { } open || index < 0 || index >= open.Images.Length)
+            throw new NativeExtensionFailure(410, "Reading session expired. Open the chapter again.");
+        CheckDirect(open.Hit.Source);
+        return open.Images[index];
+    }
+
+    internal async Task<DirectResponse> DirectAsync(DirectRequest request, CancellationToken token)
+    {
+        if (!await directSlot.WaitAsync(0, token)) throw new NativeExtensionFailure(429, "Another chapter is loading.");
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(90));
+            var ct = deadline.Token;
+            var hit = Selection(request.Selection).Selection;
+            CheckDirect(hit.Source);
+            string? path = null;
+            if (request.Chapter is { } id)
+            {
+                if (selections.Get<OpenChapter>(id) is not { } row || row.Selection != request.Selection)
+                    throw new NativeExtensionFailure(409, "Refresh the chapter list.");
+                path = row.Path;
+            }
+            var worker = new InstalledSourceWorker(transport, CheckDirect);
+            var output = await worker.ExecuteAsync(hit.Source, hit.RemoteId, path, ct);
+            if (path == null)
+            {
+                List<DirectRow> rows = [];
+                foreach (var (key, title) in DirectReading.Chapters(hit.RemoteId, output))
+                {
+                    var chapter = Guid.NewGuid();
+                    selections.Set(chapter, new OpenChapter(request.Selection, key), new MemoryCacheEntryOptions()
+                        .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
+                    rows.Add(new(chapter, title));
+                }
+                return new(rows, null, null);
+            }
+            var pages = DirectReading.Pages(hit.RemoteId, path, output);
+            var images = new byte[pages.Length][];
+            var sizes = new DirectSize[pages.Length];
+            int remaining = ReviewedPageTransfer.ChapterLimit;
+            for (int i = 0; i < pages.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                CheckDirect(hit.Source);
+                using var body = new MemoryStream();
+                if (remaining <= 0) throw new InvalidDataException();
+                await transport.FetchAsync(pages[i], body, Math.Min(ReviewedPageTransfer.PageLimit, remaining),
+                    TimeSpan.FromSeconds(8), ct, requiredMediaType: "image/jpeg");
+                images[i] = body.ToArray();
+                ReviewedPageTransfer.Validate(images[i], "image/jpeg");
+                var size = RasterImage.Inspect(images[i]) ?? throw new InvalidDataException();
+                sizes[i] = new(size.Width, size.Height);
+                remaining -= images[i].Length;
+            }
+            ct.ThrowIfCancellationRequested();
+            if (Selection(request.Selection).Selection != hit) throw new InvalidDataException();
+            CheckDirect(hit.Source);
+            var session = Guid.NewGuid();
+            directPages.Clear();
+            directPages.Set(session, new OpenPages(hit, images), new MemoryCacheEntryOptions()
+                .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromHours(1)));
+            return new(null, session, sizes);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested && e is OperationCanceledException or
+            InvalidDataException or ArgumentException or FormatException or InvalidOperationException or HttpRequestException)
+        {
+            throw new NativeExtensionFailure(502, "The source could not provide a verified chapter. Try again later.");
+        }
+        finally { directSlot.Release(); }
+    }
+}
