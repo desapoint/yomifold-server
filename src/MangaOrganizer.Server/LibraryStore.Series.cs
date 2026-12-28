@@ -139,7 +139,7 @@ internal sealed partial class LibraryStore
         var remote = withSources ? $$"""
 
             UNION ALL
-            SELECT $id, 'source/' || a.work_id, min(m.title), 0, 0, max(m.updated_at), NULL, min(m.id), min(m.updated_at)
+            SELECT '00000000-0000-0000-0000-000000000000', a.work_id || min(m.id), min(m.title), 0, 0, max(m.updated_at), NULL, min(m.id), min(m.updated_at)
             FROM (SELECT DISTINCT coalesce(r.work_id,l.work_id) AS id FROM extension_work_link l
                   LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id) links
             JOIN catalog_work_alias a ON a.work_id=links.id
@@ -227,6 +227,7 @@ internal sealed partial class LibraryStore
         var searchPublished = published && filters.Search.Length > 0;
         includeCoverRevision = includeCoverRevision && published;
         using var database = includeCoverRevision || view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
+        if (published) ConfigureCatalogScan(database);
         RegisterTitleSearch(database);
         RegisterTagMatch(database);
         includeReading = includeReading && published && owner.HasValue;
@@ -375,8 +376,8 @@ internal sealed partial class LibraryStore
             }
             var displayTitle = lookupTitle switch { null => title, "" => "Unidentified series", _ => lookupTitle };
             var readingOffset = includeMatches ? 20 : 8;
-            var remoteWork = withSources && rows.GetInt64(3) == 0 && rows.GetString(1).StartsWith("source/", StringComparison.Ordinal)
-                ? rows.GetString(1)[7..] : null;
+            var remoteWork = withSources && rows.GetInt64(3) == 0 && rows.GetGuid(0) == Guid.Empty && rows.GetString(1).Length == 64
+                ? rows.GetString(1)[..32] : null;
             var progress = includeReading && remoteWork == null ? ReadCoverReadingSummary(rows, readingOffset) : null;
             if (includeReading && remoteWork == null && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, readingOffset + 4)));
             var existingMatch = includeMatches && hasMetadata ? ReadText(rows, 15) : null;
@@ -474,6 +475,16 @@ internal sealed partial class LibraryStore
     private static string AlternateTitleSearch(string alias) => $"""
         EXISTS(SELECT 1 FROM json_each({alias}.alternate_titles) alternate WHERE title_contains(alternate.value, $search))
         """;
+
+    // A page and its exact total visit the entire published catalog. A larger
+    // on-demand page cache reduces repeated reads of binding and content indexes.
+    // This is a KiB target on this unpooled connection only, not a persistent pragma.
+    private static void ConfigureCatalogScan(SqliteConnection database)
+    {
+        using var command = database.CreateCommand();
+        command.CommandText = "PRAGMA main.cache_size = -16384";
+        command.ExecuteNonQuery();
+    }
 
     private static void RegisterTitleSearch(SqliteConnection database) =>
         database.CreateFunction<string, string, bool>("title_contains", (title, query) =>

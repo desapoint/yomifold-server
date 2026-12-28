@@ -28,6 +28,7 @@ internal sealed partial class LibraryStore
     public CatalogPage<AssociationSeries> ReadAssociationSeries(string search, int offset, int limit, bool publishedOnly = false, string? provider = null, bool exact = false)
     {
         using var database = OpenDatabase();
+        if (publishedOnly) ConfigureCatalogScan(database);
         RegisterTitleSearch(database);
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
@@ -52,45 +53,65 @@ internal sealed partial class LibraryStore
             {
                 if (provider is null || ProviderIdentities.Normalize(provider, search) is not { } identity)
                     return new(0, []);
-                filter = " AND EXISTS(SELECT 1 FROM series_metadata_provider link WHERE link.series_id = m.id AND link.provider = $provider AND link.external_id = $external)";
+                filter = " AND m.id IN (SELECT series_id FROM series_metadata_provider WHERE provider = $provider AND external_id = $external)";
                 command.Parameters.AddWithValue("$provider", identity.Provider);
                 command.Parameters.AddWithValue("$external", identity.Id);
             }
             else
                 filter = $"""
                      AND ($search = '' OR title_contains(m.title, $search) OR {AlternateTitleSearch("m")}
-                        OR EXISTS(SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
-                            WHERE cm.metadata_id = m.id AND title_contains(f.series_title, $search)
+                        OR m.id IN (SELECT cm.metadata_id FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
+                            WHERE f.series_title IS NOT NULL AND title_contains(f.series_title, $search)
                     """ + LibraryVisibility + "))";
-            filter += " AND m.id IN (" + PublishedAssociationWorks + ")";
+            // Check visibility only for matching IDs. A visible file already establishes
+            // the folder and content association required by AvailableAssociationSeries.
+            filter += """
+                 AND EXISTS (SELECT 1 FROM content_metadata cm JOIN library_file f ON f.content_id = cm.content_id
+                    WHERE cm.metadata_id = m.id
+                """ + LibraryVisibility + ")";
         }
+        var candidates = publishedOnly ? " FROM series_metadata m WHERE 1 " : AvailableAssociationSeries;
         command.Parameters.AddWithValue("$search", search);
-        command.CommandText = "SELECT COUNT(*)" + AvailableAssociationSeries + filter;
-        var total = (long)command.ExecuteScalar()!;
-        command.CommandText = "SELECT m.id, m.title, m.alternate_title, m.kind, " + AssociationProviderLinks + ", m.alternate_titles" + AvailableAssociationSeries +
-            filter + " ORDER BY m.title COLLATE NOCASE, m.id LIMIT $limit OFFSET $offset;";
+        // Materialize only sort keys and IDs once. Preserve totals for out-of-range pages.
+        command.CommandText = $$"""
+            WITH hits AS MATERIALIZED (SELECT m.id, m.title {{candidates}} {{filter}}),
+            page AS (SELECT id FROM hits ORDER BY title COLLATE NOCASE, id LIMIT $limit OFFSET $offset),
+            totals AS (SELECT count(*) AS n FROM hits)
+            SELECT m.id, m.title, m.alternate_title, m.kind, {{AssociationProviderLinks}}, m.alternate_titles, totals.n
+            FROM totals LEFT JOIN page ON 1 LEFT JOIN series_metadata m ON m.id = page.id
+            ORDER BY m.title COLLATE NOCASE, m.id
+            """;
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var matches = new List<AssociationSeries>(limit);
+        long total = 0;
         using (var rows = command.ExecuteReader())
-            while (rows.Read()) matches.Add(ReadAssociationSeries(rows));
-        if (publishedOnly)
+            while (rows.Read())
+            {
+                total = rows.GetInt64(6);
+                if (!rows.IsDBNull(0)) matches.Add(ReadAssociationSeries(rows));
+            }
+        if (publishedOnly && matches.Count > 0)
         {
-            using var location = database.CreateCommand();
-            location.Transaction = transaction;
-            var work = location.Parameters.Add("$work", SqliteType.Text);
-            location.CommandText = """
-                SELECT f.root_id, f.series_key,
+            // Preserve the per-work cover preference and deterministic location tie-break.
+            command.Parameters.AddWithValue("$works", JsonSerializer.Serialize(matches.Select(match => match.Id)));
+            command.CommandText = """
+                SELECT wanted.key, f.root_id, f.series_key,
                     EXISTS(SELECT 1 FROM series_cover_preference p WHERE p.series_id = cm.metadata_id)
                     OR EXISTS(SELECT 1 FROM library_series_cover c WHERE c.root_id = f.root_id AND c.series_key = f.series_key) AS has_cover
-                FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
-                WHERE cm.metadata_id = $work
-                """ + LibraryVisibility + " ORDER BY has_cover DESC, f.root_id, f.series_key LIMIT 1;";
-            for (var i = 0; i < matches.Count; i++)
+                FROM json_each($works) wanted JOIN content_metadata cm ON cm.metadata_id = wanted.value
+                JOIN library_file f ON f.content_id = cm.content_id
+                WHERE 1
+                """ + LibraryVisibility + """
+                 GROUP BY wanted.key, f.root_id, f.series_key
+                 ORDER BY wanted.key, has_cover DESC, f.root_id, f.series_key
+                """;
+            using var row = command.ExecuteReader();
+            while (row.Read())
             {
-                work.Value = matches[i].Id;
-                using var row = location.ExecuteReader();
-                if (row.Read()) matches[i] = matches[i] with { RootId = row.GetGuid(0), SeriesKey = row.GetString(1), HasCover = row.GetBoolean(2) };
+                var i = row.GetInt32(0);
+                if (matches[i].RootId == null)
+                    matches[i] = matches[i] with { RootId = row.GetGuid(1), SeriesKey = row.GetString(2), HasCover = row.GetBoolean(3) };
             }
         }
         return new(total, matches);

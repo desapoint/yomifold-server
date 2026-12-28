@@ -105,9 +105,19 @@ internal sealed class NativeExtensionTransport
     }
 
     private bool IsFixture(Uri uri) => fixture is not null && SameOrigin(fixture, uri);
-    private HttpClient CreateClient(Uri uri)
+    private HttpClient CreateClient(Uri uri) => CreateClient(uri, IsFixture(uri) ? fixtureCertificate : null);
+
+    internal static HttpClient PublicArtworkClient(Uri uri)
     {
-        var isFixture = IsFixture(uri);
+        if (uri.Scheme != Uri.UriSchemeHttps || uri.Port != 443 || uri.UserInfo.Length != 0 ||
+            MangaDexPolicies.ValidateCover(uri.AbsoluteUri) != uri.AbsoluteUri)
+            throw new HttpRequestException("Unapproved source artwork.");
+        return CreateClient(uri, null);
+    }
+
+    private static HttpClient CreateClient(Uri uri, string? fixtureCertificate)
+    {
+        var isFixture = fixtureCertificate != null;
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false, UseProxy = false, UseCookies = false,

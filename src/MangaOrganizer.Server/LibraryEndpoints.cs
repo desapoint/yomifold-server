@@ -17,7 +17,7 @@ internal static class LibraryEndpoints
     public static void MapLibrary(this RouteGroupBuilder api, string dataDirectory, Guid ownerId)
     {
         var library = api.MapGroup("/library/roots").RequireAuthorization();
-        library.MapSeriesMetadata();
+        library.MapSeriesMetadata(ownerId);
         library.MapMetadataRefresh();
         library.MapFileCoverage();
         library.MapImportDrafts();
@@ -130,7 +130,7 @@ internal static class LibraryEndpoints
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             var query = context.Request.Query;
-            bool withSources = owner == ownerId && view == "library" && seriesKey == null && query["linkedWorks"] == "true";
+            bool withSources = owner == ownerId && view == "library" && ((seriesKey == null && query["linkedWorks"] == "true") || (id == Guid.Empty && seriesKey != null));
             if (!(withSources && id == Guid.Empty) && !store.TryGetRoot(id, out _))
                 return Results.NotFound();
 
@@ -237,6 +237,8 @@ internal static class LibraryEndpoints
             bool? thumbnail, LibraryStore store, ProviderArtworkService artwork, HttpContext context) =>
         {
             if (!IsSeriesKey(seriesKey)) return Results.NotFound();
+            if (id == Guid.Empty && (!ReaderEndpoints.TryOwner(context, out var owner) || owner != ownerId))
+                return Results.NotFound();
             var small = thumbnail == true && highResolution != true;
             var cover = store.ReadCover(id, seriesKey.ToLowerInvariant(), highResolution == true,
                 localOnly == true, knownTags: KnownCoverTags(context), thumbnail: small);

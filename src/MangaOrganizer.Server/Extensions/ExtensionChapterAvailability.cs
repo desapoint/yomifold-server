@@ -42,7 +42,7 @@ internal sealed partial class NativeExtensionStore
 
     internal ChapterSnapshot Chapters(ChapterLink key) => ReadSnapshot(key).Snapshot;
 
-    internal async Task<ChapterSnapshot> RefreshChaptersAsync(ChapterLink key, CancellationToken token)
+    internal async Task<ChapterSnapshot> RefreshChaptersAsync(ChapterLink key, CancellationToken token, ProviderArtworkService? artwork = null)
     {
         var source = ReadSnapshot(key).Source ?? throw new NativeExtensionFailure(409, "Source unavailable.");
         if (!refreshing.TryAdd(key, 0)) throw new NativeExtensionFailure(409, "Already refreshing.");
@@ -57,6 +57,7 @@ internal sealed partial class NativeExtensionStore
             {
                 throw new NativeExtensionFailure(502, "Chapter refresh failed. Saved chapters are unchanged.");
             }
+            var backfill = await MissingSourceCover(artwork, key, source, token);
             return await MutateAsync(() =>
             {
                 token.ThrowIfCancellationRequested();
@@ -77,6 +78,14 @@ internal sealed partial class NativeExtensionStore
                     ("$work", key.WorkId), ("$signer", source.Signer), ("$hash", source.PackageSha256),
                     ("$at", at), ("$partial", feed.Partial), ("$json", JsonSerializer.Serialize(feed.Releases)));
                 if (cmd.ExecuteNonQuery() != 1) throw new NativeExtensionFailure(409, "Saved link changed.");
+                if (backfill != null)
+                {
+                    using var tx = db.BeginTransaction();
+                    if (MissingSourceMetadata(db, tx, key.WorkId) is { } metadata)
+                        SaveSourceCover(tx, metadata, backfill);
+                    token.ThrowIfCancellationRequested();
+                    tx.Commit();
+                }
                 return Task.FromResult(new ChapterSnapshot(at, true, true, feed));
             }, token);
         }

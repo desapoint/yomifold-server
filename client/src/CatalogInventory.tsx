@@ -802,7 +802,7 @@ const SeriesRow = memo(function SeriesRow({ series, onInspect, coverVersion, cat
       <div className="intake-series-primary flex min-w-0 items-center gap-2">
         {remoteArtwork ? <CoverPreview title={series.title} src={remoteArtwork.thumbnail}
           largeSrc={remoteArtwork.large ?? undefined} className="intake-series-thumbnail" /> :
-          <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.key}
+          <SeriesCoverPreview title={series.title} rootId={series.rootId} seriesKey={series.key}
             available={coverDraft?.kind === 'automatic' ? !!series.hasLocalCover : series.hasCover || coverDraft?.kind === 'local'}
             localOnly={coverDraft?.kind === 'automatic' || !series.hasMetadata} candidateId={coverDraft?.kind === 'local' ? coverDraft.candidateId : undefined}
             revision={coverVersion} className="intake-series-thumbnail" />}
@@ -850,10 +850,10 @@ const SeriesRow = memo(function SeriesRow({ series, onInspect, coverVersion, cat
   </li>;
 
   return (
-    <CatalogRow href={seriesHref(inventory.rootId, series.key)} title={series.title}
-      summary={<>{series.fileCount.toLocaleString()} {series.fileCount === 1 ? 'file' : 'files'}</>}
+    <CatalogRow href={seriesHref(series.rootId, series.key)} title={series.title}
+      summary={series.sourceWork ? 'Linked source' : <>{series.fileCount.toLocaleString()} {series.fileCount === 1 ? 'file' : 'files'}</>}
       cover={series.hasCover ? <div className="relative z-10">
-        <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
+        <SeriesCoverPreview title={series.title} rootId={series.rootId} seriesKey={series.coverSeriesKey ?? series.key}
           available revision={series.coverRevision ?? coverVersion} className="h-14 w-10 rounded-md" />
       </div> : <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon">
         <Library className="size-4" aria-hidden="true" />
@@ -861,8 +861,7 @@ const SeriesRow = memo(function SeriesRow({ series, onInspect, coverVersion, cat
   );
 });
 
-export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverColumns, selection, onSource }: {
-  onSource?: (item: Series) => void;
+export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverColumns, selection }: {
   series: Series[]; coverVersion: string; coverColumns?: number;
   selection?: (item: Series) => SeriesSelection;
 }) {
@@ -878,9 +877,7 @@ export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverCol
           </LibraryCoverFrame>
         } title={item.title} summary={item.sourceWork ? 'Linked source' : <>{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</>} />;
         return <li key={item.rootId + item.key} className="min-w-0">
-          {item.sourceWork ? <button type="button" className={style + ' w-full cursor-pointer text-start'}
-            onClick={() => onSource?.(item)}>{contents}</button>
-            : selected ? <SelectionCheckbox label={`Select ${item.title}`} checked={selected.checked} onChange={selected.toggle}
+          {selected ? <SelectionCheckbox label={`Select ${item.title}`} checked={selected.checked} onChange={selected.toggle}
             className={style + ' isolate [&:has(:checked)]:border-accent [&:has(:checked)]:bg-nav-active'}
             indicatorClassName="absolute start-3 top-3 z-10 ring-4 ring-panel">{contents}</SelectionCheckbox>
             : <WebLink href={seriesHref(item.rootId, item.key)} className={style}>{contents}</WebLink>}
@@ -970,7 +967,9 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const manageVolume = useCallback((number: string) => openChapterMap({ view: 'editions', volume: number }), [openChapterMap]);
   const mapVolume = useCallback((number: string) => openChapterMap({ view: 'mapping', volume: number }), [openChapterMap]);
   const view = selectedView ?? details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files');
-  const layoutReady = !!page && (!series || !detailsLoading && editionsReady && (view === 'volumes' || inventoryReady));
+  const linkedOnly = !!series?.sourceWork;
+  const [showSources, setShowSources] = useState(false);
+  const layoutReady = !!page && (!series || !detailsLoading && (linkedOnly || editionsReady && (view === 'volumes' || inventoryReady)));
   useEffect(() => { if (layoutReady) setPresented(true); }, [layoutReady]);
   const layoutVisible = presented || layoutReady || !!error;
 
@@ -1021,7 +1020,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               {!published ? 'Preview file' : reading.pageIndex !== null ? 'Continue reading' : reading.hasFinishedFile ? 'Read next file' : 'Start reading'}
             </ActionLink>}
             <Button variant="secondary" icon={Info} onClick={() => setDialog('info')}>More info</Button>
-            <MoreOptions variant="secondary" options={[
+            {linkedOnly ? <Button variant="secondary" icon={Pencil} onClick={() => setDialog('metadata')}>Edit metadata</Button>
+              : <MoreOptions variant="secondary" options={[
               ...(metadata ? [{ label: 'Change cover', icon: ImagePlus, onSelect: () => setDialog('cover-editor') }] : []),
               { label: 'Edit metadata', icon: Pencil, onSelect: () => setDialog('metadata') },
               ...(published ? [{ label: 'Update metadata', icon: RefreshCw, onSelect: () => setDialog('metadata-refresh') }] : []),
@@ -1033,7 +1033,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
                 onSelect: () => openChapterMap({ view: 'mapping', volume: volume ?? undefined }) }] : []),
               { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
               ...(allowDeletion ? [{ label: 'Delete series', icon: Trash2, onSelect: () => setDialog('delete') }] : []),
-            ]} />
+            ]} />}
           </div>}
           {reading?.pageIndex != null && <p className="m-0 text-sm text-muted wrap-anywhere">
             Page {reading.pageIndex + 1} of {reading.pageCount} · {reading.relativePath.split('/').at(-1)}</p>}
@@ -1065,10 +1065,10 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             aria-busy={refreshingProgress} onClick={() => void refreshProgress()} />}
         </div>}
       </section>}
-      {series && <EditionCoverage {...seriesTools} editable={false} onReady={readyEditions}
+      {series && !linkedOnly && <EditionCoverage {...seriesTools} editable={false} onReady={readyEditions}
         onBrowse={number => { setVolume(number); setView('chapters'); }} />}
       {series && view === null && <p role="status">Loading series inventory…</p>}
-      {series && view !== null && <section className="grid min-w-0 gap-3" aria-label="Series inventory">
+      {series && !linkedOnly && view !== null && <section className="grid min-w-0 gap-3" aria-label="Series inventory">
         <SegmentedControl label="Series views" options={seriesViews} value={view} onChange={value => { setVolume(null); setView(value); }} />
         <div className="surface min-w-0">
           {view === 'files' && <>
@@ -1093,7 +1093,11 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             onManageVolume={manageVolume} onBrowse={browseVolume} />}
         </div>
       </section>}
-      {series && published && <SeriesCollectionMembership rootId={rootId} seriesKey={seriesKey} onSignedOut={onSignedOut} />}
+      {published && details?.workId && (linkedOnly || details.hasLinkedSources) && (linkedOnly
+        ? <Suspense fallback={<p>Loading saved links.</p>}><LinkedSources work={details.workId} /></Suspense>
+        : <details className="surface p-3" onToggle={event => setShowSources(event.currentTarget.open)}><summary className="cursor-pointer">Linked sources</summary>
+          {showSources && <Suspense fallback={null}><LinkedSources work={details.workId} /></Suspense>}</details>)}
+      {series && !linkedOnly && published && <SeriesCollectionMembership rootId={rootId} seriesKey={seriesKey} onSignedOut={onSignedOut} />}
       {dialog === 'info' && <SeriesMetadataDialog metadata={metadata} fallbackTitle={title}
         cover={series?.hasCover ? {
           src: seriesCoverUrl(rootId, series.coverSeriesKey ?? seriesKey) + '/cover?revision=' + encodeURIComponent(series.coverRevision ?? coverVersion),
@@ -1277,7 +1281,6 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   params.set('sort', sort);
   params.set('view', catalogView);
   if (catalogView === 'library' && !focusSeriesKey) params.set('linkedWorks', 'true');
-  const [sourceItem, openSource] = useState<Series>();
   const pageScope = params.toString();
   if (coverGrid && catalogView === 'library') params.set('includeReading', 'true');
   if (focusSeriesKey) params.set('seriesKey', focusSeriesKey);
@@ -1315,13 +1318,6 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
     <>
       {error && <InventoryError retry={retry}>Could not load the inventory.</InventoryError>}
       {!page && !error && <CatalogMessage loading>Loading inventory.</CatalogMessage>}
-      {sourceItem?.sourceWork && <Modal title="Series details" onClose={() => openSource(undefined)}>
-        <SeriesHero title={sourceItem.title} section="Library" cover={<div className="w-24"><SeriesCover rootId={rootId}
-          seriesKey={sourceItem.key} available={false} revision={coverVersion} className="aspect-[2/3]" /></div>}>
-          <p className="text-sm text-muted">Linked source · No local files</p>
-        </SeriesHero>
-        <Suspense fallback={<p>Loading saved links.</p>}><LinkedSources work={sourceItem.sourceWork} /></Suspense>
-      </Modal>}
       {librarySelection && <LibrarySeriesActions rootId={rootId} selection={librarySelection} pageKeys={pageKeys}
         allowDeletion={inventory.allowDeletion} onSignedOut={onSignedOut} onChanged={inventory.onDataChanged} />}
       {canSelect && pageKeys.length > 0 && <StickyActionBar label="Import series actions"
@@ -1365,19 +1361,15 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
             catalogView === 'pending' ? 'No files awaiting import.' : 'No series match this view.'}</p>))}
       {page && page.total > 0 && (
         <>
-          {coverGrid ? <CoverGrid series={page.items} onSource={openSource} coverVersion={coverVersion} coverColumns={coverColumns} selection={libraryItemSelection} /> : <>
+          {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} coverColumns={coverColumns} selection={libraryItemSelection} /> : <>
             {librarySelection?.enabled && pageKeys.length > 0 && <SelectionCheckbox label="Select all visible series" showLabel
               checked={pageSelected === pageKeys.length ? true : pageSelected > 0 ? 'mixed' : false}
               onChange={() => librarySelection.toggle(pageKeys)} className="flex min-h-11 w-fit items-center gap-3 ps-3 text-sm text-muted sm:ps-4" />}
             <SeriesList intake={!!onInspect}>
-              {page.items.map(series => series.sourceWork
-                ? <CatalogRow key={series.key} title={series.title} summary="Linked source" onOpen={() => openSource(series)}
-                    cover={<div className="w-10"><SeriesCover rootId={rootId} seriesKey={series.key} available={false}
-                      revision={coverVersion} className="aspect-[2/3]" /></div>} />
-                : <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
+              {page.items.map(series => <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
                 onInspect={onInspect} coverVersion={coverVersion} inventory={inventory} actionsDisabled={batchBusy}
                 importChecked={canSelect ? selection.selected.has(series.key) : undefined}
-                toggleImportSeries={canSelect ? toggleSeries : undefined} selection={libraryItemSelection?.(series)} />)}
+                toggleImportSeries={canSelect ? toggleSeries : undefined} selection={series.sourceWork ? undefined : libraryItemSelection?.(series)} />)}
             </SeriesList>
           </>}
           <PageControls label="Series pages" offset={offset} count={page.items.length} total={page.total} onChange={setOffset} />
@@ -1446,23 +1438,35 @@ function IntakeDetails({ item, rootId, rootPath, version, onSignedOut, onClose }
   );
 }
 
+type LibraryPosition = {
+  rootId: string; selectedView: InventoryView | null; search: string; coverColumns: number;
+  seriesSort: SeriesSort; fileSort: FileSort; reading: ReadingStatus; filters: CatalogFilterValues;
+};
+
 export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, coverVersion, managedFolders, intakeDestinations, onInventoryChanged, allowDeletion,
   focusSeriesKey, onQuickScan, importRevision, rootId, version, onSignedOut }:
   InventoryProps & { scanComplete: boolean; intake: boolean; rootPath: string; hasCovers: boolean; coverVersion: string;
     managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[]; onInventoryChanged: () => void; focusSeriesKey?: string;
     onQuickScan?: () => void; allowDeletion?: boolean; importRevision?: number }) {
-  const [selectedView, setView] = useState<InventoryView | null>(null);
+  const [origin] = useState<LibraryPosition | undefined>(() => !intake && history.state?.library?.rootId === rootId
+    ? history.state.library : undefined);
+  const [selectedView, setView] = useState<InventoryView | null>(origin?.selectedView ?? null);
   const [intakeView, setIntakeView] = useState<typeof intakeViews[number]['value']>('pending');
   const [item, setItem] = useState<Inspection | null>(null);
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
-  const [coverColumns, setCoverColumns] = useState(defaultCoverColumns);
-  const [seriesSort, setSeriesSort] = useState<SeriesSort>('title');
+  const [search, setSearch] = useState(origin?.search ?? '');
+  const [query, setQuery] = useState(origin?.search ?? '');
+  const [coverColumns, setCoverColumns] = useState(origin?.coverColumns ?? defaultCoverColumns);
+  const [seriesSort, setSeriesSort] = useState<SeriesSort>(origin?.seriesSort ?? 'title');
   const [intakeSort, setIntakeSort] = useState<IntakeSort>('indexed');
-  const [fileSort, setFileSort] = useState<FileSort>('path');
+  const [fileSort, setFileSort] = useState<FileSort>(origin?.fileSort ?? 'path');
   const [intakeFileSort, setIntakeFileSort] = useState<IntakeFileSort>('indexed');
-  const [reading, setReading] = useState<ReadingStatus>('all');
-  const [filters, setFilters] = useState(defaultCatalogFilters);
+  const [reading, setReading] = useState<ReadingStatus>(origin?.reading ?? 'all');
+  const [filters, setFilters] = useState(origin?.filters ?? defaultCatalogFilters);
+  useEffect(() => {
+    if (intake || location.pathname !== '/library') return;
+    const library: LibraryPosition = { rootId, selectedView, search, coverColumns, seriesSort, fileSort, reading, filters };
+    history.replaceState({ ...history.state, library }, '');
+  }, [intake, rootId, selectedView, search, coverColumns, seriesSort, fileSort, reading, filters]);
   const [saveFilters, setSaveFilters] = useState(false);
   const { tags } = useTagNames(saveFilters ? `${ROOTS_URL}/${rootId}/tags` : '', version, onSignedOut);
   const activeFilters = filterCounts(filters);

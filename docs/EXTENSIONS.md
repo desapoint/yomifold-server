@@ -179,3 +179,100 @@ Content credit: [Pepper&Carrot by David Revoy](https://www.peppercarrot.com/), [
 The owner's normal Library series query includes reviewed source works before sorting, filtering and pagination. They are independent of folders and appear alongside the selected folder. A confirmed published local copy takes precedence across the server, identified by work aliases and reviewed file associations, never a title match. The all-zero root in the owner series request is a query scope for an installation without a local folder. No root or file is created. Source-only rows are excluded from file operations and reading summaries. Metadata and link details remain available from SQLite when repositories are disabled. Opening details does not refresh any provider.
 
 Browse uses the Library page preference. A provider batch can be smaller than the displayed page. Accumulate in order by exact source and remote identifier, keeping the tail across page boundaries. Fetch at most 20 batches per selected-source action, four per source for federated discovery, with three concurrent source loaders. Retry the same batch on failure. Older pages replay from the corresponding provider batch and live catalog changes can alter ordering. The temporary MangaDex adapter still uses three items per network request to respect metadata limits. It must be retired only after the signed APK itself passes parity checks with preserved source identities, links, layouts and progress.
+
+### Library performance qualification
+
+For changes to the series list, benchmark synthetic large local-only and mixed libraries with cold and warm caches.
+Measure SQLite query counts and plans, API time, first visible cards, responsive list rendering and artwork request counts
+on desktop and mobile. Check for repeated full-list fetches, per-row queries, unindexed joins or sorts, pagination and
+thumbnail fan-out. Trace Import and Link candidate search where they share these paths. Compare before and after with the
+same data, sort, filter and page, verifying reading positions and offline operation. Library first render must make no
+live source calls. Defer nonessential artwork and details. Never use a private library for these benchmarks.
+
+#### Synthetic scan baseline
+
+Measured on Linux x64 under WSL with a Windows-mounted database. Treat the timings as local observations.
+Start a fresh server and owner account, stop it, seed a single published root, then restart. Use deterministic
+titles Book 00000 through Book 04999, unique series keys, five unique content records with matching metadata and
+bindings per local title. Every tenth work is remote-only and every tenth starting at index five has both a local
+and a remote source. Keep source requests disabled. This isolates catalog queries from image transfer.
+
+Measure the first Library navigation at 1440px and repeat at 390px, recording the series response separately from
+the first visible card. Request title order, 50 rows, linked works enabled, then repeat twice, change offset to 50,
+search for Book 0001 and reverse title order. Compare the initial titles, counts and page boundaries. Run published
+association search with the same text and a 20-row limit. Repeat with 2,000 local titles and null inferred file titles.
+Use tests/cover_reading_batch.py on both builds for independent progress and metadata parity with generated CBZs.
+
+| 5,000 mixed titles, milliseconds | Before (6bb4aa7) | Candidate |
+| --- | ---: | ---: |
+| First desktop series request | 2718 | 779 |
+| Two warm requests | 2708, 2687 | 790, 729 |
+| Second page | 2722 | 717 |
+| Search | 2631 | 730 |
+| Reverse title order | 2710 | 762 |
+| Mobile series request | 2630 | 734 |
+| Published association search | 2735, 2692 | 996, 965 |
+
+The exact count and page share one materialized Library query. Published association search now uses one query
+for count and page and one for all returned locations, previously two plus one per match. These counts exclude
+connection setup and cache pragmas. The 16 MiB SQLite target is per active unpooled scan connection and allocated
+on demand. Retest memory under concurrent readers, image-heavy pages and native Windows storage before generalizing.
+
+#### Indexed pagination experiment on 4e2825c
+
+Development measurements only. The production schema and routing remain unchanged. The existing query
+scans files, checks scoped bindings, groups by series, then uses temporary B-trees for distinct counts
+and cohort ordering. It materializes published members and filtered rows before LIMIT.
+
+Use the mixed fixture above at 5,000 and 20,000 titles, one owner-visible root, no artwork or reading
+overlay. In a disposable database materialize folder_series from the unfiltered Library SeriesQuery with
+sources enabled, the root ID bound and no series key. Keep root_id, series_key, title, file_count,
+suggested, has_cover, has_metadata, cover_key and work_key. Index root_id and series_key uniquely.
+Add two indexes on title COLLATE NOCASE (ascending and descending), each followed by series_key and
+root_id ascending. Commit and restart. Left join the exact count to an ordered 50-row page and look up
+cover revisions for that page. EXPLAIN QUERY PLAN confirmed both title indexes. The synthetic title
+search used title_contains on title alone, so it cannot substitute for full alias and path search.
+
+| Milliseconds unless noted | 5,000 | 20,000 |
+| --- | ---: | ---: |
+| Warm API before | 716–733 | 8381 |
+| Projection build | 773 | 8125 |
+| First API after restart | 103 | 142 |
+| Warm API after | 63–64 | 102–106 |
+| SQL through row extraction | 17–18 | 61–62 |
+| Offset 50 / descending | 61 / 64 | 100 / 106 |
+| Title search | 100 | 237 |
+| Import candidate lookup, unchanged | 981–1050 | 10660–10690 |
+| First visible card desktop / mobile | 741 / 656 | 2458 / 2208 |
+| Database growth in bytes | 2646016 | 10493952 |
+| Restarted process peak RSS in KiB | 177048 | 205600 |
+| 100 title edits before / after | 1.024 / 2.268 | 0.998 / 2.155 |
+
+Linux x64 under WSL, Windows-mounted storage, Chromium at 1440 and 390 pixels. API overhead includes
+routing, connection setup, serialization and loopback. Browser JSON decoding rounded to zero ms.
+Edits are medians over 11 rolled-back Windows SQLite transactions excluding commit and recomputation.
+The first page at 20,000 matched baseline JSON. First desktop card fell from 11,384 to 2,458 ms.
+The roots request alone took about 2.1 seconds. Peak RSS includes the whole process and Link query.
+
+Before adoption, key by visibility scope, root and canonical work and retain aliases and membership.
+Transactionally mark old and new groups dirty on imports, edits, moves, deletions, binding and review
+changes, redirects, cover selection, links and relevant refreshes. Invalidate whole affected scopes
+on folder-role changes. Persist generations and dirty keys. Read the generation, totals, page and
+reader overlays in one snapshot. Fall back to the existing query on stale or unsupported scopes.
+Publish bounded rebuilds only at the same generation. Recheck on restart. Keep progress and chapter
+availability reader-specific. Compare every filter, sort, alias, page boundary, cover choice and reader
+state across concurrent writes, interrupted rebuilds and upgrades before enabling the projection.
+
+#### Local lookup follow-up
+
+On the same 20,000-title shape, the Import candidate API at /api/file-associations/series returned
+the same nine matches in 1,295 and 1,224 ms after restricting visibility probes to matching IDs.
+Exact provider lookup uses the existing unique provider/external ID index. The root list took
+16–40 ms with no stored preferences, because it could skip the per-file preferred-cover lookup.
+This does not establish performance with populated artwork. Without the experimental projection
+the main series API still took 8,271 ms and the first desktop card appeared at 8,378 ms.
+
+Browse uses /api/extensions/review instead. In the #304 Linux candidate, a real signed Pepper&Carrot
+Popular selection with a generated 20,000-title library returned ten matches in 1,083 and 1,049 ms
+for manual search and 2,207 ms with automatic matching enabled. These were local database calls
+after browsing. Neither lookup needs a live metadata provider to confirm an existing local result.

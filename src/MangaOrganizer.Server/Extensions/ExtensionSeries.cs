@@ -1,11 +1,13 @@
+using Microsoft.Extensions.Caching.Memory;
+
 namespace MangaOrganizer.Server;
 
-internal sealed record SavedSourceLink(string WorkId, string Title, string Package, string SourceId, string RemoteId, string? Language = null);
+internal sealed record SavedSourceLink(string WorkId, string Title, string Package, string SourceId, string RemoteId, string? Language = null, Guid? Reader = null);
 internal sealed record SavedSourcePage(IReadOnlyList<SavedSourceLink> Items, bool HasNext, string? Summary = null, string? Status = null);
 
 internal sealed partial class NativeExtensionStore
 {
-    internal Task<WorkChoice> AddSeriesAsync(AddSeriesRequest request, CancellationToken token) => MutateAsync(() =>
+    internal Task<WorkChoice> AddSeriesAsync(AddSeriesRequest request, CancellationToken token, ProviderArtworkService? artwork = null) => MutateAsync(async () =>
     {
         if (!request.ConfirmNew) throw new NativeExtensionFailure(400, "Confirm new series creation.");
         var hit = Selection(request.Selection);
@@ -32,6 +34,8 @@ internal sealed partial class NativeExtensionStore
             throw new NativeExtensionFailure(400, "Choose an existing series for this source title.");
         var names = (review?.AlternateTitles ?? []).Append(hit.Title).Append(title)
             .Select(SeriesSuggestions.Normalize).Where(value => value.Length != 0).ToHashSet(StringComparer.Ordinal);
+        var cover = await DownloadSourceCover(artwork, selected, hit.Metadata?.Cover, token);
+        RequireOption(selected.Source, true);
         using var db = Open();
         using var tx = db.BeginTransaction();
         using var existing = Command(db, tx, """
@@ -71,9 +75,10 @@ internal sealed partial class NativeExtensionStore
             """, ("$metadata", metadata), ("$work", work));
         if (ExtensionWorkLinks.Attach(tx, work, selected).Outcome != WorkLinkOutcome.Added)
             throw new NativeExtensionFailure(409, "Source entry changed. Search again.");
+        if (cover != null) SaveSourceCover(tx, metadata, cover);
         token.ThrowIfCancellationRequested();
         tx.Commit();
-        return Task.FromResult(new WorkChoice(work, title));
+        return new WorkChoice(work, title);
     }, token);
 
     internal SavedSourcePage SourceSeries(int page, string? query, string? work = null)
@@ -101,10 +106,10 @@ internal sealed partial class NativeExtensionStore
         }
         using var command = Command(db, null, """
             WITH links AS (
-                SELECT coalesce(r.work_id,l.work_id) AS work, l.package_name,l.source_id,l.remote_id,l.signer
+                SELECT coalesce(r.work_id,l.work_id) AS work, l.package_name,l.source_id,l.remote_id,l.signer,l.package_sha256
                 FROM extension_work_link l LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
             ), titled AS (
-                SELECT work,package_name,source_id,remote_id,signer,coalesce(
+                SELECT work,package_name,source_id,remote_id,signer,package_sha256,coalesce(
                     (SELECT min(m.title) FROM catalog_work_alias a JOIN series_metadata m ON m.id=a.work_key
                         WHERE a.work_id=links.work),
                     (SELECT min(f.series_title) FROM catalog_work_alias a JOIN library_file f
@@ -114,18 +119,29 @@ internal sealed partial class NativeExtensionStore
             )
             SELECT work,title,package_name,source_id,remote_id,
                 (SELECT j.value ->> '$.language' FROM native_extension_installed i,json_each(i.sources_json) j
-                 WHERE i.package_name=titled.package_name AND i.signer=titled.signer AND j.value ->> '$.id'=titled.source_id)
+                 WHERE i.package_name=titled.package_name AND i.signer=titled.signer AND j.value ->> '$.id'=titled.source_id), signer, package_sha256
             FROM titled
             WHERE ($work IS NULL OR work=$work) AND instr(lower(title),lower($query))>0
             ORDER BY title COLLATE NOCASE,work,package_name,source_id,remote_id LIMIT $limit OFFSET $offset
             """, ("$work", (object?)work ?? DBNull.Value), ("$query",query?.Trim() ?? ""), ("$limit",size+1), ("$offset",(page-1)*size));
+        var direct = work != null && Enabled && FindInstalled(db, InstalledSourceWorker.Profile.Package) is { } installed
+            ? Options(installed).FirstOrDefault(option => option.Isolated) : null;
         using var reader = command.ExecuteReader();
         List<SavedSourceLink> items = [];
         while (reader.Read())
         {
             if (items.Count == size) return new(items, true, summary, status);
-            items.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4),
-                reader.IsDBNull(5) ? null : reader.GetString(5)));
+            var remote = reader.GetString(4);
+            Guid? ticket = null;
+            if (direct != null && direct.ResultLanguages?.Contains(remote) == true &&
+                direct.Identity == new DiscoverySource(reader.GetString(2), reader.GetString(6), reader.GetString(3), reader.GetString(7)))
+            {
+                ticket = Guid.NewGuid();
+                selections.Set(ticket.Value, new LinkedReading(new(direct.Identity, remote)), new MemoryCacheEntryOptions()
+                    .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
+            }
+            items.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), remote,
+                reader.IsDBNull(5) ? null : reader.GetString(5), ticket));
         }
         return new(items, false, summary, status);
     }

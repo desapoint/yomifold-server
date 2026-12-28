@@ -79,7 +79,7 @@ export function navigate(href: string, { replace = false } = {}) {
   const reading = Boolean(readerLocation(webPath(window.location.pathname)));
   const openingReader = Boolean(readerLocation(webPath(url.pathname)));
   const origin = reading ? readerOrigin() : undefined;
-  if (origin === next) {
+  if (origin === next || next === '/library' && window.history.state?.fromLibrary && window.location.pathname.startsWith('/series/')) {
     window.history.back();
     return;
   }
@@ -88,7 +88,8 @@ export function navigate(href: string, { replace = false } = {}) {
   } else if (replace || openingReader && origin) {
     window.history.replaceState(openingReader ? window.history.state : null, '', next);
   } else {
-    window.history.pushState(null, '', next);
+    const fromLibrary = window.location.pathname === '/library' && url.pathname.startsWith('/series/');
+    window.history.pushState(fromLibrary ? { fromLibrary: true } : null, '', next);
   }
   window.dispatchEvent(new Event(navigationEvent));
 }

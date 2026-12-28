@@ -267,6 +267,42 @@ internal static class SourceWorkerSmoke
         return frame;
     }
 
+    private static async Task<ProviderCoverDownload> AcquireCover(byte[] generated)
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = deadline.Token;
+        using var service = new ProviderArtworkService($"http://{listener.LocalEndpoint}",
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ProviderArtworkService>.Instance);
+        var source = new DiscoverySource(MangaDexDiscovery.Package, MangaDexDiscovery.Signer, "fixture", new string('a', 64));
+        var selection = new ExtensionSelection(source, Guid.NewGuid().ToString("D"));
+        var path = $"/covers/{selection.RemoteId}/generated.png";
+        var address = "https://uploads.mangadex.org" + path;
+        if (await NativeExtensionStore.DownloadSourceCover(service, selection with { RemoteId = "other" }, address, token) != null ||
+            await NativeExtensionStore.DownloadSourceCover(service, selection with { Source = source with { Signer = "other" } }, address, token) != null ||
+            await NativeExtensionStore.DownloadSourceCover(service, selection, "https://fixture.invalid" + path, token) != null ||
+            listener.Pending()) throw new Exception("Unapproved artwork request.");
+        async Task Serve()
+        {
+            using var connection = await listener.AcceptTcpClientAsync(token);
+            using var stream = connection.GetStream();
+            using var reader = new StreamReader(stream);
+            if (await reader.ReadLineAsync(token) != $"GET {path} HTTP/1.1") throw new Exception("Wrong artwork path.");
+            while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {generated.Length}\r\nConnection: close\r\n\r\n"), token);
+            await stream.WriteAsync(generated, token);
+        }
+        var serving = Serve();
+        var image = await NativeExtensionStore.DownloadSourceCover(service, selection, address, token)
+            ?? throw new Exception("Generated source artwork rejected.");
+        await serving;
+        if (!image.SourceSha256.SequenceEqual(System.Security.Cryptography.SHA256.HashData(generated)))
+            throw new Exception("Source artwork digest mismatch.");
+        return image;
+    }
+
     private static async Task Review(ExtensionSelection[] selections, ExtensionDiscovery service, byte[] apk, string title)
     {
         var directory = Directory.CreateTempSubdirectory("signed-review-");
@@ -370,7 +406,33 @@ internal static class SourceWorkerSmoke
                 INSERT INTO library_folder(root_id,path,kind) VALUES ($root,'generated-root','both');
                 """;
             cmd.ExecuteNonQuery();
+            // Generated artwork only. An explicit choice or a previous successful fetch always wins.
+            var picture = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAwAAAASCAIAAADgy6hbAAAAFUlEQVR4nGMQkdMgiBhGFY0qorciAL6oS/F3VggQAAAAAElFTkSuQmCC");
+            cmd.CommandText = "SELECT work_key FROM catalog_work_alias WHERE work_id=$created";
+            var artworkId = (string)cmd.ExecuteScalar()!;
+            var downloaded = await AcquireCover(picture);
+            picture = downloaded.Encoded;
+            using (var coverTx = db.BeginTransaction())
+            {
+                NativeExtensionStore.SaveSourceCover(coverTx, artworkId, downloaded);
+                NativeExtensionStore.SaveSourceCover(coverTx, artworkId, new([1,2,3], new byte[32], "https://fixture.invalid/replacement"));
+                coverTx.Commit();
+            }
             var remote = library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library", withSources: true);
+            var card = remote.Items.Single();
+            var restarted = new LibraryStore(directory.FullName, () => []);
+            if (!card.HasCover || card.RootId != Guid.Empty || !LibraryEndpoints.IsSeriesKey(card.Key) ||
+                restarted.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)?.WorkId != created.WorkId ||
+                restarted.ReadCover(card.RootId, card.Key, thumbnail: true) is not { Data.Length: > 0, ProviderUrl: null } ||
+                restarted.ReadCover(card.RootId, card.Key, highResolution: true)?.Data?.SequenceEqual(picture) != true ||
+                restarted.ReadCover(card.RootId, new string('0', 32) + artworkId) != null)
+                throw new Exception("Offline linked artwork or route isolation failed.");
+            var savedMetadata = restarted.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)!.Metadata!;
+            if (restarted.SaveLinkedMetadata(card.Key, savedMetadata with { Summary = "Offline synopsis" }, false, null, null) == null ||
+                library.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)?.Metadata?.Summary != "Offline synopsis" ||
+                library.ReadCover(card.RootId, card.Key, highResolution: true)?.Data?.SequenceEqual(picture) != true)
+                throw new Exception("Editing the linked series lost metadata or artwork.");
             if (remote.Total != 1 || remote.Items.Single().SourceWork != created.WorkId ||
                 library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library").Total != 0)
                 throw new Exception("Remote title absent or leaked into local-only inventory.");
@@ -383,8 +445,31 @@ internal static class SourceWorkerSmoke
                 """;
             cmd.ExecuteNonQuery();
             var mixed = library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library", withSources: true);
-            if (mixed.Total != 1 || mixed.Items.Single() is not { SourceWork: null, FileCount: 1, Key: "sample" })
+            if (restarted.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true) != null ||
+                restarted.ReadSeriesDetails(rootId, "sample", Guid.NewGuid(), true, includeSources: true)?.HasLinkedSources != true ||
+                mixed.Total != 1 || mixed.Items.Single() is not { SourceWork: null, FileCount: 1, Key: "sample" })
                 throw new Exception("Two source links shadowed or duplicated the published file.");
+            var resultPage = library.ReadAssociationSeries("", 0, 10, publishedOnly: true);
+            var pastEnd = library.ReadAssociationSeries("", 10, 10, publishedOnly: true);
+            if (resultPage.Total != 1 || resultPage.Items.Single() is not { HasCover: true, SeriesKey: "sample" } ||
+                resultPage.Items.Single().RootId != rootId || pastEnd.Total != 1 || pastEnd.Items.Count != 0 ||
+                library.ReadAssociationSeries("absent fixture", 0, 10, publishedOnly: true).Total != 0)
+                throw new Exception("Association page totals, cover location or null file-title handling changed.");
+            cmd.CommandText = """
+                UPDATE library_file SET series_title='Local alternate fixture' WHERE id='file';
+                INSERT INTO series_metadata_provider(series_id,provider,external_id)
+                SELECT work_key,'anilist','123456' FROM catalog_work_alias WHERE work_id=$created;
+                """;
+            cmd.ExecuteNonQuery();
+            if (!library.ReadRoots().Single(r => r.Id == rootId).HasCovers ||
+                library.ReadAssociationSeries("Local alternate", 0, 10, publishedOnly: true).Items.Single().Id != artworkId ||
+                library.ReadAssociationSeries("anilist:123456", 0, 10, publishedOnly: true).Items.Single().Id != artworkId)
+                throw new Exception("Published title or exact provider association lookup failed.");
+            cmd.CommandText = "UPDATE content_metadata SET reviewed_locations_only=1 WHERE content_id='content'";
+            cmd.ExecuteNonQuery();
+            if (library.ReadAssociationSeries("Local alternate", 0, 10, publishedOnly: true).Total != 0 ||
+                library.ReadAssociationSeries("anilist:123456", 0, 10, publishedOnly: true).Total != 0)
+                throw new Exception("Unreviewed file location leaked into published lookup.");
 
 
         }
