@@ -69,7 +69,7 @@ function Sources({ sources }: { sources: Source[] }) {
       {sources.length.toLocaleString()} declared {sources.length === 1 ? 'source' : 'sources'}
     </summary>
     {open && <>
-      <p className="m-0 my-2 text-xs text-muted">Source identities from the repository catalog; execution has not been qualified.</p>
+      <p className="m-0 my-2 text-xs text-muted">Source identities come from the repository catalog. Browse lists supported revisions.</p>
       {sources.length === 0 ? <p className="m-0 text-sm text-muted">No declared source identities.</p>
         : <ul className="m-0 grid max-h-72 list-none gap-2 overflow-auto p-0" role="list">
           {sources.map((source, index) => <li key={`${source.id}:${index}`} className="min-w-0 border-t border-line pt-2 text-sm">
@@ -440,7 +440,7 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
           <p className="m-0 text-sm text-muted">Version {confirm.entry.versionName} · {byRepository.get(confirm.entry.repositoryId)?.name ?? 'Repository'}</p>
           {byRepository.get(confirm.entry.repositoryId)?.url && <code className="break-all text-xs text-muted">{byRepository.get(confirm.entry.repositoryId)?.url}</code>}
           <Signer signer={confirm.entry.signer} />
-          <p className="m-0 text-sm">The server verifies and stores the signed APK without executing it. Only reviewed package revisions support built-in metadata browsing.</p>
+          <p className="m-0 text-sm">The server verifies and stores the signed APK without executing it. Browse requires separate approval before running a supported signed extension in isolation.</p>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={installConfirmed} disabled={busy} onChange={event => setInstallConfirmed(event.target.checked)} />
             <span>I authorize this signed package and version from the displayed repository signer.</span>

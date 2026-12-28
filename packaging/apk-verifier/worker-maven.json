@@ -1,0 +1,37 @@
+{
+  "org/jsoup/jsoup/1.22.2/jsoup-1.22.2": [
+    "596785996d3c6df16f544c232d10a9a1d88783b2a4740cf5251cb616f2be704d",
+    "3aed3e38ec1e0373eb6755213b01d197802f858850bce20e63d99c93e08818bc",
+    "54fab990a0ef56297088c252213fa83394fafcefa516059044c09e3a8e05e552"
+  ],
+  "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.11.0/kotlinx-coroutines-core-jvm-1.11.0": [
+    "d1d75aa01dffbb4d1c520e67e4c4e7f5f6174718e7cb4632412503f2f0e604fa",
+    "3e0847c0b463965404d5b6fe5d6868000a220b050180dec68501801e9439976a",
+    "dd54b97aa3fab91fc24f5df2916c22be9429a339d2f45b7ff092332f6c19dc39"
+  ],
+  "org/jetbrains/kotlinx/kotlinx-serialization-json-okio-jvm/1.11.0/kotlinx-serialization-json-okio-jvm-1.11.0": [
+    "746b0ab2709dc42e8ddcdefc2a730c98d1bd65ed47eb5163375a82380153a5a0",
+    "bd19fbbcd59a570b1909f82d400944cc221edabbcd67741216ce3eea992e602a",
+    "f74d63ca8639a2acc6b5353ba089c7521f8b5f8d98d5b1f3cf7f6d149571e30d"
+  ],
+  "com/squareup/okhttp3/okhttp-jvm/5.4.0/okhttp-jvm-5.4.0": [
+    "b15e605ca0a4b12c62ea7f657dad413c236c947e875854767349cdbe20df473c",
+    "52d1992759a1d0da8135b3a6819b881f44d949d2e07cfd3fb3007f804cf1909a",
+    "02ca957550d89f499b561744d9b6a59abfd535723faf31269c3290a0d78c6d0e"
+  ],
+  "com/squareup/okio/okio-jvm/3.17.0/okio-jvm-3.17.0": [
+    "3b13dcc3e1573047c2d507fc4f7fcb0bb0cbcd9d395da21d20e09406e2cd6a73",
+    "5603dfecfe4c71b36d6a591616be345fdd9d41a0a63553a3bd883d5ab6ee09a6",
+    "e4e44237a66f4091bc0f5b1d5a2bbe228ac014ab3c0f918cd6fc02ba31999030"
+  ],
+  "com/squareup/okhttp3/okhttp-brotli/5.4.0/okhttp-brotli-5.4.0": [
+    "d77c78fa2cd971a909ba48241cf0cb1cf41ab1adc57b86cbbe6fd77e550f700f",
+    "1bc81a83232d5f833a57d2f9fee0fb943fb87a460097e1c11e82c375afbdd276",
+    "2df902acc3d4a04797338c42413ceaee47d12431bef45e06861ee267c5fd562c"
+  ],
+  "com/squareup/okhttp3/okhttp-zstd/5.4.0/okhttp-zstd-5.4.0": [
+    "9ccd7db01a4704193f9de50da019da734c79606fb875763d8f8921fa54da2564",
+    "58c24491bf7d20a0dd0d861e9fae5548addd5ec9ae808433cfcb67d4ba7ca130",
+    "26858adc2978521c68f6c076bcdc52a201d2d24819fe68471d1815edcb01a899"
+  ]
+}

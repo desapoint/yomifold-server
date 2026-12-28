@@ -1,0 +1,89 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+
+namespace MangaOrganizer.Server;
+
+// One qualified profile. Identity, transport plan and arguments are host-owned.
+internal sealed class InstalledSourceWorker(NativeExtensionTransport transport, Func<DiscoverySource, string> artifact)
+    : IDiscoveryTransport
+{
+    private static readonly SemaphoreSlim Active = new(1, 1);
+    private const string Package = "eu.kanade.tachiyomi.extension.all.peppercarrot";
+    private const string Digest = "9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7";
+    internal static readonly DiscoverySource Profile = new(Package,
+        "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2", "279282683217001983", Digest);
+
+    private static bool SupportedUser()
+    {
+        if (OperatingSystem.IsWindows()) return true;
+        if (!OperatingSystem.IsLinux()) return false;
+        try
+        {
+            var ids = File.ReadLines("/proc/self/status").FirstOrDefault(s => s.StartsWith("Uid:", StringComparison.Ordinal))
+                ?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            return ids is { Length: 5 } && ids.Skip(1).All(id => uint.TryParse(id, out var n) && n > 0);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    internal static bool Matches(NativeStoredExtension package, NativeExtensionSource source) =>
+        package.VersionCode == 106002 && package.VersionName == "1.6.2" && package.LibraryVersion == "1.6" &&
+        source.Name == "Pepper&Carrot" && source.Language == "all" &&
+        Profile == new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256) &&
+        PrivateApkTool.Available && File.Exists(Path.Combine(PrivateApkTool.Root, "StockProbe.class")) && SupportedUser();
+
+    public async Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
+    {
+        if (source != Profile || query.Mode != DiscoveryMode.Popular || query.Page != 1 || query.Text.Length != 0 ||
+            query.Filters?.Count > 0 || !SupportedUser() || !await Active.WaitAsync(0, token))
+            throw new InvalidOperationException();
+        try
+        {
+            var path = artifact(source);
+            var apk = new byte[109903];
+            await using (var input = File.OpenRead(path))
+            {
+                if (input.Length != apk.Length) throw new InvalidDataException();
+                await input.ReadExactlyAsync(apk, token);
+            }
+            if (Convert.ToHexStringLower(SHA256.HashData(apk)) != Digest) throw new InvalidDataException();
+            using var signed = new MemoryStream(apk, writable: false);
+            if (await Launch(signed, token, "VerifyPackage", source.Signer, Package, "106002", "1.6.2") != Digest)
+                throw new InvalidDataException();
+            var metadata = await WorkerMetadata.Fetch(transport, token);
+            _ = artifact(source);
+            using var frame = new MemoryStream();
+            byte[] header = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(header, apk.Length);
+            frame.Write(header);
+            frame.Write(apk);
+            frame.Write(metadata);
+            frame.Position = 0;
+            var result = await Launch(frame, token, "StockProbe", "browse");
+            token.ThrowIfCancellationRequested();
+            return Parse(result);
+        }
+        finally { Active.Release(); }
+    }
+
+    internal static DiscoveryPage Parse(string result)
+    {
+        const string prefix = "\u0001\u0002\u0003\u0004\u0005\u0006V1\t";
+        if (result.Length > 256 || !result.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidDataException();
+        var fields = result[prefix.Length..].Split('\t');
+        if (fields is not ["en", "Pepper&Carrot", "fr", "Pepper&Carrot (FR)"]) throw new InvalidDataException();
+        return new([new(fields[0], fields[1]), new(fields[2], fields[3])], false);
+    }
+
+    private static Task<string> Launch(Stream input, CancellationToken token, params string[] operation)
+    {
+        if (!PrivateApkTool.Check()) throw new InvalidDataException();
+        token.ThrowIfCancellationRequested();
+        return NativeExtensionVerifier.RunAsync(PrivateApkTool.Java,
+            ["-XX:+DisableAttachMechanism", "-XX:-UsePerfData", "-XX:+UseSerialGC",
+             "-Xmx192m", "-XX:MaxMetaspaceSize=64m", "-XX:ActiveProcessorCount=2", "-Xverify:all",
+             "-Xshare:off", "-XX:ReservedCodeCacheSize=32m", "-XX:CompressedClassSpaceSize=32m",
+             "-Xss512k", "-XX:+ExitOnOutOfMemoryError", "-XX:-CreateCoredumpOnCrash", "--disable-@files",
+             "-cp", ".:apksig.jar", ..operation], token, input);
+    }
+}

@@ -1,0 +1,16 @@
+Yomifold isolated metadata worker
+
+Kotlin standard library 2.3.20, kotlinx.coroutines 1.11.0 and kotlinx.serialization
+1.11.0 (core, JSON, JSON-Okio, ProtoBuf), JetBrains and contributors, Apache-2.0.
+OkHttp JVM, Brotli and Zstd interfaces 5.4.0 and Okio JVM 3.17.0, Square and
+contributors, Apache-2.0. See ../Apache-2.0.txt for the full terms.
+jsoup 1.22.2, Jonathan Hedley and contributors, MIT. See jsoup-LICENSE.txt.
+dex2jar and ASM attribution, licenses and build instructions are included in
+CONVERTER-NOTICE.txt, ASM-LICENSE.txt and converter-sources.zip.
+
+Yomifold repackaged these artifacts as class-only archives. Public suffix
+data, resources, native codecs and the upstream OkHttpClient implementation
+are excluded. The replacement client uses host-authorized metadata slots.
+The original source archives and POMs, version pins and Yomifold Java sources
+are in sources.zip. Compile-only OkHttp 4.12.0 and Okio 3.6.0 are not included.
+No extension APK, repository catalog or remote content is bundled.

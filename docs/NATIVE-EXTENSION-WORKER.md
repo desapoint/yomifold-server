@@ -361,3 +361,27 @@ was 147,980 KiB. No Latest or free-text search. No product execution or live
 Windows/ARM claim. Production still needs host policy, per-operation result
 validation, cancellation through the server, packaging review and Browse
 revalidation. Keep shared Library/Import review and direct reading on the roadmap.
+
+### Packaged discovery profile after #298
+
+The owner request must explicitly authorize isolated Popular, page one. Bind
+package, installed version, source ID, language, signer and digest. Validate the
+embedded runtime manifest and independently reverify the exact APK buffer.
+The fixed public plan uses NativeExtensionTransport. Recheck the installed
+revision before launch and before issuing any review selection. One active
+operation has a 35-second outer deadline. The metadata budget from #297 is
+unchanged. The V1 response contains six ordered slot acknowledgments and two
+bounded language/title pairs. Accept only the qualified en and fr pair.
+No extension-supplied URLs, network clients, APKs or external service are shipped.
+Negative fixture operations are excluded from the Browse invocation.
+
+The release stage uses --worker with the same pinned JDK as the verifier.
+worker-maven.json and source_api.py pin the Maven inputs, and build_converter.py
+pins converter sources. Ship worker-legal alongside the runtime, including the
+matching original source archives, build inputs, POMs, Apache, BSD and MIT
+notices. Class-only repacking omits public suffix data, codecs and the original
+OkHttpClient. Compile-only HTTP libraries stay out of the payload.
+Review advisories and upstream notices with each verifier servicing cycle and
+before any version change. Rebuild the manifest and rerun rejection tests,
+live qualification and packaged owner acceptance on all three native targets
+before expanding a profile. Disable an affected revision until requalified.

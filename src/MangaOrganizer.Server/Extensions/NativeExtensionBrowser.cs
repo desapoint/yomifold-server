@@ -7,8 +7,8 @@ namespace MangaOrganizer.Server;
 // The built-in adapter never loads APK code.
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
-internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null);
-internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null);
+internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false);
+internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
 internal sealed record ReviewRequest(Guid Selection, string? Query);
@@ -27,6 +27,11 @@ internal sealed partial class NativeExtensionStore
         foreach (var source in package.Sources)
         {
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256);
+            if (discovery.BuiltIn && InstalledSourceWorker.Matches(package, source))
+            {
+                yield return new(key, source.Name, source.Language, new(true, false, false, false), Isolated: true);
+                continue;
+            }
             if (discovery.BuiltIn && !MangaDexDiscovery.Matches(package, source)) continue;
             if (discovery.Resolve(key) is { } modes)
                 yield return new(key, source.Name, source.Language, modes, discovery.BuiltIn && modes.Filters ? MangaDexDiscovery.StatusOptions : null);
@@ -58,6 +63,8 @@ internal sealed partial class NativeExtensionStore
     internal async Task<BrowseResponse> BrowseAsync(BrowseRequest request, CancellationToken token)
     {
         var option = RequireOption(request.Identity, true);
+        if (option.Isolated && (!request.RunIsolated || request.Page != 1 || request.Mode != "popular"))
+            throw new NativeExtensionFailure(400, "Choose Popular and approve isolated execution for this revision.");
         var mode = request.Mode switch {
             "popular" => DiscoveryMode.Popular, "latest" => DiscoveryMode.Latest, "search" => DiscoveryMode.Search,
             _ => throw new NativeExtensionFailure(400, "Invalid discovery mode.")
@@ -70,10 +77,19 @@ internal sealed partial class NativeExtensionStore
         DiscoveryResult result;
         try
         {
-            result = await discovery!.Service.BrowseAsync(enabled, [option.Identity], query, token).SingleAsync(token);
+            var service = discovery!.Service;
+            if (option.Isolated)
+            {
+                service = new ExtensionDiscovery(new InstalledSourceWorker(transport, key =>
+                {
+                    if (!RequireOption(key, true).Isolated) throw new InvalidDataException();
+                    return ArtifactPath(key.PackageSha256);
+                })) { Timeout = TimeSpan.FromSeconds(35) };
+            }
+            result = await service.BrowseAsync(enabled, [option.Identity], query, token).SingleAsync(token);
         }
         catch (ArgumentException) { throw new NativeExtensionFailure(400, "Invalid discovery query."); }
-        RequireOption(option.Identity);
+        RequireOption(option.Identity, option.Isolated);
         List<BrowseHit> hits = [];
         if (result.Page is { Items.Count: > 0 })
         {
