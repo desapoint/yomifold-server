@@ -14,7 +14,7 @@ internal sealed record IntakeGroupChange(string[]? SeriesKeys, string? Title, st
 
 internal static class LibraryEndpoints
 {
-    public static void MapLibrary(this RouteGroupBuilder api, string dataDirectory)
+    public static void MapLibrary(this RouteGroupBuilder api, string dataDirectory, Guid ownerId)
     {
         var library = api.MapGroup("/library/roots").RequireAuthorization();
         library.MapSeriesMetadata();
@@ -129,12 +129,11 @@ internal static class LibraryEndpoints
         library.MapGet("/{id:guid}/series", (Guid id, int? offset, int? limit, string? search, string? sort, bool? coverOnly, string? seriesKey, string? view, bool? includeReading, LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
-            if (!store.TryGetRoot(id, out _))
-            {
-                return Results.NotFound();
-            }
-
             var query = context.Request.Query;
+            bool withSources = owner == ownerId && view == "library" && seriesKey == null && query["linkedWorks"] == "true";
+            if (!(withSources && id == Guid.Empty) && !store.TryGetRoot(id, out _))
+                return Results.NotFound();
+
             var filters = SeriesFilters.FromInput(search, coverOnly == true, query["includeTag"], query["excludeTag"]);
             return IsValidPage(offset, limit) && IsCatalogView(view) && filters is not null &&
                 LibraryFilters.TryParse(query, out var advanced) && (!advanced.Active || view == "library") &&
@@ -144,7 +143,7 @@ internal static class LibraryEndpoints
                     LibraryStore.IsIntakeView(view) && sort is ("indexed" or "oldest-indexed")) &&
                 (seriesKey is null || IsSeriesKey(seriesKey))
                 ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view,
-                    advanced: advanced, owner: owner, includeReading: includeReading == true, includeCoverRevision: view == "library"))
+                    advanced: advanced, owner: owner, includeReading: includeReading == true, includeCoverRevision: view == "library", withSources: withSources))
                 : Results.BadRequest();
         });
 
@@ -222,8 +221,13 @@ internal static class LibraryEndpoints
             return store.DismissIntakeReview(id, action, state) ? Results.NoContent() : Results.Conflict();
         });
 
-        library.MapGet("/{id:guid}/tags", (Guid id, LibraryStore store) =>
-            store.TryGetRoot(id, out _) ? Results.Ok(store.ReadSeriesTags(id)) : Results.NotFound());
+        library.MapGet("/{id:guid}/tags", (Guid id, LibraryStore store, HttpContext context) =>
+        {
+            var sources = context.Request.Query["linkedWorks"] == "true" &&
+                ReaderEndpoints.TryOwner(context, out var owner) && owner == ownerId;
+            return (sources && id == Guid.Empty) || store.TryGetRoot(id, out _)
+                ? Results.Ok(store.ReadSeriesTags(id, sources)) : Results.NotFound();
+        });
 
         library.MapGet("/{id:guid}/series/{seriesKey}/published-location", (Guid id, string seriesKey, LibraryStore store) =>
             !IsSeriesKey(seriesKey) ? Results.BadRequest() : store.FindPublishedSeries(id, seriesKey.ToLowerInvariant()) is { } location

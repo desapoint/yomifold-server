@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { csrfFetch } from './api';
 import { ActionLink, Button } from './ui';
 
-type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string };
-type SavedPage = { items: SavedLink[]; hasNext: boolean };
+type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string; language?: string };
+type SavedPage = { items: SavedLink[]; hasNext: boolean; summary?: string; status?: string };
 
-export function SourceSeries() {
+export function SourceSeries({ work }: { work?: string }) {
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<SavedPage>();
@@ -14,7 +14,7 @@ export function SourceSeries() {
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch('/api/extensions/series?' + new URLSearchParams({ page: String(page), query }),
+        const response = await fetch('/api/extensions/series?' + new URLSearchParams({ page: String(page), query, ...(work ? { work } : {}) }),
           { signal: controller.signal, cache: 'no-store' });
         if (!response.ok) throw new Error();
         const data: SavedPage = await response.json();
@@ -24,23 +24,27 @@ export function SourceSeries() {
       }
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, page]);
+  }, [query, page, work]);
   function changePage(value: number) { setPage(value); setResult(undefined); setError(''); }
   return <section aria-label="Source series" className="surface grid min-w-0 gap-3 p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="m-0 text-lg font-semibold">Source series</h2>
       <ActionLink href="/browse" variant="secondary">Browse extensions</ActionLink>
     </div>
-    <p className="m-0 text-sm text-muted">Saved source links. Local files remain in their library folders.</p>
-    <input type="search" aria-label="Find saved source series" placeholder="Search saved titles"
-      maxLength={256} value={query} onChange={e => { setQuery(e.target.value); changePage(1); }} />
+    {result?.status && <span className="text-sm text-muted">{result.status}</span>}
+    {result?.summary && <p className="m-0 whitespace-pre-line wrap-anywhere">{result.summary}</p>}
+    {!work && <p className="m-0 text-sm text-muted">Saved source links. Local files remain in their library folders.</p>}
+    {!work && <input type="search" aria-label="Find saved source series" placeholder="Search saved titles"
+      maxLength={256} value={query} onChange={e => { setQuery(e.target.value); changePage(1); }} />}
     {error ? <p role="alert">{error}</p> : !result ? <p role="status">Loading saved links.</p> : <>
       {!result.items.length && <span>{query ? 'No matches.' : 'No linked series yet.'}</span>}
       {result.items.map(item => <details className="min-w-0 break-all border-t border-line py-2"
         key={JSON.stringify([item.package, item.sourceId, item.remoteId])}>
-        <summary className="cursor-pointer">{item.title} <small className="text-muted">{item.package.split('.').pop()} / {item.sourceId}</small></summary>
+        <summary className="cursor-pointer">{item.title} <small className="text-muted">{item.package.split('.').pop()}
+          {item.language && ' / ' + (item.language === 'all' && ['en', 'fr'].includes(item.remoteId) ? item.remoteId : item.language)}</small></summary>
         <dl className="grid gap-1 text-sm">
           <dt>Library work</dt><dd>{item.workId}</dd>
+          <dt>Source ID</dt><dd>{item.sourceId}</dd>
           <dt>Package</dt><dd>{item.package}</dd>
           <dt>Source entry</dt><dd>{item.remoteId}</dd>
         </dl>

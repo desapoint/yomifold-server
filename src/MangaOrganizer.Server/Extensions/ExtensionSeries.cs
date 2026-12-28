@@ -1,7 +1,7 @@
 namespace MangaOrganizer.Server;
 
-internal sealed record SavedSourceLink(string WorkId, string Title, string Package, string SourceId, string RemoteId);
-internal sealed record SavedSourcePage(IReadOnlyList<SavedSourceLink> Items, bool HasNext);
+internal sealed record SavedSourceLink(string WorkId, string Title, string Package, string SourceId, string RemoteId, string? Language = null);
+internal sealed record SavedSourcePage(IReadOnlyList<SavedSourceLink> Items, bool HasNext, string? Summary = null, string? Status = null);
 
 internal sealed partial class NativeExtensionStore
 {
@@ -76,18 +76,35 @@ internal sealed partial class NativeExtensionStore
         return Task.FromResult(new WorkChoice(work, title));
     }, token);
 
-    internal SavedSourcePage SourceSeries(int page, string? query)
+    internal SavedSourcePage SourceSeries(int page, string? query, string? work = null)
     {
         const int size = 30;
-        if (page is < 1 or > 100000 || query?.Length > 256)
+        if (page is < 1 or > 100000 || query?.Length > 256 || work != null && !Guid.TryParseExact(work, "N", out _))
             throw new NativeExtensionFailure(400, "Invalid page or title.");
         using var db = Open();
+        string? summary = null, status = null;
+        if (work != null)
+        {
+            using var details = Command(db, null, """
+                SELECT m.summary,m.status FROM catalog_work_alias a JOIN series_metadata m ON a.work_key=m.id
+                WHERE a.work_id=$work AND m.series_key='extension/'||m.id
+                AND EXISTS (SELECT 1 FROM extension_work_link l LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
+                            WHERE coalesce(r.work_id,l.work_id)=$work)
+                ORDER BY m.id LIMIT 1
+                """, ("$work", work));
+            using var row = details.ExecuteReader();
+            if (row.Read())
+            {
+                summary = row.IsDBNull(0) ? null : row.GetString(0);
+                status = row.IsDBNull(1) ? null : row.GetString(1);
+            }
+        }
         using var command = Command(db, null, """
             WITH links AS (
-                SELECT coalesce(r.work_id,l.work_id) AS work, l.package_name,l.source_id,l.remote_id
+                SELECT coalesce(r.work_id,l.work_id) AS work, l.package_name,l.source_id,l.remote_id,l.signer
                 FROM extension_work_link l LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
             ), titled AS (
-                SELECT work,package_name,source_id,remote_id,coalesce(
+                SELECT work,package_name,source_id,remote_id,signer,coalesce(
                     (SELECT min(m.title) FROM catalog_work_alias a JOIN series_metadata m ON m.id=a.work_key
                         WHERE a.work_id=links.work),
                     (SELECT min(f.series_title) FROM catalog_work_alias a JOIN library_file f
@@ -95,17 +112,21 @@ internal sealed partial class NativeExtensionStore
                     'Unavailable series') AS title
                 FROM links
             )
-            SELECT work,title,package_name,source_id,remote_id FROM titled
-            WHERE instr(lower(title),lower($query))>0
+            SELECT work,title,package_name,source_id,remote_id,
+                (SELECT j.value ->> '$.language' FROM native_extension_installed i,json_each(i.sources_json) j
+                 WHERE i.package_name=titled.package_name AND i.signer=titled.signer AND j.value ->> '$.id'=titled.source_id)
+            FROM titled
+            WHERE ($work IS NULL OR work=$work) AND instr(lower(title),lower($query))>0
             ORDER BY title COLLATE NOCASE,work,package_name,source_id,remote_id LIMIT $limit OFFSET $offset
-            """, ("$query",query?.Trim() ?? ""), ("$limit",size+1), ("$offset",(page-1)*size));
+            """, ("$work", (object?)work ?? DBNull.Value), ("$query",query?.Trim() ?? ""), ("$limit",size+1), ("$offset",(page-1)*size));
         using var reader = command.ExecuteReader();
         List<SavedSourceLink> items = [];
         while (reader.Read())
         {
-            if (items.Count == size) return new(items, true);
-            items.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4)));
+            if (items.Count == size) return new(items, true, summary, status);
+            items.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5)));
         }
-        return new(items, false);
+        return new(items, false, summary, status);
     }
 }

@@ -7,6 +7,7 @@ import { InventoryHeading, CatalogMessage, CatalogRow, CatalogSearch, CatalogShe
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { LibraryCoverFrame } from './LibraryCoverSettings';
 import { CoverImage } from './SeriesCover';
+import { usePageSize } from './PageSize';
 import { csrfFetch } from './api';
 import { ActionLink, Button, Modal, ModalFooter } from './ui';
 
@@ -20,7 +21,11 @@ export type BrowseOption = {
 type Hit = { language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
 type Page = { status: string; hasNext: boolean; hits: Hit[] };
-type Row = { source: BrowseOption; page?: Page };
+type Row = { source: BrowseOption; page?: Page; busy?: boolean; paused?: boolean; failed?: boolean };
+type Cursor = {
+  next: number; offset: number; hits: Hit[]; seen: Map<string, number>; more: boolean;
+  query: { mode: Mode; query: string; runIsolated?: boolean; status?: string };
+};
 type Target = { workId: string; title: string; kind?: 'manga' | 'doujin'; preferred?: boolean };
 
 async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
@@ -36,7 +41,7 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
 }
 
 function label(source: BrowseOption) {
-  return source.name + ' (' + source.language + ') / ' + source.identity.sourceId;
+  return source.name + ' (' + source.language + ')';
 }
 
 type SourceState = { enabled: boolean; builtIn: boolean; installed: number; sources: BrowseOption[] };
@@ -87,9 +92,16 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     requestAnimationFrame(() => opener.current?.focus());
   }
   const [notice, setNotice] = useState('');
+  const pageSize = usePageSize();
+  const cursors = useRef(new Map<BrowseOption, Cursor>());
   const [last, setLast] = useState({ mode: 'popular' as Mode, page: 1, text: '' });
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
+  useEffect(() => {
+    active.current?.abort();
+    cursors.current.clear();
+    setRows([]);
+  }, [pageSize]);
   const key = (s: BrowseOption) => JSON.stringify([s.identity.package, s.identity.signer, s.identity.packageSha256]);
   const packages = Array.from(new Map(sources.map(s => [key(s), s.name])));
   const group = sources.filter(s => pkg === '*' || key(s) === pkg);
@@ -100,12 +112,16 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
   const choices = group.filter(s => language !== '*' ? s.language === language || s.resultLanguages?.includes(language) :
     s.language === 'all' || !group.some(other => key(other) === key(s) && other.name === s.name && other.aggregate));
   const filtered = choices.filter(s => sourceId === '*' || s.identity.sourceId === sourceId);
+  function sourceLabel(source: BrowseOption) {
+    const peers = choices.filter(s => key(s) === key(source) && label(s) === label(source));
+    return label(source) + (peers.length > 1 ? ' · Source ' + (peers.indexOf(source) + 1) : '');
+  }
   const selected = pkg !== '*' && filtered.length === 1 ? filtered[0] : undefined;
   const [allowWorker, setAllowWorker] = useState(false);
   const hasWorker = filtered.some(s => s.isolated);
   function available(mode: Mode) { return filtered.filter(s => s.modes[mode] && (!s.isolated || allowWorker)); }
   function reset() {
-    active.current?.abort(); setAllowWorker(false); setStatus(''); setRows([]); setNotice('');
+    active.current?.abort(); cursors.current.clear(); setAllowWorker(false); setStatus(''); setRows([]); setNotice('');
   }
   function open(button: HTMLButtonElement, hit: Hit, source: BrowseOption) {
     opener.current = button; setDetail({ hit, source }); setNotice('');
@@ -114,28 +130,79 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     return <>{source.name} / {hit.language ?? source.language}{hit.linked && <strong className="block text-positive">Linked to library</strong>}</>;
   }
 
-  function browse(mode: Mode, page = 1, text = mode === 'search' ? query.trim() : '') {
+  // Keep provider boundaries independent from the Library page size. Never skip
+  // the overflow from a batch, or advance a failed/cancelled provider cursor.
+  async function fill(source: BrowseOption, page: number, signal: AbortSignal) {
+    const cursor = cursors.current.get(source);
+    if (!cursor || signal.aborted) return;
+    const end = page * pageSize;
+    const start = end - pageSize;
+    if (start < cursor.offset) {
+      // Replay an older page from its provider batch. Keep only the identity
+      // prefix so a batch straddling two pages cannot repeat earlier hits.
+      const prior = Array.from(cursor.seen);
+      cursor.next = prior[start]![1];
+      cursor.seen = new Map(prior.slice(0, start));
+      cursor.hits = [];
+      cursor.offset = start;
+      cursor.more = true;
+    }
+    // Keep the current and previous page plus the tail of the last provider batch.
+    if (start - pageSize > cursor.offset) {
+      cursor.hits.splice(0, start - pageSize - cursor.offset);
+      cursor.offset = start - pageSize;
+    }
+    const boundary = end - cursor.offset;
+    const update = (busy: boolean, failed = false) => {
+      if (signal.aborted || cursors.current.get(source) !== cursor) return;
+      const hits = cursor.hits.slice(start - cursor.offset, boundary);
+      const paused = !busy && cursor.more && cursor.hits.length < boundary;
+      const hasNext = cursor.hits.length > boundary || (cursor.more && cursor.hits.length >= boundary);
+      setRows(current => current.map(row => row.source !== source ? row : {
+        source, busy, paused, failed, page: !hits.length && busy ? undefined :
+          { hits, status: failed && !hits.length ? 'Unavailable' : 'Success', hasNext }
+      }));
+    };
+    // One bounded burst per action. A federated query shares three execution slots.
+    let remaining = selected ? 20 : 4;
+    while (cursor.more && cursor.hits.length < boundary && remaining-- > 0) {
+      update(true);
+      const batch = await post<Page>('browse', { identity: source.identity, ...cursor.query,
+        page: cursor.next }, signal).catch(() => undefined);
+      if (signal.aborted || cursors.current.get(source) !== cursor) return;
+      if (batch?.status !== 'Success') { update(false, true); return; }
+      for (const hit of batch.hits) {
+        if (source.resultLanguages && language !== '*' && hit.language !== language) continue;
+        if (cursor.seen.has(hit.remoteId)) continue;
+        cursor.seen.set(hit.remoteId, cursor.next);
+        cursor.hits.push(hit);
+      }
+      cursor.next++;
+      cursor.more = batch.hasNext && cursor.next <= 10000;
+    }
+    update(false);
+  }
+  function browse(mode: Mode, page = 1, text = mode === 'search' ? query.trim() : '', paging = false) {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     const group = available(mode);
     if (!group.length || group.length > 24) return;
+    if (!paging) {
+      cursors.current.clear();
+      for (const source of group) cursors.current.set(source, {
+        next: 1, offset: 0, hits: [], seen: new Map(), more: true,
+        query: { mode, query: text, ...(source.isolated ? { runIsolated: allowWorker } : {}),
+          ...(mode === 'search' && selected && status ? { status } : {}) }
+      });
+    }
     setRows(group.map(source => ({ source })));
     setLast({ mode, page, text });
     setNotice('');
     let next = 0;
     async function load() {
-      while (!controller.signal.aborted && next < group.length) {
-        const source = group[next++]!;
-        const result = await post<Page>('browse', { identity: source.identity, mode, page, query: text,
-          ...(source.isolated ? { runIsolated: allowWorker } : {}),
-          ...(mode === 'search' && selected && status ? { status } : {}) },
-          controller.signal).catch(() => ({ status: 'Unavailable', hits: [], hasNext: false }));
-        if (source.resultLanguages && language !== '*')
-          result.hits = result.hits.filter(hit => hit.language === language);
-        if (!controller.signal.aborted) setRows(current => current.map(r =>
-          r.source === source ? { source, page: result } : r));
-      }
+      while (!controller.signal.aborted && next < group.length)
+        await fill(group[next++]!, page, controller.signal);
     }
     for (let i = 0; i < Math.min(3, group.length); i++) void load();
   }
@@ -161,7 +228,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
           value={language} options={languageOptions} onChange={v => { reset(); setLanguage(v); setSourceId('*'); }} />}
         {pkg !== '*' && choices.length > 1 && <Select label="Source" className="flex-[1_1_13rem]" value={sourceId}
           onChange={v => { reset(); setSourceId(v); }} options={[{ value: '*', label: 'All sources' },
-            ...choices.map(s => ({ value: s.identity.sourceId, label: label(s) }))]} />}
+            ...choices.map(s => ({ value: s.identity.sourceId, label: sourceLabel(s) }))]} />}
         {!!available('search').length && <form className="flex min-w-0 gap-2"
           onSubmit={e => { e.preventDefault(); if (query.trim()) browse('search'); }}>
           <CatalogSearch value={query} onChange={setQuery} maxLength={256} />
@@ -181,11 +248,11 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
       {builtIn && (selected ? !selected.isolated : sources.some(s => !s.isolated)) && <p className="m-0 text-sm text-muted">The built-in MangaDex adapter sends searches to MangaDex for safe-rated titles. Covers use Library preview settings. APK execution is disabled for MangaDex.</p>}
       {!rows.length && <p className="m-0 text-sm text-muted">Choose a view or search to discover series. Only reviewed additions appear in your library.</p>}
     {notice && <p role="status">{notice}</p>}
-    {rows.map(({ source, page }, i) => <div key={i} className="grid min-w-0 gap-2">
-      <h3 className="m-0 break-all text-sm font-semibold">{label(source)}</h3>
+    {rows.map(({ source, page, busy, paused, failed }, i) => <div key={i} className="grid min-w-0 gap-2">
+      <h3 className="m-0 break-all text-sm font-semibold">{sourceLabel(source)}</h3>
       {!page ? <CatalogMessage loading>Searching...</CatalogMessage> : page.status !== 'Success'
         ? <span role="status">Source unavailable</span> : <>
-          {!page.hits.length && <CatalogMessage>No results</CatalogMessage>}
+          {!page.hits.length && !paused && <CatalogMessage>No results</CatalogMessage>}
           {grid ? <SeriesGrid coverColumns={columns}>
             {page.hits.map(hit => <li key={hit.selection} className="min-w-0">
               <button type="button" aria-label={'View series ' + hit.title} onClick={e => open(e.currentTarget, hit, source)}
@@ -198,20 +265,27 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
               cover={<div className="w-10"><Artwork hit={hit} /></div>} onOpen={e => open(e.currentTarget, hit, source)} />)}
           </SeriesList>}
           {selected && (last.page > 1 || page.hasNext) && <nav className="flex items-center justify-end gap-1" aria-label="Series pages">
-            <PageStep disabled={last.page === 1} onClick={() => browse(last.mode, last.page - 1, last.text)} />
+            <PageStep disabled={last.page === 1} onClick={() => browse(last.mode, last.page - 1, last.text, true)} />
             <span className="px-2 text-sm">{last.page}</span>
-            <PageStep next disabled={!page.hasNext} onClick={() => browse(last.mode, last.page + 1, last.text)} />
+            <PageStep next disabled={!page.hasNext || !!busy} onClick={() => browse(last.mode, last.page + 1, last.text, true)} />
           </nav>}
         </>}
+      {busy && page && <p role="status">Loading more results…</p>}
+      {paused && <Button variant="secondary" className="justify-self-start"
+        onClick={() => void fill(source, last.page, active.current!.signal)}>
+        {failed ? 'Retry source' : 'Load more results'}
+      </Button>}
     </div>)}
     </div>
     </CatalogShell></div>
     {detail && <SourceDetail key={detail.hit.selection} {...detail} back={back} review={() => setReview(true)} />}
     {review && detail && <Review {...detail} onSignedOut={onSignedOut} close={() => setReview(false)} linked={(title, created) => {
+      const cursor = cursors.current.get(detail.source);
+      if (cursor) cursor.hits = cursor.hits.map(hit => hit.selection === detail.hit.selection ? { ...hit, linked: true } : hit);
       setRows(current => current.map(row => row.page ? { ...row, page: { ...row.page,
         hits: row.page.hits.map(h => h.selection === detail.hit.selection ? { ...h, linked: true } : h)
       } } : row));
-      back(); setNotice(created ? 'Added ' + title + ' to Library > Source series' : 'Linked to ' + title);
+      back(); setNotice(created ? 'Added ' + title + ' to Library' : 'Linked to ' + title);
     }} />}
   </section>;
 }
@@ -241,7 +315,7 @@ function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseO
         post('direct', { selection: hit.selection, chapter }, signal)} />
     </Suspense>}
     <details className="break-all text-sm text-muted"><summary>Source information</summary>
-      {label(source)}<br />{source.identity.package}<br />{hit.remoteId}</details>
+      {label(source)}<br />{source.identity.package}<br />Source ID {source.identity.sourceId}<br />{hit.remoteId}</details>
   </article>;
 }
 
@@ -294,12 +368,8 @@ function Review({ source, hit, close, linked, onSignedOut }: {
         <MetadataSearchAction {...context} initialLibraryMatches={matches} disabled={busy} iconOnly />
         <Button icon={Pencil} variant="secondary" disabled={busy || !matches} onClick={() => edit(initial)}>Review new series</Button>
       </div>
-      {source.isolated && <Suspense fallback={<p>Loading reader…</p>}>
-      <DirectChapters key={hit.selection} request={(chapter, signal) =>
-        post('direct', { selection: hit.selection, chapter }, signal)} />
-    </Suspense>}
-    <details className="break-all text-sm text-muted"><summary>{label(source)}</summary>
-        {source.identity.package}<br />{source.identity.signer}<br />{source.identity.packageSha256}<br />{hit.remoteId}</details>
+      <details className="break-all text-sm text-muted"><summary>{label(source)}</summary>
+        {source.identity.package}<br />Source ID {source.identity.sourceId}<br />{source.identity.signer}<br />{source.identity.packageSha256}<br />{hit.remoteId}</details>
       {!matches && !error && <CatalogMessage loading>Checking Library matches...</CatalogMessage>}
       {matches?.length === 0 && <CatalogMessage>No existing match found. Search before creating a new series.</CatalogMessage>}
       {!!matches?.length && <SavedSeriesRows label="Existing Library matches" matches={matches} actions={item =>

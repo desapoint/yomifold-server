@@ -332,6 +332,31 @@ internal static class SourceWorkerSmoke
             catch (NativeExtensionFailure e) when (e.Status == 409) { }
             await store.SetEnabledAsync(false, default);
             if (store.SourceSeries(1, null).Items.Count != 2) throw new Exception("Disabling hid saved series.");
+            var library = new LibraryStore(directory.FullName, () => []);
+            var rootId = Guid.NewGuid();
+            cmd.Parameters.AddWithValue("$root", rootId);
+            cmd.Parameters.AddWithValue("$created", created.WorkId);
+            cmd.CommandText = """
+                INSERT INTO library_root(id,path_key,state) VALUES ($root,'generated-root','complete');
+                INSERT INTO library_folder(root_id,path,kind) VALUES ($root,'generated-root','both');
+                """;
+            cmd.ExecuteNonQuery();
+            var remote = library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library", withSources: true);
+            if (remote.Total != 1 || remote.Items.Single().SourceWork != created.WorkId ||
+                library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library").Total != 0)
+                throw new Exception("Remote title absent or leaked into local-only inventory.");
+            cmd.CommandText = """
+                INSERT INTO library_content(id,sha256) VALUES ('content',zeroblob(32));
+                INSERT INTO library_file(id,root_id,relative_path,extension,size,modified_at,content_id,series_key)
+                    VALUES ('file',$root,'Sample/Ch.1.cbz','cbz',30,'2026-01-01','content','sample');
+                INSERT INTO series_metadata_binding SELECT $root,'sample',work_key FROM catalog_work_alias WHERE work_id=$created;
+                INSERT INTO content_metadata(content_id,metadata_id) SELECT 'content',work_key FROM catalog_work_alias WHERE work_id=$created;
+                """;
+            cmd.ExecuteNonQuery();
+            var mixed = library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library", withSources: true);
+            if (mixed.Total != 1 || mixed.Items.Single() is not { SourceWork: null, FileCount: 1, Key: "sample" })
+                throw new Exception("Two source links shadowed or duplicated the published file.");
+
 
         }
         finally { directory.Delete(recursive: true); }

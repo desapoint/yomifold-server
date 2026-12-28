@@ -4,7 +4,7 @@ import {
   ChevronRight, ChevronsLeft, ChevronsRight, Copy, FileCheck, FilePenLine, Folder, FolderInput, Group, ImagePlus, Info, Library, Link2, ListMinus,
   ListChecks, ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Settings2, Split, Trash2, X,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { csrfFetch } from './api';
 import { BatchOrganizer } from './BatchOrganizer';
@@ -83,7 +83,10 @@ type CatalogEntry = {
   coverage?: FileCoverageState;
 };
 
-export type Series = { metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
+const LinkedSources = lazy(() => import('./SourceSeries').then(module => ({ default: module.SourceSeries })));
+const noFolder = '00000000-0000-0000-0000-000000000000';
+
+export type Series = { sourceWork?: string; metadataSuggestions?: import("./SeriesInfo").RankedGroup[]; rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
   metadataSuggestionRevision?: string | null; automaticSuggestion?: import("./SeriesInfo").RankedGroup;
   savedMetadata?: Metadata; savedProviderLinks?: import("./MetadataSearch").ProviderIdentity[]; lookupQueued?: boolean; coverSeriesKey?: string; coverRevision?: string; localCoverCandidateId?: string;
   lookupTitle?: string; reviewFiles?: ReviewedFile[]; existingMatchId?: string; pendingMatchFiles?: ReviewedFile[]; libraryMatches?: SavedSeriesMatch[]; readingProgress?: CoverReading; sourceFolders?: string[] };
@@ -858,23 +861,26 @@ const SeriesRow = memo(function SeriesRow({ series, onInspect, coverVersion, cat
   );
 });
 
-export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverColumns, selection }: {
+export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverColumns, selection, onSource }: {
+  onSource?: (item: Series) => void;
   series: Series[]; coverVersion: string; coverColumns?: number;
   selection?: (item: Series) => SeriesSelection;
 }) {
   return (
     <SeriesGrid coverColumns={coverColumns}>
       {series.map(item => {
-        const selected = selection?.(item);
+        const selected = item.sourceWork ? undefined : selection?.(item);
         const style = coverCardStyle;
         const contents = <CoverCard cover={
           <LibraryCoverFrame reading={item.readingProgress}>
             <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
               revision={item.coverRevision ?? coverVersion} gridThumbnail className="aspect-[2/3]" />
           </LibraryCoverFrame>
-        } title={item.title} summary={<>{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</>} />;
+        } title={item.title} summary={item.sourceWork ? 'Linked source' : <>{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</>} />;
         return <li key={item.rootId + item.key} className="min-w-0">
-          {selected ? <SelectionCheckbox label={`Select ${item.title}`} checked={selected.checked} onChange={selected.toggle}
+          {item.sourceWork ? <button type="button" className={style + ' w-full cursor-pointer text-start'}
+            onClick={() => onSource?.(item)}>{contents}</button>
+            : selected ? <SelectionCheckbox label={`Select ${item.title}`} checked={selected.checked} onChange={selected.toggle}
             className={style + ' isolate [&:has(:checked)]:border-accent [&:has(:checked)]:bg-nav-active'}
             indicatorClassName="absolute start-3 top-3 z-10 ring-4 ring-panel">{contents}</SelectionCheckbox>
             : <WebLink href={seriesHref(item.rootId, item.key)} className={style}>{contents}</WebLink>}
@@ -1270,6 +1276,8 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   params.set('search', search);
   params.set('sort', sort);
   params.set('view', catalogView);
+  if (catalogView === 'library' && !focusSeriesKey) params.set('linkedWorks', 'true');
+  const [sourceItem, openSource] = useState<Series>();
   const pageScope = params.toString();
   if (coverGrid && catalogView === 'library') params.set('includeReading', 'true');
   if (focusSeriesKey) params.set('seriesKey', focusSeriesKey);
@@ -1282,7 +1290,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
     return () => window.clearTimeout(timer);
   }, [queued, loading]);
   const canSelect = !!onInspect && !focusSeriesKey;
-  const pageKeys = canSelect || librarySelection ? page?.items.map(item => item.key) ?? [] : [];
+  const pageKeys = canSelect || librarySelection ? page?.items.filter(item => !item.sourceWork).map(item => item.key) ?? [] : [];
   const selection = useInventorySelection(String(offset), pageKeys, canSelect);
   const toggleSelection = selection.toggle;
   const toggleSeries = useCallback((key: string) => toggleSelection([key]), [toggleSelection]);
@@ -1307,6 +1315,13 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
     <>
       {error && <InventoryError retry={retry}>Could not load the inventory.</InventoryError>}
       {!page && !error && <CatalogMessage loading>Loading inventory.</CatalogMessage>}
+      {sourceItem?.sourceWork && <Modal title="Series details" onClose={() => openSource(undefined)}>
+        <SeriesHero title={sourceItem.title} section="Library" cover={<div className="w-24"><SeriesCover rootId={rootId}
+          seriesKey={sourceItem.key} available={false} revision={coverVersion} className="aspect-[2/3]" /></div>}>
+          <p className="text-sm text-muted">Linked source · No local files</p>
+        </SeriesHero>
+        <Suspense fallback={<p>Loading saved links.</p>}><LinkedSources work={sourceItem.sourceWork} /></Suspense>
+      </Modal>}
       {librarySelection && <LibrarySeriesActions rootId={rootId} selection={librarySelection} pageKeys={pageKeys}
         allowDeletion={inventory.allowDeletion} onSignedOut={onSignedOut} onChanged={inventory.onDataChanged} />}
       {canSelect && pageKeys.length > 0 && <StickyActionBar label="Import series actions"
@@ -1350,12 +1365,16 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
             catalogView === 'pending' ? 'No files awaiting import.' : 'No series match this view.'}</p>))}
       {page && page.total > 0 && (
         <>
-          {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} coverColumns={coverColumns} selection={libraryItemSelection} /> : <>
+          {coverGrid ? <CoverGrid series={page.items} onSource={openSource} coverVersion={coverVersion} coverColumns={coverColumns} selection={libraryItemSelection} /> : <>
             {librarySelection?.enabled && pageKeys.length > 0 && <SelectionCheckbox label="Select all visible series" showLabel
               checked={pageSelected === pageKeys.length ? true : pageSelected > 0 ? 'mixed' : false}
               onChange={() => librarySelection.toggle(pageKeys)} className="flex min-h-11 w-fit items-center gap-3 ps-3 text-sm text-muted sm:ps-4" />}
             <SeriesList intake={!!onInspect}>
-              {page.items.map(series => <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
+              {page.items.map(series => series.sourceWork
+                ? <CatalogRow key={series.key} title={series.title} summary="Linked source" onOpen={() => openSource(series)}
+                    cover={<div className="w-10"><SeriesCover rootId={rootId} seriesKey={series.key} available={false}
+                      revision={coverVersion} className="aspect-[2/3]" /></div>} />
+                : <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
                 onInspect={onInspect} coverVersion={coverVersion} inventory={inventory} actionsDisabled={batchBusy}
                 importChecked={canSelect ? selection.selected.has(series.key) : undefined}
                 toggleImportSeries={canSelect ? toggleSeries : undefined} selection={libraryItemSelection?.(series)} />)}
@@ -1468,13 +1487,14 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
     onQuickScan, onDataChanged, onMoved]);
   const onInspect = intake ? setItem : undefined;
   const catalogView = intake ? intakeView : 'library';
-  const coverView = hasCovers && !intake;
-  const view = selectedView && (selectedView !== 'covers' || coverView) ? selectedView : coverView ? 'covers' : 'series';
+  const coverView = !intake;
+  const view = selectedView && (selectedView !== 'covers' || coverView) ? selectedView : coverView && hasCovers ? 'covers' : 'series';
   const groupSort = intake ? intakeSort : seriesSort;
   const fileOrder = intake ? intakeFileSort : fileSort;
   const options: { value: InventoryView; label: string }[] = [];
   if (coverView) options.push({ value: 'covers', label: 'Covers' });
-  options.push({ value: 'series', label: 'Series' }, { value: 'files', label: 'Files' });
+  options.push({ value: 'series', label: 'Series' });
+  if (rootId !== noFolder) options.push({ value: 'files', label: 'Files' });
 
   useEffect(() => setItem(null), [version, intake]);
   useEffect(() => {
@@ -1501,7 +1521,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
       <InventoryHeading title={intake ? 'Incoming inventory' : 'Inventory'} view={view} options={options}
         coverView={coverView} columns={coverColumns} onColumns={setCoverColumns} onSignedOut={onSignedOut}
         onChange={value => { setView(value); setItem(null); }}>
-        {!intake && view !== 'files' && !librarySelection.enabled && <Button variant="secondary" icon={ListChecks}
+        {!intake && rootId !== noFolder && view !== 'files' && !librarySelection.enabled && <Button variant="secondary" icon={ListChecks}
           onClick={librarySelection.start}>Select series</Button>}
       </InventoryHeading>
       <div className="flex flex-wrap items-end gap-3">
@@ -1521,7 +1541,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         {(!intake || view !== 'files') && <CatalogFilters rootId={rootId} version={version} library={!intake}
           onSignedOut={onSignedOut} filters={filters} onChange={setFilters} />}
       </div>
-      {!intake && view !== 'files' && reading === 'all' && activeFilters.advanced === 0 && (activeFilters.total > 0 || query) &&
+      {!intake && rootId !== noFolder && view !== 'files' && reading === 'all' && activeFilters.advanced === 0 && (activeFilters.total > 0 || query) &&
         <Button variant="secondary" className="justify-self-start" onClick={() => setSaveFilters(true)}>Save filters as collection</Button>}
       {saveFilters && <Modal title="Save filters as collection" onClose={() => setSaveFilters(false)}>
         <CollectionForm preset={{ search: query, coverOnly: filters.coverOnly, includeTags: filters.includeTags, excludeTags: filters.excludeTags }} tags={tags} onSignedOut={onSignedOut}
