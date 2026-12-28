@@ -162,11 +162,37 @@ internal sealed partial class LibraryStore
         return title[..(char.IsHighSurrogate(title[299]) ? 299 : 300)];
     }
 
+    // A linked-only route has no filesystem root. Resolve both halves of its key
+    // through the canonical work before exposing metadata or local cover bytes.
+    private static string? LinkedMetadataId(SqliteCommand command, string key)
+    {
+        if (!LibraryEndpoints.IsSeriesKey(key)) return null;
+        command.Parameters.AddWithValue("$linkedWork", key[..32]);
+        command.Parameters.AddWithValue("$linkedMetadata", key[32..]);
+        command.CommandText = """
+            SELECT m.id FROM series_metadata m JOIN catalog_work_alias a ON a.work_key=m.id
+            WHERE m.id=$linkedMetadata AND m.series_key='extension/'||m.id AND a.work_id=$linkedWork
+              AND EXISTS (SELECT 1 FROM extension_work_link l
+                LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
+                WHERE coalesce(r.work_id,l.work_id)=a.work_id)
+            """;
+        return command.ExecuteScalar() as string;
+    }
+
     public SeriesDetails? ReadSeriesDetails(Guid root, string seriesKey, Guid owner, bool published, int? filesPageSize = null,
         bool openFiles = false)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
+        if (root == Guid.Empty)
+        {
+            using var linked = database.CreateCommand();
+            linked.Transaction = transaction;
+            if (!published || LinkedMetadataId(linked, seriesKey) == null) return null;
+            return new(ReadMetadataById(linked, "$linkedMetadata"), 0, 0, [], [], null, 0, [], [], [], 0,
+                new Dictionary<string, string>(), new Dictionary<string, VolumeCoverage>(), new Dictionary<string, bool>(),
+                "chapters", seriesKey[..32]);
+        }
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
         if (!GroupExists(command, published) && !HasStoredSeriesMetadata(command)) return null;
 
@@ -597,6 +623,19 @@ internal sealed partial class LibraryStore
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var previousId = command.ExecuteScalar() as string;
         var existing = ReadMetadata(command);
+        metadata = PrepareMetadataWrite(metadata, existing, useProviderTags, clearMetadata, fieldReviews, genres, publicationFacts);
+        var now = DateTimeOffset.UtcNow;
+        var id = previousId ?? Guid.NewGuid().ToString("N");
+        WriteMetadataRow(command, metadata, id, now);
+        SaveDiscoveredProviderLinks(command, id, metadata.ProviderIdentities);
+        BindMetadataToGroup(command, previousId, attachFiles, scoped);
+        return metadata;
+    }
+
+    private static SeriesMetadata PrepareMetadataWrite(SeriesMetadata metadata, SeriesMetadata? existing,
+        bool useProviderTags, bool clearMetadata, IReadOnlyDictionary<string, SeriesMetadata[]>? fieldReviews,
+        string[]? genres, EditablePublicationFacts? publicationFacts)
+    {
         if (metadata.ProviderDetails is null && existing is not null)
             metadata = metadata with { ProviderDetails = existing.ProviderDetails };
         if (clearMetadata)
@@ -622,7 +661,6 @@ internal sealed partial class LibraryStore
             ProviderTitle = null,
             TitleVariants = metadata.TitleVariants ?? (clearMetadata ? null : existing?.TitleVariants),
         });
-        var now = DateTimeOffset.UtcNow;
         metadata = SeriesStaff.PrepareWrite(clearMetadata ? null : existing, metadata);
         if (fieldReviews is { Count: > 0 })
             metadata = MetadataRefreshPlan.AttributeReviewedFields(metadata, clearMetadata ? null : existing, fieldReviews);
@@ -630,10 +668,24 @@ internal sealed partial class LibraryStore
             MetadataRefreshPlan.TrackWrite(clearMetadata ? null : existing, metadata) };
         if (metadata.FieldOrigins.GetValueOrDefault("volumes")?.Source == MangaBakaProvider.Definition.Id)
             metadata = MangaBakaMetadataProvider.RemoveLegacyVolumeCount(metadata);
-        var id = previousId ?? Guid.NewGuid().ToString("N");
-        WriteMetadataRow(command, metadata, id, now);
-        SaveDiscoveredProviderLinks(command, id, metadata.ProviderIdentities);
-        BindMetadataToGroup(command, previousId, attachFiles, scoped);
+        return metadata;
+    }
+
+    internal SeriesMetadata? SaveLinkedMetadata(string key, SeriesMetadata metadata, bool useProviderTags,
+        string[]? genres, EditablePublicationFacts? facts)
+    {
+        using var db = OpenDatabase();
+        using var tx = db.BeginTransaction();
+        using var command = db.CreateCommand();
+        command.Transaction = tx;
+        if (LinkedMetadataId(command, key) is not { } id ||
+            ReadMetadataById(command, "$linkedMetadata") is not { } previous) return null;
+        command.CommandText = "SELECT 1 FROM content_metadata WHERE metadata_id=$linkedMetadata LIMIT 1";
+        if (command.ExecuteScalar() != null) return null;
+        metadata = PrepareMetadataWrite(metadata, previous, useProviderTags, false, null, genres, facts);
+        command.Parameters.AddWithValue("$series", "extension/" + id);
+        WriteMetadataRow(command, metadata, id, DateTimeOffset.UtcNow);
+        tx.Commit();
         return metadata;
     }
 

@@ -70,6 +70,7 @@ type MetadataDetails = {
 };
 
 export type Details = {
+  workId?: string;
   defaultInventoryView?: 'chapters' | 'volumes' | 'files';
   initialFiles?: SeriesFilesSnapshot;
   metadata: Metadata | null;

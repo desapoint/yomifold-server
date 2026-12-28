@@ -54,6 +54,16 @@ internal sealed partial class LibraryStore
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$root", rootId);
         command.Parameters.AddWithValue("$series", seriesKey);
+        if (rootId == Guid.Empty)
+        {
+            if (localOnly || LinkedMetadataId(command, seriesKey) == null) return null;
+            var stored = ReadPreferredCover(command, "$linkedMetadata", knownTags, thumbnail);
+            if (stored == null || stored.Data == null && stored.ETag == null) return null;
+            if (!stored.NeedsThumbnail) return stored with { ProviderUrl = null };
+            transaction.Commit();
+            var thumb = CoverCache.SaveCoverThumbnail(database, seriesKey[32..], new(stored.Data, stored.ETag, true), preferred: true);
+            return stored with { Data = thumb.Data, ETag = thumb.ETag, ProviderUrl = null };
+        }
         var (source, metadataId, published) = ReadSavedCover(command, published: true);
         if (!published)
         {

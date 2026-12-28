@@ -61,6 +61,7 @@ internal static class DirectReading
 
 internal sealed partial class NativeExtensionStore
 {
+    private sealed record LinkedReading(ExtensionSelection Series);
     private sealed record OpenChapter(Guid Selection, string Path);
     private sealed record OpenPages(ExtensionSelection Hit, byte[][] Images);
     private readonly MemoryCache directPages = new(new MemoryCacheOptions { SizeLimit = 1 });
@@ -89,7 +90,7 @@ internal sealed partial class NativeExtensionStore
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(90));
             var ct = deadline.Token;
-            var hit = Selection(request.Selection).Selection;
+            var hit = (selections.Get(request.Selection) as LinkedReading)?.Series ?? Selection(request.Selection).Selection;
             CheckDirect(hit.Source);
             string? path = null;
             if (request.Chapter is { } id)

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
+import DirectChapters from './DirectChapters';
+import { ChapterListFrame } from './ChapterListFrame';
 import { csrfFetch } from './api';
 import { ActionLink, Button } from './ui';
 
-type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string; language?: string };
+type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string; reader?: string; language?: string };
 type SavedPage = { items: SavedLink[]; hasNext: boolean; summary?: string; status?: string };
 
 export function SourceSeries({ work }: { work?: string }) {
+  const [chosen, choose] = useState(0);
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<SavedPage>();
@@ -25,22 +28,38 @@ export function SourceSeries({ work }: { work?: string }) {
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, page, work]);
-  function changePage(value: number) { setPage(value); setResult(undefined); setError(''); }
+  const selected = result?.items[chosen];
+  function changePage(value: number) { choose(0); setPage(value); setResult(undefined); setError(''); }
   return <section aria-label="Source series" className="surface grid min-w-0 gap-3 p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="m-0 text-lg font-semibold">Source series</h2>
+      <h2 className="m-0 text-lg font-semibold">{work ? 'Chapters' : 'Source series'}</h2>
       <ActionLink href="/browse" variant="secondary">Browse extensions</ActionLink>
     </div>
-    {result?.status && <span className="text-sm text-muted">{result.status}</span>}
-    {result?.summary && <p className="m-0 whitespace-pre-line wrap-anywhere">{result.summary}</p>}
+    {!work && result?.status && <span className="text-sm text-muted">{result.status}</span>}
+    {!work && result?.summary && <p className="m-0 whitespace-pre-line wrap-anywhere">{result.summary}</p>}
     {!work && <p className="m-0 text-sm text-muted">Saved source links. Local files remain in their library folders.</p>}
     {!work && <input type="search" aria-label="Find saved source series" placeholder="Search saved titles"
       maxLength={256} value={query} onChange={e => { setQuery(e.target.value); changePage(1); }} />}
     {error ? <p role="alert">{error}</p> : !result ? <p role="status">Loading saved links.</p> : <>
       {!result.items.length && <span>{query ? 'No matches.' : 'No linked series yet.'}</span>}
-      {result.items.map(item => <details className="min-w-0 break-all border-t border-line py-2"
+      {work && selected && <>
+        <label className="grid gap-1 text-sm">Chapter source
+          <select className="min-w-0 max-w-full" value={chosen} onChange={e => choose(Number(e.target.value))}>
+            {result.items.map((item, index) => <option key={index} value={index}>
+              {item.package.split('.').pop()} · {['en', 'fr'].includes(item.remoteId) ? item.remoteId : item.language ?? 'Unknown language'}
+            </option>)}
+          </select>
+        </label>
+        {selected.reader ? <DirectChapters key={selected.reader} request={async (chapter, signal) => {
+          const response = await csrfFetch('/api/extensions/direct', { method: 'POST', signal,
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selection: selected.reader, chapter }) });
+          if (!response.ok) throw new Error();
+          return response.json();
+        }} /> : <Chapters key={chosen} link={selected} />}
+      </>}
+      {(work ? result.items.slice(chosen, chosen + 1) : result.items).map(item => <details className="min-w-0 break-all border-t border-line py-2"
         key={JSON.stringify([item.package, item.sourceId, item.remoteId])}>
-        <summary className="cursor-pointer">{item.title} <small className="text-muted">{item.package.split('.').pop()}
+        <summary className="cursor-pointer">{work ? "Source information" : item.title} <small className="text-muted">{item.package.split('.').pop()}
           {item.language && ' / ' + (item.language === 'all' && ['en', 'fr'].includes(item.remoteId) ? item.remoteId : item.language)}</small></summary>
         <dl className="grid gap-1 text-sm">
           <dt>Library work</dt><dd>{item.workId}</dd>
@@ -48,7 +67,7 @@ export function SourceSeries({ work }: { work?: string }) {
           <dt>Package</dt><dd>{item.package}</dd>
           <dt>Source entry</dt><dd>{item.remoteId}</dd>
         </dl>
-        <Chapters link={item} />
+        {!work && <Chapters link={item} />}
       </details>)}
       {(page > 1 || result.hasNext) && <div className="flex gap-2">
         <Button variant="secondary" disabled={page === 1} onClick={() => changePage(page - 1)}>Previous</Button>
@@ -136,7 +155,7 @@ function Chapters({ link }: { link: SavedLink }) {
         {review && <p>{review.targets.length
           ? 'Match only the same chapter. A match never moves your reading position or downloads pages.'
           : 'No identified or declared chapters for this work yet.'}</p>}
-        <ul className="m-0 max-h-96 overflow-y-auto p-0">
+        <ChapterListFrame>
           {snapshot.feed.releases.map(r => <li key={r.id} className="border-t border-line py-2">
             {r.volume && 'Vol. ' + r.volume + ' / '}{r.number ? 'Ch. ' + r.number : 'Unnumbered'}
             {r.title && ' - ' + r.title} ({r.language}, {r.pages} pages)
@@ -158,7 +177,7 @@ function Chapters({ link }: { link: SavedLink }) {
               }}>{review.matches[r.id] ? 'Change match' : 'Match chapter'}</Button>}
             </div>}
           </li>)}
-        </ul>
+        </ChapterListFrame>
       </> : <span>No chapter list saved yet.</span>}
     </>}
   </div>;

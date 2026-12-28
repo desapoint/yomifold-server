@@ -139,7 +139,7 @@ internal sealed partial class LibraryStore
         var remote = withSources ? $$"""
 
             UNION ALL
-            SELECT $id, 'source/' || a.work_id, min(m.title), 0, 0, max(m.updated_at), NULL, min(m.id), min(m.updated_at)
+            SELECT '00000000-0000-0000-0000-000000000000', a.work_id || min(m.id), min(m.title), 0, 0, max(m.updated_at), NULL, min(m.id), min(m.updated_at)
             FROM (SELECT DISTINCT coalesce(r.work_id,l.work_id) AS id FROM extension_work_link l
                   LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id) links
             JOIN catalog_work_alias a ON a.work_id=links.id
@@ -375,8 +375,8 @@ internal sealed partial class LibraryStore
             }
             var displayTitle = lookupTitle switch { null => title, "" => "Unidentified series", _ => lookupTitle };
             var readingOffset = includeMatches ? 20 : 8;
-            var remoteWork = withSources && rows.GetInt64(3) == 0 && rows.GetString(1).StartsWith("source/", StringComparison.Ordinal)
-                ? rows.GetString(1)[7..] : null;
+            var remoteWork = withSources && rows.GetInt64(3) == 0 && rows.GetGuid(0) == Guid.Empty && rows.GetString(1).Length == 64
+                ? rows.GetString(1)[..32] : null;
             var progress = includeReading && remoteWork == null ? ReadCoverReadingSummary(rows, readingOffset) : null;
             if (includeReading && remoteWork == null && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, readingOffset + 4)));
             var existingMatch = includeMatches && hasMetadata ? ReadText(rows, 15) : null;

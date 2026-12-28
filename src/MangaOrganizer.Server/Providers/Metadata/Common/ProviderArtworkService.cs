@@ -173,7 +173,11 @@ internal sealed class ProviderArtworkService : IDisposable
         {
             var url = localEndpoint is { } local
                 ? new UriBuilder(local) { Path = asset.AbsolutePath, Query = asset.Query }.Uri : asset;
-            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            // Browse previews and reviewed Library copies share this cache. Both must use
+            // the same DNS-pinned transport, including when the preview warms the cache.
+            using var pinned = localEndpoint == null && provider == MangaDexProvider.Definition.Id
+                ? NativeExtensionTransport.PublicArtworkClient(asset) : null;
+            using var response = await (pinned ?? client).GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 throw scheduler.RateLimited(response.Headers.RetryAfter);
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone) return null;

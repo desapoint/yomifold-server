@@ -80,7 +80,7 @@ internal static class MetadataEndpoints
         return null;
     }
 
-    public static void MapSeriesMetadata(this RouteGroupBuilder library)
+    public static void MapSeriesMetadata(this RouteGroupBuilder library, Guid ownerId)
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
         series.MapSeriesProviderLinks();
@@ -93,6 +93,7 @@ internal static class MetadataEndpoints
             LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (root == Guid.Empty && owner != ownerId) return Results.NotFound();
             if (!LibraryEndpoints.IsValidPage(null, filesPageSize)) return Results.BadRequest();
             return LibraryEndpoints.IsSeriesKey(seriesKey) && store.ReadSeriesDetails(root, seriesKey.ToLowerInvariant(), owner,
                 published == true, filesPageSize, openFiles == true) is { } details
@@ -162,7 +163,16 @@ internal static class MetadataEndpoints
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !SeriesFileReview.IsValid(change.ReviewFiles) ||
                 change.ReleaseBatch is not null && !ReleaseLayout.IsId(change.ReleaseBatch, 32)) return Results.BadRequest();
-            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
+            if (root == Guid.Empty)
+            {
+                if (published != true || !ReaderEndpoints.TryOwner(context, out var user) || user != ownerId)
+                    return Results.NotFound();
+                if (change.Cover != null || change.ProviderReview != null || change.ReviewFiles != null ||
+                    change.ReleaseBatch != null || change.ClearMetadata || change.ConfirmSuggestion ||
+                    change.ProviderLinks != null || change.FieldReviews != null) return Results.BadRequest();
+            }
+            else if (!store.TryGetRoot(root, out _)) return Results.NotFound();
             if (ValidateFields(change, out var edited, out var tags) is { } fieldFailure) return fieldFailure;
 
             var key = seriesKey.ToLowerInvariant();
@@ -282,6 +292,9 @@ internal static class MetadataEndpoints
                 return Results.BadRequest(new { message = "Review the changed fields in the metadata editor before saving." });
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             string? failure = null;
+            if (root == Guid.Empty)
+                return store.SaveLinkedMetadata(key, metadata, change.UseProviderTags, genres, change.PublicationFacts) is { } linked
+                    ? Results.Ok(linked) : Results.Conflict();
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
                 change.ReviewFiles, cover, change.ImportRevision, change.DraftRevision, composedReview: change.ProviderReview is not null, clearMetadata: change.ClearMetadata,
                 linkEdits: linkEdits, fieldReviews: fieldReviews, genres: genres, publicationFacts: change.PublicationFacts,

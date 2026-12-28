@@ -341,7 +341,27 @@ internal static class SourceWorkerSmoke
                 INSERT INTO library_folder(root_id,path,kind) VALUES ($root,'generated-root','both');
                 """;
             cmd.ExecuteNonQuery();
+            // Generated artwork only. An explicit choice or a previous successful fetch always wins.
+            var picture = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAwAAAASCAIAAADgy6hbAAAAFUlEQVR4nGMQkdMgiBhGFY0qorciAL6oS/F3VggQAAAAAElFTkSuQmCC");
+            cmd.CommandText = "SELECT work_key FROM catalog_work_alias WHERE work_id=$created";
+            var artworkId = (string)cmd.ExecuteScalar()!;
+            using (var coverTx = db.BeginTransaction())
+            {
+                NativeExtensionStore.SaveSourceCover(coverTx, artworkId, new(picture,
+                    System.Security.Cryptography.SHA256.HashData(picture), "https://fixture.invalid/unused"));
+                NativeExtensionStore.SaveSourceCover(coverTx, artworkId, new([1,2,3], new byte[32], "https://fixture.invalid/replacement"));
+                coverTx.Commit();
+            }
             var remote = library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library", withSources: true);
+            var card = remote.Items.Single();
+            var restarted = new LibraryStore(directory.FullName, () => []);
+            if (!card.HasCover || card.RootId != Guid.Empty || !LibraryEndpoints.IsSeriesKey(card.Key) ||
+                restarted.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)?.WorkId != created.WorkId ||
+                restarted.ReadCover(card.RootId, card.Key, thumbnail: true) is not { Data.Length: > 0, ProviderUrl: null } ||
+                restarted.ReadCover(card.RootId, card.Key, highResolution: true)?.Data?.SequenceEqual(picture) != true ||
+                restarted.ReadCover(card.RootId, new string('0', 32) + artworkId) != null)
+                throw new Exception("Offline linked artwork or route isolation failed.");
             if (remote.Total != 1 || remote.Items.Single().SourceWork != created.WorkId ||
                 library.ReadSeries(rootId, 0, 50, SeriesFilters.Empty, view: "library").Total != 0)
                 throw new Exception("Remote title absent or leaked into local-only inventory.");

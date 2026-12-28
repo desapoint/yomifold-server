@@ -65,7 +65,19 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
 
     public async Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
     {
-        var destination = Plan(source, query);
+        return await FetchPlan(source, Plan(source, query), query.Page, token);
+    }
+
+    internal async Task<string?> LookupCover(DiscoverySource source, Guid id, CancellationToken token)
+    {
+        if (Language(source) == null || id == Guid.Empty) return null;
+        var uri = new Uri(Origin, $"manga?limit=1&offset=0&ids%5B%5D={id:D}&contentRating%5B%5D=safe&includes%5B%5D=cover_art");
+        var result = await FetchPlan(source, uri, 1, token);
+        return result.Items.Count == 1 && result.Items[0].RemoteId == id.ToString("D") ? result.Items[0].Metadata?.Cover : null;
+    }
+
+    private async Task<DiscoveryPage> FetchPlan(DiscoverySource source, Uri destination, int page, CancellationToken token)
+    {
         await gate.WaitAsync(token);
         try
         {
@@ -73,7 +85,7 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
             if (delay > 0) await Task.Delay(TimeSpan.FromMilliseconds(delay), token);
             nextRequest = Environment.TickCount64 + 400;
             using var broker = new DiscoveryRequestBroker(transport, source, Origin, [destination], token);
-            return Parse(await broker.ReadAsync(source, 0), query.Page);
+            return Parse(await broker.ReadAsync(source, 0), page);
         }
         finally { gate.Release(); }
     }
