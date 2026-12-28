@@ -95,7 +95,7 @@ internal sealed partial class LibraryStore
         command.CommandText = """
             SELECT r.id, f.path, r.state, r.file_count, r.last_attempt_at,
                 r.last_scanned_at, r.skipped_links, f.name, f.kind,
-                EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = r.id) OR EXISTS(
+                EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = r.id) OR (EXISTS(SELECT 1 FROM series_cover_preference) AND EXISTS(
                     SELECT 1 FROM library_file file
                     LEFT JOIN content_metadata cm ON cm.content_id = file.content_id
                     LEFT JOIN series_metadata m ON m.id = cm.metadata_id AND
@@ -103,7 +103,7 @@ internal sealed partial class LibraryStore
 
                     JOIN series_cover_preference pref ON pref.series_id = m.id
                     WHERE file.root_id = r.id
-                ), f.managed, route.target_root, r.last_scan, checkpoint.snapshot,
+                )), f.managed, route.target_root, r.last_scan, checkpoint.snapshot,
                 (SELECT COUNT(*) FROM library_scan_metadata jobs WHERE jobs.root_id = r.id),
                 (SELECT COUNT(*) FROM library_scan_metadata jobs LEFT JOIN metadata_suggestion s ON s.series_key = jobs.series_key
                     WHERE jobs.root_id = r.id AND (COALESCE(s.queued, 0) = 0 OR NOT EXISTS (

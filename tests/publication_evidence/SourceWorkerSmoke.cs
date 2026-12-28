@@ -426,6 +426,21 @@ internal static class SourceWorkerSmoke
                 resultPage.Items.Single().RootId != rootId || pastEnd.Total != 1 || pastEnd.Items.Count != 0 ||
                 library.ReadAssociationSeries("absent fixture", 0, 10, publishedOnly: true).Total != 0)
                 throw new Exception("Association page totals, cover location or null file-title handling changed.");
+            cmd.CommandText = """
+                UPDATE library_file SET series_title='Local alternate fixture' WHERE id='file';
+                INSERT INTO series_metadata_provider(series_id,provider,external_id)
+                SELECT work_key,'anilist','123456' FROM catalog_work_alias WHERE work_id=$created;
+                """;
+            cmd.ExecuteNonQuery();
+            if (!library.ReadRoots().Single(r => r.Id == rootId).HasCovers ||
+                library.ReadAssociationSeries("Local alternate", 0, 10, publishedOnly: true).Items.Single().Id != artworkId ||
+                library.ReadAssociationSeries("anilist:123456", 0, 10, publishedOnly: true).Items.Single().Id != artworkId)
+                throw new Exception("Published title or exact provider association lookup failed.");
+            cmd.CommandText = "UPDATE content_metadata SET reviewed_locations_only=1 WHERE content_id='content'";
+            cmd.ExecuteNonQuery();
+            if (library.ReadAssociationSeries("Local alternate", 0, 10, publishedOnly: true).Total != 0 ||
+                library.ReadAssociationSeries("anilist:123456", 0, 10, publishedOnly: true).Total != 0)
+                throw new Exception("Unreviewed file location leaked into published lookup.");
 
 
         }

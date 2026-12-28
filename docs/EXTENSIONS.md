@@ -217,3 +217,62 @@ The exact count and page share one materialized Library query. Published associa
 for count and page and one for all returned locations, previously two plus one per match. These counts exclude
 connection setup and cache pragmas. The 16 MiB SQLite target is per active unpooled scan connection and allocated
 on demand. Retest memory under concurrent readers, image-heavy pages and native Windows storage before generalizing.
+
+#### Indexed pagination experiment on 4e2825c
+
+Development measurements only. The production schema and routing remain unchanged. The existing query
+scans files, checks scoped bindings, groups by series, then uses temporary B-trees for distinct counts
+and cohort ordering. It materializes published members and filtered rows before LIMIT.
+
+Use the mixed fixture above at 5,000 and 20,000 titles, one owner-visible root, no artwork or reading
+overlay. In a disposable database materialize folder_series from the unfiltered Library SeriesQuery with
+sources enabled, the root ID bound and no series key. Keep root_id, series_key, title, file_count,
+suggested, has_cover, has_metadata, cover_key and work_key. Index root_id and series_key uniquely.
+Add two indexes on title COLLATE NOCASE (ascending and descending), each followed by series_key and
+root_id ascending. Commit and restart. Left join the exact count to an ordered 50-row page and look up
+cover revisions for that page. EXPLAIN QUERY PLAN confirmed both title indexes. The synthetic title
+search used title_contains on title alone, so it cannot substitute for full alias and path search.
+
+| Milliseconds unless noted | 5,000 | 20,000 |
+| --- | ---: | ---: |
+| Warm API before | 716–733 | 8381 |
+| Projection build | 773 | 8125 |
+| First API after restart | 103 | 142 |
+| Warm API after | 63–64 | 102–106 |
+| SQL through row extraction | 17–18 | 61–62 |
+| Offset 50 / descending | 61 / 64 | 100 / 106 |
+| Title search | 100 | 237 |
+| Import candidate lookup, unchanged | 981–1050 | 10660–10690 |
+| First visible card desktop / mobile | 741 / 656 | 2458 / 2208 |
+| Database growth in bytes | 2646016 | 10493952 |
+| Restarted process peak RSS in KiB | 177048 | 205600 |
+| 100 title edits before / after | 1.024 / 2.268 | 0.998 / 2.155 |
+
+Linux x64 under WSL, Windows-mounted storage, Chromium at 1440 and 390 pixels. API overhead includes
+routing, connection setup, serialization and loopback. Browser JSON decoding rounded to zero ms.
+Edits are medians over 11 rolled-back Windows SQLite transactions excluding commit and recomputation.
+The first page at 20,000 matched baseline JSON. First desktop card fell from 11,384 to 2,458 ms.
+The roots request alone took about 2.1 seconds. Peak RSS includes the whole process and Link query.
+
+Before adoption, key by visibility scope, root and canonical work and retain aliases and membership.
+Transactionally mark old and new groups dirty on imports, edits, moves, deletions, binding and review
+changes, redirects, cover selection, links and relevant refreshes. Invalidate whole affected scopes
+on folder-role changes. Persist generations and dirty keys. Read the generation, totals, page and
+reader overlays in one snapshot. Fall back to the existing query on stale or unsupported scopes.
+Publish bounded rebuilds only at the same generation. Recheck on restart. Keep progress and chapter
+availability reader-specific. Compare every filter, sort, alias, page boundary, cover choice and reader
+state across concurrent writes, interrupted rebuilds and upgrades before enabling the projection.
+
+#### Local lookup follow-up
+
+On the same 20,000-title shape, the Import candidate API at /api/file-associations/series returned
+the same nine matches in 1,295 and 1,224 ms after restricting visibility probes to matching IDs.
+Exact provider lookup uses the existing unique provider/external ID index. The root list took
+16–40 ms with no stored preferences, because it could skip the per-file preferred-cover lookup.
+This does not establish performance with populated artwork. Without the experimental projection
+the main series API still took 8,271 ms and the first desktop card appeared at 8,378 ms.
+
+Browse uses /api/extensions/review instead. In the #304 Linux candidate, a real signed Pepper&Carrot
+Popular selection with a generated 20,000-title library returned ten matches in 1,083 and 1,049 ms
+for manual search and 2,207 ms with automatic matching enabled. These were local database calls
+after browsing. Neither lookup needs a live metadata provider to confirm an existing local result.

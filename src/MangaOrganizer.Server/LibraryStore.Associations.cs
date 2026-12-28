@@ -53,22 +53,28 @@ internal sealed partial class LibraryStore
             {
                 if (provider is null || ProviderIdentities.Normalize(provider, search) is not { } identity)
                     return new(0, []);
-                filter = " AND EXISTS(SELECT 1 FROM series_metadata_provider link WHERE link.series_id = m.id AND link.provider = $provider AND link.external_id = $external)";
+                filter = " AND m.id IN (SELECT series_id FROM series_metadata_provider WHERE provider = $provider AND external_id = $external)";
                 command.Parameters.AddWithValue("$provider", identity.Provider);
                 command.Parameters.AddWithValue("$external", identity.Id);
             }
             else
                 filter = $"""
                      AND ($search = '' OR title_contains(m.title, $search) OR {AlternateTitleSearch("m")}
-                        OR EXISTS(SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
-                            WHERE cm.metadata_id = m.id AND f.series_title IS NOT NULL AND title_contains(f.series_title, $search)
+                        OR m.id IN (SELECT cm.metadata_id FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
+                            WHERE f.series_title IS NOT NULL AND title_contains(f.series_title, $search)
                     """ + LibraryVisibility + "))";
-            filter += " AND m.id IN (" + PublishedAssociationWorks + ")";
+            // Check visibility only for matching IDs. A visible file already establishes
+            // the folder and content association required by AvailableAssociationSeries.
+            filter += """
+                 AND EXISTS (SELECT 1 FROM content_metadata cm JOIN library_file f ON f.content_id = cm.content_id
+                    WHERE cm.metadata_id = m.id
+                """ + LibraryVisibility + ")";
         }
+        var candidates = publishedOnly ? " FROM series_metadata m WHERE 1 " : AvailableAssociationSeries;
         command.Parameters.AddWithValue("$search", search);
         // Materialize only sort keys and IDs once. Preserve totals for out-of-range pages.
         command.CommandText = $$"""
-            WITH hits AS MATERIALIZED (SELECT m.id, m.title {{AvailableAssociationSeries}} {{filter}}),
+            WITH hits AS MATERIALIZED (SELECT m.id, m.title {{candidates}} {{filter}}),
             page AS (SELECT id FROM hits ORDER BY title COLLATE NOCASE, id LIMIT $limit OFFSET $offset),
             totals AS (SELECT count(*) AS n FROM hits)
             SELECT m.id, m.title, m.alternate_title, m.kind, {{AssociationProviderLinks}}, m.alternate_titles, totals.n
