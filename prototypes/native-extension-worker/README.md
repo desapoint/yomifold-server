@@ -136,7 +136,7 @@ python3 "$worker/stock_probe.py" stock-stage stock-inputs
 ```
 
 The first command only prepares the test. It checks the published Keiyoushi
-0a06b5f-0 APK digest, Maven binaries, and the pinned converter. The second runs
+19bb42f-0 APK digest, Maven binaries, and the pinned converter. The second runs
 unprivileged with a trusted read-only stage. Use the network-disabled Docker command
 in private-verifier.yml for CI. The APK is a local test input only. Never redistribute
 it or add the worker to release artifacts via this test.
@@ -168,6 +168,11 @@ Compile the narrow client against the pinned 4.12 Call/Chain interfaces. At runt
 only the observed subset of 5.4 methods is supported. No socket client, decompression
 engines or challenge-solving browser are provided. The response transcript uses
 identity encoding. The host chooses the user agent and refuses access challenges.
+The 19bb42f-0 rebuild has the same Pepper&Carrot version, signer and source ID
+as 0a06b5f-0 but different APK and DEX bytes. The worker pairs each allowed
+length with its own APK and DEX digests. Existing installations keep their
+original identity. A third build must pass qualification independently.
+
 See stock-inputs.sha256 and source_api.py for digests. These tests grant no
 redistribution approval for the runtime or dependencies.
 

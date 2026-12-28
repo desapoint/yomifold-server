@@ -64,7 +64,13 @@ internal static class SourceWorkerSmoke
             {
                 var stdout = reply is null ? NativeExtensionVerifier.ReadBounded(child.StandardOutput, timeout.Token) : null;
                 var stderr = NativeExtensionVerifier.ReadBounded(child.StandardError, timeout.Token);
-                await input.CopyToAsync(child.StandardInput.BaseStream, timeout.Token);
+                try { await input.CopyToAsync(child.StandardInput.BaseStream, timeout.Token); }
+                catch (IOException error)
+                {
+                    child.StandardInput.BaseStream.Dispose();
+                    await child.WaitForExitAsync(timeout.Token);
+                    throw new IOException($"Fixture {args[0]} closed input early (exit {child.ExitCode}): {await stderr}", error);
+                }
                 if (reply is not null)
                     await reply.ExchangeAsync(child.StandardOutput.BaseStream, child.StandardInput.BaseStream, timeout.Token);
                 child.StandardInput.Close();
@@ -84,7 +90,9 @@ internal static class SourceWorkerSmoke
         {
             root = Path.GetFullPath("stock-stage");
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            var responses = await WorkerMetadata.Read(Console.OpenStandardInput(), deadline.Token);
+            byte[] responses;
+            using (var hostInput = Console.OpenStandardInput())
+                responses = await WorkerMetadata.Read(hostInput, deadline.Token);
             await CheckStockPackage((bytes, args) => Launch(bytes, deadline.Token, null, args), responses);
             return;
         }
@@ -178,10 +186,10 @@ internal static class SourceWorkerSmoke
     private static async Task CheckStockPackage(Func<byte[], string[], Task<string>> run, byte[]? live = null)
     {
         const string signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
-        const string digest = "9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7";
+        const string digest = "477762ecb7579319e6fb93725d36818b54e391779ddb677364fb90fbd48cd46b";
         const string package = "eu.kanade.tachiyomi.extension.all.peppercarrot";
         var apk = await File.ReadAllBytesAsync("stock-inputs/tachiyomi-all.peppercarrot-v1.6.2.apk");
-        if (apk.Length != 109903 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
+        if (apk.Length != 109971 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest)
             throw new Exception("Unreviewed stock APK");
         try
         {

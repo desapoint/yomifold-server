@@ -40,7 +40,7 @@ MAVEN = (
 
 def fetch(deps, pins):
     deps.mkdir(exist_ok=True)
-    urls = {APK: "https://github.com/keiyoushi/extensions/releases/download/0a06b5f-0/" + APK}
+    urls = {APK: "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/" + APK}
     for group, artifact, version in MAVEN:
         name = f"{artifact}-{version}.jar"
         urls[name] = f"https://repo.maven.apache.org/maven2/{group.replace('.', '/')}/{artifact}/{version}/{name}"
@@ -79,7 +79,7 @@ def probe(stage, body, negative=None, replies=REPLIES):
         timer.start()
         try:
             child.stdin.write(struct.pack(">I", len(body)))
-            if len(body) == 109903:
+            if len(body) == 109971:
                 child.stdin.write(body)
             child.stdin.flush()
             if negative != "APK":
