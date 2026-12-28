@@ -4,6 +4,7 @@ import java.util.*;
 
 public final class FilterList extends AbstractList<Object> {
     private final List<?> entries;
+    public FilterList(Filter<?>... filters) { this(Arrays.asList(filters)); }
     public FilterList() { this(Collections.emptyList()); }
     public FilterList(List<?> filters) {
         if (filters.size() > 128) throw new IllegalArgumentException();

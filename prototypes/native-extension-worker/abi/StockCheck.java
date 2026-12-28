@@ -6,7 +6,7 @@ import kotlin.coroutines.*;
 import okhttp3.OkHttpClient;
 
 public final class StockCheck<T> implements Continuation<T> {
-    private T result;
+    T result;
     private final WorkerDispatcher dispatcher = new WorkerDispatcher();
     public CoroutineContext getContext() { return dispatcher; }
     @SuppressWarnings("unchecked")
@@ -128,7 +128,7 @@ public final class StockCheck<T> implements Continuation<T> {
                 updatedItem.getUrl() + "\t" + updatedItem.getTitle();
     }
 
-    private void finish(Object value) throws Exception {
+    void finish(Object value) throws Exception {
         if (value == kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED()) {
             for (int i = 0; i < 6 && result == null; i++) {
                 dispatcher.drain();

@@ -20,28 +20,51 @@ internal static class WorkerMetadata
         (BaseUrl + "last_updated.txt", "text/plain", 128)
     ];
 
-    internal static async Task<byte[]> Fetch(NativeExtensionTransport transport, CancellationToken token)
+    // Six sequential requests still share one deadline. Only the fixed project
+    // search can consume the longer slice. No retries or extra destinations.
+    internal static TimeSpan SlotTimeout(int slot) => TimeSpan.FromSeconds(Plan[slot].Url == Project ? 14 : 3);
+
+    internal static async Task<byte[]> Fetch(NativeExtensionTransport transport, CancellationToken token,
+        Action<string>? report = null)
     {
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(token);
         timer.CancelAfter(TimeSpan.FromSeconds(15));
         using var frame = new MemoryStream();
         int remaining = Budget;
-        foreach (var (url, type, limit) in Plan)
+        for (int slot = 0; slot < Plan.Length; slot++)
         {
+            var (url, type, limit) = Plan[slot];
+            var destination = new Uri(url);
             using var output = new MemoryStream();
-            await transport.FetchAsync(new Uri(url), output, Math.Min(remaining, limit),
-                TimeSpan.FromSeconds(5), timer.Token, requiredMediaType: type);
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                await transport.FetchAsync(destination, output, Math.Min(remaining, limit),
+                    SlotTimeout(slot), timer.Token, requiredMediaType: type);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && timer.IsCancellationRequested)
+            {
+                throw new NativeExtensionFailure(502, $"Metadata deadline exceeded at slot {slot + 1}.");
+            }
+            catch (NativeExtensionFailure failure)
+            {
+                throw new NativeExtensionFailure(failure.Status, $"Metadata slot {slot + 1} ({destination.Host}): {failure.Message}");
+            }
+            finally
+            {
+                report?.Invoke($"Metadata slot {slot + 1} ({destination.Host}) {output.Length} bytes in " +
+                    $"{System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms.");
+            }
             byte[] data = output.ToArray();
+            Validate(slot, data);
             remaining -= data.Length;
             var header = new byte[4];
             BinaryPrimitives.WriteInt32BigEndian(header, data.Length);
             frame.Write(header);
             frame.Write(data);
         }
-        frame.Position = 0;
-        var verified = await Read(frame, timer.Token);
         timer.Token.ThrowIfCancellationRequested();
-        return verified;
+        return frame.ToArray();
     }
 
     internal static async Task<byte[]> Read(Stream input, CancellationToken token)
@@ -51,7 +74,13 @@ internal static class WorkerMetadata
         var header = new byte[4];
         for (int slot = 0; slot < Plan.Length; slot++)
         {
-            await input.ReadExactlyAsync(header, token);
+            if (slot == 0)
+            {
+                if (await input.ReadAsync(header.AsMemory(0, 1), token) == 0)
+                    throw new InvalidDataException("No validated metadata from host. Check the upstream fetch failure.");
+                await input.ReadExactlyAsync(header.AsMemory(1), token);
+            }
+            else await input.ReadExactlyAsync(header, token);
             int size = BinaryPrimitives.ReadInt32BigEndian(header);
             if (size < 1 || size > Math.Min(remaining, Plan[slot].Limit)) throw new InvalidDataException();
             remaining -= size;

@@ -6,9 +6,15 @@ import java.util.*;
 import java.util.zip.*;
 
 public final class StockProbe extends ClassLoader {
-    private final Map<String, byte[]> dependencies = new HashMap<>();
+    final Map<String, byte[]> dependencies = new HashMap<>();
 
-    private StockProbe() { super(ClassLoader.getPlatformClassLoader()); }
+    final Map<String, byte[]> messages = new HashMap<>();
+    @Override public InputStream getResourceAsStream(String name) {
+        var bytes = messages.get(name);
+        return bytes == null ? null : new ByteArrayInputStream(bytes);
+    }
+
+    StockProbe() { super(ClassLoader.getPlatformClassLoader()); }
 
     @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
         byte[] bytes = dependencies.get(name);
@@ -16,19 +22,16 @@ public final class StockProbe extends ClassLoader {
         return defineClass(name, bytes, 0, bytes.length);
     }
 
-    public static void main(String[] args) throws Exception {
-        var loader = new StockProbe();
-        var sourceLoader = new StockProbe();
-        boolean browse = args.length == 1 && args[0].equals("browse");
-        boolean reading = args.length == 1 && args[0].equals("read");
-        if (!reading && !browse && args.length != 0) throw new IllegalArgumentException();
+    static void isolate(StockProbe loader, StockProbe sourceLoader) throws Exception {
         {
             // OkHttp asks the JDK for GMT. Load the bundled timezone table before open is denied.
             TimeZone.getTimeZone("GMT");
             for (String path : List.of("eu/kanade/tachiyomi/source/ConfigurableSource", "eu/kanade/tachiyomi/source/Source", "eu/kanade/tachiyomi/source/SourceFactory",
                     "eu/kanade/tachiyomi/source/CatalogueSource",
-                    "androidx/preference/Preference", "androidx/preference/SwitchPreferenceCompat",
-                    "androidx/preference/PreferenceScreen", "fixture/WorkerDispatcher", "fixture/StockCheck", "android/os/LocaleList", "android/util/Base64", "android/app/Application", "fixture/SourceCheck$AppRef", "fixture/FixtureFeed$Reply",
+                    "androidx/preference/Preference$OnPreferenceChangeListener", "androidx/preference/Preference","androidx/preference/EditTextPreference",
+                    "androidx/preference/EditTextPreference$OnBindEditTextListener", "android/widget/EditText",
+                    "androidx/preference/ListPreference","androidx/preference/MultiSelectListPreference", "androidx/preference/SwitchPreferenceCompat",
+                    "androidx/preference/PreferenceScreen", "fixture/WorkerDispatcher", "fixture/StockCheck", "android/os/SystemClock", "android/os/Build$VERSION", "eu/kanade/tachiyomi/AppInfo", "android/os/LocaleList", "android/util/Base64", "android/app/Application", "fixture/SourceCheck$AppRef", "fixture/FixtureFeed$Reply",
                     "fixture/FixtureFeed$CancelCheck",
                     "uy/kohesive/injekt/InjektKt", "uy/kohesive/injekt/api/InjektScope",
                     "uy/kohesive/injekt/api/InjektFactory", "uy/kohesive/injekt/api/FullTypeReference",
@@ -40,6 +43,7 @@ public final class StockProbe extends ClassLoader {
                     "eu/kanade/tachiyomi/network/HttpException", "eu/kanade/tachiyomi/network/NetworkHelper", "okhttp3/OkHttpClient", "okhttp3/OkHttpClient$Slot",
                     "okhttp3/OkHttpClient$Builder", "okhttp3/OkHttpClient$Step",
                     "eu/kanade/tachiyomi/source/model/Filter", "eu/kanade/tachiyomi/source/model/Filter$CheckBox",
+                    "eu/kanade/tachiyomi/source/model/Filter$Sort", "eu/kanade/tachiyomi/source/model/Filter$Sort$Selection", "eu/kanade/tachiyomi/source/model/Filter$Text", "eu/kanade/tachiyomi/source/model/Filter$Group", "eu/kanade/tachiyomi/source/model/Filter$Select", "eu/kanade/tachiyomi/source/model/Filter$TriState",
                     "eu/kanade/tachiyomi/source/model/Filter$Header", "eu/kanade/tachiyomi/source/model/FilterList", "eu/kanade/tachiyomi/source/model/MangasPage",
                     "eu/kanade/tachiyomi/source/model/SManga$Companion", "eu/kanade/tachiyomi/source/model/SManga$Entry",
                     "eu/kanade/tachiyomi/source/model/SManga$ContentRating",
@@ -94,22 +98,38 @@ public final class StockProbe extends ClassLoader {
         var isolate = Class.forName("VerifyPackage").getDeclaredMethod("isolate");
         isolate.setAccessible(true);
         isolate.invoke(null);
+    }
+
+
+    public static void main(String[] args) throws Exception {
+        var loader = new StockProbe();
+        var sourceLoader = new StockProbe();
+        boolean browse = args.length == 1 && args[0].equals("browse");
+        boolean reading = args.length == 1 && args[0].equals("read");
+        if (!reading && !browse && args.length != 0) throw new IllegalArgumentException();
+        isolate(loader, sourceLoader);
         var input = new FileInputStream(FileDescriptor.in);
         var frame = new DataInputStream(input);
-        if (frame.readInt() != 109903) throw new SecurityException("Unreviewed APK");
-        byte[] apk = new byte[109903];
+        int length = frame.readInt();
+        boolean rebuild = length == 109971;
+        if (!rebuild && length != 109903) throw new SecurityException("Unreviewed APK");
+        byte[] apk = new byte[length];
         frame.readFully(apk);
-        if (apk.length != 109903 || !hash(apk).equals("9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7"))
+        if (!hash(apk).equals(rebuild
+                ? "477762ecb7579319e6fb93725d36818b54e391779ddb677364fb90fbd48cd46b"
+                : "9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7"))
             throw new SecurityException("Unreviewed APK");
         byte[] dex = null;
         try (var zip = new ZipInputStream(new ByteArrayInputStream(apk))) {
             for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
                 if (!entry.getName().equals("classes.dex")) continue;
                 if (dex != null) throw new SecurityException();
-                dex = zip.readNBytes(94373);
+                dex = zip.readNBytes(rebuild ? 94665 : 94373);
             }
         }
-        if (dex == null || !hash(dex).equals("75619cce1961265bbe35e8a00cebc57c2ee336105599f66140959d9f5d22d5cb"))
+        if (dex == null || !hash(dex).equals(rebuild
+                ? "f0f2918aedf12c6151744530d7d3578a3544978e41706bf5662b21ea3bdab7d2"
+                : "75619cce1961265bbe35e8a00cebc57c2ee336105599f66140959d9f5d22d5cb"))
             throw new SecurityException("Unreviewed DEX");
         @SuppressWarnings("unchecked")
         var classes = (Map<String,byte[]>)loader.loadClass("StockConversion")
@@ -129,7 +149,7 @@ public final class StockProbe extends ClassLoader {
         System.out.print(result);
     }
 
-    private static String hash(byte[] data) throws Exception {
+    static String hash(byte[] data) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
     }
 }
