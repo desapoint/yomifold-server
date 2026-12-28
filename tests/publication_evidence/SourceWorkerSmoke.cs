@@ -273,16 +273,26 @@ internal static class SourceWorkerSmoke
             var first = (await store.BrowseAsync(new(source, "popular", 1, ""), default)).Hits.Single();
             try { await store.AddSeriesAsync(new(first.Selection, false), default); throw new Exception("Confirmation skipped."); }
             catch (NativeExtensionFailure e) when (e.Status == 400) { }
-            var created = await store.AddSeriesAsync(new(first.Selection, true), default);
+            var review = new MetadataChange(title, "manga", null, "Owner-reviewed summary", null, null, null);
+            try
+            {
+                await store.AddSeriesAsync(new(first.Selection, true, Edited: review with { Title = "  " }), default);
+                throw new Exception("Invalid edited title accepted.");
+            }
+            catch (NativeExtensionFailure e) when (e.Status == 400) { }
+            var created = await store.AddSeriesAsync(new(first.Selection, true, Edited: review), default);
             try { await store.AddSeriesAsync(new(first.Selection, true), default); throw new Exception("Duplicate accepted."); }
             catch (NativeExtensionFailure e) when (e.Status == 409) { }
             var alternate = selections.Single(x => x.Source != source);
             var other = (await store.BrowseAsync(new(alternate.Source, "latest", 1, ""), default)).Hits.Single();
             try { await store.AddSeriesAsync(new(other.Selection, true), default); throw new Exception("Title collision accepted."); }
             catch (NativeExtensionFailure e) when (e.Status == 409) { }
-            if (store.Review(new(other.Selection, title)).Single() != created ||
+            if (store.Review(new(other.Selection, title, Automatic: true)).Single().WorkId != created.WorkId ||
+                store.Review(new(other.Selection, title)).Single() != created ||
                 await store.LinkAsync(new(other.Selection, created.WorkId), default) != "Added")
                 throw new Exception("Missing new series in reviewed targets.");
+            cmd.CommandText = "SELECT COUNT(*) FROM series_metadata WHERE summary='Owner-reviewed summary'";
+            if ((long)cmd.ExecuteScalar()! != 1) throw new Exception("Link changed owner metadata.");
             var saved = store.SourceSeries(1, title).Items;
             if (saved.Count != 2 || saved.Any(x => x.WorkId != created.WorkId || x.Title != title))
                 throw new Exception("New series lost a source.");

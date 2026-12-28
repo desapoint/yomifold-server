@@ -2,20 +2,20 @@ import { MetadataDraftDialog, MetadataSearchAction, type Metadata } from './Seri
 import { SavedSeriesRows, type SavedSeriesMatch } from './LibraryAssociation';
 import { ArrowLeft, Link2, Pencil } from 'lucide-react';
 import { Select } from './Select';
-import { CoverDensity, defaultCoverColumns } from './LibraryCoverSettings';
-import { CatalogMessage, CatalogRow, CatalogSearch, CatalogShell, CoverCard, coverCardStyle, PageStep, SeriesGrid, SeriesHero, SeriesList } from './CatalogPresentation';
+import { defaultCoverColumns } from './LibraryCoverSettings';
+import { InventoryHeading, CatalogMessage, CatalogRow, CatalogSearch, CatalogShell, CoverCard, coverCardStyle, PageStep, SeriesGrid, SeriesHero, SeriesList } from './CatalogPresentation';
 import { useEffect, useRef, useState } from 'react';
 import { LibraryCoverFrame } from './LibraryCoverSettings';
 import { CoverImage } from './SeriesCover';
 import { csrfFetch } from './api';
-import { ActionLink, Button, Modal, ModalFooter, SegmentedControl } from './ui';
+import { ActionLink, Button, Modal, ModalFooter } from './ui';
 
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
-  name: string; language: string; isolated?: boolean; statusOptions?: string[]; modes: Record<Mode, boolean>;
+  name: string; language: string; isolated?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
-type Hit = { selection: string; title: string; remoteId: string; linked: boolean;
+type Hit = { language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
 type Page = { status: string; hasNext: boolean; hits: Hit[] };
 type Row = { source: BrowseOption; page?: Page };
@@ -54,8 +54,9 @@ export function Browse({ onSignedOut }: { onSignedOut: () => void }) {
       }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [attempt]);
+  if (!error && state?.sources.length) return <SourceBrowser {...state} onSignedOut={onSignedOut} />;
   return <CatalogShell section="Library" title="Browse" actions={
-    <ActionLink variant="secondary" href="/tools/extensions">Manage extensions</ActionLink>}>
+    <ActionLink className="justify-self-start" variant="secondary" href="/tools/extensions">Manage extensions</ActionLink>}>
     {error ? <div role="alert">{error} <Button onClick={() => { setError(''); setAttempt(attempt + 1); }}>Retry</Button></div>
       : !state ? <p role="status">Loading installed sources...</p>
       : !state.sources.length ? <section className="surface grid gap-3 p-5">
@@ -63,7 +64,7 @@ export function Browse({ onSignedOut }: { onSignedOut: () => void }) {
         <p className="m-0 text-muted">{!state.enabled ? 'Enable the repository manager in Tools to get started.'
           : state.installed ? 'Your installed packages have no supported browsing sources. Verification alone does not enable execution.'
           : 'Install a supported extension in Tools to browse its series.'}</p>
-      </section> : <SourceBrowser {...state} onSignedOut={onSignedOut} />}
+      </section> : null}
   </CatalogShell>;
 
 }
@@ -90,12 +91,12 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
   const key = (s: BrowseOption) => JSON.stringify([s.identity.package, s.identity.signer, s.identity.packageSha256]);
   const packages = Array.from(new Map(sources.map(s => [key(s), s.name])));
   const group = sources.filter(s => pkg === '*' || key(s) === pkg);
-  const languages = [...new Set(group.map(s => s.language))].filter(lang => lang !== 'all');
+  const languages = [...new Set(group.flatMap(s => s.resultLanguages ?? [s.language]))].filter(lang => lang !== 'all');
   const languageOptions = [{ value: '*', label: 'All languages' }, ...languages.map(value => ({
     value, label: value === 'en' ? 'English' : value === 'fr' ? 'French' : value
   }))];
-  const choices = group.filter(s => language !== '*' ? s.language === language :
-    s.language === 'all' || !group.some(other => key(other) === key(s) && other.name === s.name && other.language === 'all'));
+  const choices = group.filter(s => language !== '*' ? s.language === language || s.resultLanguages?.includes(language) :
+    s.language === 'all' || !group.some(other => key(other) === key(s) && other.name === s.name && other.aggregate));
   const filtered = choices.filter(s => sourceId === '*' || s.identity.sourceId === sourceId);
   const selected = pkg !== '*' && filtered.length === 1 ? filtered[0] : undefined;
   const [allowWorker, setAllowWorker] = useState(false);
@@ -108,7 +109,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     opener.current = button; setDetail({ hit, source }); setNotice('');
   }
   function summary(hit: Hit, source: BrowseOption) {
-    return <>{source.name} / {source.language}{hit.linked && <strong className="block text-positive">Linked to library</strong>}</>;
+    return <>{source.name} / {hit.language ?? source.language}{hit.linked && <strong className="block text-positive">Linked to library</strong>}</>;
   }
 
   function browse(mode: Mode, page = 1, text = mode === 'search' ? query.trim() : '') {
@@ -128,6 +129,8 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
           ...(source.isolated ? { runIsolated: allowWorker } : {}),
           ...(mode === 'search' && selected && status ? { status } : {}) },
           controller.signal).catch(() => ({ status: 'Unavailable', hits: [], hasNext: false }));
+        if (source.resultLanguages && language !== '*')
+          result.hits = result.hits.filter(hit => hit.language === language);
         if (!controller.signal.aborted) setRows(current => current.map(r =>
           r.source === source ? { source, page: result } : r));
       }
@@ -136,13 +139,23 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
   }
 
   return <section aria-label="Browse approved sources">
-    <div className="surface catalog-surface" hidden={!!detail}>
-    <div className="grid min-w-0 gap-4">
+    <div hidden={!!detail}>
+    <CatalogShell section="Library" title="Browse" actions={
+      <ActionLink className="justify-self-start" variant="secondary" href="/tools/extensions">Manage extensions</ActionLink>}>
+    <div className="grid min-w-0 gap-3">
+      <InventoryHeading title="Discover series" view={grid ? 'covers' : 'series'} coverView
+        columns={columns} onColumns={setColumns} onSignedOut={onSignedOut}
+        options={[{ value: 'covers', label: 'Covers' }, { value: 'series', label: 'Series' }]}
+        onChange={view => setGrid(view === 'covers')}>
+          {(['popular', 'latest'] as const).map(mode => !!available(mode).length &&
+            <Button key={mode} variant="secondary" aria-pressed={!!rows.length && last.mode === mode}
+              disabled={available(mode).length > 24} onClick={() => browse(mode)}>{mode === 'popular' ? 'Popular' : 'Latest'}</Button>)}
+      </InventoryHeading>
       <div className="flex min-w-0 flex-wrap items-end gap-3">
         <Select label="Extension" className="flex-[1_1_13rem]" value={pkg} onChange={value => {
           reset(); setPkg(value); setLanguage('*'); setSourceId('*');
         }} options={[{ value: '*', label: 'All extensions' }, ...packages.map(([value, name]) => ({ value, label: name }))]} />
-        {pkg !== '*' && languageOptions.length > 1 && <Select label="Language" className="flex-[1_1_10rem]"
+        {pkg !== '*' && (languages.length > 1 || (languages.length > 0 && group.some(s => s.aggregate))) && <Select label="Language" className="flex-[1_1_10rem]"
           value={language} options={languageOptions} onChange={v => { reset(); setLanguage(v); setSourceId('*'); }} />}
         {pkg !== '*' && choices.length > 1 && <Select label="Source" className="flex-[1_1_13rem]" value={sourceId}
           onChange={v => { reset(); setSourceId(v); }} options={[{ value: '*', label: 'All sources' },
@@ -156,19 +169,6 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
       {!!selected?.statusOptions?.length && <Select label="Search status" className="sm:max-w-xs"
         value={status || '*'} onChange={value => { reset(); setStatus(value === '*' ? '' : value); }}
         options={[{ value: '*', label: 'Any publication status' }, ...selected.statusOptions.map(value => ({ value, label: value }))]} />}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2">
-          {(['popular', 'latest'] as const).map(mode => !!available(mode).length &&
-            <Button key={mode} variant="secondary" aria-pressed={!!rows.length && last.mode === mode}
-              disabled={available(mode).length > 24} onClick={() => browse(mode)}>{mode === 'popular' ? 'Popular' : 'Latest'}</Button>)}
-        </div>
-        <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-          <CoverDensity columns={columns} visible={grid} onChange={setColumns} onSignedOut={onSignedOut} />
-          <SegmentedControl label="Inventory view" value={grid ? 'covers' : 'series'} compactOnNarrowScreens
-            options={[{ value: 'covers', label: 'Covers' }, { value: 'series', label: 'Series' }]}
-            onChange={view => setGrid(view === 'covers')} />
-        </div>
-      </div>
       {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
       {hasWorker && <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" checked={allowWorker} onChange={e => {
@@ -202,7 +202,8 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
           </nav>}
         </>}
     </div>)}
-    </div></div>
+    </div>
+    </CatalogShell></div>
     {detail && <SourceDetail key={detail.hit.selection} {...detail} back={back} review={() => setReview(true)} />}
     {review && detail && <Review {...detail} onSignedOut={onSignedOut} close={() => setReview(false)} linked={(title, created) => {
       setRows(current => current.map(row => row.page ? { ...row, page: { ...row.page,
@@ -226,7 +227,7 @@ function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseO
   useEffect(() => { heading.current?.focus(); }, []);
   return <article ref={heading} tabIndex={-1} className="workspace-page" aria-label="Source series details">
     <Button className="justify-self-start" variant="ghost" icon={ArrowLeft} onClick={back}>Back to results</Button>
-    <SeriesHero title={hit.title} section={source.name + ' / ' + source.language}
+    <SeriesHero title={hit.title} section={source.name + ' / ' + (hit.language ?? source.language)}
       cover={<div className="w-24 sm:w-37"><Artwork hit={hit} /></div>}>
       <span className="text-sm text-muted">{[info?.year, info?.status, info?.originalLanguage].filter(Boolean).join(' / ')}</span>
       {hit.linked ? <strong className="text-positive">Linked to library</strong>

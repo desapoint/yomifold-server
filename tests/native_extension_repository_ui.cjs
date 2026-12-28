@@ -259,7 +259,7 @@ async function reviewBrowser(page, button) {
   }));
   const requested = [];
   for (const [sourceId, language] of [['101', 'all'], ['102', 'en'], ['103', 'fr']])
-    sources.push({ ...sources[0], name: 'MangaDex', language,
+    sources.push({ ...sources[0], name: 'MangaDex', language, aggregate: language === 'all',
       identity: { ...sources[0].identity, package: 'org.synthetic.languages', sourceId } });
   let linked, added, lastFilter;
   await page.route('**/cover-preview?**', route => route.fulfill({ status: 200, contentType: 'image/png',

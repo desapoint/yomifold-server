@@ -165,4 +165,3 @@ from Browse via shared chapter list and reader with no metadata review, link, ca
 work or file import. Key transient progress by source and exact release. Only associate
 later by explicit review with verified page correspondence. Never infer page equivalence
 from numbering. This is a plan, not a released capability.
-

@@ -1,4 +1,4 @@
-import { CatalogMessage, CatalogRow, CatalogSearch, CoverCard, coverCardStyle, PageStep, SeriesGrid, SeriesHero, SeriesList } from './CatalogPresentation';
+import { InventoryHeading, CatalogMessage, CatalogRow, CatalogSearch, CoverCard, coverCardStyle, PageStep, SeriesGrid, SeriesHero, SeriesList } from './CatalogPresentation';
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen,
   ChevronRight, ChevronsLeft, ChevronsRight, Copy, FileCheck, FilePenLine, Folder, FolderInput, Group, ImagePlus, Info, Library, Link2, ListMinus,
@@ -28,7 +28,7 @@ import { IntakeReleaseButton } from './IntakeReleaseAssignments';
 import { hasIntakeSuggestion, resolveIntakeMatch, selectedLibraryMatch, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
-import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
+import { CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
 import type { CoverReading } from './LibraryCoverSettings';
 import { LibrarySeriesActions } from './LibrarySeriesActions';
 import { MetadataRefreshAction } from './LibraryMetadataReview';
@@ -1498,19 +1498,12 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
 
   return (
     <section className="grid min-w-0 gap-3" aria-labelledby="inventory-heading">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SectionHeader id="inventory-heading" title={intake ? 'Incoming inventory' : 'Inventory'} />
-        <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-          {!intake && view !== 'files' && !librarySelection.enabled && <Button variant="secondary" icon={ListChecks}
-            onClick={librarySelection.start}>Select series</Button>}
-          {coverView && <CoverDensity columns={coverColumns} visible={view === 'covers'}
-            onChange={setCoverColumns} onSignedOut={onSignedOut} />}
-          <div className="shrink-0">
-            <SegmentedControl label="Inventory view" value={view} options={options} compactOnNarrowScreens={coverView}
-              onChange={view => { setView(view); setItem(null); }} />
-          </div>
-        </div>
-      </div>
+      <InventoryHeading title={intake ? 'Incoming inventory' : 'Inventory'} view={view} options={options}
+        coverView={coverView} columns={coverColumns} onColumns={setCoverColumns} onSignedOut={onSignedOut}
+        onChange={value => { setView(value); setItem(null); }}>
+        {!intake && view !== 'files' && !librarySelection.enabled && <Button variant="secondary" icon={ListChecks}
+          onClick={librarySelection.start}>Select series</Button>}
+      </InventoryHeading>
       <div className="flex flex-wrap items-end gap-3">
         {intake && <Select label="Intake filter" className="w-62 max-w-full" value={intakeView} options={intakeViews} onChange={value => {
           setIntakeView(value);

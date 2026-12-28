@@ -7,9 +7,9 @@ namespace MangaOrganizer.Server;
 // The built-in adapter never loads APK code.
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
-internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false);
+internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false);
-internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata);
+internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
 internal sealed record ReviewRequest(Guid Selection, string? Query, bool Automatic = false);
 internal sealed record RetainedHit(ExtensionSelection Selection, string Title, SourceMetadata? Metadata = null);
@@ -29,12 +29,13 @@ internal sealed partial class NativeExtensionStore
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256);
             if (discovery.BuiltIn && InstalledSourceWorker.Matches(package, source))
             {
-                yield return new(key, source.Name, source.Language, new(true, false, false, false), Isolated: true);
+                yield return new(key, source.Name, source.Language, new(true, false, false, false), Isolated: true, ResultLanguages: ["en", "fr"]);
                 continue;
             }
             if (discovery.BuiltIn && !MangaDexDiscovery.Matches(package, source)) continue;
             if (discovery.Resolve(key) is { } modes)
-                yield return new(key, source.Name, source.Language, modes, discovery.BuiltIn && modes.Filters ? MangaDexDiscovery.StatusOptions : null);
+                yield return new(key, source.Name, source.Language, modes, discovery.BuiltIn && modes.Filters ? MangaDexDiscovery.StatusOptions : null,
+                    Aggregate: discovery.BuiltIn && source.Language == "all");
         }
     }
 
@@ -111,7 +112,7 @@ internal sealed partial class NativeExtensionStore
                 selections.Set(id, new RetainedHit(result.SelectItem(item.RemoteId)!, item.Title, discovery.BuiltIn ? item.Metadata : null), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
                 hits.Add(new(id, item.Title, item.RemoteId, linked.Contains(item.RemoteId),
-                    discovery.BuiltIn ? item.Metadata : null));
+                    discovery.BuiltIn ? item.Metadata : null, option.ResultLanguages?.Contains(item.RemoteId) == true ? item.RemoteId : null));
             }
         }
         return new(result.Status.ToString(), result.Page?.HasNext == true, hits);

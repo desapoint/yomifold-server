@@ -1,8 +1,8 @@
 import type { ReactNode, MouseEventHandler } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { defaultCoverColumns } from './LibraryCoverSettings';
+import { CoverDensity, defaultCoverColumns } from './LibraryCoverSettings';
 import { WebLink } from './navigation';
-import { Button, PageHeader, SearchField } from './ui';
+import { Button, PageHeader, SearchField, SectionHeader, SegmentedControl } from './ui';
 
 export function CatalogShell({ section, title, actions, children }: {
   section: string; title: string; actions?: ReactNode; children: ReactNode;
@@ -84,4 +84,24 @@ export function PageStep({ next, disabled, onClick }: { next?: boolean; disabled
   const label = next ? 'Next page' : 'Previous page';
   return <Button variant="secondary" size="compact" className="min-w-9" icon={next ? ChevronRight : ChevronLeft}
     aria-label={label} title={label} disabled={disabled} onClick={onClick} />;
+}
+
+export function InventoryHeading<T extends string>({ title, children, view, options, coverView, columns,
+  onColumns, onSignedOut, onChange }: {
+  title: string; children?: ReactNode; view: T; options: { value: T; label: string }[];
+  coverView: boolean; columns: number; onColumns: (value: number) => void;
+  onSignedOut: () => void; onChange: (view: T) => void;
+}) {
+  return <div className="flex flex-wrap items-center justify-between gap-3">
+    <SectionHeader id="inventory-heading" title={title} />
+    <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+      {children}
+      {coverView && <CoverDensity columns={columns} visible={view === 'covers'}
+        onChange={onColumns} onSignedOut={onSignedOut} />}
+      <div className="shrink-0">
+        <SegmentedControl label="Inventory view" value={view} options={options}
+          compactOnNarrowScreens={coverView} onChange={onChange} />
+      </div>
+    </div>
+  </div>;
 }
