@@ -22,9 +22,12 @@ internal static class StockMetadataSmoke
             try { WorkerMetadata.Validate(i, "[]"u8.ToArray()); throw new Exception("Invalid metadata accepted"); }
             catch (InvalidDataException) { }
         }
+        if (Enumerable.Range(0, 6).Sum(i => WorkerMetadata.SlotTimeout(i).TotalSeconds) > 30 ||
+            Enumerable.Range(0, 6).Any(i => WorkerMetadata.SlotTimeout(i).TotalSeconds > (i == 2 ? 14 : 3)))
+            throw new Exception("Metadata request budget exceeded");
         var good = frame.ToArray();
         _ = await WorkerMetadata.Read(new MemoryStream(good), default);
-        foreach (byte[] bad in new byte[][] { [0, 0, 0, 129], [255, 255, 255, 255], good[..^1], [..good, 1] })
+        foreach (byte[] bad in new byte[][] { [], [0], [0, 0, 0, 129], [255, 255, 255, 255], good[..^1], [..good, 1] })
         {
             try { await WorkerMetadata.Read(new MemoryStream(bad), default); throw new Exception("Invalid frame accepted"); }
             catch (Exception e) when (e is InvalidDataException or EndOfStreamException) { }
@@ -37,7 +40,7 @@ internal static class StockMetadataSmoke
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         var transport = new NativeExtensionTransport(builder.Configuration, builder.Environment);
-        var verified = await WorkerMetadata.Fetch(transport, CancellationToken.None);
+        var verified = await WorkerMetadata.Fetch(transport, CancellationToken.None, Console.Error.WriteLine);
         Console.Error.WriteLine($"Validated {verified.Length - 24} public metadata bytes.");
         await Console.OpenStandardOutput().WriteAsync(verified);
     }

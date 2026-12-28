@@ -42,7 +42,7 @@ def fetch(slot, limit, deadline):
     ips = [ipaddress.ip_address(a[4][0]) for a in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)]
     if not ips or any(not ip.is_global or ip.is_multicast or ip.is_reserved for ip in ips):
         raise ValueError("Non-public address")
-    timeout = min(5, deadline - time.monotonic())
+    timeout = min(14 if slot == 2 else 3, deadline - time.monotonic())
     if timeout <= 0 or limit <= 0:
         raise TimeoutError()
     conn = http.client.HTTPSConnection(host, timeout=timeout)

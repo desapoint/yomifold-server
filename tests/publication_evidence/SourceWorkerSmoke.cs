@@ -64,7 +64,13 @@ internal static class SourceWorkerSmoke
             {
                 var stdout = reply is null ? NativeExtensionVerifier.ReadBounded(child.StandardOutput, timeout.Token) : null;
                 var stderr = NativeExtensionVerifier.ReadBounded(child.StandardError, timeout.Token);
-                await input.CopyToAsync(child.StandardInput.BaseStream, timeout.Token);
+                try { await input.CopyToAsync(child.StandardInput.BaseStream, timeout.Token); }
+                catch (IOException error)
+                {
+                    child.StandardInput.BaseStream.Dispose();
+                    await child.WaitForExitAsync(timeout.Token);
+                    throw new IOException($"Fixture {args[0]} closed input early (exit {child.ExitCode}): {await stderr}", error);
+                }
                 if (reply is not null)
                     await reply.ExchangeAsync(child.StandardOutput.BaseStream, child.StandardInput.BaseStream, timeout.Token);
                 child.StandardInput.Close();
@@ -84,7 +90,9 @@ internal static class SourceWorkerSmoke
         {
             root = Path.GetFullPath("stock-stage");
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            var responses = await WorkerMetadata.Read(Console.OpenStandardInput(), deadline.Token);
+            byte[] responses;
+            using (var hostInput = Console.OpenStandardInput())
+                responses = await WorkerMetadata.Read(hostInput, deadline.Token);
             await CheckStockPackage((bytes, args) => Launch(bytes, deadline.Token, null, args), responses);
             return;
         }
