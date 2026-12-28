@@ -19,7 +19,7 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
     ApprovedDiscovery? discovery = null) : IDisposable
 {
     private readonly NativeExtensionIcons icons = new();
-    public void Dispose() { icons.Dispose(); selections.Dispose(); mutation.Dispose(); }
+    public void Dispose() { icons.Dispose(); selections.Dispose(); directPages.Dispose(); directSlot.Dispose(); mutation.Dispose(); }
 
     private readonly NativeExtensionTransport transport = new(config, environment);
     private readonly NativeExtensionVerifier verifier = new(config);
@@ -49,6 +49,7 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
         {
             using var db = Open();
             selections.Clear();
+            directPages.Clear();
             Execute(db, null, """
                 INSERT INTO native_extension_settings(singleton,enabled) VALUES(1,$enabled)
                 ON CONFLICT(singleton) DO UPDATE SET enabled=excluded.enabled
@@ -427,6 +428,11 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
             History(db, tx, entry, "uninstall");
             Execute(db, tx, "DELETE FROM native_extension_installed WHERE package_name=$pkg", ("$pkg", package));
             tx.Commit();
+        }
+        if (entry.PackageName == InstalledSourceWorker.Profile.Package)
+        {
+            directPages.Clear();
+            selections.Clear();
         }
         DeleteUnusedArtifact(entry.Sha256); return Task.FromResult(true);
     }, token);

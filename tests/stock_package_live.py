@@ -44,6 +44,20 @@ def exercise(client, password):
         ("en", "Pepper&Carrot", False), ("fr", "Pepper&Carrot (FR)", False)]
     english, french = result["hits"]
     assert english["language"] == "en" and french["language"] == "fr"
+    # Read before review, with no caller-supplied path or destination.
+    pick = {"selection": english["selection"]}
+    client.request("/api/extensions/direct", 400, method="POST", payload=pick)
+    rows = client.write("/direct", pick)["chapters"]
+    assert 1 <= len(rows) <= 100 and "Potion of Flight" in rows[-1]["title"]
+    chapter = rows[-1]["id"]
+    client.write("/direct", {"selection": french["selection"], "chapter": chapter}, status=409)
+    opened = client.write("/direct", dict(pick, chapter=chapter))
+    assert len(opened["sizes"]) == 6 and all(0 < s["width"]*s["height"] <= 12000000 for s in opened["sizes"])
+    session = "/api/extensions/direct/" + opened["session"]
+    Client(client.base).request(session + "/0", 401)
+    client.request(session + "/6", 410)
+    assert client.request(session + "/0").startswith(bytes([255, 216]))
+    assert not client.state("/series")["items"]
     review = {"selection": english["selection"], "confirmNew": True,
               "edited": {"title": english["title"], "kind": "manga", "summary": "Owner-reviewed metadata"}}
     created = client.write("/series", review)
@@ -55,6 +69,7 @@ def exercise(client, password):
     client.write("/link", link)
     assert len(client.state("/series")["items"]) == 2
     client.write("/settings", {"enabled": False})
+    client.request(session + "/0", 410)
     assert not client.state("/sources")["sources"]
     client.write("/browse", request, status=403)
     print("Packaged signed Popular passed with live metadata and owner consent, capability and revision controls.")

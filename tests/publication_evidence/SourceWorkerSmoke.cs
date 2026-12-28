@@ -3,8 +3,35 @@ using MangaOrganizer.Server;
 
 internal static class SourceWorkerSmoke
 {
+    private static void DirectControls()
+    {
+        const string ack = "\u0001\u0002\u0003\u0004\u0005\u0006\u0007";
+        const string path = "/en/webcomic/ep01_Test.html";
+        const string image = "https://www.peppercarrot.com/0_sources/ep01_Test/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01P01.jpg";
+        const string row = "\t" + path + "\tVGVzdA==";
+        const string prefix = ack + "\bP1\t";
+        static void Reject(Action attempt)
+        {
+            try { attempt(); }
+            catch (InvalidDataException) { return; }
+            throw new Exception("Unsafe direct reading result accepted.");
+        }
+        if (DirectReading.Chapters("en", ack+"C1"+row)[path] != "Test" ||
+            DirectReading.Pages("en", path, prefix+image).Single().AbsoluteUri != image)
+            throw new Exception("Unexpected direct reading result.");
+        Reject(() => DirectReading.Chapters("fr", ack+"C1"+row));
+        Reject(() => DirectReading.Chapters("en", ack+"C1"+row+row));
+        Reject(() => DirectReading.Chapters("en", "C1"+row));
+        Reject(() => DirectReading.CheckPath("en", path.Replace("Test", "../other")));
+        foreach (string bad in new[] { image+"?x", image+"\n", image.Replace("/en_", "/fr_"),
+            image.Replace("ep01", "ep02"), image.Replace("www.peppercarrot.com", "localhost"),
+            image+"\t"+image, image.Replace("P01", "%2f.."), image.Replace("https:", "http:") })
+            Reject(() => DirectReading.Pages("en", path, prefix+bad));
+    }
+
     internal static async Task RunDex(bool live = false)
     {
+        DirectControls();
         await StockMetadataSmoke.Controls();
         var root = Path.GetFullPath("dex-stage");
         Task<string> RunChild(byte[] bytes, params string[] args) => Launch(bytes, CancellationToken.None, null, args);

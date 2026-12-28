@@ -165,3 +165,11 @@ from Browse via shared chapter list and reader with no metadata review, link, ca
 work or file import. Key transient progress by source and exact release. Only associate
 later by explicit review with verified page correspondence. Never infer page equivalence
 from numbering. This is a plan, not a released capability.
+
+### Direct reading from Browse
+
+On the qualified Pepper&Carrot 1.6.2 revision, choose Popular, open the English or French result and select **Load chapters**. Read is independent of Link to library. Only explicitly open chapters returned by the installed APK are eligible. The reader uses the shared chapter list frame, paged canvas and navigation. It keeps a temporary position in the current detail view only. Closing details discards that position. It never creates a work, file, association or progress record. Linking later does not copy page numbers.
+
+The owner authorizes each load. The original six-response Popular budget stays at 208 KiB. An index gets one additional 80 KiB HTML slot (observed about 69–72 kB) and a selected episode one 64 KiB HTML slot (episode one about 54 kB). Both sides enforce the language and path grammar. The server accepts only the matching episode's low-resolution JPEGs on the pinned public HTTPS origin, with the existing no-redirect transport and full raster validation. No audio, arbitrary links or third-party image URLs. One load runs at a time, with a 90 second deadline, 128 pages, 8 MiB and 12 megapixels per page, 64 MiB per chapter. A failed load publishes no pages. One completed chapter is available in memory for up to one hour or until replaced, disabled, uninstalled or restarted. Reopen from Popular if the selection expires. Server downloads are separate.
+
+Content credit: [Pepper&Carrot by David Revoy](https://www.peppercarrot.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The package does not include comic pages.

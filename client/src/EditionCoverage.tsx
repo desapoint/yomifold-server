@@ -1,3 +1,4 @@
+import { ChapterListFrame } from './ChapterListFrame';
 import { BookOpen, Check, Files, Layers, Link2, ListOrdered, Pencil, Plus, Trash2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -772,7 +773,7 @@ export const SeriesChapterList = memo(function SeriesChapterList({ volume, rootI
     {query.error && <div className="action-row px-4 pb-4"><p role="alert" className="m-0 text-danger">Could not load chapters.</p>
       <Button variant="secondary" onClick={query.retry}>Retry</Button></div>}
     {!query.page && !query.error && <p role="status" className="p-4">Loading chapters…</p>}
-    {query.page?.items.length ? <ul aria-label="Series chapters" role="list" className="m-0 list-none divide-y divide-line p-0">
+    {query.page?.items.length ? <ChapterListFrame>
       {pageItems.map(chapter => {
         const id = chapterSelectionId(chapter);
         return <ChapterRow key={id} id={id} chapter={chapter} rootId={rootId} seriesKey={seriesKey}
@@ -781,7 +782,7 @@ export const SeriesChapterList = memo(function SeriesChapterList({ volume, rootI
           onToggle={selection.toggleRow} onMark={mark} onChoose={setChosen} onRename={setRenaming} onEdit={setEditing}
           onAssignChapters={onAssignChapters} />;
       })}
-    </ul> : query.page && <div className="action-row p-4">
+    </ChapterListFrame> : query.page && <div className="action-row p-4">
       <p className="m-0 text-sm text-muted">{filter || volume || filters !== defaultCoverageFilters
         ? 'No matching chapters.'
         : onBrowseFiles ? 'No chapter numbers are known. You can still open the complete files.' : 'No chapter numbers are known for this series.'}</p>

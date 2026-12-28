@@ -147,9 +147,9 @@ public final class FixtureFeed {
             try {
                 DataInputStream data = new DataInputStream(input);
                 int size = data.readInt();
-                int limit = offset == 2 ? 49152 : offset == 3 ? 163840 : offset == 4 ? 24576 : 128;
-                if (size < 1 || size > limit || size > remaining) throw new SecurityException("Invalid reply size");
-                remaining -= size;
+                int limit = offset == 8 ? 65536 : offset == 7 ? 81920 : offset == 2 ? 49152 : offset == 3 ? 163840 : offset == 4 ? 24576 : 128;
+                if (size < 1 || size > limit || (offset < 7 && size > remaining)) throw new SecurityException("Invalid reply size");
+                if (offset < 7) remaining -= size;
                 byte[] bytes = new byte[size];
                 data.readFully(bytes);
                 return new okhttp3.Response.Builder().request(value).protocol(Protocol.HTTP_1_1)

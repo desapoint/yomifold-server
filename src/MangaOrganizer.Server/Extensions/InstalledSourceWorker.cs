@@ -35,7 +35,13 @@ internal sealed class InstalledSourceWorker(NativeExtensionTransport transport, 
     public async Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
     {
         if (source != Profile || query.Mode != DiscoveryMode.Popular || query.Page != 1 || query.Text.Length != 0 ||
-            query.Filters?.Count > 0 || !SupportedUser() || !await Active.WaitAsync(0, token))
+            query.Filters?.Count > 0) throw new InvalidOperationException();
+        return Parse(await ExecuteAsync(source, null, null, token));
+    }
+
+    internal async Task<string> ExecuteAsync(DiscoverySource source, string? language, string? chapter, CancellationToken token)
+    {
+        if (source != Profile || !SupportedUser() || !await Active.WaitAsync(0, token))
             throw new InvalidOperationException();
         try
         {
@@ -57,13 +63,43 @@ internal sealed class InstalledSourceWorker(NativeExtensionTransport transport, 
             BinaryPrimitives.WriteInt32BigEndian(header, apk.Length);
             frame.Write(header);
             frame.Write(apk);
+            if (language != null)
+            {
+                if (language is not ("en" or "fr")) throw new InvalidDataException();
+                if (chapter != null) DirectReading.CheckPath(language, chapter);
+                frame.WriteByte(language == "en" ? (byte)1 : (byte)2);
+                frame.WriteByte(checked((byte)(chapter?.Length ?? 0)));
+                if (chapter != null) frame.Write(System.Text.Encoding.ASCII.GetBytes(chapter));
+            }
             frame.Write(metadata);
+            if (language != null)
+            {
+                await AppendHtml(frame, "/" + language + "/webcomics/peppercarrot.html", 81920, token);
+                if (chapter != null) await AppendHtml(frame, chapter, 65536, token);
+                _ = artifact(source);
+            }
             frame.Position = 0;
-            var result = await Launch(frame, token, "StockProbe", "browse");
+            var result = await Launch(frame, token, "StockProbe", language == null ? "browse" : "read");
             token.ThrowIfCancellationRequested();
-            return Parse(result);
+            _ = artifact(source);
+            return result;
         }
         finally { Active.Release(); }
+    }
+
+    private async Task AppendHtml(Stream frame, string path, int maximum, CancellationToken token)
+    {
+        using var body = new MemoryStream();
+        await transport.FetchAsync(new Uri("https://www.peppercarrot.com" + path), body, maximum,
+            TimeSpan.FromSeconds(6), token, requiredMediaType: "text/html");
+        byte[] bytes = body.ToArray();
+        var text = new System.Text.UTF8Encoding(false, true).GetString(bytes);
+        if (!text.Contains("<html", StringComparison.OrdinalIgnoreCase) || text.Contains((char)0))
+            throw new InvalidDataException();
+        byte[] size = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(size, bytes.Length);
+        frame.Write(size);
+        frame.Write(bytes);
     }
 
     internal static DiscoveryPage Parse(string result)

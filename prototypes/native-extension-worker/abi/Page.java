@@ -1,6 +1,18 @@
 package eu.kanade.tachiyomi.source.model;
 
-// Only a type token for discovery. Reading requires a separate transfer contract.
 public final class Page {
-    private Page() { throw new UnsupportedOperationException(); }
+    private final int index;
+    private final String url, imageUrl;
+    private String musicKey;
+    public Page(int index, String url, String imageUrl, android.net.Uri uri) {
+        if (uri != null) throw new SecurityException();
+        this.index = index;
+        this.url = url;
+        this.imageUrl = imageUrl;
+    }
+    public int getIndex() { return index; }
+    public String getUrl() { return url; }
+    public String getImageUrl() { return imageUrl; }
+    public String getMusicKey() { return musicKey; }
+    public void setMusicKey(String value) { musicKey = value; }
 }
