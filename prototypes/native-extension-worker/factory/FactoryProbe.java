@@ -30,11 +30,13 @@ public final class FactoryProbe {
     public static void main(String[] args) throws Exception {
         boolean preview = args.length > 0 && args[0].equals("preview");
         if (preview) args = Arrays.copyOfRange(args, 1, args.length);
-        boolean live = Arrays.equals(args, new String[]{"approved-search"});
+        boolean mediated = preview && args.length == 3 && "approved-search".equals(args[0])
+                && ("default".equals(args[2]) || "completed".equals(args[2]));
+        boolean live = mediated || (!preview && Arrays.equals(args, new String[]{"approved-search"}));
         boolean single = args.length == 4 && args[0].equals("operation");
         if (!live && !single && args.length != 0) throw new IllegalArgumentException();
         if (preview && !live && !single) throw new IllegalArgumentException();
-        long requested = single ? Long.parseLong(args[1]) : 2499283573021220255L;
+        long requested = single || mediated ? Long.parseLong(args[1]) : 2499283573021220255L;
         if (requested != 2499283573021220255L && requested != 4505830566611664829L)
             throw new IllegalArgumentException("Unsupported source");
         String language = requested == 2499283573021220255L ? "en" : "fr";
@@ -75,6 +77,8 @@ public final class FactoryProbe {
         var check = sourceLoader.loadClass("fixture.FactoryCheck");
         check.getMethod("start", InputStream.class, boolean.class, String.class, String.class, String.class)
                 .invoke(null, input, live, language, single ? args[2] : "", single ? args[3] : "");
+        if (mediated) check.getMethod("bind", long.class, boolean.class)
+                .invoke(null, requested, "completed".equals(args[2]));
         if (preview) check.getField("preview").setBoolean(null, true);
         var factory = sourceLoader.loadClass("eu.kanade.tachiyomi.source.SourceFactory");
         var type = Class.forName("keiyoushi.source.Generated", false, sourceLoader);

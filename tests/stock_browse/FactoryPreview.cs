@@ -17,8 +17,8 @@ internal sealed partial class InstalledSourceWorker
         package.VersionCode == 106009 && package.VersionName == "1.6.9" && package.LibraryVersion == "1.6" &&
         source.Name == "MangaDex" && FactoryLanguage(key) is { } language && language == source.Language &&
         PrivateApkTool.Available && File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class")) && SupportedUser()
-        ? new(key, source.Name, language, new(true, true, true, true), ["ongoing"], Isolated: true, Preview: true,
-            ExecutionNotice: "Allow isolated MangaDex 1.6.9 qualification. Only English Ubunchu searches contact api.mangadex.org. Popular, Latest and Yomifold ongoing searches use generated records.")
+        ? new(key, source.Name, language, new(true, true, true, true), ["ongoing", "completed"], Isolated: true, Preview: true,
+            ExecutionNotice: "Allow isolated MangaDex 1.6.9 qualification. Only Ubunchu searches (English or French, default or completed) contact api.mangadex.org. Popular, Latest and Yomifold ongoing searches use generated records.")
         : null;
 
     private async Task<DiscoveryPage> FactoryPage(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
@@ -29,7 +29,7 @@ internal sealed partial class InstalledSourceWorker
             (DiscoveryMode.Popular, "", 1, null) => 0,
             (DiscoveryMode.Latest, "", 1, null) => 1,
             (DiscoveryMode.Search, "Yomifold", 1 or 2, "ongoing") => query.Page + 1,
-            (DiscoveryMode.Search, "Ubunchu", 1, null) when language == "en" => 4,
+            (DiscoveryMode.Search, "Ubunchu", 1, null or "completed") => 4,
             _ => throw new InvalidDataException()
         };
         if (!SupportedUser() || !await Active.WaitAsync(0, token)) throw new InvalidOperationException();
@@ -57,22 +57,32 @@ internal sealed partial class InstalledSourceWorker
             Append(apk);
             StockSearchPage? search = null;
             SourceMetadata? approvedMetadata = null;
+            DiscoveryReplySlot? slot = null;
             string[] args;
             if (operation == 4)
             {
-                var approved = await FactoryMetadataSmoke.Approved(transport, token);
-                search = StockSearchPage.Bind(approved, query.Page, false);
-                using var document = System.Text.Json.JsonDocument.Parse(approved);
-                var attributes = document.RootElement.GetProperty("data")[0].GetProperty("attributes");
-                var status = attributes.GetProperty("status").GetString();
-                var languageCode = attributes.GetProperty("originalLanguage").GetString();
-                int year = attributes.GetProperty("year").GetInt32();
-                if (status is not ("ongoing" or "completed" or "hiatus" or "cancelled") ||
-                    year is < 1000 or > 2100 || languageCode is not { Length: 2 } ||
-                    !languageCode.All(char.IsAsciiLetterLower)) throw new InvalidDataException();
-                approvedMetadata = new(null, status, year, languageCode, null);
-                Append(approved);
-                args = ["FactoryProbe", "preview", "approved-search"];
+                bool completed = query.Filters?.GetValueOrDefault("status") == "completed";
+                slot = new DiscoveryReplySlot(source, FactoryMetadataSmoke.Plan(completed), async ct =>
+                {
+                    _ = artifact(source);
+                    var approved = await FactoryMetadataSmoke.Approved(transport, source, completed, ct);
+                    search = StockSearchPage.Bind(approved, query.Page, false);
+                    using var document = System.Text.Json.JsonDocument.Parse(approved);
+                    var attributes = document.RootElement.GetProperty("data")[0].GetProperty("attributes");
+                    var status = attributes.GetProperty("status").GetString();
+                    var languageCode = attributes.GetProperty("originalLanguage").GetString();
+                    int year = attributes.GetProperty("year").GetInt32();
+                    if ((completed && status != "completed") || status is not ("ongoing" or "completed" or "hiatus" or "cancelled") ||
+                        year is < 1000 or > 2100 || languageCode is not { Length: 2 } ||
+                        !languageCode.All(char.IsAsciiLetterLower)) throw new InvalidDataException();
+                    approvedMetadata = new(null, status, year, languageCode, null);
+                    _ = artifact(source);
+                    byte[] packet = new byte[4 + approved.Length];
+                    BinaryPrimitives.WriteInt32BigEndian(packet, approved.Length);
+                    approved.CopyTo(packet, 4);
+                    return packet;
+                });
+                args = ["FactoryProbe", "preview", "approved-search", source.SourceId, completed ? "completed" : "default"];
             }
             else
             {
@@ -98,7 +108,8 @@ internal sealed partial class InstalledSourceWorker
             }
             frame.Position = 0;
             _ = artifact(source);
-            var result = await Launch(frame, token, args);
+            var result = await LaunchWorker(frame, token, args, slot);
+            if (operation == 4 && search == null) throw new InvalidDataException();
             token.ThrowIfCancellationRequested();
             _ = artifact(source);
             if (search != null)

@@ -204,10 +204,19 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     setRows(group.map(source => ({ source })));
     setLast({ mode, page, text });
     setNotice('');
-    let next = 0;
+    // The server admits one isolated worker. Keep other providers progressive
+    // while sharing the existing three-request limit across this search.
+    const pending = [...group];
+    let workerBusy = false;
     async function load() {
-      while (!controller.signal.aborted && next < group.length)
-        await fill(group[next++]!, page, controller.signal);
+      while (!controller.signal.aborted) {
+        const index = pending.findIndex(source => !source.isolated || !workerBusy);
+        if (index < 0) return;
+        const source = pending.splice(index, 1)[0]!;
+        if (source.isolated) workerBusy = true;
+        try { await fill(source, page, controller.signal); }
+        finally { if (source.isolated) workerBusy = false; }
+      }
     }
     for (let i = 0; i < Math.min(3, group.length); i++) void load();
   }

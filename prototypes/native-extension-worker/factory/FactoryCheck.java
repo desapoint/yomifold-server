@@ -25,6 +25,28 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
             + SAFE + "&order%5Brelevance%5D=desc" + TAGS;
     private static boolean live;
     public static boolean preview;
+    private static long sourceId;
+    private static boolean completed;
+
+    public static void bind(long id, boolean filtered) {
+        sourceId = id;
+        completed = filtered;
+    }
+
+    private static boolean requestSlot(String url) {
+        if (sourceId <= 0) return false;
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(
+                    ("GET\n" + sourceId + "\n" + url).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            System.out.write(2);
+            System.out.write(0);
+            System.out.write(digest, 0, digest.length);
+            System.out.flush();
+            return true;
+        } catch (java.security.NoSuchAlgorithmException error) {
+            throw new SecurityException(error);
+        }
+    }
 
     private static void emit(SManga item, boolean next) {
         String title = Base64.getEncoder().encodeToString(item.getTitle().getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -68,7 +90,7 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
                 || !"Android/Yomifold Tachiyomi/Yomifold-compat MangaDex/1.6.9 Keiyoushi".equals(request.header("Extra"))
                 || !(!live && first + slot == 0 ? "max-age=600" : "no-cache").equals(request.header("Cache-Control"))
                 || !"gzip, deflate, br, zstd".equals(request.header("Accept-Encoding"))) return false;
-        if (live) return slot == 0 && url.equals("https://api.mangadex.org" + APPROVED);
+        if (live) return slot == 0 && (preview ? requestSlot(url) : url.equals("https://api.mangadex.org" + APPROVED));
         FixtureFeed.paired = preview && operation == 2;
         String expected = "https://api.mangadex.org" + plan[slot];
         slot += first;
@@ -84,7 +106,21 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
     public static void approvedSearch(Object instance) throws Exception {
         Source source = (Source)instance;
         StockCheck<MangasPage> reply = new StockCheck<>();
-        reply.finish(source.getSearchManga(1, "Ubunchu", source.getFilterList(), reply));
+        FilterList filters = source.getFilterList();
+        if (completed) {
+            Filter.Group<?> status = (Filter.Group<?>)filters.get(5);
+            if (!"Status".equals(status.getName())) throw new SecurityException();
+            int matches = 0;
+            for (Object value : status.getState()) {
+                Filter.CheckBox option = (Filter.CheckBox)value;
+                if ("Completed".equals(option.getName())) {
+                    option.setState(true);
+                    matches++;
+                }
+            }
+            if (matches != 1) throw new SecurityException("Changed status filter");
+        }
+        reply.finish(source.getSearchManga(1, "Ubunchu", filters, reply));
         if (reply.result.getMangas().size() != 1 || reply.result.getHasNextPage()) throw new SecurityException();
         SManga item = reply.result.getMangas().get(0);
         if (!"Ubunchu!".equals(item.getTitle()) ||

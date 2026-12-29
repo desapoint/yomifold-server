@@ -24,6 +24,23 @@ internal static class DiscoveryBrokerSmoke
         Task Exchange(DiscoveryReplySlot slot, byte[] message, CancellationToken token = default) =>
             slot.ExchangeAsync(new MemoryStream(message), Stream.Null, token);
 
+        var profile = InstalledSourceWorker.Profile;
+        var target = new Uri("https://example.org/search?status=completed");
+        DiscoveryReplySlot Bound() => new(profile, target, _ => { calls++; return Task.FromResult(new byte[1]); });
+        byte[] Message(string id, string url) =>
+            [2, 0, ..SHA256.HashData(Encoding.UTF8.GetBytes($"GET\n{id}\n{url}"))];
+        var expected = Message(profile.SourceId, target.AbsoluteUri);
+        await Reject<InvalidDataException>(() => Exchange(Bound(), Message("1", target.AbsoluteUri)));
+        await Reject<InvalidDataException>(() => Exchange(Bound(), Message(profile.SourceId, target.AbsoluteUri + "&offset=1")));
+        await Reject<EndOfStreamException>(() => Exchange(Bound(), expected[..^1]));
+        await Reject<InvalidDataException>(() => Exchange(Bound(), [1, 0, ..expected[2..]]));
+        await Reject<OperationCanceledException>(() => Exchange(Bound(), expected, new CancellationToken(true)));
+        if (calls != 0) throw new Exception("Unapproved source operation reached transport.");
+        var bound = Bound();
+        await Exchange(bound, expected);
+        await Reject<InvalidOperationException>(() => Exchange(bound, expected));
+        if (calls != 1) throw new Exception("Source operation replayed.");
+        calls = 0;
         await Reject<EndOfStreamException>(() => Exchange(Slot(1), [1]));
         await Reject<InvalidDataException>(() => Exchange(Slot(1), [2, 0]));
         await Reject<InvalidDataException>(() => Exchange(Slot(1), [1, 1]));

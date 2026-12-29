@@ -120,6 +120,9 @@ internal sealed partial class InstalledSourceWorker(NativeExtensionTransport tra
     }
 
     private static Task<string> Launch(Stream input, CancellationToken token, params string[] operation)
+        => LaunchWorker(input, token, operation, null);
+
+    private static Task<string> LaunchWorker(Stream input, CancellationToken token, string[] operation, DiscoveryReplySlot? reply)
     {
         if (!PrivateApkTool.Check()) throw new InvalidDataException();
         token.ThrowIfCancellationRequested();
@@ -128,6 +131,6 @@ internal sealed partial class InstalledSourceWorker(NativeExtensionTransport tra
              "-Xmx192m", "-XX:MaxMetaspaceSize=64m", "-XX:ActiveProcessorCount=2", "-Xverify:all",
              "-Xshare:off", "-XX:ReservedCodeCacheSize=32m", "-XX:CompressedClassSpaceSize=32m",
              "-Xss512k", "-XX:+ExitOnOutOfMemoryError", "-XX:-CreateCoredumpOnCrash", "--disable-@files",
-             "-cp", ".:apksig.jar", ..operation], token, input);
+             "-cp", ".:apksig.jar", ..operation], token, input, reply);
     }
 }
