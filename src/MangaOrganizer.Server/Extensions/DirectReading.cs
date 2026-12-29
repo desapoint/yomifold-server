@@ -61,9 +61,9 @@ internal static class DirectReading
 
 internal sealed partial class NativeExtensionStore
 {
-    private sealed record LinkedReading(ExtensionSelection Series);
+    private sealed record LinkedReading(ExtensionSelection Series, string WorkId);
     private sealed record OpenChapter(Guid Selection, string Path);
-    private sealed record OpenPages(ExtensionSelection Hit, byte[][] Images);
+    private sealed record OpenPages(ExtensionSelection Hit, LinkedReading? Link, byte[][] Images);
     private readonly MemoryCache directPages = new(new MemoryCacheOptions { SizeLimit = 1 });
     private readonly SemaphoreSlim directSlot = new(1, 1);
 
@@ -74,11 +74,28 @@ internal sealed partial class NativeExtensionStore
         return ArtifactPath(source.PackageSha256);
     }
 
+    private void RequireReadingLink(LinkedReading link)
+    {
+        var source = link.Series.Source;
+        using var db = Open();
+        using var command = Command(db, null, """
+            SELECT 1 FROM extension_work_link l
+            LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
+            WHERE l.package_name=$package AND l.source_id=$source AND l.remote_id=$remote
+                AND l.signer=$signer AND l.package_sha256=$digest
+                AND coalesce(r.work_id,l.work_id)=$work
+            """, ("$package",source.Package), ("$source",source.SourceId), ("$remote",link.Series.RemoteId),
+            ("$signer",source.Signer), ("$digest",source.PackageSha256), ("$work",link.WorkId));
+        if (command.ExecuteScalar() == null)
+            throw new NativeExtensionFailure(409, "Source link changed. Refresh the series.");
+    }
+
     internal byte[] DirectPage(Guid session, int index)
     {
         if (directPages.Get<OpenPages>(session) is not { } open || index < 0 || index >= open.Images.Length)
             throw new NativeExtensionFailure(410, "Reading session expired. Open the chapter again.");
         CheckDirect(open.Hit.Source);
+        if (open.Link != null) RequireReadingLink(open.Link);
         return open.Images[index];
     }
 
@@ -90,7 +107,19 @@ internal sealed partial class NativeExtensionStore
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(90));
             var ct = deadline.Token;
-            var hit = (selections.Get(request.Selection) as LinkedReading)?.Series ?? Selection(request.Selection).Selection;
+            var link = selections.Get(request.Selection) as LinkedReading;
+            var hit = link?.Series ?? Selection(request.Selection).Selection;
+            void Revalidate()
+            {
+                if (link != null)
+                {
+                    if (selections.Get<LinkedReading>(request.Selection) != link)
+                        throw new NativeExtensionFailure(409, "Linked selection expired. Refresh the series.");
+                    RequireReadingLink(link);
+                }
+                else if (Selection(request.Selection).Selection != hit) throw new InvalidDataException();
+            }
+            Revalidate();
             CheckDirect(hit.Source);
             string? path = null;
             if (request.Chapter is { } id)
@@ -101,6 +130,7 @@ internal sealed partial class NativeExtensionStore
             }
             var worker = new InstalledSourceWorker(transport, CheckDirect);
             var output = await worker.ExecuteAsync(hit.Source, hit.RemoteId, path, ct);
+            Revalidate();
             if (path == null)
             {
                 List<DirectRow> rows = [];
@@ -120,6 +150,7 @@ internal sealed partial class NativeExtensionStore
             for (int i = 0; i < pages.Length; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                Revalidate();
                 CheckDirect(hit.Source);
                 using var body = new MemoryStream();
                 if (remaining <= 0) throw new InvalidDataException();
@@ -132,11 +163,11 @@ internal sealed partial class NativeExtensionStore
                 remaining -= images[i].Length;
             }
             ct.ThrowIfCancellationRequested();
-            if (Selection(request.Selection).Selection != hit) throw new InvalidDataException();
+            Revalidate();
             CheckDirect(hit.Source);
             var session = Guid.NewGuid();
             directPages.Clear();
-            directPages.Set(session, new OpenPages(hit, images), new MemoryCacheEntryOptions()
+            directPages.Set(session, new OpenPages(hit, link, images), new MemoryCacheEntryOptions()
                 .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromHours(1)));
             return new(null, session, sizes);
         }

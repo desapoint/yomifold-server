@@ -6,6 +6,12 @@ if (args is ["--appcontainer-probe", var probeRoot] && OperatingSystem.IsWindows
     return;
 }
 
+if (args is ["--linked-intake"])
+{
+    LinkedIntakeSmoke.Run(Console.OpenStandardInput()).GetAwaiter().GetResult();
+    return;
+}
+
 if (args is ["--factory-metadata"])
 {
     FactoryMetadataSmoke.Fetch().GetAwaiter().GetResult();

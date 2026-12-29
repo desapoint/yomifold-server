@@ -137,7 +137,7 @@ internal sealed partial class NativeExtensionStore
                 direct.Identity == new DiscoverySource(reader.GetString(2), reader.GetString(6), reader.GetString(3), reader.GetString(7)))
             {
                 ticket = Guid.NewGuid();
-                selections.Set(ticket.Value, new LinkedReading(new(direct.Identity, remote)), new MemoryCacheEntryOptions()
+                selections.Set(ticket.Value, new LinkedReading(new(direct.Identity, remote), reader.GetString(0)), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
             }
             items.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), remote,
