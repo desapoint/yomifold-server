@@ -73,10 +73,14 @@ internal sealed partial class InstalledSourceWorker
                 {
                     var bytes = new byte[data.Length];
                     await data.ReadExactlyAsync(bytes, token);
-                    if (bytes.Length < 5 || BinaryPrimitives.ReadInt32BigEndian(bytes) != bytes.Length - 4)
-                        throw new InvalidDataException();
-                    search = StockSearchPage.Bind(bytes.AsMemory(4), query.Page, true);
-                    frame.Write(bytes);
+                    if (operation == 2) search = StockSearchPage.WritePairedPreview(bytes, frame);
+                    else
+                    {
+                        if (bytes.Length < 5 || BinaryPrimitives.ReadInt32BigEndian(bytes) != bytes.Length - 4)
+                            throw new InvalidDataException();
+                        search = StockSearchPage.Bind(bytes.AsMemory(4), query.Page, true);
+                        frame.Write(bytes);
+                    }
                 }
                 else await data.CopyToAsync(frame, token);
                 args = ["FactoryProbe", "preview", "operation", source.SourceId,

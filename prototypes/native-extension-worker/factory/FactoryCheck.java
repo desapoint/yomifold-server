@@ -69,6 +69,7 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
                 || !(!live && first + slot == 0 ? "max-age=600" : "no-cache").equals(request.header("Cache-Control"))
                 || !"gzip, deflate, br, zstd".equals(request.header("Accept-Encoding"))) return false;
         if (live) return slot == 0 && url.equals("https://api.mangadex.org" + APPROVED);
+        FixtureFeed.paired = preview && operation == 2;
         String expected = "https://api.mangadex.org" + plan[slot];
         slot += first;
         if (slot == 0) return url.startsWith(expected)

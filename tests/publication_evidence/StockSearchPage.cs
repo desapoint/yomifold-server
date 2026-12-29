@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using MangaOrganizer.Server;
@@ -26,7 +28,31 @@ internal sealed class StockSearchPage
 
     internal static StockSearchPage Bind(ReadOnlyMemory<byte> body, int number, bool ongoing)
     {
-        if (body.Length is < 1 or > 8192 || number is < 1 or > 2) throw new InvalidDataException();
+        if (body.Length is < 1 or > 8192) throw new InvalidDataException();
+        return Validate(body, number, ongoing);
+    }
+
+    internal static StockSearchPage WritePairedPreview(ReadOnlySpan<byte> body, Stream output)
+    {
+        const int limit = 8192;
+        const int split = limit - SHA256.HashSizeInBytes;
+        if (body.Length <= limit || body.Length > split + limit) throw new InvalidDataException();
+        byte[] payload = body.ToArray();
+        var page = Validate(payload, 1, true);
+        Span<byte> size = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(size, limit);
+        output.Write(size);
+        output.Write(SHA256.HashData(payload));
+        output.Write(payload.AsSpan(0, split));
+        BinaryPrimitives.WriteInt32BigEndian(size, payload.Length - split);
+        output.Write(size);
+        output.Write(payload.AsSpan(split));
+        return page;
+    }
+
+    private static StockSearchPage Validate(ReadOnlyMemory<byte> body, int number, bool ongoing)
+    {
+        if (number is < 1 or > 2) throw new InvalidDataException();
         using var data = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false });
         var root = data.RootElement;
         int offset = (number - 1) * 20;

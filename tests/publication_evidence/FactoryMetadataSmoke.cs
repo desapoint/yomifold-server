@@ -65,6 +65,28 @@ internal static class FactoryMetadataSmoke
             + first + "," + second + "]}";
         static StockSearchPage Bind(string text) => StockSearchPage.Bind(System.Text.Encoding.UTF8.GetBytes(text), 1, true);
         var page = Bind(sample);
+        foreach (int length in new[] { 8193, 16352 })
+        {
+            byte[] input = System.Text.Encoding.UTF8.GetBytes(sample.PadRight(length));
+            using var output = new MemoryStream();
+            _ = StockSearchPage.WritePairedPreview(input, output);
+            byte[] wire = output.ToArray();
+            if (wire.Length != length + 40 ||
+                System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(wire) != 8192 ||
+                System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(wire.AsSpan(8196)) != length - 8160 ||
+                !wire.AsSpan(4, 32).SequenceEqual(System.Security.Cryptography.SHA256.HashData(input)) ||
+                !wire.AsSpan(36, 8160).SequenceEqual(input.AsSpan(0, 8160)) ||
+                !wire.AsSpan(8200).SequenceEqual(input.AsSpan(8160)))
+                throw new Exception("Page framing changed broker bytes");
+        }
+        foreach (var bad in new[] { sample.PadRight(8192), sample.PadRight(16353),
+            sample.Replace("safe", "unknown").PadRight(9000) })
+        {
+            using var output = new MemoryStream();
+            try { StockSearchPage.WritePairedPreview(System.Text.Encoding.UTF8.GetBytes(bad), output); }
+            catch (InvalidDataException) when (output.Length == 0) { continue; }
+            throw new Exception("Invalid page emitted to worker");
+        }
         const string a = "/manga/" + id + "\tQQ==\t0\t";
         const string b = "/manga/" + other + "\tQg==\t0\t";
         const string valid = "\u0001" + a + b + "factory=62";

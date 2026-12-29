@@ -1,4 +1,5 @@
 """Generated records only. The confined child sees five fixed reply slots."""
+import hashlib
 import json
 import struct
 import subprocess
@@ -38,15 +39,34 @@ def preview_page():
     """Full generated search page, including all DTO fields required by the pinned parser."""
     data = json.loads(replies(operation=2)[4:])
     template, = data["data"]
-    attributes = {k: template["attributes"][k] for k in (
-        "title", "status", "contentRating", "originalLanguage", "description", "year",
-        "altTitles", "lastVolume", "lastChapter", "links", "publicationDemographic", "tags")}
     data["data"] = [dict(template, id=f"11111111-1111-4111-8111-{i:012d}",
-                         attributes=dict(attributes, title={"en": f"Sample {i:02d}"})) for i in range(20)]
+                         attributes=dict(template["attributes"], title={"en": f"Sample {i:02d}"})) for i in range(20)]
+    # Split a multi-byte character inside a description to catch per-frame decoding.
+    data["data"][13]["attributes"]["description"] = {"en": "boundary-marker"}
     body = json.dumps(data, separators=(",", ":")).encode()
-    if len(body) > 8192:
-        raise ValueError("Generated page exceeds broker budget")
-    return frame(body)
+    marker = body.index(b"boundary-marker")
+    padding = 8192 - 32 - 1 - marker
+    # Locate the marker near the split so padding stays within the two-frame budget.
+    if padding < 0:
+        raise ValueError("Unexpected fixture layout")
+    body = body.replace(b"boundary-marker", b"x" * padding + "\u00e9".encode(), 1)
+    if not 8192 < len(body) <= 2 * 8192 - 32:
+        raise ValueError("Generated page exceeds paired budget")
+    return body
+
+
+def reject_bad_pages(run, apk_frame):
+    page = preview_page()
+    head = frame(hashlib.sha256(page).digest() + page[:8160])
+    tail = frame(page[8160:])
+    for bad, reason in ((head + tail[:-1], b"Incomplete reply"),
+                        (head + tail + b"x", b"Trailing page data"),
+                        (head + struct.pack(">I", 8193), b"Invalid continuation size"),
+                        (head + frame(page[8160:][::-1]), b"Page digest mismatch")):
+        result = run(["FactoryProbe", "preview", "operation", "2499283573021220255", "ongoing", "1"],
+                     apk_frame + bad)
+        if not result.returncode or reason not in result.stderr or result.stdout != b"\1":
+            raise ValueError("Unexpected paired response", reason, result.stderr[:400])
 
 
 def qualify(stage, java, env, apk, signer, digest):
@@ -61,6 +81,7 @@ def qualify(stage, java, env, apk, signer, digest):
         elif not result.returncode:
             raise ValueError("Wrong factory signer accepted")
     body = frame(apk)
+    reject_bad_pages(run, body)
     for data, reason in ((frame(b"x" + apk[1:]), b"Unreviewed APK"),
                          (body + struct.pack(">I", 8193), b"Invalid reply size"),
                          (body + replies()[:-1], b"Incomplete reply")):
