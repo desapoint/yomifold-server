@@ -11,6 +11,7 @@ import { usePageSize } from './PageSize';
 import { csrfFetch } from './api';
 import { ActionLink, Button, Modal, ModalFooter } from './ui';
 
+const SavedSources = lazy(() => import('./SourceSeries').then(module => ({ default: module.SourceSeries })));
 const DirectChapters = lazy(() => import('./DirectChapters'));
 
 type Mode = 'popular' | 'latest' | 'search';
@@ -18,7 +19,7 @@ export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
   name: string; language: string; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
-type Hit = { reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
+type Hit = { reviewed?: { workId: string; decision: string }; reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
 type Page = { status: string; hasNext: boolean; hits: Hit[] };
 type Row = { source: BrowseOption; page?: Page; busy?: boolean; paused?: boolean; failed?: boolean };
@@ -324,6 +325,22 @@ function Artwork({ hit }: { hit: Hit }) {
 function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseOption; back: () => void;
   review: () => void }) {
   const info = hit.metadata;
+  const [saved, setSaved] = useState<'closed' | 'checking' | 'open' | 'changed'>('closed');
+  async function openSaved() {
+    if (!hit.reviewed) return;
+    setSaved('checking');
+    try {
+      const { package: pkg, sourceId, packageSha256 } = source.identity;
+      const response = await fetch('/api/extensions/link/identity?' + new URLSearchParams({
+        package: pkg, sourceId, remoteId: hit.remoteId, workId: hit.reviewed.workId
+      }), { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const current = await response.json();
+      if (!current.identityMatches || current.decision !== hit.reviewed.decision ||
+          current.installedRevision !== packageSha256 || current.language !== source.language) throw new Error();
+      setSaved('open');
+    } catch { setSaved('changed'); }
+  }
   const heading = useRef<HTMLElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   return <article ref={heading} tabIndex={-1} className="workspace-page" aria-label="Source series details">
@@ -335,6 +352,14 @@ function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseO
         : hit.linked ? <strong className="text-positive">Linked to library</strong>
         : <div className="action-row"><Button icon={Link2} onClick={review}>Link to library</Button></div>}
     </SeriesHero>
+    {hit.reviewed && hit.linked && <div>
+      <Button disabled={saved === 'checking'} onClick={() => saved === 'open' ? setSaved('closed') : void openSaved()}>
+        {saved === 'open' ? 'Hide Library sources' : 'View Library sources'}
+      </Button>
+      {saved === 'changed' && <p role="alert">Could not confirm this Library link. Refresh results and try again.</p>}
+      {saved === 'open' && <Suspense fallback={<p>Loading saved links.</p>}><SavedSources work={hit.reviewed.workId}
+        preferred={{ package: source.identity.package, sourceId: source.identity.sourceId, remoteId: hit.remoteId }} /></Suspense>}
+    </div>}
     {info?.description && <p className="m-0 max-w-prose whitespace-pre-line wrap-anywhere">{info.description}</p>}
     {source.isolated && source.directReading && <Suspense fallback={<p>Loading reader…</p>}>
       <DirectChapters key={hit.selection} request={(chapter, signal) =>

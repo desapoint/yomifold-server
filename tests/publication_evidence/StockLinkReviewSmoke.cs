@@ -43,6 +43,16 @@ internal static class StockLinkReviewSmoke
         var saved = NativeExtensionStore.ApplyStockDecision(tx, bind, owner);
         if (saved.Decision == null || NativeExtensionStore.ReadBinding(tx, link, Guid.NewGuid()).Decision != null)
             throw new Exception("Invalid owner scope");
+        var key = new DiscoverySource(link.Package, MangaDexDiscovery.Signer, link.SourceId, MangaDexDiscovery.Stock169);
+        var option = new BrowseOption(key, "MangaDex", "en", new(true, true, true, true), Isolated: true);
+        ReviewedTarget? Target(BrowseOption route, Guid user) =>
+            NativeExtensionStore.BrowseLinks(db, route, user, [link.RemoteId], tx)[link.RemoteId];
+        if (Target(option, owner) != new ReviewedTarget("work", saved.Decision)
+            || Target(option, Guid.NewGuid()) != null
+            || Target(option with { Language = "fr" }, owner) != null
+            || Target(option with { Identity = key with { PackageSha256 = MangaDexDiscovery.Revision } }, owner) != null
+            || Target(option with { Language = "fr", Identity = key with { SourceId = "4505830566611664829" } }, owner) != null)
+            throw new Exception("Browse did not isolate reviewed work by owner, language and revision");
         foreach (var bad in new[] { bind, bind with { Action = "revoke", Expected = "stale" },
             bind with { Action = "revoke", Expected = saved.Decision, Fingerprint = "stale" },
             bind with { Link = link with { SourceId = "4505830566611664829" } } })
@@ -53,7 +63,9 @@ internal static class StockLinkReviewSmoke
         tx.Save("revoke");
         if (NativeExtensionStore.ApplyStockDecision(tx, bind with { Action = "revoke", Expected = saved.Decision }, owner)
             .Decision != null) throw new Exception("Revocation failed");
+        if (Target(option, owner) != null) throw new Exception("Revoked Browse target retained");
         tx.Rollback("revoke");
+        if (Target(option, owner)?.Decision != saved.Decision) throw new Exception("Lost Browse target on rollback");
         if (NativeExtensionStore.ReadBinding(tx, link, owner) != saved) throw new Exception("Rollback lost binding");
         cmd.CommandText = "UPDATE native_extension_installed SET installed_at='reinstalled' WHERE package_name=$p";
         cmd.ExecuteNonQuery();

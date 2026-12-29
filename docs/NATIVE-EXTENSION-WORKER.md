@@ -770,3 +770,9 @@ Local qualification used a disposable database and a desktop save followed
 by mobile removal after restart. The confined Linux x64 worker ran the signed
 MangaDex 1.6.9 package with generated English and French Popular, Latest and
 two-page Search responses. Live operation parity remains a separate gate.
+
+Browse resolves saved identities in the page's existing link lookup. Only
+the reviewing owner, exact source, language, installed revision and current
+canonical work can open saved Library sources via this shortcut. Recheck
+the decision before opening. Keep legacy linked badges after revocation.
+Generated pages must never mint a selection or grant new media access.

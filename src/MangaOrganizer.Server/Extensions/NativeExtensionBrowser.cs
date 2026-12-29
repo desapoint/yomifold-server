@@ -10,7 +10,8 @@ internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
     string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false);
-internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false);
+internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false, ReviewedTarget? Reviewed = null);
+internal sealed record ReviewedTarget(string WorkId, string Decision);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
 internal sealed record ReviewRequest(Guid Selection, string? Query, bool Automatic = false);
 internal sealed record RetainedHit(ExtensionSelection Selection, string Title, SourceMetadata? Metadata = null);
@@ -75,7 +76,7 @@ internal sealed partial class NativeExtensionStore
         throw new NativeExtensionFailure(409, "Source unavailable or changed. Refresh the extension list.");
     }
 
-    internal async Task<BrowseResponse> BrowseAsync(BrowseRequest request, CancellationToken token)
+    internal async Task<BrowseResponse> BrowseAsync(BrowseRequest request, CancellationToken token, Guid owner = default)
     {
         var option = RequireOption(request.Identity, true);
         if (option.Isolated && (!request.RunIsolated || option.ExecutionNotice == null))
@@ -116,32 +117,49 @@ internal sealed partial class NativeExtensionStore
         if (result.Page is { Items.Count: > 0 })
         {
             using var db = Open();
-            using var existing = Command(db, null, """
-                SELECT remote_id FROM extension_work_link
-                WHERE package_name=$package AND source_id=$source AND signer=$signer
-                    AND remote_id IN (SELECT value FROM json_each($ids))
-                """, ("$package", option.Identity.Package), ("$source", option.Identity.SourceId),
-                ("$signer", option.Identity.Signer),
-                ("$ids", System.Text.Json.JsonSerializer.Serialize(result.Page.Items.Select(i => i.RemoteId))));
-            using var reader = existing.ExecuteReader();
-            var linked = new HashSet<string>(StringComparer.Ordinal);
-            while (reader.Read()) linked.Add(reader.GetString(0));
+            var linked = BrowseLinks(db, option, owner, result.Page.Items.Select(i => i.RemoteId));
             foreach (var item in result.Page.Items)
             {
+                var isLinked = linked.TryGetValue(item.RemoteId, out var reviewed);
                 if (option.Preview && !item.VerifiedLive)
                 {
-                    hits.Add(new(Guid.Empty, item.Title, item.RemoteId, linked.Contains(item.RemoteId), null));
+                    hits.Add(new(Guid.Empty, item.Title, item.RemoteId, isLinked, null));
                     continue;
                 }
                 var id = Guid.NewGuid();
                 if (selections.Count >= 2300) selections.Compact(0.25);
                 selections.Set(id, new RetainedHit(result.SelectItem(item.RemoteId)!, item.Title, discovery.BuiltIn ? item.Metadata : null), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
-                hits.Add(new(id, item.Title, item.RemoteId, linked.Contains(item.RemoteId),
-                    discovery.BuiltIn ? item.Metadata : null, option.ResultLanguages?.Contains(item.RemoteId) == true ? item.RemoteId : null, Reviewable: true));
+                hits.Add(new(id, item.Title, item.RemoteId, isLinked,
+                    discovery.BuiltIn ? item.Metadata : null, option.ResultLanguages?.Contains(item.RemoteId) == true ? item.RemoteId : null, Reviewable: true, Reviewed: reviewed));
             }
         }
         return new(result.Status.ToString(), result.Page?.HasNext == true, hits);
+    }
+
+    internal static Dictionary<string, ReviewedTarget?> BrowseLinks(Microsoft.Data.Sqlite.SqliteConnection db,
+        BrowseOption option, Guid owner, IEnumerable<string> ids, Microsoft.Data.Sqlite.SqliteTransaction? tx = null)
+    {
+        var key = option.Identity;
+        using var cmd = Command(db, tx, """
+            SELECT l.remote_id, b.work_id, b.decision
+            FROM extension_work_link l
+            LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
+            LEFT JOIN extension_stock_binding b
+                ON b.package_name=l.package_name AND b.source_id=l.source_id AND b.remote_id=l.remote_id
+                AND b.owner_id=$owner AND b.work_id=coalesce(r.work_id,l.work_id)
+                AND b.language=$language AND b.installed_sha256=$revision AND b.linked_sha256=l.package_sha256
+            WHERE l.package_name=$package AND l.source_id=$source AND l.signer=$signer
+                AND l.remote_id IN (SELECT value FROM json_each($ids))
+            """, ("$owner", owner.ToString("D")), ("$language", option.Language),
+            ("$revision", key.PackageSha256), ("$package", key.Package), ("$source", key.SourceId),
+            ("$signer", key.Signer), ("$ids", System.Text.Json.JsonSerializer.Serialize(ids)));
+        using var reader = cmd.ExecuteReader();
+        var links = new Dictionary<string, ReviewedTarget?>(StringComparer.Ordinal);
+        while (reader.Read())
+            links.Add(reader.GetString(0), owner == Guid.Empty || reader.IsDBNull(1)
+                ? null : new(reader.GetString(1), reader.GetString(2)));
+        return links;
     }
 
     private RetainedHit Selection(Guid id)
