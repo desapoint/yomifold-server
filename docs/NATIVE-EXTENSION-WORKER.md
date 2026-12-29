@@ -562,6 +562,15 @@ selection and filtering, not availability of translated chapters.
 Keep one isolated operation in flight per Browse search and allow the
 remaining concurrent slots to serve other providers.
 
+Use one framed search operation in the installed preview for generated
+and approved records. Send a version, page, status, ordering, framing mode,
+unsigned big-endian UTF-8 byte count and title over the private input pipe.
+Never place user text in process arguments. Reject unsupported fields and
+invalid encoding before any request. Generated searches must also match
+the exact GET digest, including encoded title, ordering and offset, before
+the host releases any fixture data. They receive no network authority.
+The approved title allowlist belongs to host policy.
+
 Keep the temporary metadata route until the shared broker can validate
 user-selected operations, language, filters, page and ordering, return
 bounded progressive results, and preserve existing canonical links and

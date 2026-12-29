@@ -81,3 +81,26 @@ internal sealed class StockSearchPage
         return new(items, total > offset + items.Count);
     }
 }
+
+// A worker command identifies an operation, never an origin or a permission to fetch.
+internal static class StockSearchCommand
+{
+    internal static void Write(Stream destination, DiscoveryQuery query, bool uploadedAscending, bool paired)
+    {
+        if (query.Mode != DiscoveryMode.Search || query.Page is < 1 or > 2 ||
+            query.Text.Length is < 1 or > 256 || query.Text.Trim() != query.Text || query.Text.Any(char.IsControl) ||
+            query.Filters?.Keys.Any(k => k != "status") == true)
+            throw new InvalidDataException("Unsupported search parameters");
+        byte status = query.Filters?.GetValueOrDefault("status") switch
+        {
+            null => 0, "ongoing" => 1, "completed" => 2, _ => throw new InvalidDataException("Unsupported status")
+        };
+        var title = new UTF8Encoding(false, true).GetBytes(query.Text);
+        if (title.Length > 256) throw new InvalidDataException("Search title exceeds worker budget");
+        Span<byte> header = stackalloc byte[7] { 1, (byte)query.Page, status, (byte)(uploadedAscending ? 1 : 0),
+            (byte)(paired ? 1 : 0), 0, 0 };
+        BinaryPrimitives.WriteUInt16BigEndian(header[5..], (ushort)title.Length);
+        destination.Write(header);
+        destination.Write(title);
+    }
+}
