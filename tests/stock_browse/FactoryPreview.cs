@@ -19,7 +19,11 @@ internal sealed partial class InstalledSourceWorker
 #if STOCK_SEARCH_ONLY
         !File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class"))
         ? new(key, source.Name, language, new(false, false, true, true), ["ongoing", "completed"], Isolated: true, Preview: true,
+#if STOCK_PAGING_AUDIT
+            ExecutionNotice: "Allow isolated MangaDex 1.6.9 metadata audit via api.mangadex.org. English School ongoing, first two pages in ascending chapter upload order. No results will be imported or displayed.")
+#else
             ExecutionNotice: "Allow isolated MangaDex 1.6.9 search for Ubunchu via api.mangadex.org. English and French only. Ongoing uses ascending chapter upload order.")
+#endif
 #else
         File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class"))
         ? new(key, source.Name, language, new(true, true, true, true), ["ongoing", "completed"], Isolated: true, Preview: true,
@@ -49,7 +53,11 @@ internal sealed partial class InstalledSourceWorker
             (DiscoveryMode.Latest, "", 1, null) => 1,
             (DiscoveryMode.Search, "Yomifold" or "Yomifold café & tea + 1", 1 or 2, "ongoing") => query.Page + 1,
 #endif
+#if STOCK_PAGING_AUDIT
+            (DiscoveryMode.Search, "School", 1 or 2, "ongoing") when language == "en" => 5,
+#else
             (DiscoveryMode.Search, "Ubunchu", 1, null or "completed" or "ongoing") => 4,
+#endif
             _ => throw new InvalidDataException()
         };
         if (!SupportedUser() || !await Active.WaitAsync(0, token)) throw new InvalidOperationException();
@@ -63,7 +71,7 @@ internal sealed partial class InstalledSourceWorker
             if (query.Mode == DiscoveryMode.Search)
             {
                 var filter = query.Filters?.GetValueOrDefault("status");
-                StockSearchCommand.Write(frame, query, uploadedAscending: filter == "ongoing", paired: operation == 2);
+                StockSearchCommand.Write(frame, query, uploadedAscending: filter == "ongoing", paired: operation is 2 or 5);
 #if !STOCK_SEARCH_ONLY
                 bool generated = operation is 2 or 3;
                 // The generated plan only authenticates the request against a fixture.
@@ -74,6 +82,8 @@ internal sealed partial class InstalledSourceWorker
                         "&contentRating%5B%5D=safe&status%5B%5D=ongoing&order%5BlatestUploadedChapter%5D=asc" +
                         "&includedTagsMode=AND&excludedTagsMode=OR")
                     : FactoryMetadataSmoke.Plan(filter);
+#elif STOCK_PAGING_AUDIT
+                var target = FactoryMetadataSmoke.PagingPlan(query.Page);
 #else
                 var target = FactoryMetadataSmoke.Plan(filter);
 #endif
@@ -95,6 +105,13 @@ internal sealed partial class InstalledSourceWorker
                             throw new InvalidDataException();
                         search = StockSearchPage.Bind(bytes.AsMemory(4), query.Page, true);
                         return bytes;
+                    }
+#endif
+#if STOCK_PAGING_AUDIT
+                    if (operation == 5)
+                    {
+                        await FactoryMetadataSmoke.Paging(transport, source, query.Page, ct);
+                        throw new InvalidDataException("Metadata audit only. No worker reply authorized.");
                     }
 #endif
                     if (operation != 4 || query.Text != "Ubunchu") throw new InvalidDataException();

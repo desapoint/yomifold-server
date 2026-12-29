@@ -18,6 +18,60 @@ internal static class FactoryMetadataSmoke
     private static readonly DiscoverySource English = new(MangaDexDiscovery.Package, MangaDexDiscovery.Signer,
         "2499283573021220255", "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04");
 
+#if STOCK_PAGING_AUDIT
+    private static void Audit(byte[] body, int number)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(body, documentOptions:
+            new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false })!;
+        var rows = root["data"]!.AsArray();
+        int total = root["total"]!.GetValue<int>(), offset = (number - 1) * 20;
+        if (root["result"]!.GetValue<string>() != "ok" || root["response"]!.GetValue<string>() != "collection" ||
+            root["limit"]!.GetValue<int>() != 20 || root["offset"]!.GetValue<int>() != offset ||
+            total <= 20 || rows.Count != Math.Min(20, total - offset)) throw new InvalidDataException();
+        var ids = new List<Guid>();
+        int missing = 0;
+        foreach (var row in rows)
+        {
+            var attr = row!["attributes"]!;
+            if (row["type"]!.GetValue<string>() != "manga" || attr["contentRating"]!.GetValue<string>() != "safe" ||
+                attr["status"]!.GetValue<string>() != "ongoing" ||
+                !Guid.TryParseExact(row["id"]!.GetValue<string>(), "D", out var id) ||
+                id == Guid.Empty || ids.Contains(id)) throw new InvalidDataException();
+            ids.Add(id);
+            if (attr["title"]!["en"] == null) missing++;
+            if (attr["description"] is System.Text.Json.Nodes.JsonObject map)
+            {
+                if (map.Any(pair => pair.Value?.GetValueKind() != JsonValueKind.String)) throw new InvalidDataException();
+                map.Clear();
+            }
+        }
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(root);
+        Console.Error.WriteLine($"Stock paging offset={offset} count={ids.Count} total={total} missingEnglish={missing} projected={bytes.Length}");
+        var fingerprints = ids.Select(id => Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(id.ToByteArray())));
+        Console.Error.WriteLine("Stock order " + string.Join(",", fingerprints));
+    }
+
+    internal static Uri PagingPlan(int number)
+    {
+        if (number is not (1 or 2)) throw new InvalidDataException();
+        return new Uri(Plan("ongoing").AbsoluteUri.Replace("title=Ubunchu", "title=School")
+            .Replace("offset=0", number == 1 ? "offset=0" : "offset=20"));
+    }
+
+    internal static async Task Paging(NativeExtensionTransport transport,
+        DiscoverySource source, int number, CancellationToken token)
+    {
+        if (source != English) throw new InvalidDataException();
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(5));
+        using var broker = new DiscoveryRequestBroker(transport, source, Origin, [PagingPlan(number)], budget.Token);
+        var body = await broker.ReadAsync(source, 0);
+        Console.Error.WriteLine($"Stock metadata page {number}: {body.Length} bytes");
+        Audit(body, number);
+    }
+#endif
+
     internal static Uri Plan(string? status) => new(Origin,
         "manga?limit=20&offset=0&includes%5B%5D=cover_art&title=Ubunchu&contentRating%5B%5D=safe" +
         (status switch
