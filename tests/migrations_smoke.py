@@ -708,6 +708,8 @@ def verify(app, fixture, previous_app=None):
     with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
           closing(sqlite3.connect(setting_upgrade / "organizer.sqlite")) as database):
         source.backup(database)
+        database.execute("DROP TRIGGER extension_episode_folder_changed")
+        database.execute("DROP TABLE extension_episode_destination")
         database.execute("DROP TABLE extension_chapter_match")
         database.execute("DROP TABLE extension_chapter_snapshot")
         database.execute("DROP TABLE extension_work_link")

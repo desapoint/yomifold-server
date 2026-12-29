@@ -307,3 +307,21 @@ series link, choose Load chapters, then read The Potion of Flight. Advance
 to page two, return to chapters and resume. Both widths opened the same
 series route and resumed on page two. The test opened 39 chapter rows and
 six episode pages. Catalog size is not a fixed acceptance condition.
+
+### Linked episode snapshots and Import folder consent
+
+Only an explicit owner action on an opened linked episode saves a
+partial review snapshot. Keep the original language key and episode
+path. Use a version 8 GUID derived from the signed source identity,
+path and ordered JPEG digest for the release. This is an exact-byte
+revision identifier, never a cross-release reading position mapping.
+Reopening the same bytes is idempotent. Changed bytes need fresh review.
+Keep the canonical chapter match separate from folder consent.
+
+Approval selects a configured managed Import-only folder for this exact linked
+release. Bind the owner, canonical work, signer, package revision, source,
+language, layout and reviewed folder path. No free-form paths, automatic
+folder creation or automatic approval. Revoke stale decisions and check
+for collisions. This milestone stores decisions only. A future publisher
+must recheck consent, current chapter match, local absence, approved
+filesystem identity and no-replace semantics before any file write.

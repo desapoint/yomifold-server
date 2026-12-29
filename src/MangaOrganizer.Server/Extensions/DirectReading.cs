@@ -62,8 +62,8 @@ internal static class DirectReading
 internal sealed partial class NativeExtensionStore
 {
     private sealed record LinkedReading(ExtensionSelection Series, string WorkId);
-    private sealed record OpenChapter(Guid Selection, string Path);
-    private sealed record OpenPages(ExtensionSelection Hit, LinkedReading? Link, byte[][] Images);
+    private sealed record OpenChapter(Guid Selection, string Path, string Title);
+    private sealed record OpenPages(ExtensionSelection Hit, LinkedReading? Link, OpenChapter Episode, byte[][] Images);
     private readonly MemoryCache directPages = new(new MemoryCacheOptions { SizeLimit = 1 });
     private readonly SemaphoreSlim directSlot = new(1, 1);
 
@@ -121,29 +121,29 @@ internal sealed partial class NativeExtensionStore
             }
             Revalidate();
             CheckDirect(hit.Source);
-            string? path = null;
+            OpenChapter? episode = null;
             if (request.Chapter is { } id)
             {
                 if (selections.Get<OpenChapter>(id) is not { } row || row.Selection != request.Selection)
                     throw new NativeExtensionFailure(409, "Refresh the chapter list.");
-                path = row.Path;
+                episode = row;
             }
             var worker = new InstalledSourceWorker(transport, CheckDirect);
-            var output = await worker.ExecuteAsync(hit.Source, hit.RemoteId, path, ct);
+            var output = await worker.ExecuteAsync(hit.Source, hit.RemoteId, episode?.Path, ct);
             Revalidate();
-            if (path == null)
+            if (episode == null)
             {
                 List<DirectRow> rows = [];
                 foreach (var (key, title) in DirectReading.Chapters(hit.RemoteId, output))
                 {
                     var chapter = Guid.NewGuid();
-                    selections.Set(chapter, new OpenChapter(request.Selection, key), new MemoryCacheEntryOptions()
+                    selections.Set(chapter, new OpenChapter(request.Selection, key, title), new MemoryCacheEntryOptions()
                         .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
                     rows.Add(new(chapter, title));
                 }
                 return new(rows, null, null);
             }
-            var pages = DirectReading.Pages(hit.RemoteId, path, output);
+            var pages = DirectReading.Pages(hit.RemoteId, episode.Path, output);
             var images = new byte[pages.Length][];
             var sizes = new DirectSize[pages.Length];
             int remaining = ReviewedPageTransfer.ChapterLimit;
@@ -167,7 +167,7 @@ internal sealed partial class NativeExtensionStore
             CheckDirect(hit.Source);
             var session = Guid.NewGuid();
             directPages.Clear();
-            directPages.Set(session, new OpenPages(hit, link, images), new MemoryCacheEntryOptions()
+            directPages.Set(session, new OpenPages(hit, link, episode, images), new MemoryCacheEntryOptions()
                 .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromHours(1)));
             return new(null, session, sizes);
         }

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import zipfile
 
 from native_extension_repository_smoke import Client
@@ -161,6 +162,54 @@ def preview(client, path):
           "Approved live review persisted exactly one canonical work. Generated hits rejected.")
 
 
+def episode_consent(client, session, linked, folder):
+    def episode(action, status=200, **kwargs):
+        return client.write("/episodes", dict(session=session, action=action, **kwargs), status=status)
+
+    client.request("/api/extensions/episodes", 400, method="POST", payload=dict(session=session, action="save"))
+    fields = ("workId", "package", "sourceId", "remoteId")
+    links = {row["remoteId"]: {field: row[field] for field in fields} for row in linked}
+    def chapters(language):
+        return client.state("/chapters?" + urllib.parse.urlencode(links[language]))
+
+    assert not chapters("en")["feed"]["releases"]
+    root = "/api/library/roots"
+    config = dict(path=str(folder), kind="import", managed=True, allowDeletion=False)
+    saved = client.request(root, 200, method="POST", payload=config, csrf=True)
+    plan = episode("inspect")
+    assert not plan["saved"] and not plan.get("decision")
+    choice, = plan["folders"]
+    assert Path(choice["path"]) == folder
+    key = choice["key"]
+    episode("approve", 409, folder=key)
+    saved_episode = episode("save")
+    assert saved_episode["saved"] and not saved_episode.get("decision")
+    snapshot = chapters("en")
+    assert snapshot["currentPackage"] and not snapshot["canRefresh"]
+    release, = snapshot["feed"]["releases"]
+    assert release["pages"] == 6 and release["language"] == "en"
+    assert uuid.UUID(release["id"]).version == 8 and release["id"] == plan["releaseId"]
+    assert not chapters("fr")["feed"]["releases"]
+    assert episode("save") == saved_episode and snapshot == chapters("en")
+    client.write("/chapters/refresh", links["en"], status=409)
+    episode("approve", 409, folder=str(folder))
+    collision = folder / plan["fileName"]
+    collision.write_bytes(b"preserve")
+    episode("approve", 409, folder=key)
+    assert collision.read_bytes() == b"preserve"
+    collision.unlink()
+    approved = episode("approve", folder=key)
+    assert approved["approvedFolder"] == key and episode("inspect") == approved
+    episode("revoke", 409, expected=str(uuid.uuid4()))
+    assert not episode("revoke", expected=approved["decision"]).get("decision")
+    episode("approve", folder=key)
+    client.request(root + "/" + saved["id"], 200, method="PUT", payload=dict(config, managed=False), csrf=True)
+    revoked = episode("inspect")
+    assert not revoked["folders"] and not revoked.get("decision") and not list(folder.iterdir())
+    print("Linked episode snapshot, explicit folder consent, collision and revocation checks passed.")
+    return release
+
+
 def exercise(client, password, test):
     client.login(password)
     assert not client.state()["enabled"]
@@ -208,6 +257,7 @@ def exercise(client, password, test):
     client.request(session + "/6", 410)
     assert client.request(session + "/0").startswith(bytes([255, 216]))
     assert not client.state("/series")["items"]
+    client.write("/episodes", dict(session=opened["session"], action="save"), status=409)
     review = {"selection": english["selection"], "confirmNew": True,
               "edited": {"title": english["title"], "kind": "manga", "summary": "Owner-reviewed metadata"}}
     created = client.write("/series", review)
@@ -230,11 +280,17 @@ def exercise(client, password, test):
     assert linked_open["sizes"] == opened["sizes"]
     session = "/api/extensions/direct/" + linked_open["session"]
     assert client.request(session + "/0").startswith(bytes([255, 216]))
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:
+        release = episode_consent(client, linked_open["session"], linked, Path(folder))
     if sys.argv[2:] == ["--linked-intake"]:
         # Keep signed-session page bytes off disk except inside the temporary intake rehearsal.
         packet = bytearray.fromhex(identity["packageSha256"])
         packet.extend(uuid.UUID(created["workId"]).bytes)
         packet.extend(uuid.UUID(linked_open["session"]).bytes)
+        packet.extend(uuid.UUID(release["id"]).bytes)
+        path = release["episodePath"].encode("ascii")
+        assert 1 <= len(path) <= 128
+        packet.extend(bytes([len(path)]) + path)
         for index in range(6):
             image = client.request(session + "/" + str(index))
             assert 24 <= len(image) <= 8 * 1024 * 1024
