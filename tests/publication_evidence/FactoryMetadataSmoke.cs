@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 
 internal static class FactoryMetadataSmoke
 {
+#if !STOCK_SEARCH_ONLY
     // Only this host-selected title is approved. Never relay worker headers or URLs.
     internal static async Task Fetch()
     {
@@ -12,6 +13,7 @@ internal static class FactoryMetadataSmoke
         await Console.OpenStandardOutput().WriteAsync(bytes);
     }
 
+#endif
     private static readonly Uri Origin = new("https://api.mangadex.org/");
     private static readonly DiscoverySource English = new(MangaDexDiscovery.Package, MangaDexDiscovery.Signer,
         "2499283573021220255", "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04");
@@ -26,9 +28,11 @@ internal static class FactoryMetadataSmoke
             _ => throw new InvalidDataException()
         }) + "&includedTagsMode=AND&excludedTagsMode=OR");
 
+#if !STOCK_SEARCH_ONLY
     internal static Task<byte[]> Approved(NativeExtensionTransport transport, CancellationToken token)
         => Approved(transport, English, null, token);
 
+#endif
     internal static async Task<byte[]> Approved(NativeExtensionTransport transport, DiscoverySource identity,
         string? status, CancellationToken token)
     {
@@ -43,6 +47,7 @@ internal static class FactoryMetadataSmoke
         return bytes;
     }
 
+#if !STOCK_SEARCH_ONLY
     internal static async Task<byte[]> Read(Stream input, CancellationToken token)
     {
         var buffer = new byte[8193];
@@ -162,6 +167,7 @@ internal static class FactoryMetadataSmoke
         }
     }
 
+#endif
     private static void Validate(byte[] bytes)
     {
         if (bytes.Length is < 1 or > 8192) throw new InvalidDataException("Unexpected metadata size");

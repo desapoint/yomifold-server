@@ -634,3 +634,35 @@ embeds generated replies. A production entry point needs live-only
 dispatch, independent source notices, and an authorized corpus for
 multi-result ordering and pagination. Do not substitute the unfiltered
 Popular or Latest feed for an approved content set.
+
+### Broker-only factory candidate
+
+Keep the signed inventory, loader isolation, digest verification and
+factory identity checks common. Separate the broker-only command and
+its parser from the standalone test dispatcher. The candidate accepts
+only a search and an exact English or French source ID. No caller may
+supply a class, origin or URL. Compile the candidate independently with
+matching sources and without offline factory classes. Keep release
+packaging unchanged pending cross-platform and content qualification.
+
+Reproduce with the pinned verifier inputs from the private-verifier job.
+Use `build.py <jdk> <apksig> search-stage --worker --qualify-search`,
+validate its manifest, and publish the server with Qualification.targets,
+`BrokerOnly=true` and the absolute PrivateApkVerifierDir for search-stage.
+Validate the published manifest again and run
+`tests/stock_package_live.py <server> --broker-only` on disposable data.
+The separate `--qualify-factory` build retains offline regression coverage.
+Neither is uploaded as a release verifier. The Java candidate includes
+FactoryLoader, FactorySearch and BrokerSearch and their matching sources
+in the worker source kit. No new dependency or APK is distributed.
+
+Local non-root Linux x64 Chromium acceptance at 1440 and 390 px installed
+the signed APK after explicit owner approval, searched Ubunchu, reviewed
+one English work, and linked French to it after Ongoing returned zero
+and Completed returned the approved ID. All languages found both linked
+identities and ordinary Library displayed the work. The candidate rejects
+offline commands and unsupported modes. The exact authorized live scope
+contains one work. Live multi-item order and pagination require a query
+known to return multiple authorized works (over 20 for a second page).
+A blanket feed query is outside this scope. Reading and downloads for
+this factory remain disabled.
