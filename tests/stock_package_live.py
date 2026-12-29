@@ -29,7 +29,7 @@ def installed_factory(client, repo, test):
     if hashlib.sha256(apk).hexdigest() != digest:
         raise ValueError("Installed factory revision changed")
     if sys.argv[2:] == ["--preview"]:
-        preview(client)
+        preview(client, path)
         return
     if any(row["identity"]["package"] == package for row in client.state("/sources")["sources"]):
         raise ValueError("Unqualified factory exposed by packaged server")
@@ -37,7 +37,17 @@ def installed_factory(client, repo, test):
         target.write(apk)
 
 
-def preview(client):
+def reject_replacement(client, path, request):
+    original = path.read_bytes()
+    changed = bytes([original[0] ^ 1]) + original[1:]
+    try:
+        path.write_bytes(changed)
+        client.write("/browse", request, status=409)
+    finally:
+        path.write_bytes(original)
+
+
+def preview(client, path):
     rows = client.state("/sources")["sources"]
     sources = {row["language"]: row for row in rows}
     assert len(rows) == 2 and set(sources) == {"en", "fr"}
@@ -49,6 +59,7 @@ def preview(client):
         request = dict(identity=row["identity"], mode="search", query=title, status="ongoing", page=1)
         client.write("/browse", request, status=400)
         request["runIsolated"] = True
+        reject_replacement(client, path, request)
         for field in ("signer", "sourceId", "packageSha256"):
             client.write("/browse", dict(request, identity={**row["identity"], field: "0"*64}), status=409)
         client.write("/browse", dict(request, status="unknown"), status=400)
@@ -135,6 +146,8 @@ def exercise(client, password, test):
         client.write("/browse", dict(request, mode=mode), status=400)
     for field in ("signer", "sourceId", "packageSha256"):
         client.write("/browse", dict(request, identity={**identity, field: "0"*64}), status=409)
+    path = Path(test) / "native-extension-artifacts" / (identity["packageSha256"] + ".apk")
+    reject_replacement(client, path, request)
     result = client.write("/browse", request)
     assert result["status"] == "Success", result["status"]
     assert [(h["remoteId"], h["title"], h["linked"]) for h in result["hits"]] == [
