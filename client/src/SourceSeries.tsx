@@ -7,6 +7,37 @@ import { ActionLink, Button } from './ui';
 type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string; reader?: string; language?: string };
 type SavedPage = { items: SavedLink[]; hasNext: boolean; summary?: string; status?: string };
 
+type IdentityReview = { message: string; language: string; linkedRevision: string; installedRevision?: string };
+function ReviewIdentity({ link }: { link: SavedLink }) {
+  const [report, setReport] = useState<IdentityReview>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  async function inspect() {
+    setBusy(true); setReport(undefined); setError(false);
+    try {
+      const { workId, sourceId, package: pkg, remoteId } = link;
+      const response = await fetch('/api/extensions/link/identity?' +
+        new URLSearchParams({ workId, package: pkg, sourceId, remoteId }), { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      setReport(await response.json());
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+  return <div className="grid gap-2 text-sm">
+    <Button className="justify-self-start" variant="secondary" disabled={busy} onClick={() => void inspect()}>
+      {busy ? 'Checking link…' : 'Review extension identity'}
+    </Button>
+    {error && <p role="alert">Could not check the saved link. Refresh the series and try again.</p>}
+    {report && <div role="status" className="grid gap-1">
+      <strong>{report.message}</strong>
+      <span>Saved language — {report.language}</span>
+      <span>Linked APK SHA-256 — {report.linkedRevision}</span>
+      <span>Installed APK SHA-256 — {report.installedRevision ?? 'Unavailable'}</span>
+      <span>Read-only comparison of saved records. No changes were made.</span>
+    </div>}
+  </div>;
+}
+
 export function SourceSeries({ work }: { work?: string }) {
   const [chosen, choose] = useState(0);
   const [snapshotVersion, refreshSaved] = useState(0);
@@ -69,6 +100,8 @@ export function SourceSeries({ work }: { work?: string }) {
           <dt>Package</dt><dd>{item.package}</dd>
           <dt>Source entry</dt><dd>{item.remoteId}</dd>
         </dl>
+        {item.package === 'eu.kanade.tachiyomi.extension.all.mangadex' &&
+          <ReviewIdentity key={item.workId} link={item} />}
         {!work && <Chapters link={item} />}
       </details>)}
       {(page > 1 || result.hasNext) && <div className="flex gap-2">

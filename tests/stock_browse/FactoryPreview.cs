@@ -8,7 +8,7 @@ internal sealed partial class InstalledSourceWorker
 {
     private static string? FactoryLanguage(DiscoverySource source) =>
         source.Package != MangaDexDiscovery.Package || source.Signer != MangaDexDiscovery.Signer ||
-        source.PackageSha256 != "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04" ? null :
+        source.PackageSha256 != MangaDexDiscovery.Stock169 ? null :
         source.SourceId switch { "2499283573021220255" => "en", "4505830566611664829" => "fr", _ => null };
 
     internal static BrowseOption? FactoryOption(NativeStoredExtension package, NativeExtensionSource source,

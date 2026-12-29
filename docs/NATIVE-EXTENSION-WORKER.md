@@ -733,3 +733,25 @@ Test outages, retry and rollback on packaged Windows and non-root Linux x64
 and ARM64. Keep the production factory excluded until these gates and the
 redistribution, isolation and authorization checks pass. A single English
 metadata query cannot establish these capabilities.
+
+### Review saved adapter associations
+
+In Library, expand Source series and open a saved MangaDex record, or use
+Source information in the linked series. Review extension identity compares
+the owner-selected canonical work, saved package, signer, source ID, remote
+UUID and original revision with local installation records. It reads a single
+SQLite snapshot on demand. It does not fetch metadata, execute an APK, change
+routing, grant trust or persist an approval. Verify the installed bytes again
+before any future execution or transition.
+
+The adapter and stock packages labelled 1.6.9 have different digests.
+Recognize the exact recorded adapter revisions and the independently qualified
+stock digest separately. English and French retain independent source keys.
+An aggregate association stays on the adapter. Never infer a replacement
+from a title or language. Existing canonical redirects resolve at review time.
+The link key already matches the stock identity, so no rewrite is needed.
+Retain original signer and package provenance, covers, metadata, chapter and
+edition mappings and progress. A matching record only establishes identity,
+not operational parity or permission to switch. Recheck the current records
+and artifact at any subsequent approval. Continue to require a separate
+review for refreshed chapter mappings on a different revision.
