@@ -83,6 +83,14 @@ internal sealed class StockSearchPage
         if (body.Length <= limit || body.Length > split + limit) throw new InvalidDataException();
         byte[] payload = body.ToArray();
         var page = Validate(payload, 1, true);
+        WriteFrames(payload, output);
+        return page;
+    }
+
+    private static void WriteFrames(byte[] payload, Stream output)
+    {
+        const int limit = 8192, split = limit - SHA256.HashSizeInBytes;
+        if (payload.Length <= limit || payload.Length > split + limit) throw new InvalidDataException();
         Span<byte> size = stackalloc byte[4];
         BinaryPrimitives.WriteInt32BigEndian(size, limit);
         output.Write(size);
@@ -91,10 +99,58 @@ internal sealed class StockSearchPage
         BinaryPrimitives.WriteInt32BigEndian(size, payload.Length - split);
         output.Write(size);
         output.Write(payload.AsSpan(split));
-        return page;
     }
 
-    private static StockSearchPage Validate(ReadOnlyMemory<byte> body, int number, bool ongoing)
+    // Only the two explicitly approved search offsets. No detail, artwork or link data.
+    internal static StockSearchPage Project(ReadOnlyMemory<byte> body, int number, Stream output)
+    {
+        if (body.Length is < 1 or > 131072) throw new InvalidDataException();
+        var original = Validate(body, number, true, true);
+        var root = System.Text.Json.Nodes.JsonNode.Parse(body.Span, documentOptions:
+            new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false })!;
+        var rows = root["data"]!.AsArray();
+        for (int index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index]!;
+            var attributes = row["attributes"]!;
+            // Keep the original primary title map. The signed parser chooses the title.
+            foreach (var field in new[] { "description", "links" })
+                attributes[field] = new System.Text.Json.Nodes.JsonObject();
+            foreach (var field in new[] { "tags", "altTitles", "availableTranslatedLanguages" })
+                attributes[field] = new System.Text.Json.Nodes.JsonArray();
+            row["relationships"] = new System.Text.Json.Nodes.JsonArray();
+        }
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(root, new JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        });
+        if (bytes.Length > 16352) throw new InvalidDataException("Search projection exceeds paired budget");
+        original.Accept(Validate(bytes, number, true, true).transcript);
+        if (bytes.Length <= 8192)
+        {
+            int end = bytes.Length;
+            Array.Resize(ref bytes, 8193);
+            bytes.AsSpan(end).Fill(32);
+        }
+        WriteFrames(bytes, output);
+        return original;
+    }
+
+    private static string PrimaryTitle(JsonElement titles)
+    {
+        // Prefer English, otherwise the first populated primary localization in source order.
+        string? first = null, english = null;
+        foreach (var property in titles.EnumerateObject())
+        {
+            var text = property.Value.GetString();
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            first ??= text;
+            if (property.NameEquals("en")) english = text;
+        }
+        return english ?? first ?? throw new InvalidDataException("Missing primary title");
+    }
+
+    private static StockSearchPage Validate(ReadOnlyMemory<byte> body, int number, bool ongoing, bool paging = false)
     {
         if (number is < 1 or > 2) throw new InvalidDataException();
         using var data = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false });
@@ -104,7 +160,7 @@ internal sealed class StockSearchPage
         var rows = root.GetProperty("data");
         if (root.GetProperty("result").GetString() != "ok" || root.GetProperty("response").GetString() != "collection" ||
             root.GetProperty("limit").GetInt32() != 20 || root.GetProperty("offset").GetInt32() != offset ||
-            total <= offset || total > 40 || rows.GetArrayLength() != Math.Min(total - offset, 20))
+            total <= offset || (paging ? total <= 20 : total > 40) || rows.GetArrayLength() != Math.Min(total - offset, 20))
             throw new InvalidDataException("Unexpected stock page boundary");
 
         var seen = new HashSet<Guid>();
@@ -113,7 +169,8 @@ internal sealed class StockSearchPage
         {
             var id = row.GetProperty("id").GetString();
             var attributes = row.GetProperty("attributes");
-            string? title = attributes.GetProperty("title").GetProperty("en").GetString();
+            var primary = attributes.GetProperty("title");
+            string? title = paging ? PrimaryTitle(primary) : primary.GetProperty("en").GetString();
             if (row.GetProperty("type").GetString() != "manga" ||
                 !Guid.TryParseExact(id, "D", out var key) || key == Guid.Empty || id != key.ToString("D") || !seen.Add(key) ||
                 attributes.GetProperty("contentRating").GetString() != "safe" ||

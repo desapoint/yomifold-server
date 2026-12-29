@@ -16,7 +16,7 @@ const DirectChapters = lazy(() => import('./DirectChapters'));
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
-  name: string; language: string; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
+  name: string; language: string; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
 type Hit = { reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
@@ -92,7 +92,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     requestAnimationFrame(() => opener.current?.focus());
   }
   const [notice, setNotice] = useState('');
-  const pageSize = usePageSize();
+  const libraryPageSize = usePageSize();
   const cursors = useRef(new Map<BrowseOption, Cursor>());
   const [last, setLast] = useState({ mode: 'popular' as Mode, page: 1, text: '' });
   const active = useRef<AbortController | null>(null);
@@ -101,7 +101,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     active.current?.abort();
     cursors.current.clear();
     setRows([]);
-  }, [pageSize]);
+  }, [libraryPageSize]);
   const key = (s: BrowseOption) => JSON.stringify([s.identity.package, s.identity.signer, s.identity.packageSha256]);
   const packages = Array.from(new Map(sources.map(s => [key(s), s.name])));
   const group = sources.filter(s => pkg === '*' || key(s) === pkg);
@@ -140,6 +140,8 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
   async function fill(source: BrowseOption, page: number, signal: AbortSignal) {
     const cursor = cursors.current.get(source);
     if (!cursor || signal.aborted) return;
+    const bounded = source.preview && source.twoPagePreview;
+    const pageSize = bounded ? 20 : libraryPageSize;
     const end = page * pageSize;
     const start = end - pageSize;
     if (start < cursor.offset) {
@@ -183,7 +185,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         cursor.hits.push(hit);
       }
       cursor.next++;
-      cursor.more = batch.hasNext && cursor.next <= 10000;
+      cursor.more = batch.hasNext && cursor.next <= (bounded ? 2 : 10000);
     }
     update(false);
   }
@@ -269,14 +271,14 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         ? <span role="status">Source unavailable</span> : <>
           {!page.hits.length && !paused && <CatalogMessage>No results</CatalogMessage>}
           {grid ? <SeriesGrid coverColumns={columns}>
-            {page.hits.map(hit => <li key={hit.selection} className="min-w-0">
+            {page.hits.map(hit => <li key={hit.remoteId} className="min-w-0">
               <button type="button" aria-label={'View series ' + hit.title} onClick={e => open(e.currentTarget, hit, source)}
                 className={coverCardStyle + ' w-full cursor-pointer text-start'}>
                 <CoverCard cover={<Artwork hit={hit} />} title={hit.title} summary={summary(hit, source)} />
               </button>
             </li>)}
           </SeriesGrid> : <SeriesList>
-            {page.hits.map(hit => <CatalogRow key={hit.selection} title={hit.title} summary={summary(hit, source)}
+            {page.hits.map(hit => <CatalogRow key={hit.remoteId} title={hit.title} summary={summary(hit, source)}
               cover={<div className="w-10"><Artwork hit={hit} /></div>} onOpen={e => open(e.currentTarget, hit, source)} />)}
           </SeriesList>}
           {selected && (last.page > 1 || page.hasNext) && <nav className="flex items-center justify-end gap-1" aria-label="Series pages">

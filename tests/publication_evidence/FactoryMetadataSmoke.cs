@@ -59,8 +59,8 @@ internal static class FactoryMetadataSmoke
             .Replace("offset=0", number == 1 ? "offset=0" : "offset=20"));
     }
 
-    internal static async Task Paging(NativeExtensionTransport transport,
-        DiscoverySource source, int number, CancellationToken token)
+    internal static async Task<StockSearchPage> Paging(NativeExtensionTransport transport,
+        DiscoverySource source, int number, Stream output, CancellationToken token)
     {
         if (source != English) throw new InvalidDataException();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -68,7 +68,10 @@ internal static class FactoryMetadataSmoke
         using var broker = new DiscoveryRequestBroker(transport, source, Origin, [PagingPlan(number)], budget.Token);
         var body = await broker.ReadAsync(source, 0);
         Console.Error.WriteLine($"Stock metadata page {number}: {body.Length} bytes");
+        var result = StockSearchPage.Project(body, number, output);
+        Console.Error.WriteLine($"Stock paired payload {number}: {output.Length - 40} bytes");
         Audit(body, number);
+        return result;
     }
 #endif
 
@@ -145,6 +148,42 @@ internal static class FactoryMetadataSmoke
             catch (Exception error) when (error is JsonException or InvalidDataException) { continue; }
             throw new Exception("Accepted an invalid factory response");
         }
+    }
+
+    internal static void ProjectionControls()
+    {
+        var expected = new HashSet<string>();
+        for (int page = 1; page <= 2; page++)
+        {
+            var rows = Enumerable.Range((page - 1) * 20, 20).Select(i => new
+            {
+                type = "manga", id = Guid.NewGuid().ToString("D"),
+                attributes = new
+                {
+                    title = new Dictionary<string, string> { [i % 5 == 0 ? "ja" : "en"] = $"本 {i}" },
+                    status = "ongoing", contentRating = "safe", description = new { en = new string('x', 2400) }
+                }
+            }).ToArray();
+            string json = JsonSerializer.Serialize(new { result = "ok", response = "collection", limit = 20,
+                offset = (page - 1) * 20, total = 176, data = rows });
+            using var output = new MemoryStream();
+            var result = StockSearchPage.Project(System.Text.Encoding.UTF8.GetBytes(json), page, output);
+            var transcript = "\u0001" + string.Concat(rows.Select(row => "/manga/" + row.id + "\t" +
+                Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(row.attributes.title.Values.Single())) + "\t1\t")) + "factory=62";
+            var accepted = result.Accept(transcript);
+            if (output.Length > 16392 || !accepted.HasNext || accepted.Items.Count != 20 ||
+                accepted.Items.Any(item => !expected.Add(item.RemoteId))) throw new InvalidDataException();
+            foreach (var bad in new[] { json.Replace("safe", "unknown"), json.Replace(rows[0].id, rows[1].id),
+                json.Replace("ongoing", "completed"), json.Replace("\"total\":176", "\"total\":19"),
+                json.Replace("manga", "invalid"), json.PadRight(131073) })
+            {
+                using var rejected = new MemoryStream();
+                try { StockSearchPage.Project(System.Text.Encoding.UTF8.GetBytes(bad), page, rejected); }
+                catch (InvalidDataException) when (rejected.Length == 0) { continue; }
+                throw new Exception("Invalid paging input reached worker");
+            }
+        }
+        Console.WriteLine("40 ordered generated IDs, localized titles and paired frame guards passed.");
     }
 
     private static void PageControls()

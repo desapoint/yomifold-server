@@ -1,5 +1,11 @@
 using MangaOrganizer.Server;
 
+if (args is [] or ["--projection"])
+{
+    FactoryMetadataSmoke.ProjectionControls();
+    if (args.Length != 0) return;
+}
+
 if (args is ["--appcontainer-probe", var probeRoot] && OperatingSystem.IsWindows())
 {
     AppContainerSmoke.Run(probeRoot).GetAwaiter().GetResult();
