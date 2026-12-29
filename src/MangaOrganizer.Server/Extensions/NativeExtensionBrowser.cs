@@ -42,6 +42,10 @@ internal sealed partial class NativeExtensionStore
                 continue;
             }
 #endif
+#if STOCK_PAGING_AUDIT
+            // The restricted profile must never fall back to a network adapter.
+            if (package.PackageName == MangaDexDiscovery.Package) continue;
+#endif
             if (discovery.BuiltIn && !MangaDexDiscovery.Matches(package, source)) continue;
             if (discovery.Resolve(key) is { } modes)
                 yield return new(key, source.Name, source.Language, modes, discovery.BuiltIn && modes.Filters ? MangaDexDiscovery.StatusOptions : null,
@@ -78,6 +82,11 @@ internal sealed partial class NativeExtensionStore
             throw new NativeExtensionFailure(400, "Approve isolated execution for this revision.");
         if (option.Isolated && InstalledSourceWorker.Qualified(option.Identity) && (request.Page != 1 || request.Mode != "popular"))
             throw new NativeExtensionFailure(400, "Choose Popular and approve isolated execution for this revision.");
+#if STOCK_PAGING_AUDIT
+        if (option.TwoPagePreview && (request.Mode != "search" || request.Page is not (1 or 2) ||
+            request.Query != "School" || request.Status != "ongoing"))
+            throw new NativeExtensionFailure(400, "Outside approved search scope.");
+#endif
         var mode = request.Mode switch {
             "popular" => DiscoveryMode.Popular, "latest" => DiscoveryMode.Latest, "search" => DiscoveryMode.Search,
             _ => throw new NativeExtensionFailure(400, "Invalid discovery mode.")

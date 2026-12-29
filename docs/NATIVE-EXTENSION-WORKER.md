@@ -703,3 +703,33 @@ the worker order for both pages. Previous and Next reused the results.
 This establishes order against those two responses only, not a stable
 snapshot of the provider or support for other operations. The offline
 check_paging.py checker covers the broker log alone.
+
+### Transition from the temporary adapter
+
+The paging candidate advertises only English source 2499283573021220255
+and its single approved ongoing filter. It must not advertise a French
+factory or silently fall back to the built-in aggregate. Reject a different
+query, language identity, status or page before launching a worker. The
+two-page profile requires two complete 20-record batches. Reject a repeated
+ID before adding any records from that batch. Keep the failed offset for
+explicit Retry source. Normal Library page size and other providers retain
+their existing behavior.
+
+Run tests/stock_browse/verify_paging.cjs by passing an authenticated Playwright
+page on a disposable loopback paging candidate after verified installation.
+It supplies an overlapping second batch locally, then verifies explicit retry,
+rendered source order at 1440 and 390 pixels and cached back/forward navigation.
+Only the approved School ongoing metadata requests may reach the live broker.
+
+Production still routes the pinned 1.6.8 and 1.6.9 English, French and aggregate
+identities through the temporary adapter. Before switching, qualify equivalent
+source selection, translation semantics, supported filters and ordering, more
+than two pages, Popular and Latest, and correct capability reporting for
+unsupported revisions. Verify details and covers separately from reduced search
+rows. Exercise reviewed linking and chapter availability against an upgraded
+database with the original package, signer, source and remote IDs, retaining
+canonical works, manual artwork and existing release-specific progress.
+Test outages, retry and rollback on packaged Windows and non-root Linux x64
+and ARM64. Keep the production factory excluded until these gates and the
+redistribution, isolation and authorization checks pass. A single English
+metadata query cannot establish these capabilities.
