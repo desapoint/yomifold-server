@@ -10,7 +10,7 @@ internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
     string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false);
-internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null);
+internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
 internal sealed record ReviewRequest(Guid Selection, string? Query, bool Automatic = false);
 internal sealed record RetainedHit(ExtensionSelection Selection, string Title, SourceMetadata? Metadata = null);
@@ -119,7 +119,7 @@ internal sealed partial class NativeExtensionStore
             while (reader.Read()) linked.Add(reader.GetString(0));
             foreach (var item in result.Page.Items)
             {
-                if (option.Preview)
+                if (option.Preview && !item.VerifiedLive)
                 {
                     hits.Add(new(Guid.Empty, item.Title, item.RemoteId, linked.Contains(item.RemoteId), null));
                     continue;
@@ -129,7 +129,7 @@ internal sealed partial class NativeExtensionStore
                 selections.Set(id, new RetainedHit(result.SelectItem(item.RemoteId)!, item.Title, discovery.BuiltIn ? item.Metadata : null), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
                 hits.Add(new(id, item.Title, item.RemoteId, linked.Contains(item.RemoteId),
-                    discovery.BuiltIn ? item.Metadata : null, option.ResultLanguages?.Contains(item.RemoteId) == true ? item.RemoteId : null));
+                    discovery.BuiltIn ? item.Metadata : null, option.ResultLanguages?.Contains(item.RemoteId) == true ? item.RemoteId : null, Reviewable: true));
             }
         }
         return new(result.Status.ToString(), result.Page?.HasNext == true, hits);

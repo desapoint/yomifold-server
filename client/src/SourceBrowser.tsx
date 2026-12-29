@@ -18,7 +18,7 @@ export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
   name: string; language: string; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
-type Hit = { language?: string; selection: string; title: string; remoteId: string; linked: boolean;
+type Hit = { reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
 type Page = { status: string; hasNext: boolean; hits: Hit[] };
 type Row = { source: BrowseOption; page?: Page; busy?: boolean; paused?: boolean; failed?: boolean };
@@ -312,7 +312,7 @@ function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseO
     <SeriesHero title={hit.title} section={source.name + ' / ' + (hit.language ?? source.language)}
       cover={<div className="w-24 sm:w-37"><Artwork hit={hit} /></div>}>
       <span className="text-sm text-muted">{[info?.year, info?.status, info?.originalLanguage].filter(Boolean).join(' / ')}</span>
-      {source.preview ? <strong>Qualification preview only</strong>
+      {source.preview && !hit.reviewable ? <strong>Qualification preview only</strong>
         : hit.linked ? <strong className="text-positive">Linked to library</strong>
         : <div className="action-row"><Button icon={Link2} onClick={review}>Link to library</Button></div>}
     </SeriesHero>

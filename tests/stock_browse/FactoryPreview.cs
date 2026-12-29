@@ -4,7 +4,7 @@ using System.Text;
 
 namespace MangaOrganizer.Server;
 
-// Test assembly only. This profile never creates a retained Library selection.
+// Test assembly only. Only an approved live result is eligible for Library review.
 internal sealed partial class InstalledSourceWorker
 {
     private static string? FactoryLanguage(DiscoverySource source) =>
@@ -56,11 +56,21 @@ internal sealed partial class InstalledSourceWorker
             }
             Append(apk);
             StockSearchPage? search = null;
+            SourceMetadata? approvedMetadata = null;
             string[] args;
             if (operation == 4)
             {
                 var approved = await FactoryMetadataSmoke.Approved(transport, token);
                 search = StockSearchPage.Bind(approved, query.Page, false);
+                using var document = System.Text.Json.JsonDocument.Parse(approved);
+                var attributes = document.RootElement.GetProperty("data")[0].GetProperty("attributes");
+                var status = attributes.GetProperty("status").GetString();
+                var languageCode = attributes.GetProperty("originalLanguage").GetString();
+                int year = attributes.GetProperty("year").GetInt32();
+                if (status is not ("ongoing" or "completed" or "hiatus" or "cancelled") ||
+                    year is < 1000 or > 2100 || languageCode is not { Length: 2 } ||
+                    !languageCode.All(char.IsAsciiLetterLower)) throw new InvalidDataException();
+                approvedMetadata = new(null, status, year, languageCode, null);
                 Append(approved);
                 args = ["FactoryProbe", "preview", "approved-search"];
             }
@@ -91,7 +101,15 @@ internal sealed partial class InstalledSourceWorker
             var result = await Launch(frame, token, args);
             token.ThrowIfCancellationRequested();
             _ = artifact(source);
-            if (search != null) return search.Accept(result);
+            if (search != null)
+            {
+                var accepted = search.Accept(result);
+                if (approvedMetadata == null) return accepted;
+                if (operation != 4 || accepted.HasNext || accepted.Items.Count != 1)
+                    throw new InvalidDataException();
+                var live = accepted.Items[0] with { VerifiedLive = true, Metadata = approvedMetadata };
+                return new([live], false);
+            }
             var prefix = operation == 1 ? "\u0001\u0002/manga/" : "\u0001/manga/";
             if (result.Length > 600 || !result.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidDataException();
             string[] fields = result[prefix.Length..].Split('\t');
