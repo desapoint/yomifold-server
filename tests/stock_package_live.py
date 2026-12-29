@@ -45,7 +45,8 @@ def preview(client):
         row = sources[language]
         assert row["preview"] and row["isolated"] and row["executionNotice"] and not row["directReading"]
         assert row["identity"]["sourceId"] == expected_id and row["statusOptions"] == ["ongoing", "completed"]
-        request = dict(identity=row["identity"], mode="search", query="Yomifold", status="ongoing", page=1)
+        title = "Yomifold" if language == "en" else "Yomifold caf\u00e9 & tea + 1"
+        request = dict(identity=row["identity"], mode="search", query=title, status="ongoing", page=1)
         client.write("/browse", request, status=400)
         request["runIsolated"] = True
         for field in ("signer", "sourceId", "packageSha256"):

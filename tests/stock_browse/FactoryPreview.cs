@@ -21,6 +21,16 @@ internal sealed partial class InstalledSourceWorker
             ExecutionNotice: "Allow isolated MangaDex 1.6.9 qualification. Only Ubunchu searches (English or French, default or completed) contact api.mangadex.org. Popular, Latest and Yomifold ongoing searches use generated records.")
         : null;
 
+    private static async Task<byte[]> Fixture(string name, CancellationToken token)
+    {
+        using var data = typeof(InstalledSourceWorker).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidDataException();
+        if (data.Length is < 1 or > 16392) throw new InvalidDataException();
+        var bytes = new byte[data.Length];
+        await data.ReadExactlyAsync(bytes, token);
+        return bytes;
+    }
+
     private async Task<DiscoveryPage> FactoryPage(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
     {
         string language = FactoryLanguage(source) ?? throw new InvalidDataException();
@@ -28,7 +38,7 @@ internal sealed partial class InstalledSourceWorker
         {
             (DiscoveryMode.Popular, "", 1, null) => 0,
             (DiscoveryMode.Latest, "", 1, null) => 1,
-            (DiscoveryMode.Search, "Yomifold", 1 or 2, "ongoing") => query.Page + 1,
+            (DiscoveryMode.Search, "Yomifold" or "Yomifold café & tea + 1", 1 or 2, "ongoing") => query.Page + 1,
             (DiscoveryMode.Search, "Ubunchu", 1, null or "completed") => 4,
             _ => throw new InvalidDataException()
         };
@@ -59,12 +69,37 @@ internal sealed partial class InstalledSourceWorker
             SourceMetadata? approvedMetadata = null;
             DiscoveryReplySlot? slot = null;
             string[] args;
-            if (operation == 4)
+            if (query.Mode == DiscoveryMode.Search)
             {
+                bool generated = operation is 2 or 3;
                 bool completed = query.Filters?.GetValueOrDefault("status") == "completed";
-                slot = new DiscoveryReplySlot(source, FactoryMetadataSmoke.Plan(completed), async ct =>
+                StockSearchCommand.Write(frame, query, uploadedAscending: generated, paired: operation == 2);
+                // The generated plan only authenticates the request against a fixture.
+                // The network callback below accepts the independently pinned live plan only.
+                var target = generated
+                    ? new Uri("https://api.mangadex.org/manga?limit=20&offset=" + (query.Page == 1 ? "0" : "20") +
+                        "&includes%5B%5D=cover_art&title=" + Uri.EscapeDataString(query.Text) +
+                        "&contentRating%5B%5D=safe&status%5B%5D=ongoing&order%5BlatestUploadedChapter%5D=asc" +
+                        "&includedTagsMode=AND&excludedTagsMode=OR")
+                    : FactoryMetadataSmoke.Plan(completed);
+                slot = new DiscoveryReplySlot(source, target, async ct =>
                 {
                     _ = artifact(source);
+                    if (generated)
+                    {
+                        var bytes = await Fixture(operation == 2 ? "factory-preview-full.bin" : $"factory-{language}-3.bin", ct);
+                        if (operation == 2)
+                        {
+                            using var packetStream = new MemoryStream();
+                            search = StockSearchPage.WritePairedPreview(bytes, packetStream);
+                            return packetStream.ToArray();
+                        }
+                        if (bytes.Length < 5 || BinaryPrimitives.ReadInt32BigEndian(bytes) != bytes.Length - 4)
+                            throw new InvalidDataException();
+                        search = StockSearchPage.Bind(bytes.AsMemory(4), query.Page, true);
+                        return bytes;
+                    }
+                    if (operation != 4 || query.Text != "Ubunchu") throw new InvalidDataException();
                     var approved = await FactoryMetadataSmoke.Approved(transport, source, completed, ct);
                     search = StockSearchPage.Bind(approved, query.Page, false);
                     using var document = System.Text.Json.JsonDocument.Parse(approved);
@@ -82,34 +117,18 @@ internal sealed partial class InstalledSourceWorker
                     approved.CopyTo(packet, 4);
                     return packet;
                 });
-                args = ["FactoryProbe", "preview", "approved-search", source.SourceId, completed ? "completed" : "default"];
+                args = ["FactoryProbe", "preview", "search", source.SourceId];
             }
             else
             {
-                using var data = typeof(InstalledSourceWorker).Assembly.GetManifestResourceStream(
-                    operation == 2 ? "factory-preview-full.bin" : $"factory-{language}-{operation}.bin") ?? throw new InvalidDataException();
-                if (data.Length is < 1 or > 16392) throw new InvalidDataException();
-                if (operation >= 2)
-                {
-                    var bytes = new byte[data.Length];
-                    await data.ReadExactlyAsync(bytes, token);
-                    if (operation == 2) search = StockSearchPage.WritePairedPreview(bytes, frame);
-                    else
-                    {
-                        if (bytes.Length < 5 || BinaryPrimitives.ReadInt32BigEndian(bytes) != bytes.Length - 4)
-                            throw new InvalidDataException();
-                        search = StockSearchPage.Bind(bytes.AsMemory(4), query.Page, true);
-                        frame.Write(bytes);
-                    }
-                }
-                else await data.CopyToAsync(frame, token);
+                frame.Write(await Fixture($"factory-{language}-{operation}.bin", token));
                 args = ["FactoryProbe", "preview", "operation", source.SourceId,
-                    operation switch { 0 => "popular", 1 => "latest", _ => "ongoing" }, query.Page == 1 ? "1" : "2"];
+                    operation == 0 ? "popular" : "latest", "1"];
             }
             frame.Position = 0;
             _ = artifact(source);
             var result = await LaunchWorker(frame, token, args, slot);
-            if (operation == 4 && search == null) throw new InvalidDataException();
+            if (slot != null && search == null) throw new InvalidDataException();
             token.ThrowIfCancellationRequested();
             _ = artifact(source);
             if (search != null)

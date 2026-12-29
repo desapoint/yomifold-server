@@ -57,15 +57,25 @@ def preview_page():
 
 def reject_bad_pages(run, apk_frame):
     page = preview_page()
+    source = "2499283573021220255"
+    args = ["FactoryProbe", "preview", "search", source]
+    command = struct.pack(">BBBBBH", 1, 1, 1, 1, 1, 8) + b"Yomifold"
+    url = ("https://api.mangadex.org/manga?limit=20&offset=0&includes%5B%5D=cover_art&title=Yomifold"
+           "&contentRating%5B%5D=safe&status%5B%5D=ongoing&order%5BlatestUploadedChapter%5D=asc"
+           "&includedTagsMode=AND&excludedTagsMode=OR")
+    ack = b"\2\0" + hashlib.sha256(f"GET\n{source}\n{url}".encode()).digest() + b"\1"
+    for bad in (b"\2" + command[1:], command[:5] + b"\1\1", command[:-1] + b"\xff", command[:-1]):
+        result = run(args, apk_frame + bad)
+        if not result.returncode or result.stdout:
+            raise ValueError("Invalid command reached broker")
     head = frame(hashlib.sha256(page).digest() + page[:8160])
     tail = frame(page[8160:])
     for bad, reason in ((head + tail[:-1], b"Incomplete reply"),
                         (head + tail + b"x", b"Trailing page data"),
                         (head + struct.pack(">I", 8193), b"Invalid continuation size"),
                         (head + frame(page[8160:][::-1]), b"Page digest mismatch")):
-        result = run(["FactoryProbe", "preview", "operation", "2499283573021220255", "ongoing", "1"],
-                     apk_frame + bad)
-        if not result.returncode or reason not in result.stderr or result.stdout != b"\1":
+        result = run(args, apk_frame + command + bad)
+        if not result.returncode or reason not in result.stderr or result.stdout != ack:
             raise ValueError("Unexpected paired response", reason, result.stderr[:400])
 
 
