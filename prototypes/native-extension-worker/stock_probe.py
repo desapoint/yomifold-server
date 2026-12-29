@@ -151,6 +151,9 @@ def main():
                         "-cp", os.pathsep.join([str(stage / "api"), str(stage / "*")]),
                         "-d", stage / "api", HERE / "factory/FactoryCheck.java"], check=True)
         (args.inputs / "factory.bin").write_bytes(replies())
+        for language in ("en", "fr"):
+            for index in range(4):
+                (args.inputs / f"factory-{language}-{index}.bin").write_bytes(replies(language, index))
         # WindowsVerifier owns AppContainer process creation and pipe bounds.
         # Supply a fixed offline transcript and require the exact slot acknowledgments.
         (args.inputs / "replies.bin").write_bytes(b"".join(struct.pack(">I", len(r)) + r for r in REPLIES))

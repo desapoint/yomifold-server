@@ -433,6 +433,23 @@ request exactly one slot and return the expected title, path and terminal
 page. Popular, Latest and sorted pagination still use generated records.
 This test does not authorize general live queries or distribute the APK.
 
+The development probe accepts individual host-selected operations on the exact signed factory.
+Bind each operation to the requested source ID and language, limit pages,
+validate filter type and sort bounds, and preserve the APK's ordered IDs and
+next-page decision. Exercise English and French with generated records only.
+The approved live search remains a separate fixed host policy.
+
+Linux x64 local qualification used the owner-installed revision above.
+The isolated factory passed Popular and Latest page one and two search
+pages with Status / Ongoing and Chapter uploaded at ascending in both
+languages using generated replies. Search sends offsets 0 and 20. Check
+one reply slot for Popular and search, two for Latest, and distinct result
+IDs with the next-page flag true then false for search. Reject unsupported
+IDs, modes and pages before consuming replies. The installed-package test
+also runs the generated French second page after the live English check.
+These small records do not establish full-page response sizes, arbitrary
+filter combinations, or permission to retrieve live feeds.
+
 Keep the temporary metadata route until the shared broker can validate
 user-selected operations, language, filters, page and ordering, return
 bounded progressive results, and preserve existing canonical links and

@@ -194,6 +194,25 @@ internal static class SourceWorkerSmoke
         }
     }
 
+    private static async Task CheckOperation(Func<byte[], string[], Task<string>> run,
+        byte[] apk, string language, int index)
+    {
+        string source = language == "en" ? "2499283573021220255" : "4505830566611664829";
+        string mode = index switch { 0 => "popular", 1 => "latest", _ => "ongoing" };
+        string page = index == 3 ? "2" : "1";
+        var replies = await File.ReadAllBytesAsync($"stock-inputs/factory-{language}-{index}.bin");
+        if (replies.Length is < 1 or > 16392) throw new InvalidDataException();
+        var frame = new byte[4 + apk.Length + replies.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(frame, apk.Length);
+        apk.CopyTo(frame, 4);
+        replies.CopyTo(frame, 4 + apk.Length);
+        string ack = index == 1 ? "\u0001\u0002" : "\u0001";
+        string key = index == 3 ? "22222222-2222-4222-8222-222222222222" : "11111111-1111-4111-8111-111111111111";
+        string next = index == 2 ? "true" : "false";
+        if (await run(frame, ["FactoryProbe", "operation", source, mode, page]) != $"{ack}/manga/{key}:{next}:factory=62")
+            throw new InvalidDataException($"Incorrect {language} {mode} page {page}");
+    }
+
     private static async Task CheckFactory(Func<byte[], string[], Task<string>> run, byte[]? metadata = null)
     {
         const string signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
@@ -217,6 +236,7 @@ internal static class SourceWorkerSmoke
             }
             if (await run(message.ToArray(), ["FactoryProbe", "approved-search"]) != "\u0001factory=62")
                 throw new InvalidDataException("Unexpected live search result");
+            await CheckOperation(run, apk, "fr", 3);
             Console.WriteLine("Installed signed factory returned the approved work in English.");
             return;
         }
@@ -228,6 +248,9 @@ internal static class SourceWorkerSmoke
         replies.CopyTo(frame, 4 + apk.Length);
         if (await run(frame, ["FactoryProbe"]) != "\u0001\u0002\u0003\u0004\u0005factory=62")
             throw new InvalidDataException("Unexpected factory response");
+        foreach (string language in new[] { "en", "fr" })
+            for (var index = 0; index < 4; index++)
+                await CheckOperation(run, apk, language, index);
         Console.WriteLine("Signed stock factory passed offline Popular, Latest, search and sorted page checks.");
     }
 

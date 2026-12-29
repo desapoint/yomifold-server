@@ -29,7 +29,12 @@ public final class FactoryProbe {
 
     public static void main(String[] args) throws Exception {
         boolean live = Arrays.equals(args, new String[]{"approved-search"});
-        if (!live && args.length != 0) throw new IllegalArgumentException();
+        boolean single = args.length == 4 && args[0].equals("operation");
+        if (!live && !single && args.length != 0) throw new IllegalArgumentException();
+        long requested = single ? Long.parseLong(args[1]) : 2499283573021220255L;
+        if (requested != 2499283573021220255L && requested != 4505830566611664829L)
+            throw new IllegalArgumentException("Unsupported source");
+        String language = requested == 2499283573021220255L ? "en" : "fr";
         var loader = new StockProbe();
         var sourceLoader = new StockProbe();
         sourceLoader.dependencies.put("fixture.FactoryCheck", Files.readAllBytes(Path.of("api/fixture/FactoryCheck.class")));
@@ -65,7 +70,8 @@ public final class FactoryProbe {
                 throw new SecurityException();
         if (classes.size() != 186) throw new SecurityException();
         var check = sourceLoader.loadClass("fixture.FactoryCheck");
-        check.getMethod("start", InputStream.class, boolean.class).invoke(null, input, live);
+        check.getMethod("start", InputStream.class, boolean.class, String.class, String.class, String.class)
+                .invoke(null, input, live, language, single ? args[2] : "", single ? args[3] : "");
         var factory = sourceLoader.loadClass("eu.kanade.tachiyomi.source.SourceFactory");
         var type = Class.forName("keiyoushi.source.Generated", false, sourceLoader);
         if (!factory.isAssignableFrom(type)) throw new SecurityException();
@@ -93,7 +99,8 @@ public final class FactoryProbe {
                 }
                 if (!types.equals(Map.of("CheckBox", 1, "Group", 9, "Select", 1, "Sort", 1, "Text", 1)))
                     throw new SecurityException();
-                if ("en".equals(lang)) check.getMethod(live ? "approvedSearch" : "offline", Object.class).invoke(null, item);
+                if (id == requested)
+                    check.getMethod(live ? "approvedSearch" : "offline", Object.class).invoke(null, item);
             }
         }
         if (ids.size() != 62 || !ids.containsAll(List.of(6404943692147160087L, 2499283573021220255L, 4505830566611664829L)))
