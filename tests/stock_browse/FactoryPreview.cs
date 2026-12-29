@@ -18,10 +18,12 @@ internal sealed partial class InstalledSourceWorker
         PrivateApkTool.Available && SupportedUser() && File.Exists(Path.Combine(PrivateApkTool.Root, "FactorySearch.class")) &&
 #if STOCK_SEARCH_ONLY
         !File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class"))
-        ? new(key, source.Name, language, new(false, false, true, true), ["ongoing", "completed"], Isolated: true, Preview: true,
 #if STOCK_PAGING_AUDIT
+        && language == "en"
+        ? new(key, source.Name, language, new(false, false, true, true), ["ongoing"], Isolated: true, Preview: true,
             TwoPagePreview: true, ExecutionNotice: "Allow isolated MangaDex 1.6.9 metadata audit via api.mangadex.org. English School ongoing, first two pages in ascending chapter upload order. Read-only results. No Library changes.")
 #else
+        ? new(key, source.Name, language, new(false, false, true, true), ["ongoing", "completed"], Isolated: true, Preview: true,
             ExecutionNotice: "Allow isolated MangaDex 1.6.9 search for Ubunchu via api.mangadex.org. English and French only. Ongoing uses ascending chapter upload order.")
 #endif
 #else

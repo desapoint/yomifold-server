@@ -58,12 +58,19 @@ def installed_factory(client, repo, test):
     if sys.argv[2:] == ["--paging"]:
         rows = client.state("/sources")["sources"]
         source, = [row for row in rows if row["language"] == "en" and row["identity"]["package"] == package]
+        assert [r for r in rows if r["identity"]["package"] == package] == [source]
+        assert source["statusOptions"] == ["ongoing"]
+        assert source["modes"] == dict(popular=False, latest=False, search=True, filters=True)
         identity = source["identity"]
         assert source["isolated"] and source["preview"] and source["twoPagePreview"]
         assert identity["sourceId"] == "2499283573021220255" and identity["packageSha256"] == digest
         assert identity["signer"] == SIGNER and not source["directReading"]
         request = dict(identity=identity, mode="search", query="School", status="ongoing", page=1)
         client.write("/browse", request, status=400)
+        for mismatch in (dict(page=3), dict(status="completed"), dict(status=None)):
+            client.write("/browse", dict(request, **mismatch, runIsolated=True), status=400)
+        client.write("/browse", dict(request, identity=dict(identity, sourceId="4505830566611664829"),
+                                     runIsolated=True), status=409)
         seen = set()
         for page in (1, 2):
             result = client.write("/browse", dict(request, page=page, runIsolated=True))

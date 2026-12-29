@@ -178,6 +178,13 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         page: cursor.next }, signal).catch(() => undefined);
       if (signal.aborted || cursors.current.get(source) !== cursor) return;
       if (batch?.status !== 'Success') { update(false, true); return; }
+      // Validate the entire preview batch before committing any cursor state.
+      if (bounded && (batch.hits.length !== pageSize || (cursor.next === 1 && !batch.hasNext) ||
+        new Set(batch.hits.map(hit => hit.remoteId)).size !== pageSize ||
+        batch.hits.some(hit => !hit.remoteId || cursor.seen.has(hit.remoteId)))) {
+        update(false, true);
+        return;
+      }
       for (const hit of batch.hits) {
         if (source.resultLanguages && language !== '*' && hit.language !== language) continue;
         if (cursor.seen.has(hit.remoteId)) continue;
@@ -200,7 +207,8 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
       for (const source of group) cursors.current.set(source, {
         next: 1, offset: 0, hits: [], seen: new Map(), more: true,
         query: { mode, query: text, ...(source.isolated ? { runIsolated: approved.includes(key(source)) } : {}),
-          ...(mode === 'search' && selected && status ? { status } : {}) }
+          ...(mode === 'search' && source.twoPagePreview ? { status: source.statusOptions?.[0] }
+            : mode === 'search' && selected && status ? { status } : {}) }
       });
     }
     setRows(group.map(source => ({ source })));
@@ -251,7 +259,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
           <Button type="submit" disabled={!query.trim() || available('search').length > 24}>Search</Button>
         </form>}
       </div>
-      {!!selected?.statusOptions?.length && <Select label="Search status" className="sm:max-w-xs"
+      {!selected?.twoPagePreview && !!selected?.statusOptions?.length && <Select label="Search status" className="sm:max-w-xs"
         value={status || '*'} onChange={value => { clearResults(); setStatus(value === '*' ? '' : value); }}
         options={[{ value: '*', label: 'Any publication status' }, ...selected.statusOptions.map(value => ({ value, label: value }))]} />}
       {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
