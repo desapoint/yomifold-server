@@ -3,6 +3,12 @@ on:
   pull_request:
     paths:
       - '.github/workflows/synthetic-dex.yml'
+      - '.github/workflows/private-verifier.yml'
+      - 'tests/stock_package_live.py'
+      - 'tests/publication_evidence/LinkedIntakeSmoke.cs'
+      - 'src/MangaOrganizer.Server/Extensions/DirectReading.cs'
+      - 'src/MangaOrganizer.Server/Extensions/ExtensionSeries.cs'
+      - 'src/MangaOrganizer.Server/Extensions/ReviewedPageTransfer.cs'
       - 'prototypes/native-extension-worker/**'
       - 'tests/publication_evidence/SourceWorkerSmoke.cs'
       - 'src/MangaOrganizer.Server/Extensions/NativeExtensionBrowser.cs'
