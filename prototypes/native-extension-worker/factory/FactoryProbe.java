@@ -28,9 +28,12 @@ public final class FactoryProbe {
             "z0", "z1", "z2", "z3", "z4", "z5");
 
     public static void main(String[] args) throws Exception {
+        boolean preview = args.length > 0 && args[0].equals("preview");
+        if (preview) args = Arrays.copyOfRange(args, 1, args.length);
         boolean live = Arrays.equals(args, new String[]{"approved-search"});
         boolean single = args.length == 4 && args[0].equals("operation");
         if (!live && !single && args.length != 0) throw new IllegalArgumentException();
+        if (preview && !live && !single) throw new IllegalArgumentException();
         long requested = single ? Long.parseLong(args[1]) : 2499283573021220255L;
         if (requested != 2499283573021220255L && requested != 4505830566611664829L)
             throw new IllegalArgumentException("Unsupported source");
@@ -72,6 +75,7 @@ public final class FactoryProbe {
         var check = sourceLoader.loadClass("fixture.FactoryCheck");
         check.getMethod("start", InputStream.class, boolean.class, String.class, String.class, String.class)
                 .invoke(null, input, live, language, single ? args[2] : "", single ? args[3] : "");
+        if (preview) check.getField("preview").setBoolean(null, true);
         var factory = sourceLoader.loadClass("eu.kanade.tachiyomi.source.SourceFactory");
         var type = Class.forName("keiyoushi.source.Generated", false, sourceLoader);
         if (!factory.isAssignableFrom(type)) throw new SecurityException();

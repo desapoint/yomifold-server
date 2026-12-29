@@ -7,7 +7,8 @@ namespace MangaOrganizer.Server;
 // The built-in adapter never loads APK code.
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
-internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null);
+internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
+    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
@@ -29,9 +30,18 @@ internal sealed partial class NativeExtensionStore
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256);
             if (discovery.BuiltIn && InstalledSourceWorker.Matches(package, source))
             {
-                yield return new(key, source.Name, source.Language, new(true, false, false, false), Isolated: true, ResultLanguages: ["en", "fr"]);
+                yield return new(key, source.Name, source.Language, new(true, false, false, false), Isolated: true, ResultLanguages: ["en", "fr"],
+                    ExecutionNotice: "Allow Popular to run verified Pepper&Carrot 1.6.2 in isolation and request metadata from www.peppercarrot.com and framagit.org. English and French only.",
+                    DirectReading: true);
                 continue;
             }
+#if STOCK_BROWSE_QUALIFICATION
+            if (discovery.BuiltIn && InstalledSourceWorker.FactoryOption(package, source, key) is { } factory)
+            {
+                yield return factory;
+                continue;
+            }
+#endif
             if (discovery.BuiltIn && !MangaDexDiscovery.Matches(package, source)) continue;
             if (discovery.Resolve(key) is { } modes)
                 yield return new(key, source.Name, source.Language, modes, discovery.BuiltIn && modes.Filters ? MangaDexDiscovery.StatusOptions : null,
@@ -64,7 +74,9 @@ internal sealed partial class NativeExtensionStore
     internal async Task<BrowseResponse> BrowseAsync(BrowseRequest request, CancellationToken token)
     {
         var option = RequireOption(request.Identity, true);
-        if (option.Isolated && (!request.RunIsolated || request.Page != 1 || request.Mode != "popular"))
+        if (option.Isolated && (!request.RunIsolated || option.ExecutionNotice == null))
+            throw new NativeExtensionFailure(400, "Approve isolated execution for this revision.");
+        if (option.Isolated && InstalledSourceWorker.Qualified(option.Identity) && (request.Page != 1 || request.Mode != "popular"))
             throw new NativeExtensionFailure(400, "Choose Popular and approve isolated execution for this revision.");
         var mode = request.Mode switch {
             "popular" => DiscoveryMode.Popular, "latest" => DiscoveryMode.Latest, "search" => DiscoveryMode.Search,
@@ -107,6 +119,11 @@ internal sealed partial class NativeExtensionStore
             while (reader.Read()) linked.Add(reader.GetString(0));
             foreach (var item in result.Page.Items)
             {
+                if (option.Preview)
+                {
+                    hits.Add(new(Guid.Empty, item.Title, item.RemoteId, linked.Contains(item.RemoteId), null));
+                    continue;
+                }
                 var id = Guid.NewGuid();
                 if (selections.Count >= 2300) selections.Compact(0.25);
                 selections.Set(id, new RetainedHit(result.SelectItem(item.RemoteId)!, item.Title, discovery.BuiltIn ? item.Metadata : null), new MemoryCacheEntryOptions()

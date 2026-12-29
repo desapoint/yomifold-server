@@ -450,6 +450,36 @@ also runs the generated French second page after the live English check.
 These small records do not establish full-page response sizes, arbitrary
 filter combinations, or permission to retrieve live feeds.
 
+For owner Browse qualification, bind explicit consent to each exact package,
+signer and revision. Display the host's network scope before execution.
+Reading requires a separate advertised capability. Exercise the normal
+owner install and Browse UI in an isolated test build. Generated pages
+must stay out of releases and must never become Library records.
+### Installed factory Browse preview
+
+Only the PR qualification job builds a separate preview with both
+`--worker --qualify-factory` and `tests/stock_browse/Qualification.targets`.
+The job passes generated records from the prepared stock inputs directory,
+checks the preview manifest before and after publish and runs
+`tests/stock_package_live.py <preview-server> --preview` on disposable data.
+The normal verifier archive must exclude FactoryProbe. The preview is
+never a release input. There is no runtime setting to turn it on.
+
+Manual Chromium acceptance on non-root Linux x64 used a disposable
+owner, Tools > Extensions, enable, inspect the Keiyoushi index, verify
+the pinned signer and install MangaDex 1.6.9. In Browse select MangaDex,
+then French at 390 px and English at 1440 px. Confirm no worker action
+before approval. Check Popular and Latest against generated titles.
+For English only, search Ubunchu with no status filter and verify the
+actual title Ubunchu! and ID a6bfedbc-9846-4a97-9fcb-77a426d978e6.
+Select ongoing and search Yomifold in each language. Confirm the two
+successive generated responses report next page then end, with distinct
+IDs and titles. The browser combines them into one Library-sized page.
+The preview supplies no retained selection, artwork, chapters or reader.
+Real Popular, Latest, arbitrary search, full-size pages and unrestricted
+filter combinations remain unqualified. No artwork or page was requested
+from MangaDex. The installed factory only receives bounded metadata.
+
 Keep the temporary metadata route until the shared broker can validate
 user-selected operations, language, filters, page and ordering, return
 bounded progressive results, and preserve existing canonical links and

@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
+    <DefineConstants>$(DefineConstants);STOCK_BROWSE_QUALIFICATION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
+    <Compile Include="$(MSBuildThisFileDirectory)FactoryPreview.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../publication_evidence/FactoryMetadataSmoke.cs" />
+    <EmbeddedResource Include="$(StockInputs)/factory-*-*.bin" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

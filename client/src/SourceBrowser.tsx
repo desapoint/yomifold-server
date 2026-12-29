@@ -16,7 +16,7 @@ const DirectChapters = lazy(() => import('./DirectChapters'));
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
-  name: string; language: string; isolated?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
+  name: string; language: string; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
 type Hit = { language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
@@ -117,11 +117,16 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     return label(source) + (peers.length > 1 ? ' · Source ' + (peers.indexOf(source) + 1) : '');
   }
   const selected = pkg !== '*' && filtered.length === 1 ? filtered[0] : undefined;
-  const [allowWorker, setAllowWorker] = useState(false);
-  const hasWorker = filtered.some(s => s.isolated);
-  function available(mode: Mode) { return filtered.filter(s => s.modes[mode] && (!s.isolated || allowWorker)); }
+  const [approved, setApproved] = useState<string[]>([]);
+  const workers = Array.from(new Map(filtered.filter(s => s.isolated && s.executionNotice).map(s => [key(s), s])));
+  function available(mode: Mode) {
+    return filtered.filter(s => s.modes[mode] && (!s.isolated || (s.executionNotice && approved.includes(key(s)))));
+  }
+  function clearResults() {
+    active.current?.abort(); cursors.current.clear(); setRows([]); setNotice('');
+  }
   function reset() {
-    active.current?.abort(); cursors.current.clear(); setAllowWorker(false); setStatus(''); setRows([]); setNotice('');
+    clearResults(); setApproved([]); setStatus('');
   }
   function open(button: HTMLButtonElement, hit: Hit, source: BrowseOption) {
     opener.current = button; setDetail({ hit, source }); setNotice('');
@@ -192,7 +197,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
       cursors.current.clear();
       for (const source of group) cursors.current.set(source, {
         next: 1, offset: 0, hits: [], seen: new Map(), more: true,
-        query: { mode, query: text, ...(source.isolated ? { runIsolated: allowWorker } : {}),
+        query: { mode, query: text, ...(source.isolated ? { runIsolated: approved.includes(key(source)) } : {}),
           ...(mode === 'search' && selected && status ? { status } : {}) }
       });
     }
@@ -236,15 +241,16 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         </form>}
       </div>
       {!!selected?.statusOptions?.length && <Select label="Search status" className="sm:max-w-xs"
-        value={status || '*'} onChange={value => { reset(); setStatus(value === '*' ? '' : value); }}
+        value={status || '*'} onChange={value => { clearResults(); setStatus(value === '*' ? '' : value); }}
         options={[{ value: '*', label: 'Any publication status' }, ...selected.statusOptions.map(value => ({ value, label: value }))]} />}
       {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
-      {hasWorker && <label className="flex items-start gap-2 text-sm">
-        <input type="checkbox" checked={allowWorker} onChange={e => {
-          active.current?.abort(); setRows([]); setAllowWorker(e.target.checked);
+      {workers.map(([id, source]) => <label key={id} className="flex items-start gap-2 text-sm">
+        <input type="checkbox" checked={approved.includes(id)} onChange={e => {
+          clearResults();
+          setApproved(e.target.checked ? [...approved, id] : approved.filter(value => value !== id));
         }} />
-        Allow Popular to run verified Pepper&amp;Carrot 1.6.2 in isolation and request metadata from www.peppercarrot.com and framagit.org. English and French only.
-      </label>}
+        {source.executionNotice}
+      </label>)}
       {builtIn && (selected ? !selected.isolated : sources.some(s => !s.isolated)) && <p className="m-0 text-sm text-muted">The built-in MangaDex adapter sends searches to MangaDex for safe-rated titles. Covers use Library preview settings. APK execution is disabled for MangaDex.</p>}
       {!rows.length && <p className="m-0 text-sm text-muted">Choose a view or search to discover series. Only reviewed additions appear in your library.</p>}
     {notice && <p role="status">{notice}</p>}
@@ -306,11 +312,12 @@ function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseO
     <SeriesHero title={hit.title} section={source.name + ' / ' + (hit.language ?? source.language)}
       cover={<div className="w-24 sm:w-37"><Artwork hit={hit} /></div>}>
       <span className="text-sm text-muted">{[info?.year, info?.status, info?.originalLanguage].filter(Boolean).join(' / ')}</span>
-      {hit.linked ? <strong className="text-positive">Linked to library</strong>
+      {source.preview ? <strong>Qualification preview only</strong>
+        : hit.linked ? <strong className="text-positive">Linked to library</strong>
         : <div className="action-row"><Button icon={Link2} onClick={review}>Link to library</Button></div>}
     </SeriesHero>
     {info?.description && <p className="m-0 max-w-prose whitespace-pre-line wrap-anywhere">{info.description}</p>}
-    {source.isolated && <Suspense fallback={<p>Loading reader…</p>}>
+    {source.isolated && source.directReading && <Suspense fallback={<p>Loading reader…</p>}>
       <DirectChapters key={hit.selection} request={(chapter, signal) =>
         post('direct', { selection: hit.selection, chapter }, signal)} />
     </Suspense>}

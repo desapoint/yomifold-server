@@ -24,6 +24,13 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
     private static final String APPROVED = "/manga?limit=20&offset=0&" + COVER + "&title=Ubunchu&"
             + SAFE + "&order%5Brelevance%5D=desc" + TAGS;
     private static boolean live;
+    public static boolean preview;
+
+    private static void emit(SManga item, boolean next) {
+        String title = Base64.getEncoder().encodeToString(item.getTitle().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if (title.length() > 512) throw new SecurityException();
+        System.out.print(item.getUrl() + "\t" + title + "\t" + (next ? "1" : "0") + "\t");
+    }
 
     private static int first;
     private static int operation = -1;
@@ -81,6 +88,7 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
         SManga item = reply.result.getMangas().get(0);
         if (!"Ubunchu!".equals(item.getTitle()) ||
                 !"/manga/a6bfedbc-9846-4a97-9fcb-77a426d978e6".equals(item.getUrl())) throw new SecurityException();
+        if (preview) emit(item, reply.result.getHasNextPage());
     }
 
     public static void offline(Object instance) throws Exception {
@@ -113,7 +121,8 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
                     throw new SecurityException();
             } else if (!manga.getTitle().equals("Generated sample") ||
                     !"/manga/11111111-1111-4111-8111-111111111111".equals(manga.getUrl())) throw new SecurityException();
-            if (operation >= 0) System.out.print(manga.getUrl() + ":" + reply.result.getHasNextPage() + ":");
+            if (preview) emit(manga, reply.result.getHasNextPage());
+            else if (operation >= 0) System.out.print(manga.getUrl() + ":" + reply.result.getHasNextPage() + ":");
         }
     }
 }
