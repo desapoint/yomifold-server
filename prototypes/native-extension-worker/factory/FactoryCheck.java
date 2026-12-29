@@ -21,8 +21,13 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
         "/manga?limit=20&offset=20" + SEARCH + "&order%5BlatestUploadedChapter%5D=asc" + TAGS
     };
 
-    public static void start(InputStream input) {
-        FixtureFeed.script(input, PLAN);
+    private static final String APPROVED = "/manga?limit=20&offset=0&" + COVER + "&title=Ubunchu&"
+            + SAFE + "&order%5Brelevance%5D=desc" + TAGS;
+    private static boolean live;
+
+    public static void start(InputStream input, boolean approved) {
+        live = approved;
+        FixtureFeed.script(input, live ? new String[]{APPROVED} : PLAN);
         FixtureFeed.transcript = new FactoryCheck();
         Map<String, String> values = new HashMap<>();
         values.put("contentRating_en", "safe");
@@ -36,8 +41,9 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
         if (url.length() > 4096 || request.headers().size() != 4
                 || !"https://mangadex.org/".equals(request.header("Referer"))
                 || !"Android/Yomifold Tachiyomi/Yomifold-compat MangaDex/1.6.9 Keiyoushi".equals(request.header("Extra"))
-                || !(slot == 0 ? "max-age=600" : "no-cache").equals(request.header("Cache-Control"))
+                || !(!live && slot == 0 ? "max-age=600" : "no-cache").equals(request.header("Cache-Control"))
                 || !"gzip, deflate, br, zstd".equals(request.header("Accept-Encoding"))) return false;
+        if (live) return slot == 0 && url.equals("https://api.mangadex.org" + APPROVED);
         String expected = "https://api.mangadex.org" + PLAN[slot];
         if (slot == 0) return url.startsWith(expected)
                 && url.substring(expected.length()).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T00%3A00%3A00");
@@ -46,6 +52,16 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
             url = url.replaceAll("&excludedGroups%5B%5D=[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?=&|$)", "");
         }
         return url.equals(expected);
+    }
+
+    public static void approvedSearch(Object instance) throws Exception {
+        Source source = (Source)instance;
+        StockCheck<MangasPage> reply = new StockCheck<>();
+        reply.finish(source.getSearchManga(1, "Ubunchu", source.getFilterList(), reply));
+        if (reply.result.getMangas().size() != 1 || reply.result.getHasNextPage()) throw new SecurityException();
+        SManga item = reply.result.getMangas().get(0);
+        if (!"Ubunchu!".equals(item.getTitle()) ||
+                !"/manga/a6bfedbc-9846-4a97-9fcb-77a426d978e6".equals(item.getUrl())) throw new SecurityException();
     }
 
     public static void offline(Object instance) throws Exception {
@@ -59,7 +75,14 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
                 : mode == 1 ? source.getLatestUpdates(1, reply)
                 : source.getSearchManga(mode - 1, "Yomifold", filters, reply));
             if (reply.result.getMangas().size() != 1) throw new SecurityException();
-            SManga manga=reply.result.getMangas().get(0);
+            if (mode >= 2 && reply.result.getHasNextPage() != (mode == 2)) throw new SecurityException();
+            SManga manga = reply.result.getMangas().get(0);
+            if (mode == 3) {
+                if (!"Second page".equals(manga.getTitle()) ||
+                        !"/manga/22222222-2222-4222-8222-222222222222".equals(manga.getUrl()))
+                    throw new SecurityException();
+                continue;
+            }
             if (!manga.getTitle().equals("Generated sample")) throw new SecurityException();
             if (!"/manga/11111111-1111-4111-8111-111111111111".equals(manga.getUrl())) throw new SecurityException();
         }

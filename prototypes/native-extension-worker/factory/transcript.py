@@ -22,12 +22,15 @@ def replies():
                                    updatedAt=stamp, publishAt=stamp, readableAt=stamp),
                    relationships=[dict(type="manga", id=manga["id"])])
 
-    def collection(row, size):
+    def collection(row, size, total=1, offset=0):
         return frame(json.dumps(dict(result="ok", response="collection", data=[row],
-                                     total=1, limit=size, offset=0)).encode())
+                                     total=total, limit=size, offset=offset)).encode())
 
     item = collection(manga, 20)
-    return item + collection(chapter, 100) + collection(manga, 1) + item + item
+    second = dict(manga, id="22222222-2222-4222-8222-222222222222",
+                  attributes=dict(manga["attributes"], title={"en": "Second page"}))
+    return (item + collection(chapter, 100) + collection(manga, 1)
+            + collection(manga, 20, 21) + collection(second, 20, 21, 20))
 
 
 def qualify(stage, java, env, apk, signer, digest):
