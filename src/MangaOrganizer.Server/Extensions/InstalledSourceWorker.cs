@@ -53,24 +53,10 @@ internal sealed partial class InstalledSourceWorker(NativeExtensionTransport tra
             throw new InvalidOperationException();
         try
         {
-            var path = artifact(source);
-            var apk = new byte[source == Profile ? 109903 : 109971];
-            await using (var input = File.OpenRead(path))
-            {
-                if (input.Length != apk.Length) throw new InvalidDataException();
-                await input.ReadExactlyAsync(apk, token);
-            }
-            if (Convert.ToHexStringLower(SHA256.HashData(apk)) != source.PackageSha256) throw new InvalidDataException();
-            using var signed = new MemoryStream(apk, writable: false);
-            if (await Launch(signed, token, "VerifyPackage", source.Signer, Package, "106002", "1.6.2") != source.PackageSha256)
-                throw new InvalidDataException();
+            using var frame = await VerifiedInput(source, source == Profile ? 109903 : 109971,
+                "106002", "1.6.2", token);
             var metadata = await WorkerMetadata.Fetch(transport, token);
             _ = artifact(source);
-            using var frame = new MemoryStream();
-            byte[] header = new byte[4];
-            BinaryPrimitives.WriteInt32BigEndian(header, apk.Length);
-            frame.Write(header);
-            frame.Write(apk);
             if (language != null)
             {
                 if (language is not ("en" or "fr")) throw new InvalidDataException();
@@ -93,6 +79,31 @@ internal sealed partial class InstalledSourceWorker(NativeExtensionTransport tra
             return result;
         }
         finally { Active.Release(); }
+    }
+
+    // Called only after profile admission, under the shared worker semaphore.
+    private async Task<MemoryStream> VerifiedInput(DiscoverySource source, int size, string code,
+        string version, CancellationToken token)
+    {
+        var apk = new byte[size];
+        await using (var input = File.OpenRead(artifact(source)))
+        {
+            if (input.Length != size) throw new InvalidDataException();
+            await input.ReadExactlyAsync(apk, token);
+        }
+        if (Convert.ToHexStringLower(SHA256.HashData(apk)) != source.PackageSha256)
+            throw new InvalidDataException();
+        using var signed = new MemoryStream(apk, writable: false);
+        if (await Launch(signed, token, "VerifyPackage", source.Signer, source.Package, code, version)
+            != source.PackageSha256) throw new InvalidDataException();
+        token.ThrowIfCancellationRequested();
+        _ = artifact(source);
+        var frame = new MemoryStream(size + 4096);
+        byte[] length = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(length, size);
+        frame.Write(length);
+        frame.Write(apk);
+        return frame;
     }
 
     private async Task AppendHtml(Stream frame, string path, int maximum, CancellationToken token)

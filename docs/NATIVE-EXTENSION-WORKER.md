@@ -576,3 +576,12 @@ user-selected operations, language, filters, page and ordering, return
 bounded progressive results, and preserve existing canonical links and
 progress. Verify a permitted live source through installed Browse before
 changing routing. Keep unsupported revisions disabled.
+
+### Installed worker input
+
+The released worker and factory qualification share one APK input path.
+Each admitted profile supplies its exact length and version. Recheck the
+installed identity after isolated signature verification and before any
+metadata work. Frame the same verified bytes without reopening the path
+for execution. Keep the final identity checks and separate capability
+gates. A same-size replacement must fail owner Browse before transport.

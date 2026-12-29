@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace MangaOrganizer.Server;
@@ -45,26 +44,7 @@ internal sealed partial class InstalledSourceWorker
         if (!SupportedUser() || !await Active.WaitAsync(0, token)) throw new InvalidOperationException();
         try
         {
-            var apk = new byte[118194];
-            await using (var file = File.OpenRead(artifact(source)))
-            {
-                if (file.Length != apk.Length) throw new InvalidDataException();
-                await file.ReadExactlyAsync(apk, token);
-            }
-            if (Convert.ToHexStringLower(SHA256.HashData(apk)) != source.PackageSha256) throw new InvalidDataException();
-            using var signed = new MemoryStream(apk, false);
-            if (await Launch(signed, token, "VerifyPackage", source.Signer, source.Package, "106009", "1.6.9")
-                != source.PackageSha256) throw new InvalidDataException();
-            _ = artifact(source);
-            using var frame = new MemoryStream();
-            void Append(byte[] bytes)
-            {
-                Span<byte> length = stackalloc byte[4];
-                BinaryPrimitives.WriteInt32BigEndian(length, bytes.Length);
-                frame.Write(length);
-                frame.Write(bytes);
-            }
-            Append(apk);
+            using var frame = await VerifiedInput(source, 118194, "106009", "1.6.9", token);
             StockSearchPage? search = null;
             SourceMetadata? approvedMetadata = null;
             DiscoveryReplySlot? slot = null;
