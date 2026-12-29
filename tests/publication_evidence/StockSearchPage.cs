@@ -15,6 +15,7 @@ internal sealed class StockSearchPage
     {
         page = new(items.AsReadOnly(), next);
         var output = new StringBuilder("\u0001");
+        if (items.Count == 0) output.Append("empty\t");
         foreach (var item in items)
         {
             output.Append("/manga/").Append(item.RemoteId).Append('\t')
@@ -25,6 +26,18 @@ internal sealed class StockSearchPage
     }
 
     internal DiscoveryPage Accept(string result) => result == transcript ? page : throw new InvalidDataException();
+
+    internal static StockSearchPage BindEmpty(ReadOnlyMemory<byte> body)
+    {
+        if (body.Length is < 1 or > 8192) throw new InvalidDataException();
+        using var data = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false });
+        var root = data.RootElement;
+        if (root.GetProperty("result").GetString() != "ok" || root.GetProperty("response").GetString() != "collection" ||
+            root.GetProperty("limit").GetInt32() != 20 || root.GetProperty("offset").GetInt32() != 0 ||
+            root.GetProperty("total").GetInt32() != 0 || root.GetProperty("data").GetArrayLength() != 0)
+            throw new InvalidDataException("Unexpected empty search response");
+        return new([], false);
+    }
 
     internal static StockSearchPage Bind(ReadOnlyMemory<byte> body, int number, bool ongoing)
     {

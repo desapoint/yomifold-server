@@ -144,7 +144,12 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
         if (preview) {
             reply.finish(source.getSearchManga(page, query, filters, reply));
             int count = reply.result.getMangas().size();
-            if (count < 1 || count > 20) throw new SecurityException();
+            if (count > 20) throw new SecurityException();
+            if (count == 0) {
+                if (reply.result.getHasNextPage()) throw new SecurityException();
+                System.out.print("empty\t");
+                return;
+            }
             for (SManga item : reply.result.getMangas()) {
                 if (!item.getUrl().matches("/manga/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"))
                     throw new SecurityException();

@@ -16,24 +16,30 @@ internal static class FactoryMetadataSmoke
     private static readonly DiscoverySource English = new(MangaDexDiscovery.Package, MangaDexDiscovery.Signer,
         "2499283573021220255", "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04");
 
-    internal static Uri Plan(bool completed) => new(Origin,
+    internal static Uri Plan(string? status) => new(Origin,
         "manga?limit=20&offset=0&includes%5B%5D=cover_art&title=Ubunchu&contentRating%5B%5D=safe" +
-        (completed ? "&status%5B%5D=completed" : "") +
-        "&order%5Brelevance%5D=desc&includedTagsMode=AND&excludedTagsMode=OR");
+        (status switch
+        {
+            null => "&order%5Brelevance%5D=desc",
+            "completed" => "&status%5B%5D=completed&order%5Brelevance%5D=desc",
+            "ongoing" => "&status%5B%5D=ongoing&order%5BlatestUploadedChapter%5D=asc",
+            _ => throw new InvalidDataException()
+        }) + "&includedTagsMode=AND&excludedTagsMode=OR");
 
     internal static Task<byte[]> Approved(NativeExtensionTransport transport, CancellationToken token)
-        => Approved(transport, English, false, token);
+        => Approved(transport, English, null, token);
 
     internal static async Task<byte[]> Approved(NativeExtensionTransport transport, DiscoverySource identity,
-        bool completed, CancellationToken token)
+        string? status, CancellationToken token)
     {
         if (identity != English && identity != (English with { SourceId = "4505830566611664829" }))
             throw new InvalidDataException("Unexpected search source");
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(TimeSpan.FromSeconds(5));
-        using var broker = new DiscoveryRequestBroker(transport, identity, Origin, [Plan(completed)], budget.Token);
+        using var broker = new DiscoveryRequestBroker(transport, identity, Origin, [Plan(status)], budget.Token);
         var bytes = await broker.ReadAsync(identity, 0);
-        Validate(bytes);
+        if (status == "ongoing") _ = StockSearchPage.BindEmpty(bytes);
+        else Validate(bytes);
         return bytes;
     }
 
@@ -49,6 +55,25 @@ internal static class FactoryMetadataSmoke
     internal static async Task Controls()
     {
         PageControls();
+        const string empty = """{"result":"ok","response":"collection","limit":20,"offset":0,"total":0,"data":[]}""";
+        static StockSearchPage Empty(string value) => StockSearchPage.BindEmpty(System.Text.Encoding.UTF8.GetBytes(value));
+        var page = Empty(empty);
+        if (page.Accept("\u0001empty\tfactory=62") is not { Items.Count: 0, HasNext: false })
+            throw new Exception("Unexpected empty result");
+        foreach (var text in new[] { "", "\u0001factory=62", "\u0001empty\tfactory=62x" })
+        {
+            try { page.Accept(text); }
+            catch (InvalidDataException) { continue; }
+            throw new Exception("Incomplete empty transcript");
+        }
+        foreach (var text in new[] { empty.Replace("ok", "error"), empty.Replace("[]", "[{}]"),
+            empty.Replace("total\":0", "total\":1"), empty.Replace("offset\":0", "offset\":20"),
+            empty.Replace("20", "20,\"limit\":20"), empty.PadRight(8193) })
+        {
+            try { Empty(text); }
+            catch (Exception e) when (e is InvalidDataException or JsonException) { continue; }
+            throw new Exception("Unbound empty result");
+        }
         const string sample = """
             {"total":1,"offset":0,"data":[{"id":"a6bfedbc-9846-4a97-9fcb-77a426d978e6","attributes":{"contentRating":"safe"}}]}
             """;
