@@ -75,6 +75,8 @@ internal static class LinkedIntakeSmoke
         var sandbox = Directory.CreateTempSubdirectory("linked-intake-");
         try
         {
+            if (OperatingSystem.IsLinux())
+                PinnedIntakeSmoke.Run(sandbox, archive, Guid.Parse(expected), intake.Token);
             var data = sandbox.CreateSubdirectory("data").FullName;
             var folder = sandbox.CreateSubdirectory("library").FullName;
             DatabaseMigrations.Apply(data);
