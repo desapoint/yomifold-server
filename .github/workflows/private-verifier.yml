@@ -225,18 +225,25 @@ jobs:
           set -euo pipefail
           dotnet build tests/publication_evidence -c Release
           suite=tests/publication_evidence/bin/Release/net10.0/PublicationEvidenceSmoke.dll
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            dotnet "$suite" --stock-metadata | dotnet "$suite" --stock-live
-          else
-            dotnet "$suite" --stock-metadata | docker run --rm -i --network none --read-only \
-              --cap-drop ALL --security-opt no-new-privileges --user 1654:1654 \
-              --memory 768m --memory-swap 768m --cpus 2 --pids-limit 160 \
-              --tmpfs /tmp:rw,noexec,size=64m,mode=1777 -e DOTNET_CLI_HOME=/tmp -e HOME=/tmp \
-              --workdir /check -v "$PWD/stock-stage:/check/stock-stage:ro" \
-              -v "$PWD/stock-inputs:/check/stock-inputs:ro" -v "$DOTNET_ROOT:/dotnet:ro" \
-              -v "$PWD/$(dirname "$suite"):/suite:ro" python:3.12-bookworm \
-              /dotnet/dotnet /suite/PublicationEvidenceSmoke.dll --stock-live
-          fi
+          confined() {
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              dotnet "$suite" "$1"
+            else
+              docker run --rm -i --network none --read-only \
+                --cap-drop ALL --security-opt no-new-privileges --user 1654:1654 \
+                --memory 768m --memory-swap 768m --cpus 2 --pids-limit 160 \
+                --tmpfs /tmp:rw,noexec,size=64m,mode=1777 -e DOTNET_CLI_HOME=/tmp -e HOME=/tmp \
+                --workdir /check -v "$PWD/stock-stage:/check/stock-stage:ro" \
+                -v "$PWD/stock-inputs:/check/stock-inputs:ro" -v "$DOTNET_ROOT:/dotnet:ro" \
+                -v "$PWD/$(dirname "$suite"):/suite:ro" python:3.12-bookworm \
+                /dotnet/dotnet /suite/PublicationEvidenceSmoke.dll "$1"
+            fi
+          }
+          dotnet "$suite" --stock-metadata | confined --stock-live
+          candidate=candidate/MangaOrganizer.Server.dll
+          if [[ "$RUNNER_OS" == Windows ]]; then candidate="portable test/MangaOrganizer.Server.exe"; fi
+          python tests/stock_package_live.py "$candidate" --factory
+          dotnet "$suite" --factory-metadata | confined --factory-live
       - name: Verify live owner discovery in the release candidate
         if: inputs.dex_fixture && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.title, '[live stock]')
         shell: bash

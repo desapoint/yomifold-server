@@ -420,6 +420,19 @@ most 8 KiB each. The tests check safe ratings, query ordering, offset and
 the observed request headers, without forwarding headers or contacting
 MangaDex. This proves neither live access nor full pagination or filter parity.
 
+The separate opt-in `[live stock]` qualification installs this revision
+through the packaged server's owner repository API in disposable storage.
+The server must keep the unqualified revision out of Browse. The test
+rechecks the stored APK's length, digest, signature and package identity
+inside the test boundary. Only the host fetches metadata for Hiroshi Seo's
+[Ubunchu!](https://seotch.wordpress.com/ubunchu/) for a noncommercial
+compatibility check. No pages or images are acquired. The host and child
+check the English safe search independently. The host rejects a different
+work, rating, offset, count or more than 8192 bytes. The confined APK must
+request exactly one slot and return the expected title, path and terminal
+page. Popular, Latest and sorted pagination still use generated records.
+This test does not authorize general live queries or distribute the APK.
+
 Keep the temporary metadata route until the shared broker can validate
 user-selected operations, language, filters, page and ordering, return
 bounded progressive results, and preserve existing canonical links and

@@ -29,10 +29,11 @@ internal static class SourceWorkerSmoke
             Reject(() => DirectReading.Pages("en", path, prefix+bad));
     }
 
-    internal static async Task RunDex(bool live = false)
+    internal static async Task RunDex(bool live = false, bool factory = false)
     {
         DirectControls();
         await StockMetadataSmoke.Controls();
+        await FactoryMetadataSmoke.Controls();
         var root = Path.GetFullPath("dex-stage");
         Task<string> RunChild(byte[] bytes, params string[] args) => Launch(bytes, CancellationToken.None, null, args);
         async Task<string> Launch(byte[] bytes, CancellationToken cancellation, DiscoveryReplySlot? reply, params string[] args)
@@ -85,6 +86,15 @@ internal static class SourceWorkerSmoke
                 return await stdout;
             }
             finally { if (!child.HasExited) child.Kill(entireProcessTree: true); }
+        }
+        if (factory)
+        {
+            root = Path.GetFullPath("stock-stage");
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var input = Console.OpenStandardInput();
+            var approved = await FactoryMetadataSmoke.Read(input, deadline.Token);
+            await CheckFactory((bytes, args) => Launch(bytes, deadline.Token, null, args), approved);
+            return;
         }
         if (live)
         {
@@ -184,15 +194,32 @@ internal static class SourceWorkerSmoke
         }
     }
 
-    private static async Task CheckFactory(Func<byte[], string[], Task<string>> run)
+    private static async Task CheckFactory(Func<byte[], string[], Task<string>> run, byte[]? metadata = null)
     {
         const string signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
         const string digest = "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04";
         const string package = "eu.kanade.tachiyomi.extension.all.mangadex";
-        var apk = await File.ReadAllBytesAsync("stock-inputs/tachiyomi-all.mangadex-v1.6.9.apk");
+        var path = metadata is null ? "stock-inputs/tachiyomi-all.mangadex-v1.6.9.apk" : "stock-inputs/installed.apk";
+        if (new FileInfo(path).Length != 118194) throw new InvalidDataException();
+        var apk = await File.ReadAllBytesAsync(path);
         if (apk.Length != 118194 || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != digest ||
             await run(apk, ["VerifyPackage", signer, package, "106009", "1.6.9"]) != digest)
             throw new InvalidDataException("Factory identity mismatch");
+        if (metadata is not null)
+        {
+            using var message = new MemoryStream();
+            foreach (var part in new[] { apk, metadata })
+            {
+                var length = new byte[4];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(length, part.Length);
+                message.Write(length);
+                message.Write(part);
+            }
+            if (await run(message.ToArray(), ["FactoryProbe", "approved-search"]) != "\u0001factory=62")
+                throw new InvalidDataException("Unexpected live search result");
+            Console.WriteLine("Installed signed factory returned the approved work in English.");
+            return;
+        }
         var replies = await File.ReadAllBytesAsync("stock-inputs/factory.bin");
         if (replies.Length is < 1 or > 40980) throw new InvalidDataException();
         var frame = new byte[4 + apk.Length + replies.Length];

@@ -1,4 +1,5 @@
 """Opt-in owner acceptance on disposable data and a packaged server only."""
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -16,7 +17,24 @@ SIGNER = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2"
 PACKAGE = "eu.kanade.tachiyomi.extension.all.peppercarrot"
 
 
-def exercise(client, password):
+def installed_factory(client, repo, test):
+    package = "eu.kanade.tachiyomi.extension.all.mangadex"
+    digest = "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04"
+    client.write("/install", {"repositoryId": repo["id"], "packageName": package,
+                              "versionCode": 106009, "signer": SIGNER})
+    path = Path(test) / "native-extension-artifacts" / (digest + ".apk")
+    if path.stat().st_size != 118194:
+        raise ValueError("Unexpected installed factory size")
+    apk = path.read_bytes()
+    if hashlib.sha256(apk).hexdigest() != digest:
+        raise ValueError("Installed factory revision changed")
+    if any(row["identity"]["package"] == package for row in client.state("/sources")["sources"]):
+        raise ValueError("Unqualified factory exposed by packaged server")
+    with Path("stock-inputs/installed.apk").open("xb") as target:
+        target.write(apk)
+
+
+def exercise(client, password, test):
     client.login(password)
     assert not client.state()["enabled"]
     client.write("/settings", {"enabled": True})
@@ -24,6 +42,9 @@ def exercise(client, password):
     assert info["signer"] == SIGNER and info["url"] == URL
     client.write("/repositories", {"url": URL, "signer": SIGNER})
     repo, = client.state()["repositories"]
+    if sys.argv[2:] == ["--factory"]:
+        installed_factory(client, repo, test)
+        return
     client.write("/install", {"repositoryId": repo["id"], "packageName": PACKAGE,
                                "versionCode": 106002, "signer": SIGNER})
     source, = client.state("/sources")["sources"]
@@ -107,7 +128,7 @@ if __name__ == "__main__":
                     time.sleep(.2)
             else:
                 raise TimeoutError()
-            exercise(client, password)
+            exercise(client, password, test)
         finally:
             child.terminate()
             child.wait(timeout=15)
