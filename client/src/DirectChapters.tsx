@@ -3,12 +3,14 @@ import { ReaderCanvas } from './ReaderCanvas';
 import { ReaderPagination } from './ReaderPagination';
 import { ChapterListFrame } from './ChapterListFrame';
 import { Button } from './ui';
+import { csrfFetch } from './api';
 
 type Chapter = { id: string; title: string };
 type Session = { session: string; sizes: { width: number; height: number }[] };
 type Open = Session & { chapter: Chapter; page: number };
 
-export default function DirectChapters({ request }: {
+export default function DirectChapters({ request, onSaved }: {
+  onSaved?: () => void;
   request: (chapter: string | undefined, signal: AbortSignal) => Promise<Session & { chapters: Chapter[] }>;
 }) {
   const [rows, setRows] = useState<Chapter[]>([]);
@@ -36,11 +38,12 @@ export default function DirectChapters({ request }: {
     <h2 className="m-0 text-lg font-semibold">Read from source</h2>
     <p className="m-0 text-sm text-muted">Pepper&amp;Carrot by David Revoy, CC BY 4.0 · www.peppercarrot.com</p>
     <p className="m-0 text-sm text-muted">Run the installed extension to list chapters and load a chapter into server memory.
-      Only the current chapter keeps your place while these details stay open. Nothing is added to Library.</p>
+      Only the current chapter keeps your place while these details stay open. {onSaved ? 'Reading does not save a local copy.' : 'Nothing is added to Library.'}</p>
     {pending && <div className="action-row"><span role="status">Loading from source…</span>
       <Button variant="secondary" onClick={() => pending.abort()}>Cancel</Button></div>}
     {error && <p role="alert">{error}</p>}
     {!rows.length && !pending && <Button className="justify-self-start" onClick={() => void load()}>Load chapters</Button>}
+    {onSaved && active && !visible && !pending && <EpisodePanel onSaved={onSaved} key={active.session} current={active} />}
     {!!rows.length && <ChapterListFrame>{rows.map(row => <li key={row.id} className="action-row py-3">
       <span className="min-w-0 flex-1 wrap-anywhere">{row.title}</span>
       <Button variant="secondary" disabled={!!pending} aria-label={'Read ' + row.title}
@@ -92,4 +95,58 @@ function DirectReader({ current, move, close, expired }: {
       onPage={go} onMove={step => go(page + step)} nextLabel="Next page" nextDisabled={page === sizes.length}
       atEnding={false}>{null}</ReaderPagination>
   </dialog>;
+}
+
+type ReviewState = {
+  saved: boolean; fileName: string; decision?: string; approvedFolder?: string;
+  folders: { key: string; path: string }[];
+};
+
+function EpisodePanel({ current, onSaved }: { current: Open; onSaved: () => void }) {
+  const [state, setState] = useState<ReviewState>();
+  const [folder, select] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failed, fail] = useState(false);
+  async function submit(action: 'inspect' | 'save' | 'approve' | 'revoke') {
+    setBusy(true);
+    fail(false);
+    try {
+      const response = await csrfFetch('/api/extensions/episodes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session: current.session, action, expected: state?.decision,
+          folder: action === 'approve' ? folder : undefined })
+      });
+      if (!response.ok) throw new Error();
+      setState(await response.json());
+      if (action === 'save') onSaved();
+      select('');
+    } catch { fail(true); setState(undefined); select(''); }
+    finally { setBusy(false); }
+  }
+  const approved = state?.folders.find(f => f.key === state.approvedFolder);
+  return <section aria-label="Episode review" className="grid min-w-0 gap-2 border-t border-line py-3 text-sm" aria-busy={busy}>
+    <strong>{current.chapter.title}</strong>
+    <p>Save this edition for chapter matching. Server downloads are unavailable. No files will be written.</p>
+    {failed && <p role="alert">Unable to verify this episode or folder. Reopen the chapter and check again.</p>}
+    {!state ? <Button disabled={busy} variant="secondary" onClick={() => void submit('inspect')}>Review episode</Button>
+      : !state.saved ? <Button disabled={busy} onClick={() => void submit('save')}>Save episode for matching</Button>
+      : <>
+        <p role="status">Episode saved. Use Saved episodes below to review chapter matches.</p>
+        {state.decision && <>
+          <p className="break-all">{approved ? 'Approved Import folder for this edition: ' + approved.path : 'Approved folder unavailable or filename already in use.'}</p>
+          <Button disabled={busy} variant="secondary" onClick={() => void submit('revoke')}>Revoke folder approval</Button>
+        </>}
+        {!state.decision && !!state.folders.length && <>
+          <label className="grid min-w-0 gap-1">Optional Import folder for this edition
+            <select className="min-w-0 max-w-full" value={folder} disabled={busy} onChange={e => select(e.target.value)}>
+              <option value="">Choose a folder</option>
+              {state.folders.map(f => <option key={f.key} value={f.key}>{f.path}</option>)}
+            </select>
+          </label>
+          {folder && <p className="break-all">{state.folders.find(f => f.key === folder)?.path} / {state.fileName}</p>}
+          <Button disabled={!folder || busy} onClick={() => void submit('approve')}>Approve folder for this episode</Button>
+        </>}
+        {!state.decision && !state.folders.length && <p>No eligible managed Import-only folder is available.</p>}
+      </>}
+  </section>;
 }

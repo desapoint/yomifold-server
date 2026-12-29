@@ -9,6 +9,7 @@ type SavedPage = { items: SavedLink[]; hasNext: boolean; summary?: string; statu
 
 export function SourceSeries({ work }: { work?: string }) {
   const [chosen, choose] = useState(0);
+  const [snapshotVersion, refreshSaved] = useState(0);
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<SavedPage>();
@@ -50,13 +51,14 @@ export function SourceSeries({ work }: { work?: string }) {
             </option>)}
           </select>
         </label>
-        {selected.reader ? <DirectChapters key={selected.reader} request={async (chapter, signal) => {
+        {selected.reader ? <DirectChapters onSaved={() => refreshSaved(v => v + 1)} key={selected.reader} request={async (chapter, signal) => {
           const response = await csrfFetch('/api/extensions/direct', { method: 'POST', signal,
             headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selection: selected.reader, chapter }) });
           if (!response.ok) throw new Error();
           return response.json();
         }} /> : <Chapters key={chosen} link={selected} />}
       </>}
+      {work && selected?.reader && <Chapters key={selected.reader + snapshotVersion} link={selected} />}
       {(work ? result.items.slice(chosen, chosen + 1) : result.items).map(item => <details className="min-w-0 break-all border-t border-line py-2"
         key={JSON.stringify([item.package, item.sourceId, item.remoteId])}>
         <summary className="cursor-pointer">{work ? "Source information" : item.title} <small className="text-muted">{item.package.split('.').pop()}
@@ -138,17 +140,17 @@ function Chapters({ link }: { link: SavedLink }) {
   }
   return <div className="grid gap-2 text-sm" aria-busy={busy}>
     <Button variant="secondary" disabled={busy} onClick={() => snapshot ? setSnapshot(undefined) : void load(false)}>
-      {snapshot ? 'Hide chapters' : 'Chapters'}
+      {snapshot ? 'Hide chapters' : link.reader ? 'Saved episodes' : 'Chapters'}
     </Button>
     {error && <span role="alert">{error}</span>}
     {snapshot && <>
       {snapshot.canRefresh ? <Button disabled={busy} onClick={() => void load(true)}>
         {busy ? 'Refreshing...' : 'Refresh chapters'}
-      </Button> : <span>Refresh requires a supported, verified installation.</span>}
+      </Button> : !link.reader && <span>Refresh requires a supported, verified installation.</span>}
       {snapshot.refreshedAt ? <>
         <span>Saved {new Date(snapshot.refreshedAt).toLocaleString()} &middot; Metadata only</span>
         {!snapshot.currentPackage && <strong>Source unavailable or changed. Showing saved releases.</strong>}
-        {snapshot.feed.partial && <span>Only the newest releases are listed.</span>}
+        {snapshot.feed.partial && <span>{link.reader ? 'Only episodes you saved are listed.' : 'Only the newest releases are listed.'}</span>}
         {!snapshot.feed.releases.length && <span>No eligible releases in this feed.</span>}
         {snapshot.currentPackage && snapshot.feed.releases.length > 0 && !review &&
           <Button disabled={busy} onClick={() => void reviewMatches()}>Review chapter matches</Button>}

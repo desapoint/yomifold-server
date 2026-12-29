@@ -103,6 +103,8 @@ internal sealed partial class NativeExtensionStore
         if (source == null || !snapshot.CurrentPackage || snapshot.RefreshedAt != key.RefreshedAt ||
             string.IsNullOrWhiteSpace(key.ChapterId)) throw ReviewChanged();
         var release = snapshot.Feed.Releases.SingleOrDefault(r => r.Id == key.ReleaseId) ?? throw ReviewChanged();
+        // Linked episode review is metadata only until publication is independently qualified.
+        if (InstalledSourceWorker.Qualified(source)) throw ReviewChanged();
         RequireOption(source, true);
         using var db = Open();
         using var tx = db.BeginTransaction(deferred: true);

@@ -30,6 +30,10 @@ internal static class LinkedIntakeSmoke
         var session = ReadHex(16);
         if (!InstalledSourceWorker.Qualified(source) || work.Length != 32 || session.Length != 32)
             throw new InvalidDataException();
+        var expected = new Guid(frame.ReadBytes(16), bigEndian: true).ToString("D");
+        int pathLength = frame.ReadByte();
+        if (pathLength is < 1 or > 128) throw new InvalidDataException();
+        string path = System.Text.Encoding.ASCII.GetString(frame.ReadBytes(pathLength));
         var images = new byte[6][];
         for (int i = 0; i < images.Length; i++)
         {
@@ -42,8 +46,13 @@ internal static class LinkedIntakeSmoke
 
         // Session-scoped test grant only. This is not a persisted canonical mapping.
         var link = new ChapterLink(work, source.Package, source.SourceId, "en");
-        var release = new SourceRelease(session, 1, "1", null, "en", "Potion of Flight", images.Length);
-        var grant = new TransferGrant(new(link, session, session, session), source, release);
+        var release = NativeExtensionStore.EpisodeRelease(new(source, "en"), path, "Potion of Flight", images);
+        if (release.Id != expected ||
+            NativeExtensionStore.EpisodeRelease(new(source, "en"), path, "Renamed", images).Id != expected ||
+            NativeExtensionStore.EpisodeRelease(new(source, "fr"), path.Replace("/en/", "/fr/"), "Test", images).Id == expected ||
+            NativeExtensionStore.EpisodeRelease(new(source, "en"), path, "Test", images.Reverse().ToArray()).Id == expected)
+            throw new InvalidDataException("Episode identity is not bound to ordered images and language");
+        var grant = new TransferGrant(new(link, session, release.Id, session), source, release);
         var transfer = new ReviewedPageTransfer(new SessionPages(images));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var token = deadline.Token;

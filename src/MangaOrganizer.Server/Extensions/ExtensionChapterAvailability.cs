@@ -15,7 +15,7 @@ internal sealed partial class NativeExtensionStore
             throw new NativeExtensionFailure(400, "Choose a saved link.");
         using var db = Open();
         using var cmd = Command(db, null, """
-            SELECT l.signer,i.sha256,s.package_sha256,s.refreshed_at,s.partial,s.releases
+            SELECT l.signer,i.sha256,s.package_sha256,s.refreshed_at,s.partial,s.releases,l.package_sha256
             FROM extension_work_link l
             LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
             LEFT JOIN native_extension_installed i ON i.package_name=l.package_name AND i.signer=l.signer
@@ -34,9 +34,19 @@ internal sealed partial class NativeExtensionStore
             try { source = RequireOption(candidate).Identity; }
             catch (NativeExtensionFailure) { /* Cached metadata stays readable offline. */ }
         }
+        bool episode = key.RemoteId is "en" or "fr" && !row.IsDBNull(1) && row.GetString(1) == row.GetString(6);
+        if (episode)
+        {
+            var candidate = new DiscoverySource(key.Package, row.GetString(0), key.SourceId, row.GetString(1));
+            if (InstalledSourceWorker.Qualified(candidate))
+            {
+                try { source = RequireOption(candidate).Identity; }
+                catch (NativeExtensionFailure) { /* Read-only cached episodes. */ }
+            }
+        }
         return (source, row.IsDBNull(3)
-            ? new(null, false, source != null, new([], false))
-            : new(row.GetString(3), source?.PackageSha256 == row.GetString(2), source != null,
+            ? new(null, false, source != null && !episode, new([], false))
+            : new(row.GetString(3), source?.PackageSha256 == row.GetString(2), source != null && !episode,
                 new(JsonSerializer.Deserialize<SourceRelease[]>(row.GetString(5))!, row.GetBoolean(4))));
     }
 
@@ -45,6 +55,7 @@ internal sealed partial class NativeExtensionStore
     internal async Task<ChapterSnapshot> RefreshChaptersAsync(ChapterLink key, CancellationToken token, ProviderArtworkService? artwork = null)
     {
         var source = ReadSnapshot(key).Source ?? throw new NativeExtensionFailure(409, "Source unavailable.");
+        if (InstalledSourceWorker.Qualified(source)) throw ReviewChanged();
         if (!refreshing.TryAdd(key, 0)) throw new NativeExtensionFailure(409, "Already refreshing.");
         try
         {

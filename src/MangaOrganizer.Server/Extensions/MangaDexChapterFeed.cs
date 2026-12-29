@@ -3,7 +3,13 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 internal sealed record SourceRelease(string Id, int Revision, string? Number, string? Volume, string Language,
-    string? Title, int Pages);
+    string? Title, int Pages)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? EpisodePath { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? LayoutDigest { get; init; }
+}
 internal sealed record SourceFeed(SourceRelease[] Releases, bool Partial);
 internal interface IChapterFeed
 {

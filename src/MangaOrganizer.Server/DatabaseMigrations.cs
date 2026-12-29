@@ -134,6 +134,7 @@ internal static class DatabaseMigrations
         new("0120-extension-work-links"),
         new("0121-linked-chapter-availability"),
         new("0122-linked-release-review"),
+        new("0123-episode-destination"),
     ];
 
     public static int Apply(string dataDirectory)
