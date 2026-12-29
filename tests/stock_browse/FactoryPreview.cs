@@ -24,7 +24,7 @@ internal sealed partial class InstalledSourceWorker
     {
         using var data = typeof(InstalledSourceWorker).Assembly.GetManifestResourceStream(name)
             ?? throw new InvalidDataException();
-        if (data.Length is < 1 or > 16392) throw new InvalidDataException();
+        if (data.Length < 1 || data.Length > (name == "factory-preview-verbose.bin" ? 128 * 1024 : 16392)) throw new InvalidDataException();
         var bytes = new byte[data.Length];
         await data.ReadExactlyAsync(bytes, token);
         return bytes;
@@ -67,11 +67,12 @@ internal sealed partial class InstalledSourceWorker
                     _ = artifact(source);
                     if (generated)
                     {
-                        var bytes = await Fixture(operation == 2 ? "factory-preview-full.bin" : $"factory-{language}-3.bin", ct);
+                        var firstPage = language == "fr" ? "factory-preview-verbose.bin" : "factory-preview-full.bin";
+                        var bytes = await Fixture(operation == 2 ? firstPage : $"factory-{language}-3.bin", ct);
                         if (operation == 2)
                         {
                             using var packetStream = new MemoryStream();
-                            search = StockSearchPage.WritePairedPreview(bytes, packetStream);
+                            search = StockSearchPage.WriteSearchPage(bytes, packetStream);
                             return packetStream.ToArray();
                         }
                         if (bytes.Length < 5 || BinaryPrimitives.ReadInt32BigEndian(bytes) != bytes.Length - 4)

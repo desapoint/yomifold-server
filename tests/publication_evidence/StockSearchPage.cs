@@ -32,6 +32,37 @@ internal sealed class StockSearchPage
         return Validate(body, number, ongoing);
     }
 
+    // Search only. Keep the original transcript authoritative. Never remove rows,
+    // names, tags, relationships or pagination fields to satisfy the wire budget.
+    internal static StockSearchPage WriteSearchPage(ReadOnlyMemory<byte> body, Stream output)
+    {
+        if (body.Length <= 16352) return WritePairedPreview(body.Span, output);
+        if (body.Length > 128 * 1024) throw new InvalidDataException();
+        var original = Validate(body, 1, true);
+        var root = System.Text.Json.Nodes.JsonNode.Parse(body.Span, documentOptions:
+            new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false })!;
+        foreach (var row in root["data"]!.AsArray())
+        {
+            var attributes = row!["attributes"]!.AsObject();
+            if (!attributes.TryGetPropertyValue("description", out var summary)) continue;
+            if (summary is not System.Text.Json.Nodes.JsonObject languages ||
+                languages.Any(pair => pair.Value?.GetValueKind() != JsonValueKind.String))
+                throw new InvalidDataException();
+            attributes["description"] = new System.Text.Json.Nodes.JsonObject();
+        }
+        using var compact = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(compact)) root.WriteTo(writer);
+        if (compact.Length > 16352) throw new InvalidDataException();
+        // Paired framing is selected before dispatch. JSON whitespace keeps
+        // small projected pages on the same framing without adding records.
+        while (compact.Length <= 8192) compact.WriteByte(32);
+        using var packet = new MemoryStream();
+        var reduced = WritePairedPreview(compact.ToArray(), packet);
+        original.Accept(reduced.transcript);
+        packet.WriteTo(output);
+        return original;
+    }
+
     internal static StockSearchPage WritePairedPreview(ReadOnlySpan<byte> body, Stream output)
     {
         const int limit = 8192;
