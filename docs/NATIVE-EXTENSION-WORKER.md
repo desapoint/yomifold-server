@@ -470,7 +470,7 @@ owner, Tools > Extensions, enable, inspect the Keiyoushi index, verify
 the pinned signer and install MangaDex 1.6.9. In Browse select MangaDex,
 then French at 390 px and English at 1440 px. Confirm no worker action
 before approval. Check Popular and Latest against generated titles.
-For English only, search Ubunchu with no status filter and verify the
+For English, search Ubunchu with no status filter and verify the
 actual title Ubunchu! and ID a6bfedbc-9846-4a97-9fcb-77a426d978e6.
 Select ongoing and search Yomifold in each language. Confirm the two
 successive generated responses report next page then end, with distinct
@@ -496,7 +496,7 @@ The preview accepts only one or two pages, exact English title fields,
 a safe rating and a matching ongoing status when filtered. Each page
 is compared independently. The test checks 21 distinct IDs across
 pages. There is no live multi-page consistency guarantee.
-Live verification still covers only the single approved English title.
+Live verification still covers only the single approved title.
 Keep existing links on their current revisions until live operation
 coverage and reviewed migration of each source identity are qualified.
 
@@ -536,6 +536,31 @@ unconfirmed left the result unlinked. Confirming the desktop review made
 one work visible in the ordinary Library. The test-only profile passes
 validated publication status, year and original language to Browse.
 It does not grant any new live queries or ship a stock activation.
+
+In the installed preview, wait for the actual source GET before fetching.
+Use one host-owned slot bound to the source ID and exact HTTPS plan.
+Only a fixed-size request digest crosses the pipe. A mismatch, cancellation
+or second request must never start a fetch. The digest checks agreement
+with the independently authorized plan. It is not a trust credential.
+Qualify the English and French identities against the same approved work,
+including the extension's Completed filter and explicit reviewed linkage.
+
+Protocol 2 sends the version, slot zero and SHA-256 of the exact UTF-8
+sequence GET, newline, decimal source ID, newline, absolute request URL.
+The host already owns the approved identity, method, origin and query.
+No worker URL, header or credential is forwarded. The worker receives
+one bounded response after the match. Existing protocol 1 fixture slots
+cannot satisfy a version 2 request.
+
+Local non-root Linux x64 Chromium qualification used desktop English
+search to create one reviewed Ubunchu! work. At 390 pixels choose French,
+Completed, then search Ubunchu. Review the suggested work and confirm
+the link. The owner API checks distinct source IDs, the same remote ID,
+duplicate creation denial, idempotent attachment, retained summary and
+one Library entry after disabling extensions. This demonstrates source
+selection and filtering, not availability of translated chapters.
+Keep one isolated operation in flight per Browse search and allow the
+remaining concurrent slots to serve other providers.
 
 Keep the temporary metadata route until the shared broker can validate
 user-selected operations, language, filters, page and ordering, return

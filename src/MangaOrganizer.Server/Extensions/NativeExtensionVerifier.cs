@@ -82,7 +82,7 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
         catch (InvalidDataException) { throw new NativeExtensionFailure(400, "Invalid APK archive."); }
         catch (OverflowException) { throw new NativeExtensionFailure(400, "APK expanded size exceeds limit."); }
     }
-    internal static async Task<string> RunAsync(string path, string[] arguments, CancellationToken token, Stream? apk = null)
+    internal static async Task<string> RunAsync(string path, string[] arguments, CancellationToken token, Stream? apk = null, DiscoveryReplySlot? reply = null)
     {
         var start = new ProcessStartInfo(path) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         start.Environment.Clear();
@@ -101,18 +101,21 @@ internal sealed class NativeExtensionVerifier(IConfiguration config)
         try
         {
             if (apk != null && OperatingSystem.IsWindows())
-                return await WindowsVerifier.RunAsync(start, apk, timer.Token);
+                return await WindowsVerifier.RunAsync(start, apk, timer.Token, reply);
             using var child = Process.Start(start) ?? throw new NativeExtensionFailure(409, "APK verifier could not start.");
             try
             {
-                var stdout = ReadBounded(child.StandardOutput, timer.Token);
+                var stdout = reply == null ? ReadBounded(child.StandardOutput, timer.Token) : null;
                 var stderr = ReadBounded(child.StandardError, timer.Token);
                 if (apk != null)
                 {
                     try { await apk.CopyToAsync(child.StandardInput.BaseStream, timer.Token); }
                     catch (IOException) { throw new NativeExtensionFailure(400, "Verifier rejected the APK input."); }
                 }
+                if (reply != null)
+                    await reply.ExchangeAsync(child.StandardOutput.BaseStream, child.StandardInput.BaseStream, timer.Token);
                 child.StandardInput.Close();
+                stdout ??= ReadBounded(child.StandardOutput, timer.Token);
                 var exit = child.WaitForExitAsync(timer.Token);
                 var first = await Task.WhenAny(stdout, stderr, exit);
                 await first;

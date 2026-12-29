@@ -12,16 +12,26 @@ internal static class FactoryMetadataSmoke
         await Console.OpenStandardOutput().WriteAsync(bytes);
     }
 
-    internal static async Task<byte[]> Approved(NativeExtensionTransport transport, CancellationToken token)
+    private static readonly Uri Origin = new("https://api.mangadex.org/");
+    private static readonly DiscoverySource English = new(MangaDexDiscovery.Package, MangaDexDiscovery.Signer,
+        "2499283573021220255", "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04");
+
+    internal static Uri Plan(bool completed) => new(Origin,
+        "manga?limit=20&offset=0&includes%5B%5D=cover_art&title=Ubunchu&contentRating%5B%5D=safe" +
+        (completed ? "&status%5B%5D=completed" : "") +
+        "&order%5Brelevance%5D=desc&includedTagsMode=AND&excludedTagsMode=OR");
+
+    internal static Task<byte[]> Approved(NativeExtensionTransport transport, CancellationToken token)
+        => Approved(transport, English, false, token);
+
+    internal static async Task<byte[]> Approved(NativeExtensionTransport transport, DiscoverySource identity,
+        bool completed, CancellationToken token)
     {
-        var origin = new Uri("https://api.mangadex.org/");
-        var target = new Uri(origin, "manga?limit=20&offset=0&includes%5B%5D=cover_art&title=Ubunchu" +
-            "&contentRating%5B%5D=safe&order%5Brelevance%5D=desc&includedTagsMode=AND&excludedTagsMode=OR");
-        var identity = new DiscoverySource(MangaDexDiscovery.Package, MangaDexDiscovery.Signer,
-            "2499283573021220255", "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04");
+        if (identity != English && identity != (English with { SourceId = "4505830566611664829" }))
+            throw new InvalidDataException("Unexpected search source");
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(TimeSpan.FromSeconds(5));
-        using var broker = new DiscoveryRequestBroker(transport, identity, origin, [target], budget.Token);
+        using var broker = new DiscoveryRequestBroker(transport, identity, Origin, [Plan(completed)], budget.Token);
         var bytes = await broker.ReadAsync(identity, 0);
         Validate(bytes);
         return bytes;

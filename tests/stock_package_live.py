@@ -44,7 +44,7 @@ def preview(client):
     for language, expected_id in (("en", "2499283573021220255"), ("fr", "4505830566611664829")):
         row = sources[language]
         assert row["preview"] and row["isolated"] and row["executionNotice"] and not row["directReading"]
-        assert row["identity"]["sourceId"] == expected_id and row["statusOptions"] == ["ongoing"]
+        assert row["identity"]["sourceId"] == expected_id and row["statusOptions"] == ["ongoing", "completed"]
         request = dict(identity=row["identity"], mode="search", query="Yomifold", status="ongoing", page=1)
         client.write("/browse", request, status=400)
         request["runIsolated"] = True
@@ -86,6 +86,21 @@ def preview(client):
     client.write("/link", {"selection": selection, "workId": work})
     item, = client.state("/series")["items"]
     assert (item["workId"], item["sourceId"], item["remoteId"]) == (work, live["identity"]["sourceId"], hit["remoteId"])
+    french = dict(live, identity=sources["fr"]["identity"], status="completed")
+    filtered = client.write("/browse", french)
+    alternate, = filtered["hits"]
+    assert filtered["status"] == "Success" and not filtered["hasNext"]
+    assert alternate["reviewable"] and not alternate["linked"] and alternate["metadata"]["status"] == "completed"
+    assert alternate["remoteId"] == hit["remoteId"] and alternate["selection"] != selection
+    second = alternate["selection"]
+    matches = client.write("/review", {"selection": second, "query": hit["title"]})
+    assert [match["workId"] for match in matches] == [work]
+    client.write("/series", dict(review, selection=second), status=409)
+    for _ in range(2):
+        client.write("/link", {"selection": second, "workId": work})
+    links = client.state("/series")["items"]
+    assert len(links) == 2 and {link["sourceId"] for link in links} == {row["identity"]["sourceId"] for row in rows}
+    assert all(link["remoteId"] == hit["remoteId"] and link["workId"] == work for link in links)
     client.write("/settings", {"enabled": False})
     library = "/api/library/roots/00000000-0000-0000-0000-000000000000/series?view=library&linkedWorks=true"
     saved = client.request(library + "&search=Ubunchu")
