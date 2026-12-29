@@ -14,6 +14,16 @@ internal sealed partial class InstalledSourceWorker
         source.Name == "MangaDex" && FactoryLanguage(key) is { } language && language == source.Language &&
         package.Sources.Count(s => s.Id == key.SourceId) == 1 && package.Sources.Contains(source);
 
+    // Inventory alone never grants an operation. The owner-approved profile must also match.
+    internal static bool BrokerFactoryAvailable(NativeStoredExtension package, NativeExtensionSource source,
+        DiscoverySource key) =>
+        MatchesFactory(package, source, key) && SupportedUser() && PrivateApkTool.Available &&
+        File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryLoader.class")) &&
+        File.Exists(Path.Combine(PrivateApkTool.Root, "FactorySearch.class")) &&
+        File.Exists(Path.Combine(PrivateApkTool.Root, "api", "fixture", "BrokerSearch.class")) &&
+        !File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class")) &&
+        !File.Exists(Path.Combine(PrivateApkTool.Root, "api", "fixture", "FactoryCheck.class"));
+
     // The host registers an approved plan. Neither a worker URL nor a saved link can supply one.
     private async Task<DiscoveryPage> RunFactorySearch(DiscoverySource source, DiscoveryQuery query,
         Uri target, bool paired, Func<CancellationToken, Task<(byte[] Packet, StockSearchPage Page)>> respond,

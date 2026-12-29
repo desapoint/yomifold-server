@@ -107,7 +107,8 @@ jobs:
           "$JAVA_HOME/bin/java" -version
           uname -m
           curl --fail --silent --show-error --retry 2 https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/9.0.0/apksig-9.0.0.jar -o apksig.jar
-          python packaging/apk-verifier/build.py "$JAVA_HOME" apksig.jar stage --worker
+          python packaging/apk-verifier/build.py "$JAVA_HOME" apksig.jar stage --worker --broker-search
+          python tests/stock_factory_package.py stage
           stage="$(python -c 'from pathlib import Path; print(Path("stage").resolve().as_posix())')"
           dotnet restore src/MangaOrganizer.Server --locked-mode
           PrivateApkVerifierDir="$stage" dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release --no-self-contained -o standard
@@ -119,6 +120,7 @@ jobs:
           fi
           dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release "$option" "-p:PrivateApkVerifierDir=$stage" -o candidate
           mkdir -p candidate/wwwroot
+          python packaging/apk-verifier/check_factory.py candidate/apk-verifier
           cp -R candidate control
           echo altered >> control/apk-verifier/VerifyPackage.class
       - name: Windows AppContainer access controls
@@ -321,17 +323,16 @@ jobs:
         timeout-minutes: 6
         run: |
           set -euo pipefail
-          test ! -e stage/FactorySearch.class
-          python packaging/apk-verifier/build.py "$PWD/qualification-jdk/jdk-21.0.13.1+2" apksig.jar search-stage --worker --qualify-search
-          python packaging/apk-verifier/check_stage.py search-stage
+          python packaging/apk-verifier/check_factory.py stage
+          python packaging/apk-verifier/check_stage.py stage
           root="$(python -c 'from pathlib import Path; print(Path.cwd().as_posix())')"
           option=--no-self-contained
           if [[ "$RID" == win-x64 ]]; then option=--self-contained; fi
           dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release "$option" \
-            "-p:PrivateApkVerifierDir=$root/search-stage" -p:BrokerOnly=true \
+            "-p:PrivateApkVerifierDir=$root/stage" -p:BrokerOnly=true \
             "-p:CustomAfterMicrosoftCommonTargets=$root/tests/stock_browse/Qualification.targets" -o search-candidate
           mkdir -p search-candidate/wwwroot
-          python packaging/apk-verifier/check_stage.py search-stage search-candidate/apk-verifier
+          python packaging/apk-verifier/check_stage.py stage search-candidate/apk-verifier
           python tests/stock_package_live.py search-candidate/MangaOrganizer.Server.dll --broker-only
       - name: Verify bounded read-only School search through the signed factory
         if: inputs.dex_fixture && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.title, '[stock paging]')
@@ -340,17 +341,16 @@ jobs:
         run: |
           set -euo pipefail
           dotnet run --project tests/publication_evidence -c Release -- --projection
-          test ! -e stage/FactorySearch.class
-          python packaging/apk-verifier/build.py "$PWD/qualification-jdk/jdk-21.0.13.1+2" apksig.jar paging-stage --worker --qualify-search
-          python packaging/apk-verifier/check_stage.py paging-stage
+          python packaging/apk-verifier/check_factory.py stage
+          python packaging/apk-verifier/check_stage.py stage
           root="$(python -c 'from pathlib import Path; print(Path.cwd().as_posix())')"
           option=--no-self-contained
           if [[ "$RID" == win-x64 ]]; then option=--self-contained; fi
           dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release "$option" \
-            "-p:PrivateApkVerifierDir=$root/paging-stage" -p:BrokerOnly=true -p:PagingAudit=true \
+            "-p:PrivateApkVerifierDir=$root/stage" -p:BrokerOnly=true -p:PagingAudit=true \
             "-p:CustomAfterMicrosoftCommonTargets=$root/tests/stock_browse/Qualification.targets" -o paging-candidate
           mkdir -p paging-candidate/wwwroot
-          python packaging/apk-verifier/check_stage.py paging-stage paging-candidate/apk-verifier
+          python packaging/apk-verifier/check_stage.py stage paging-candidate/apk-verifier
           python tests/stock_package_live.py paging-candidate/MangaOrganizer.Server.dll --paging
       - name: Preserve qualified binaries and executable modes
         shell: bash

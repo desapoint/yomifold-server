@@ -13,7 +13,8 @@ cli.add_argument("apksig", type=Path)
 cli.add_argument("out", type=Path)
 cli.add_argument("--worker", action="store_true")
 cli.add_argument("--qualify-factory", action="store_true", help="Test-only, never publish this stage")
-cli.add_argument("--qualify-search", action="store_true", help="Broker-only candidate, never publish this stage")
+cli.add_argument("--broker-search", "--qualify-search", dest="qualify_search", action="store_true",
+                 help="Include only broker search classes and matching sources alongside the worker")
 args = cli.parse_args()
 if args.qualify_search and (not args.worker or args.qualify_factory):
     cli.error("Search candidate requires worker without offline factory")
