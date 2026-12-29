@@ -276,3 +276,34 @@ Browse uses /api/extensions/review instead. In the #304 Linux candidate, a real 
 Popular selection with a generated 20,000-title library returned ten matches in 1,083 and 1,049 ms
 for manual search and 2,207 ms with automatic matching enabled. These were local database calls
 after browsing. Neither lookup needs a live metadata provider to confirm an existing local result.
+
+### Linked chapter intake
+
+An installed source ticket from Library must remain tied to the same
+canonical work, source, remote ID, signer and package revision. Validate
+the association again before returning the chapter. Keep this grant
+separate from a Browse selection. Library intake requires a reviewed
+destination and an exact release association. Direct reading alone
+must never initiate import or create local files.
+
+The signed Pepper&Carrot owner regression opens the linked English first
+episode after reviewing English and French against one work. The temporary
+intake test passes only the six authorized page images and opaque identity
+values to the test process. It verifies the deterministic CBZ, source and
+CC BY 4.0 credit, two normal scans, restart and byte-identical ordered
+BookReader pages. Its session-scoped test grant is not a canonical
+chapter assignment. No server download endpoint is enabled.
+
+Before publishing local files, support reviewed non-GUID episode snapshots
+and bind their exact revision to a canonical chapter. Require a durable
+owner request, reviewed intake root, collision-safe publication, alias and
+progress preservation, recovery and duplicate checks. The existing
+MangaDex snapshot path requires GUIDs and cannot supply these grants.
+
+Manual regression on Linux x64 with Chromium at 1440 and 390 pixels:
+install the approved package, select English in Browse, consent to Popular
+and review Link to library. Open the saved work via the ordinary Library
+series link, choose Load chapters, then read The Potion of Flight. Advance
+to page two, return to chapters and resume. Both widths opened the same
+series route and resumed on page two. The test opened 39 chapter rows and
+six episode pages. Catalog size is not a fixed acceptance condition.

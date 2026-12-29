@@ -60,6 +60,10 @@ internal sealed class ReviewedPageTransfer(IReviewedPageProvider provider)
             var remaining = ChapterLimit;
             using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
             {
+                // Only host-pinned attribution. Never accept archive metadata from the worker.
+                if (InstalledSourceWorker.Qualified(grant.Source))
+                    zip.Comment = "Pepper&Carrot by David Revoy | https://www.peppercarrot.com/ | " +
+                        "CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ | Original page images, packaged as CBZ";
                 for (var index = 0; index < release.Pages; index++)
                 {
                     await Task.Delay(400, ct);

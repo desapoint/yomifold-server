@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import struct
+import uuid
 import subprocess
 import sys
 import tempfile
@@ -216,6 +218,30 @@ def exercise(client, password, test):
     client.write("/link", link)
     client.write("/link", link)
     assert len(client.state("/series")["items"]) == 2
+    linked = client.state("/series?work=" + created["workId"])["items"]
+    tickets = {row["remoteId"]: row["reader"] for row in linked}
+    assert set(tickets) == {"en", "fr"} and tickets["en"] != tickets["fr"]
+    linked_pick = {"selection": tickets["en"]}
+    linked_rows = client.write("/direct", linked_pick)["chapters"]
+    assert linked_rows[-1]["title"] == rows[-1]["title"]
+    episode = linked_rows[-1]["id"]
+    client.write("/direct", dict(selection=tickets["fr"], chapter=episode), status=409)
+    linked_open = client.write("/direct", dict(linked_pick, chapter=episode))
+    assert linked_open["sizes"] == opened["sizes"]
+    session = "/api/extensions/direct/" + linked_open["session"]
+    assert client.request(session + "/0").startswith(bytes([255, 216]))
+    if sys.argv[2:] == ["--linked-intake"]:
+        # Keep signed-session page bytes off disk except inside the temporary intake rehearsal.
+        packet = bytearray.fromhex(identity["packageSha256"])
+        packet.extend(uuid.UUID(created["workId"]).bytes)
+        packet.extend(uuid.UUID(linked_open["session"]).bytes)
+        for index in range(6):
+            image = client.request(session + "/" + str(index))
+            assert 24 <= len(image) <= 8 * 1024 * 1024
+            packet.extend(struct.pack("<I", len(image)))
+            packet.extend(image)
+        suite = Path(__file__).resolve().parent / "publication_evidence/bin/Release/net10.0/PublicationEvidenceSmoke.dll"
+        subprocess.run(["dotnet", suite, "--linked-intake"], input=packet, check=True, timeout=75)
     client.write("/settings", {"enabled": False})
     client.request(session + "/0", 410)
     library = "/api/library/roots/00000000-0000-0000-0000-000000000000/series?view=library&linkedWorks=true"
