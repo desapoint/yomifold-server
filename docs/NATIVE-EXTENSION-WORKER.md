@@ -611,3 +611,26 @@ ordering, filters and pagination, and reviewed packaging of the factory
 entry points without generated responses or qualification dependencies.
 The signed APK is installed by the owner and is never redistributed.
 Do not advertise general stock search, Popular or Latest from these tests.
+
+### Live filter agreement
+
+Use only approved Ubunchu metadata. Exercise the stock Ongoing filter
+and Chapter uploaded at ascending against that completed work. Require
+a successful, terminal, empty collection from the broker and an explicit
+empty result from the signed worker. An error, a missing transcript or
+a different result is never a successful empty page. No review token,
+link, artwork or reading activity is authorized by this operation.
+
+On non-root Linux x64 the installed signed 1.6.9 factory returned a
+terminal empty page for English in the owner API and French in mobile
+Chromium. Switching French to Completed returned the approved ID and
+allowed a reviewed second link to the existing English work. The ordinary
+Library displayed one work. This proves exact request agreement for the
+sort parameter, not the order of a multi-item live result.
+
+Release packaging must continue excluding FactoryProbe. Its entry point
+still accepts offline operations, and the separate qualification server
+embeds generated replies. A production entry point needs live-only
+dispatch, independent source notices, and an authorized corpus for
+multi-result ordering and pagination. Do not substitute the unfiltered
+Popular or Latest feed for an approved content set.

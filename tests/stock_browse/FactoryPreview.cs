@@ -17,7 +17,7 @@ internal sealed partial class InstalledSourceWorker
         source.Name == "MangaDex" && FactoryLanguage(key) is { } language && language == source.Language &&
         PrivateApkTool.Available && File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class")) && SupportedUser()
         ? new(key, source.Name, language, new(true, true, true, true), ["ongoing", "completed"], Isolated: true, Preview: true,
-            ExecutionNotice: "Allow isolated MangaDex 1.6.9 qualification. Only Ubunchu searches (English or French, default or completed) contact api.mangadex.org. Popular, Latest and Yomifold ongoing searches use generated records.")
+            ExecutionNotice: "Allow isolated MangaDex 1.6.9 qualification. Only Ubunchu searches (English or French, default, completed or ongoing sorted by chapter upload ascending) contact api.mangadex.org. Popular, Latest and Yomifold ongoing searches use generated records.")
         : null;
 
     private static async Task<byte[]> Fixture(string name, CancellationToken token)
@@ -38,7 +38,7 @@ internal sealed partial class InstalledSourceWorker
             (DiscoveryMode.Popular, "", 1, null) => 0,
             (DiscoveryMode.Latest, "", 1, null) => 1,
             (DiscoveryMode.Search, "Yomifold" or "Yomifold café & tea + 1", 1 or 2, "ongoing") => query.Page + 1,
-            (DiscoveryMode.Search, "Ubunchu", 1, null or "completed") => 4,
+            (DiscoveryMode.Search, "Ubunchu", 1, null or "completed" or "ongoing") => 4,
             _ => throw new InvalidDataException()
         };
         if (!SupportedUser() || !await Active.WaitAsync(0, token)) throw new InvalidOperationException();
@@ -52,8 +52,8 @@ internal sealed partial class InstalledSourceWorker
             if (query.Mode == DiscoveryMode.Search)
             {
                 bool generated = operation is 2 or 3;
-                bool completed = query.Filters?.GetValueOrDefault("status") == "completed";
-                StockSearchCommand.Write(frame, query, uploadedAscending: generated, paired: operation == 2);
+                var filter = query.Filters?.GetValueOrDefault("status");
+                StockSearchCommand.Write(frame, query, uploadedAscending: filter == "ongoing", paired: operation == 2);
                 // The generated plan only authenticates the request against a fixture.
                 // The network callback below accepts the independently pinned live plan only.
                 var target = generated
@@ -61,7 +61,7 @@ internal sealed partial class InstalledSourceWorker
                         "&includes%5B%5D=cover_art&title=" + Uri.EscapeDataString(query.Text) +
                         "&contentRating%5B%5D=safe&status%5B%5D=ongoing&order%5BlatestUploadedChapter%5D=asc" +
                         "&includedTagsMode=AND&excludedTagsMode=OR")
-                    : FactoryMetadataSmoke.Plan(completed);
+                    : FactoryMetadataSmoke.Plan(filter);
                 slot = new DiscoveryReplySlot(source, target, async ct =>
                 {
                     _ = artifact(source);
@@ -81,21 +81,27 @@ internal sealed partial class InstalledSourceWorker
                         return bytes;
                     }
                     if (operation != 4 || query.Text != "Ubunchu") throw new InvalidDataException();
-                    var approved = await FactoryMetadataSmoke.Approved(transport, source, completed, ct);
+                    var approved = await FactoryMetadataSmoke.Approved(transport, source, filter, ct);
+                    byte[] packet = new byte[4 + approved.Length];
+                    BinaryPrimitives.WriteInt32BigEndian(packet, approved.Length);
+                    approved.CopyTo(packet, 4);
+                    if (filter == "ongoing")
+                    {
+                        search = StockSearchPage.BindEmpty(approved);
+                        _ = artifact(source);
+                        return packet;
+                    }
                     search = StockSearchPage.Bind(approved, query.Page, false);
                     using var document = System.Text.Json.JsonDocument.Parse(approved);
                     var attributes = document.RootElement.GetProperty("data")[0].GetProperty("attributes");
                     var status = attributes.GetProperty("status").GetString();
                     var languageCode = attributes.GetProperty("originalLanguage").GetString();
                     int year = attributes.GetProperty("year").GetInt32();
-                    if ((completed && status != "completed") || status is not ("ongoing" or "completed" or "hiatus" or "cancelled") ||
+                    if ((filter == "completed" && status != "completed") || status is not ("ongoing" or "completed" or "hiatus" or "cancelled") ||
                         year is < 1000 or > 2100 || languageCode is not { Length: 2 } ||
                         !languageCode.All(char.IsAsciiLetterLower)) throw new InvalidDataException();
                     approvedMetadata = new(null, status, year, languageCode, null);
                     _ = artifact(source);
-                    byte[] packet = new byte[4 + approved.Length];
-                    BinaryPrimitives.WriteInt32BigEndian(packet, approved.Length);
-                    approved.CopyTo(packet, 4);
                     return packet;
                 });
                 args = ["FactoryProbe", "preview", "search", source.SourceId];

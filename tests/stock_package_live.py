@@ -81,6 +81,9 @@ def preview(client, path):
     client.write("/review", {"selection": generated["selection"], "query": "Generated"}, status=409)
     client.write("/series", {"selection": generated["selection"], "confirmNew": True}, status=409)
     live = dict(identity=sources["en"]["identity"], mode="search", query="Ubunchu", page=1, runIsolated=True)
+    empty = client.write("/browse", dict(live, status="ongoing"))
+    assert empty["status"] == "Success" and not empty["hasNext"] and empty["hits"] == [], empty["status"]
+    assert not client.state("/series")["items"]
     result = client.write("/browse", live)
     assert result["status"] == "Success" and not result["hasNext"]
     hit, = result["hits"]
