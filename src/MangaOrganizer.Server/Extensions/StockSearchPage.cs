@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using MangaOrganizer.Server;
+namespace MangaOrganizer.Server;
 
 // Validate the host response before dispatch. Compare the complete child transcript
 // with that immutable page before returning any result to the shared browser.

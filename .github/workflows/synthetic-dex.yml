@@ -12,6 +12,11 @@ on:
       - 'prototypes/native-extension-worker/**'
       - 'tests/publication_evidence/SourceWorkerSmoke.cs'
       - 'src/MangaOrganizer.Server/Extensions/NativeExtensionBrowser.cs'
+      - 'src/MangaOrganizer.Server/Extensions/StockFactorySearch.cs'
+      - 'src/MangaOrganizer.Server/Extensions/StockSearchPage.cs'
+      - 'tests/stock_browse/**'
+      - 'tests/publication_evidence/FactoryMetadataSmoke.cs'
+      - 'tests/publication_evidence/StockLinkReviewSmoke.cs'
 permissions:
   contents: read
 jobs:

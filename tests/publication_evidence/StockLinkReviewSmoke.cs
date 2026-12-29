@@ -44,6 +44,21 @@ internal static class StockLinkReviewSmoke
         if (saved.Decision == null || NativeExtensionStore.ReadBinding(tx, link, Guid.NewGuid()).Decision != null)
             throw new Exception("Invalid owner scope");
         var key = new DiscoverySource(link.Package, MangaDexDiscovery.Signer, link.SourceId, MangaDexDiscovery.Stock169);
+        var english = new NativeExtensionSource(key.SourceId, "MangaDex", "en");
+        var french = new NativeExtensionSource("4505830566611664829", "MangaDex", "fr");
+        var installed = new NativeStoredExtension("fixture", "https://example.invalid", key.Package, "MangaDex",
+            106009, "1.6.9", "1.6", key.Signer, key.PackageSha256, [english, french], "now",
+            "verified-stored-runtime-unavailable");
+        var frKey = key with { SourceId = french.Id };
+        if (!InstalledSourceWorker.MatchesFactory(installed, english, key)
+            || !InstalledSourceWorker.MatchesFactory(installed, french, frKey)
+            || InstalledSourceWorker.MatchesFactory(installed, french, key)
+            || InstalledSourceWorker.MatchesFactory(installed with { Sources = [english, english] }, english, key)
+            || InstalledSourceWorker.MatchesFactory(installed with { Sources = [french] }, english, key)
+            || InstalledSourceWorker.MatchesFactory(installed with { State = "removed" }, english, key)
+            || InstalledSourceWorker.MatchesFactory(installed with { Signer = "other" }, english, key)
+            || InstalledSourceWorker.MatchesFactory(installed with { Sha256 = MangaDexDiscovery.Revision169 }, english, key))
+            throw new Exception("Factory identity mismatch");
         var option = new BrowseOption(key, "MangaDex", "en", new(true, true, true, true), Isolated: true);
         ReviewedTarget? Target(BrowseOption route, Guid user) =>
             NativeExtensionStore.BrowseLinks(db, route, user, [link.RemoteId], tx)[link.RemoteId];
