@@ -105,8 +105,27 @@ internal static class ReviewedTransferSmoke
 
             var library = new LibraryStore(data, () => [folder]);
             var root = library.ReadRoots().Single(r => r.Path == folder);
+            var incoming = sandbox.CreateSubdirectory("incoming").FullName;
+            var intake = library.SaveFolder(null, new(incoming, "Incoming", "import", true, false))
+                ?? throw new InvalidDataException();
+            var staged = Path.Combine(incoming, "Generated Ch. 1.cbz");
+            await IntakeRecoverySmoke.Run(sandbox.FullName, staged, key, archive, default);
+            var restart = new LibraryStore(data, () => []);
+            if (!restart.TryQueue(intake.Id)) throw new InvalidDataException();
+            restart.Refresh(new(intake.Id, incoming), new ScanProgress(true), false, default);
+            using (var check = ServerStore.CreateConnection(data))
+            {
+                check.Open();
+                using var query = check.CreateCommand();
+                query.CommandText = "SELECT count(*) FROM library_file WHERE root_id=$id";
+                query.Parameters.AddWithValue("$id", intake.Id);
+                if (Convert.ToInt64(query.ExecuteScalar()) != 1) throw new InvalidDataException();
+            }
+            // Simulate a reviewed handoff in this disposable fixture only.
             var file = Path.Combine(folder, "Generated Ch. 1.cbz");
-            await File.WriteAllBytesAsync(file,archive.Bytes);
+            File.Move(staged, file, overwrite: false);
+            if (!restart.TryQueue(intake.Id)) throw new InvalidDataException();
+            restart.Refresh(new(intake.Id, incoming), new ScanProgress(true), false, default);
             if (!library.TryQueue(root.Id)) throw new Exception("Scan unavailable.");
             library.Refresh(new(root.Id,folder),new ScanProgress(true),false,default);
             var reopened = new LibraryStore(data, () => []);
