@@ -17,7 +17,7 @@ const DirectChapters = lazy(() => import('./DirectChapters'));
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
-  name: string; language: string; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
+  name: string; language: string; approvalScope?: string; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
 type Hit = { reviewed?: { workId: string; decision: string }; reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
@@ -119,9 +119,31 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
   }
   const selected = pkg !== '*' && filtered.length === 1 ? filtered[0] : undefined;
   const [approved, setApproved] = useState<string[]>([]);
-  const workers = Array.from(new Map(filtered.filter(s => s.isolated && s.executionNotice).map(s => [key(s), s])));
+  const approvalKey = (s: BrowseOption) => s.approvalScope || key(s);
+  const grants = useRef(new Map<string, string>());
+  const [changing, setChanging] = useState(false);
+  async function decide(source: BrowseOption, id: string, allow: boolean) {
+    clearResults();
+    if (source.approvalScope) {
+      setChanging(true);
+      try {
+        const reply = await post<{ approval?: string }>('factory-approval', {
+          identity: source.identity, scope: source.approvalScope, action: allow ? 'approve' : 'revoke',
+          approval: grants.current.get(id)
+        });
+        if (allow && !reply.approval) throw new Error();
+        if (reply.approval) grants.current.set(id, reply.approval);
+        else grants.current.delete(id);
+      } catch {
+        setNotice('Could not confirm permission. Refresh Browse and try again.');
+        return;
+      } finally { setChanging(false); }
+    }
+    setApproved(values => allow ? [...values, id] : values.filter(value => value !== id));
+  }
+  const workers = Array.from(new Map(filtered.filter(s => s.isolated && s.executionNotice).map(s => [approvalKey(s), s])));
   function available(mode: Mode) {
-    return filtered.filter(s => s.modes[mode] && (!s.isolated || (s.executionNotice && approved.includes(key(s)))));
+    return filtered.filter(s => s.modes[mode] && (!s.isolated || (s.executionNotice && approved.includes(approvalKey(s)))));
   }
   function clearResults() {
     active.current?.abort(); cursors.current.clear(); setRows([]); setNotice('');
@@ -142,7 +164,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     const cursor = cursors.current.get(source);
     if (!cursor || signal.aborted) return;
     const bounded = source.preview && source.twoPagePreview;
-    const pageSize = bounded ? 20 : libraryPageSize;
+    const pageSize = bounded || source.approvalScope ? 20 : libraryPageSize;
     const end = page * pageSize;
     const start = end - pageSize;
     if (start < cursor.offset) {
@@ -175,10 +197,14 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     let remaining = selected ? 20 : 4;
     while (cursor.more && cursor.hits.length < boundary && remaining-- > 0) {
       update(true);
-      const batch = await post<Page>('browse', { identity: source.identity, ...cursor.query,
+      const batch = await post<Page>('browse', { identity: source.identity, ...cursor.query, approval: grants.current.get(approvalKey(source)),
         page: cursor.next }, signal).catch(() => undefined);
       if (signal.aborted || cursors.current.get(source) !== cursor) return;
-      if (batch?.status !== 'Success') { update(false, true); return; }
+      if (batch?.status !== 'Success') {
+        if (source.approvalScope) setNotice('Search unavailable or approval expired. Uncheck and approve this source again.');
+        update(false, true);
+        return;
+      }
       // Validate the entire preview batch before committing any cursor state.
       if (bounded && (batch.hits.length !== pageSize || (cursor.next === 1 && !batch.hasNext) ||
         new Set(batch.hits.map(hit => hit.remoteId)).size !== pageSize ||
@@ -193,7 +219,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         cursor.hits.push(hit);
       }
       cursor.next++;
-      cursor.more = batch.hasNext && cursor.next <= (bounded ? 2 : 10000);
+      cursor.more = batch.hasNext && cursor.next <= (bounded || source.approvalScope ? 2 : 10000);
     }
     update(false);
   }
@@ -207,8 +233,8 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
       cursors.current.clear();
       for (const source of group) cursors.current.set(source, {
         next: 1, offset: 0, hits: [], seen: new Map(), more: true,
-        query: { mode, query: text, ...(source.isolated ? { runIsolated: approved.includes(key(source)) } : {}),
-          ...(mode === 'search' && source.twoPagePreview ? { status: source.statusOptions?.[0] }
+        query: { mode, query: text, ...(source.isolated ? { runIsolated: approved.includes(approvalKey(source)) } : {}),
+          ...(mode === 'search' && (source.twoPagePreview || source.approvalScope) ? { status: source.statusOptions?.[0] }
             : mode === 'search' && selected && status ? { status } : {}) }
       });
     }
@@ -260,16 +286,15 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
           <Button type="submit" disabled={!query.trim() || available('search').length > 24}>Search</Button>
         </form>}
       </div>
-      {!selected?.twoPagePreview && !!selected?.statusOptions?.length && <Select label="Search status" className="sm:max-w-xs"
+      {!selected?.twoPagePreview && !selected?.approvalScope && !!selected?.statusOptions?.length && <Select label="Search status" className="sm:max-w-xs"
         value={status || '*'} onChange={value => { clearResults(); setStatus(value === '*' ? '' : value); }}
         options={[{ value: '*', label: 'Any publication status' }, ...selected.statusOptions.map(value => ({ value, label: value }))]} />}
       {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
       {workers.map(([id, source]) => <label key={id} className="flex items-start gap-2 text-sm">
-        <input type="checkbox" checked={approved.includes(id)} onChange={e => {
-          clearResults();
-          setApproved(e.target.checked ? [...approved, id] : approved.filter(value => value !== id));
-        }} />
+        <input type="checkbox" disabled={changing} checked={approved.includes(id)}
+          onChange={e => void decide(source, id, e.target.checked)} />
         {source.executionNotice}
+        {source.approvalScope && ' ' + source.language + ' - Two pages within five minutes. Uncheck to revoke. Check again for a new search.'}
       </label>)}
       {builtIn && (selected ? !selected.isolated : sources.some(s => !s.isolated)) && <p className="m-0 text-sm text-muted">The built-in MangaDex adapter sends searches to MangaDex for safe-rated titles. Covers use Library preview settings. APK execution is disabled for MangaDex.</p>}
       {!rows.length && <p className="m-0 text-sm text-muted">Choose a view or search to discover series. Only reviewed additions appear in your library.</p>}

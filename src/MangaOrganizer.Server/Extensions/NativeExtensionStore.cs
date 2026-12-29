@@ -48,6 +48,7 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
         try
         {
             using var db = Open();
+            searchApprovals.Clear();
             selections.Clear();
             directPages.Clear();
             Execute(db, null, """
@@ -408,6 +409,7 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
                     History(db, tx, record, prior is null ? "install" : "update"); tx.Commit();
                 }
                 committed = true;
+                if (record.PackageName == MangaDexDiscovery.Package) searchApprovals.Clear();
                 if (prior is not null && prior.Sha256 != newHash) DeleteUnusedArtifact(prior.Sha256);
                 return record;
             }
@@ -434,6 +436,7 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
             directPages.Clear();
             selections.Clear();
         }
+        if (entry.PackageName == MangaDexDiscovery.Package) searchApprovals.Clear();
         DeleteUnusedArtifact(entry.Sha256); return Task.FromResult(true);
     }, token);
 }

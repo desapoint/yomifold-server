@@ -809,3 +809,22 @@ ongoing searches at pages 1 and 2. Non-root Linux x64 owner Browse
 returned 20 then 1 ordered records for both English and French against
 the signed 1.6.9 APK. Popular and Latest returned Unsupported. The local
 test reused the cached matching worker. CI builds the release stage afresh.
+
+### Owner approval for bounded factory operations
+
+The broker-only paging and generated search profiles require an explicit
+owner decision for one source, language, signer, installation and operation
+notice. Each decision permits two ordered page attempts within five minutes.
+A replacement or revocation cancels outstanding work. Restart forgets the
+grant. Retries require new approval after a failed attempt. No token is
+written to disk or accepted as Library association consent. Registration
+requires an approved server profile. The fixed School metadata test does
+not authorize general production search, media retrieval or Library writes.
+
+Run tests/stock_browse/verify_generated_approval.cjs with a signed-in,
+disposable owner page on the GeneratedSearch build. Local non-root Linux
+x64 Chromium checks used the signed APK with generated English (1440 px)
+and French (390 px) pages. Each returned 20 results then one final result
+after Next page. Revoking cleared results. A fresh server rejected the prior
+approval against the same test database. The regular Library page size does
+not request a second authorized batch automatically.

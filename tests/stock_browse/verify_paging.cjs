@@ -17,7 +17,12 @@ module.exports = async function verifyPaging(page) {
  await opt.waitFor()
  assert.equal(await opt.isChecked(),false)
  assert.equal(await button('Popular').count(),0)
- await opt.check()
+ const approval=page.waitForResponse(r=>r.url().endsWith('/factory-approval'))
+ await opt.click()
+ const grant=await approval
+ assert.equal(grant.status(),200)
+ const token=(await grant.json()).approval
+ assert.ok(token)
 
  const rows=[],seen=new Set()
  let overlap=true
@@ -26,6 +31,7 @@ module.exports = async function verifyPaging(page) {
  if(!r.url().startsWith(url)||r.resourceType()==='image'||r.url().includes('/artwork'))return route.abort()
  if(r.url().endsWith('/browse')&&r.method()==='POST'){
  const q=r.postDataJSON()
+ assert.equal(q.approval,token)
  console.log('request',q.page,q.mode,q.query)
  if(seen.has(q.page)||![1,2].includes(q.page)||q.query!=='School')return route.abort()
  if(q.page===2 && overlap){
