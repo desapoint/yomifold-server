@@ -5,6 +5,7 @@ on:
       - '.github/workflows/synthetic-dex.yml'
       - '.github/workflows/private-verifier.yml'
       - 'tests/stock_package_live.py'
+      - 'tests/stock_factory_package.py'
       - 'tests/publication_evidence/LinkedIntakeSmoke.cs'
       - 'src/MangaOrganizer.Server/Extensions/DirectReading.cs'
       - 'src/MangaOrganizer.Server/Extensions/ExtensionSeries.cs'
@@ -17,6 +18,8 @@ on:
       - 'tests/stock_browse/**'
       - 'tests/publication_evidence/FactoryMetadataSmoke.cs'
       - 'tests/publication_evidence/StockLinkReviewSmoke.cs'
+      - 'packaging/apk-verifier/check_factory.py'
+      - 'packaging/apk-verifier/build.py'
 permissions:
   contents: read
 jobs:

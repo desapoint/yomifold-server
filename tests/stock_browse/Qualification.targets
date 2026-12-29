@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
     <DefineConstants Condition="'$(BrokerOnly)' == 'true'">$(DefineConstants);STOCK_SEARCH_ONLY</DefineConstants>
+    <DefineConstants Condition="'$(BrokerOnly)' != 'true' and '$(GeneratedSearch)' == 'true'">$(DefineConstants);STOCK_GENERATED_SEARCH</DefineConstants>
     <DefineConstants>$(DefineConstants);STOCK_BROWSE_QUALIFICATION</DefineConstants>
     <DefineConstants Condition="'$(BrokerOnly)' == 'true' and '$(PagingAudit)' == 'true'">$(DefineConstants);STOCK_PAGING_AUDIT</DefineConstants>
   </PropertyGroup>

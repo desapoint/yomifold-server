@@ -8,10 +8,12 @@ internal sealed partial class InstalledSourceWorker
 {
     internal static BrowseOption? FactoryOption(NativeStoredExtension package, NativeExtensionSource source,
         DiscoverySource key) =>
-        MatchesFactory(package, source, key) &&
-        PrivateApkTool.Available && SupportedUser() && File.Exists(Path.Combine(PrivateApkTool.Root, "FactorySearch.class")) &&
-#if STOCK_SEARCH_ONLY
-        !File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class"))
+#if STOCK_GENERATED_SEARCH
+        BrokerFactoryAvailable(package, source, key)
+        ? new(key, source.Name, source.Language, new(false, false, true, true), ["ongoing"], Isolated: true, Preview: true,
+            ExecutionNotice: "Allow isolated search with generated responses only. No network requests.")
+#elif STOCK_SEARCH_ONLY
+        BrokerFactoryAvailable(package, source, key)
 #if STOCK_PAGING_AUDIT
         && source.Language == "en"
         ? new(key, source.Name, source.Language, new(false, false, true, true), ["ongoing"], Isolated: true, Preview: true,
@@ -21,6 +23,8 @@ internal sealed partial class InstalledSourceWorker
             ExecutionNotice: "Allow isolated MangaDex 1.6.9 search for Ubunchu via api.mangadex.org. English and French only. Ongoing uses ascending chapter upload order.")
 #endif
 #else
+        MatchesFactory(package, source, key) &&
+        PrivateApkTool.Available && SupportedUser() && File.Exists(Path.Combine(PrivateApkTool.Root, "FactorySearch.class")) &&
         File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class"))
         ? new(key, source.Name, source.Language, new(true, true, true, true), ["ongoing", "completed"], Isolated: true, Preview: true,
             ExecutionNotice: "Allow isolated MangaDex 1.6.9 qualification. Only Ubunchu searches (English or French, default, completed or ongoing sorted by chapter upload ascending) contact api.mangadex.org. Popular, Latest and Yomifold ongoing searches use generated records.")
@@ -45,13 +49,15 @@ internal sealed partial class InstalledSourceWorker
         int operation = (query.Mode, query.Text, query.Page, query.Filters?.GetValueOrDefault("status")) switch
         {
 #if !STOCK_SEARCH_ONLY
+#if !STOCK_GENERATED_SEARCH
             (DiscoveryMode.Popular, "", 1, null) => 0,
             (DiscoveryMode.Latest, "", 1, null) => 1,
+#endif
             (DiscoveryMode.Search, "Yomifold" or "Yomifold café & tea + 1", 1 or 2, "ongoing") => query.Page + 1,
 #endif
 #if STOCK_PAGING_AUDIT
             (DiscoveryMode.Search, "School", 1 or 2, "ongoing") when language == "en" => 5,
-#else
+#elif !STOCK_GENERATED_SEARCH
             (DiscoveryMode.Search, "Ubunchu", 1, null or "completed" or "ongoing") => 4,
 #endif
             _ => throw new InvalidDataException()

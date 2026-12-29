@@ -121,6 +121,7 @@ jobs:
           mkdir stage
           tar -xf verifier.tar -C stage
           python packaging/apk-verifier/check_stage.py stage
+          python packaging/apk-verifier/check_factory.py stage
       - name: Publish self-contained server
         shell: bash
         run: |
@@ -341,6 +342,7 @@ jobs:
           mkdir stage
           tar -xf verifier.tar -C stage
           python packaging/apk-verifier/check_stage.py stage
+          python packaging/apk-verifier/check_factory.py stage
       - uses: actions/download-artifact@v7
         with:
           name: native-verifier-source

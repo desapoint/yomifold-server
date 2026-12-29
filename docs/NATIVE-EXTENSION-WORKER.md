@@ -786,3 +786,26 @@ Only its independently authorized live single-result profile can mark a
 selection reviewable. Generated pages and the two-page audit remain read-only.
 No release route registers a factory until its live scope and packaging are
 qualified. A Library binding never authorizes execution or external traffic.
+
+### Release worker inventory
+
+The release worker includes the isolated search entry point, loader and
+broker implementation with their exact Java sources and existing notices.
+Build with `--worker --broker-search`. Check the stage and published worker
+with `packaging/apk-verifier/check_factory.py` alongside the full manifest
+check. Reject offline probes, mixed profiles and mismatched source kits.
+The restricted paging and broker qualification builds consume this same
+stage. Generated operations remain in a separate non-publishable build.
+
+Shipping the command does not register a new source. Release builds omit
+the qualification profile, generated responses and query permissions.
+Production registration still requires an approved operation profile,
+explicit owner consent and tested migration for every supported operation.
+
+For offline search verification, publish with Qualification.targets,
+GeneratedSearch=true, the generated StockInputs directory and the
+broker-only PrivateApkVerifierDir. This profile accepts only generated
+ongoing searches at pages 1 and 2. Non-root Linux x64 owner Browse
+returned 20 then 1 ordered records for both English and French against
+the signed 1.6.9 APK. Popular and Latest returned Unsupported. The local
+test reused the cached matching worker. CI builds the release stage afresh.
