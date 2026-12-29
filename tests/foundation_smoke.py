@@ -113,6 +113,8 @@ def drop_simple_chapter_mapping_schema(database):
 
 
 def drop_native_extension_repository_schema(database):
+    database.execute("DROP TRIGGER IF EXISTS extension_episode_folder_changed")
+    database.execute("DROP TABLE IF EXISTS extension_episode_destination")
     database.execute("DROP TABLE IF EXISTS extension_chapter_match")
     database.execute("DROP TABLE IF EXISTS extension_chapter_snapshot")
     database.execute("DROP TABLE IF EXISTS extension_work_link")
@@ -507,6 +509,17 @@ def verify_web_setup(executable, fixture, media):
             (row["id"], row["sha256"]) for row in original["items"]
         ]
         assert all(row["contentId"] for row in backfilled["items"])
+
+    with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
+        parents = {row[2] for row in database.execute("PRAGMA foreign_key_list(extension_episode_destination)")}
+        assert parents == {"library_folder", "extension_chapter_snapshot"}, parents
+        assert database.execute("PRAGMA foreign_key_check").fetchall() == []
+    with start_app(executable, appdata, None, None) as url:
+        wait_for_server(url)
+        browser = Browser(url)
+        browser.sign_in(password)
+        assert browser.roots()[0]["kind"] == "both"
+        browser.request(f"{LIBRARY_ROOTS}/{root['id']}", 200, method="PUT", token=browser.csrf(), body=dual)
 
 
 def verify_folder_settings(owner, media, data_directory):

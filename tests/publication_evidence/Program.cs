@@ -120,6 +120,8 @@ try
     }
     Execute("""
         PRAGMA foreign_keys = ON;
+        DROP TRIGGER extension_episode_folder_changed;
+        DROP TABLE extension_episode_destination;
         DROP TABLE extension_chapter_match;
         DROP TABLE extension_chapter_snapshot;
         DROP TABLE extension_work_link;

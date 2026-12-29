@@ -68,6 +68,10 @@ internal static class LinkedIntakeSmoke
                 !zip.Comment.Contains("https://creativecommons.org/licenses/by/4.0/"))
                 throw new InvalidDataException("Missing source or license");
         }
+        token.ThrowIfCancellationRequested();
+        // Cold database setup and scan/readback are independent of acquisition.
+        // The caller also enforces a 75-second cap across the entire process.
+        using var intake = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var sandbox = Directory.CreateTempSubdirectory("linked-intake-");
         try
         {
@@ -78,11 +82,11 @@ internal static class LinkedIntakeSmoke
             var root = library.ReadRoots().Single(r => r.Path == folder);
             var file = Path.Combine(folder, "Pepper and Carrot Ch. 1.cbz");
             await using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write))
-                await output.WriteAsync(archive.Bytes, token);
+                await output.WriteAsync(archive.Bytes, intake.Token);
             for (int i = 0; i < 2; i++)
             {
                 if (!library.TryQueue(root.Id)) throw new InvalidOperationException();
-                library.Refresh(new(root.Id, folder), new ScanProgress(true), false, token);
+                library.Refresh(new(root.Id, folder), new ScanProgress(true), false, intake.Token);
             }
             using var db = ServerStore.CreateConnection(data);
             db.Open();
@@ -93,7 +97,7 @@ internal static class LinkedIntakeSmoke
             using var reader = new BookReader(new LibraryStore(data, () => []));
             for (int i = 0; i < images.Length; i++)
             {
-                var page = reader.Page(id, i, token, out var count);
+                var page = reader.Page(id, i, intake.Token, out var count);
                 if (count != images.Length || page == null ||
                     !page.Bytes.AsSpan().SequenceEqual(images[i]) ||
                     Convert.ToHexStringLower(SHA256.HashData(page.Bytes)) != archive.PageDigests[i])
