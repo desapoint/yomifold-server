@@ -7,11 +7,26 @@ import { ActionLink, Button } from './ui';
 type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string; reader?: string; language?: string };
 type SavedPage = { items: SavedLink[]; hasNext: boolean; summary?: string; status?: string };
 
-type IdentityReview = { message: string; language: string; linkedRevision: string; installedRevision?: string };
+type IdentityReview = { identityMatches: boolean; decision?: string; fingerprint: string; message: string; language: string; linkedRevision: string; installedRevision?: string };
 function ReviewIdentity({ link }: { link: SavedLink }) {
   const [report, setReport] = useState<IdentityReview>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  async function decide(current: IdentityReview) {
+    const { workId, sourceId, package: pkg, remoteId } = link;
+    setBusy(true); setError(false);
+    try {
+      const response = await csrfFetch('/api/extensions/link/identity', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ link: { workId, sourceId, package: pkg, remoteId },
+          action: current.decision ? 'revoke' : 'bind', fingerprint: current.fingerprint,
+          expected: current.decision ?? null })
+      });
+      if (!response.ok) throw new Error();
+      setReport(await response.json());
+    } catch { setReport(undefined); setError(true); }
+    finally { setBusy(false); }
+  }
   async function inspect() {
     setBusy(true); setReport(undefined); setError(false);
     try {
@@ -33,7 +48,13 @@ function ReviewIdentity({ link }: { link: SavedLink }) {
       <span>Saved language — {report.language}</span>
       <span>Linked APK SHA-256 — {report.linkedRevision}</span>
       <span>Installed APK SHA-256 — {report.installedRevision ?? 'Unavailable'}</span>
-      <span>Read-only comparison of saved records. No changes were made.</span>
+      {report.identityMatches && <>
+        <span>{report.decision ? 'Identity binding saved.' : 'Save this source identity for the existing series?'}</span>
+        <span>This leaves your chapters, cover and reading progress unchanged.</span>
+        <Button className="justify-self-start" variant="secondary" disabled={busy} onClick={() => void decide(report)}>
+          {report.decision ? 'Remove identity binding' : 'Save identity binding'}
+        </Button>
+      </>}
     </div>}
   </div>;
 }

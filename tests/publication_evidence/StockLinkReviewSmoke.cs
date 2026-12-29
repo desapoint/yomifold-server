@@ -38,6 +38,29 @@ internal static class StockLinkReviewSmoke
             Review(link with { SourceId = "4505830566611664829" }) is not { IdentityMatches: true, Language: "fr" } ||
             Review(link with { SourceId = "6404943692147160087" }).IdentityMatches)
             throw new Exception("Lost source language boundary");
+        var owner = Guid.NewGuid();
+        var bind = new StockDecision(link, "bind", Review(link).Fingerprint, null);
+        var saved = NativeExtensionStore.ApplyStockDecision(tx, bind, owner);
+        if (saved.Decision == null || NativeExtensionStore.ReadBinding(tx, link, Guid.NewGuid()).Decision != null)
+            throw new Exception("Invalid owner scope");
+        foreach (var bad in new[] { bind, bind with { Action = "revoke", Expected = "stale" },
+            bind with { Action = "revoke", Expected = saved.Decision, Fingerprint = "stale" },
+            bind with { Link = link with { SourceId = "4505830566611664829" } } })
+        {
+            try { NativeExtensionStore.ApplyStockDecision(tx, bad, owner); throw new Exception("Accepted stale review"); }
+            catch (NativeExtensionFailure failure) when (failure.Status == 409) { }
+        }
+        tx.Save("revoke");
+        if (NativeExtensionStore.ApplyStockDecision(tx, bind with { Action = "revoke", Expected = saved.Decision }, owner)
+            .Decision != null) throw new Exception("Revocation failed");
+        tx.Rollback("revoke");
+        if (NativeExtensionStore.ReadBinding(tx, link, owner) != saved) throw new Exception("Rollback lost binding");
+        cmd.CommandText = "UPDATE native_extension_installed SET installed_at='reinstalled' WHERE package_name=$p";
+        cmd.ExecuteNonQuery();
+        if (NativeExtensionStore.ReadBinding(tx, link, owner).Decision != null)
+            throw new Exception("Reinstall retained approval");
+        try { NativeExtensionStore.ApplyStockDecision(tx, bind, owner); throw new Exception("Stale install accepted"); }
+        catch (NativeExtensionFailure e) when (e.Status == 409) { }
         foreach (var sourceId in new[] { link.SourceId, "4505830566611664829" })
         {
             var selection = new ExtensionSelection(new(link.Package, MangaDexDiscovery.Signer,

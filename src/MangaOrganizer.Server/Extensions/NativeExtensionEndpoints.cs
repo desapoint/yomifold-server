@@ -60,10 +60,14 @@ internal static class NativeExtensionEndpoints
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.MatchReleaseAsync(request, ownerId, context.RequestAborted)), log))
             .WithMetadata(new RequestSizeLimitAttribute(4096));
+        group.MapPost("/link/identity", (StockDecision request, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
+                async () => Results.Ok(await store.DecideStockAsync(request, ownerId, context.RequestAborted)), log))
+            .WithMetadata(new RequestSizeLimitAttribute(4096));
         group.MapGet("/link/identity", (string workId, string package, string sourceId, string remoteId,
             HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
             IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(
-                Results.Ok(store.ReviewStockLink(new(workId, package, sourceId, remoteId)))), log)
+                Results.Ok(store.ReviewStockLink(new(workId, package, sourceId, remoteId), ownerId))), log)
                 : Task.FromResult<IResult>(Results.Forbid()));
         group.MapGet("/chapters", (string workId, string package, string sourceId, string remoteId,
             HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>

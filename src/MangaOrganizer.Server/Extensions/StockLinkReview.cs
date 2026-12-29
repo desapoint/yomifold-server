@@ -3,17 +3,18 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record StockLinkReview(string Language, string LinkedRevision, string? InstalledRevision,
-    bool IdentityMatches, string Message);
+    bool IdentityMatches, string Message, string Fingerprint, string? Decision = null);
+internal sealed record StockDecision(ChapterLink Link, string Action, string Fingerprint, string? Expected);
 
 internal sealed partial class NativeExtensionStore
 {
     // An owner-requested inventory comparison, never an execution grant or a link rewrite.
-    internal StockLinkReview ReviewStockLink(ChapterLink link)
+    internal StockLinkReview ReviewStockLink(ChapterLink link, Guid owner)
     {
         RequireEnabled();
         using var db = Open();
         using var tx = db.BeginTransaction(deferred: true);
-        return CompareStockLink(tx, link);
+        return ReadBinding(tx, link, owner);
     }
 
     internal static StockLinkReview CompareStockLink(SqliteTransaction tx, ChapterLink link)
@@ -26,7 +27,8 @@ internal sealed partial class NativeExtensionStore
             SELECT l.signer,l.package_sha256,i.sha256,i.signer,i.version_code,i.version_name,i.library_version,i.state,
                 (SELECT count(*) FROM json_each(i.sources_json) s WHERE s.value ->> '$.id'=l.source_id),
                 (SELECT s.value ->> '$.language' FROM json_each(i.sources_json) s
-                    WHERE s.value ->> '$.id'=l.source_id AND s.value ->> '$.name'='MangaDex')
+                    WHERE s.value ->> '$.id'=l.source_id AND s.value ->> '$.name'='MangaDex'),
+                l.work_id,l.linked_at,i.installed_at
             FROM extension_work_link l
             LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
             LEFT JOIN native_extension_installed i ON i.package_name=l.package_name
@@ -64,6 +66,9 @@ internal sealed partial class NativeExtensionStore
             _ => null
         };
         return new(language, linked, installed, reason == null, reason ??
-            "The installed source identity matches. Keep the existing series and link. Native migration is not enabled.");
+            "The installed source identity matches. Native execution remains disabled.",
+            Fingerprint(link.Package, link.SourceId, link.RemoteId, link.WorkId, language,
+                row.GetString(0), linked, installed ?? "", row.GetString(10), row.GetString(11),
+                row.IsDBNull(12) ? "" : row.GetString(12)));
     }
 }
