@@ -315,6 +315,24 @@ jobs:
           mkdir -p preview/wwwroot
           python packaging/apk-verifier/check_stage.py preview-stage preview/apk-verifier
           python tests/stock_package_live.py preview/MangaOrganizer.Server.dll --preview
+      - name: Verify isolated broker-only factory package without generated operations
+        if: inputs.dex_fixture && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.title, '[live stock]')
+        shell: bash
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          test ! -e stage/FactorySearch.class
+          python packaging/apk-verifier/build.py "$PWD/qualification-jdk/jdk-21.0.13.1+2" apksig.jar search-stage --worker --qualify-search
+          python packaging/apk-verifier/check_stage.py search-stage
+          root="$(python -c 'from pathlib import Path; print(Path.cwd().as_posix())')"
+          option=--no-self-contained
+          if [[ "$RID" == win-x64 ]]; then option=--self-contained; fi
+          dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release "$option" \
+            "-p:PrivateApkVerifierDir=$root/search-stage" -p:BrokerOnly=true \
+            "-p:CustomAfterMicrosoftCommonTargets=$root/tests/stock_browse/Qualification.targets" -o search-candidate
+          mkdir -p search-candidate/wwwroot
+          python packaging/apk-verifier/check_stage.py search-stage search-candidate/apk-verifier
+          python tests/stock_package_live.py search-candidate/MangaOrganizer.Server.dll --broker-only
       - name: Preserve qualified binaries and executable modes
         shell: bash
         run: tar -cf verifier.tar -C stage .

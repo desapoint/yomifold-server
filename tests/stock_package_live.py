@@ -9,12 +9,36 @@ import sys
 import tempfile
 import time
 import urllib.error
+import zipfile
 
 from native_extension_repository_smoke import Client
 
 URL = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb"
 SIGNER = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2"
 PACKAGE = "eu.kanade.tachiyomi.extension.all.peppercarrot"
+
+
+def verify_search_package(root):
+    stage = root / "apk-verifier"
+    sources = Path(__file__).resolve().parents[1] / "prototypes/native-extension-worker/factory"
+    with zipfile.ZipFile(stage / "worker-legal/sources.zip") as kit:
+        for name in ("FactoryLoader", "FactorySearch", "BrokerSearch"):
+            entry = f"factory/{name}.java"
+            assert kit.namelist().count(entry) == 1
+            assert kit.read(entry) == (sources / f"{name}.java").read_bytes()
+        for name in ("FactoryProbe", "FactoryCheck"):
+            assert f"factory/{name}.java" not in kit.namelist()
+            assert not list(stage.rglob(f"{name}*.class"))
+    assert (stage / "FactoryLoader.class").is_file()
+    assert (stage / "FactorySearch.class").is_file()
+    assert (stage / "api/fixture/BrokerSearch.class").is_file()
+    assembly = (root / "MangaOrganizer.Server.dll").read_bytes()
+    # The candidate refuses mixed stages by testing for this exact filename.
+    guard = "FactoryProbe.class".encode("utf-16-le")
+    assert assembly.count(guard) == 1
+    assembly = assembly.replace(guard, b"")
+    for marker in ("factory-preview-", "factory-en-", "factory-fr-", "FactoryProbe", "Generated sample"):
+        assert marker.encode() not in assembly and marker.encode("utf-16-le") not in assembly
 
 
 def installed_factory(client, repo, test):
@@ -28,7 +52,7 @@ def installed_factory(client, repo, test):
     apk = path.read_bytes()
     if hashlib.sha256(apk).hexdigest() != digest:
         raise ValueError("Installed factory revision changed")
-    if sys.argv[2:] == ["--preview"]:
+    if sys.argv[2:] in (["--preview"], ["--broker-only"]):
         preview(client, path)
         return
     if any(row["identity"]["package"] == package for row in client.state("/sources")["sources"]):
@@ -48,6 +72,7 @@ def reject_replacement(client, path, request):
 
 
 def preview(client, path):
+    broker_only = sys.argv[2:] == ["--broker-only"]
     rows = client.state("/sources")["sources"]
     sources = {row["language"]: row for row in rows}
     assert len(rows) == 2 and set(sources) == {"en", "fr"}
@@ -63,6 +88,14 @@ def preview(client, path):
         for field in ("signer", "sourceId", "packageSha256"):
             client.write("/browse", dict(request, identity={**row["identity"], field: "0"*64}), status=409)
         client.write("/browse", dict(request, status="unknown"), status=400)
+        if broker_only:
+            assert row["modes"] == dict(popular=False, latest=False, search=True, filters=True)
+            for mode in ("popular", "latest"):
+                unsupported = client.write("/browse", dict(identity=row["identity"], mode=mode, page=1, runIsolated=True))
+                assert unsupported == dict(status="Unsupported", hasNext=False, hits=[])
+            denied = client.write("/browse", request)
+            assert denied["status"] == "Failed" and denied["hits"] == []
+            continue
         seen = set()
         for page in (1, 2):
             result = client.write("/browse", dict(request, page=page))
@@ -76,10 +109,11 @@ def preview(client, path):
         for mode in ("popular", "latest"):
             result = client.write("/browse", dict(identity=row["identity"], mode=mode, page=1, runIsolated=True))
             assert result["status"] == "Success" and result["hits"][0]["title"] == "Generated sample"
-    generated = result["hits"][0]
-    assert not generated["reviewable"]
-    client.write("/review", {"selection": generated["selection"], "query": "Generated"}, status=409)
-    client.write("/series", {"selection": generated["selection"], "confirmNew": True}, status=409)
+    if not broker_only:
+        generated = result["hits"][0]
+        assert not generated["reviewable"]
+        client.write("/review", {"selection": generated["selection"], "query": "Generated"}, status=409)
+        client.write("/series", {"selection": generated["selection"], "confirmNew": True}, status=409)
     live = dict(identity=sources["en"]["identity"], mode="search", query="Ubunchu", page=1, runIsolated=True)
     empty = client.write("/browse", dict(live, status="ongoing"))
     assert empty["status"] == "Success" and not empty["hasNext"] and empty["hits"] == [], empty["status"]
@@ -121,7 +155,8 @@ def preview(client, path):
     saved = client.request(library + "&search=Ubunchu")
     assert saved["total"] == 1 and saved["items"][0]["sourceWork"] == work
     assert client.state("/series?work=" + work)["summary"] == "Owner reviewed"
-    print("Approved live review persisted exactly one canonical work. Generated hits rejected.")
+    print("Approved live review persisted exactly one canonical work. Offline factory operations rejected." if broker_only else
+          "Approved live review persisted exactly one canonical work. Generated hits rejected.")
 
 
 def exercise(client, password, test):
@@ -132,7 +167,7 @@ def exercise(client, password, test):
     assert info["signer"] == SIGNER and info["url"] == URL
     client.write("/repositories", {"url": URL, "signer": SIGNER})
     repo, = client.state()["repositories"]
-    if sys.argv[2:] in (["--factory"], ["--preview"]):
+    if sys.argv[2:] in (["--factory"], ["--preview"], ["--broker-only"]):
         installed_factory(client, repo, test)
         return
     client.write("/install", {"repositoryId": repo["id"], "packageName": PACKAGE,
@@ -206,6 +241,8 @@ if __name__ == "__main__":
                    MANGA_ORGANIZER_DATA_DIR=test)
         env.pop("YOMIFOLD_NATIVE_REPOSITORIES_ENABLED", None)
         server = Path(sys.argv[1]).resolve(strict=True)
+        if sys.argv[2:] == ["--broker-only"]:
+            verify_search_package(server.parent)
         cmd = ["dotnet", server] if server.suffix == ".dll" else [server]
         child = subprocess.Popen(cmd, cwd=server.parent, env=env, stdout=subprocess.DEVNULL)
         try:

@@ -13,7 +13,10 @@ cli.add_argument("apksig", type=Path)
 cli.add_argument("out", type=Path)
 cli.add_argument("--worker", action="store_true")
 cli.add_argument("--qualify-factory", action="store_true", help="Test-only, never publish this stage")
+cli.add_argument("--qualify-search", action="store_true", help="Broker-only candidate, never publish this stage")
 args = cli.parse_args()
+if args.qualify_search and (not args.worker or args.qualify_factory):
+    cli.error("Search candidate requires worker without offline factory")
 if args.qualify_factory and not args.worker:
     cli.error("Factory qualification requires the isolated worker")
 if hashlib.sha256(args.apksig.read_bytes()).hexdigest() != "562cd0a88890960d2ece48e116c61f12872222f1dcc306890799382bc019b201":
@@ -60,17 +63,22 @@ for module in ("java.base", "jdk.crypto.ec"):
 if args.worker:
     from worker_stage import stage_worker
     stage_worker(args.jdk, out)
-    if args.qualify_factory:
+    if args.qualify_factory or args.qualify_search:
         import os
         from worker_stage import WORK
         factory = WORK / "factory"
-        for release, cp, target, name in [
-                ("21", str(out), out, "FactoryProbe.java"),
-                ("8", os.pathsep.join([str(out / "api"), str(out / "*")]), out / "api", "FactoryCheck.java")]:
+        loader = ["FactoryLoader.java", "FactorySearch.java"]
+        api = ["BrokerSearch.java"]
+        if args.qualify_factory:
+            loader.append("FactoryProbe.java")
+            api.append("FactoryCheck.java")
+        for release, cp, target, names in [
+                ("21", str(out), out, loader),
+                ("8", os.pathsep.join([str(out / "api"), str(out / "*")]), out / "api", api)]:
             subprocess.run([args.jdk / "bin/javac", "--release", release, "-proc:none",
-                            "-cp", cp, "-d", target, factory / name], check=True)
+                            "-cp", cp, "-d", target, *(factory / name for name in names)], check=True)
         with zipfile.ZipFile(out / "worker-legal/sources.zip", "a") as kit:
-            for name in ("FactoryProbe.java", "FactoryCheck.java"):
+            for name in loader + api:
                 kit.writestr(zipfile.ZipInfo("factory/" + name), (factory / name).read_bytes())
 with (out / "files.sha256").open("x", encoding="utf8", newline="\n") as manifest:
     for path in sorted(out.rglob("*")):

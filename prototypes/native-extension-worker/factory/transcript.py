@@ -69,7 +69,12 @@ def verbose_page():
 def reject_bad_pages(run, apk_frame):
     page = preview_page()
     source = "2499283573021220255"
-    args = ["FactoryProbe", "preview", "search", source]
+    args = ["FactorySearch", "search", source]
+    for denied in ([], ["approved-search"], ["operation", source, "popular", "1"],
+                   ["preview", "search", source], ["search", "+" + source], ["search", "0"]):
+        result = run(["FactorySearch", *denied], b"")
+        if not result.returncode or result.stdout or b"Unsupported factory request" not in result.stderr:
+            raise ValueError("Offline or invalid factory command accepted")
     command = struct.pack(">BBBBBH", 1, 1, 1, 1, 1, 8) + b"Yomifold"
     url = ("https://api.mangadex.org/manga?limit=20&offset=0&includes%5B%5D=cover_art&title=Yomifold"
            "&contentRating%5B%5D=safe&status%5B%5D=ongoing&order%5BlatestUploadedChapter%5D=asc"

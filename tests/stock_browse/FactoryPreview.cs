@@ -15,11 +15,19 @@ internal sealed partial class InstalledSourceWorker
         DiscoverySource key) =>
         package.VersionCode == 106009 && package.VersionName == "1.6.9" && package.LibraryVersion == "1.6" &&
         source.Name == "MangaDex" && FactoryLanguage(key) is { } language && language == source.Language &&
-        PrivateApkTool.Available && File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class")) && SupportedUser()
+        PrivateApkTool.Available && SupportedUser() && File.Exists(Path.Combine(PrivateApkTool.Root, "FactorySearch.class")) &&
+#if STOCK_SEARCH_ONLY
+        !File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class"))
+        ? new(key, source.Name, language, new(false, false, true, true), ["ongoing", "completed"], Isolated: true, Preview: true,
+            ExecutionNotice: "Allow isolated MangaDex 1.6.9 search for Ubunchu via api.mangadex.org. English and French only. Ongoing uses ascending chapter upload order.")
+#else
+        File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class"))
         ? new(key, source.Name, language, new(true, true, true, true), ["ongoing", "completed"], Isolated: true, Preview: true,
             ExecutionNotice: "Allow isolated MangaDex 1.6.9 qualification. Only Ubunchu searches (English or French, default, completed or ongoing sorted by chapter upload ascending) contact api.mangadex.org. Popular, Latest and Yomifold ongoing searches use generated records.")
+#endif
         : null;
 
+#if !STOCK_SEARCH_ONLY
     private static async Task<byte[]> Fixture(string name, CancellationToken token)
     {
         using var data = typeof(InstalledSourceWorker).Assembly.GetManifestResourceStream(name)
@@ -30,14 +38,17 @@ internal sealed partial class InstalledSourceWorker
         return bytes;
     }
 
+#endif
     private async Task<DiscoveryPage> FactoryPage(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
     {
         string language = FactoryLanguage(source) ?? throw new InvalidDataException();
         int operation = (query.Mode, query.Text, query.Page, query.Filters?.GetValueOrDefault("status")) switch
         {
+#if !STOCK_SEARCH_ONLY
             (DiscoveryMode.Popular, "", 1, null) => 0,
             (DiscoveryMode.Latest, "", 1, null) => 1,
             (DiscoveryMode.Search, "Yomifold" or "Yomifold café & tea + 1", 1 or 2, "ongoing") => query.Page + 1,
+#endif
             (DiscoveryMode.Search, "Ubunchu", 1, null or "completed" or "ongoing") => 4,
             _ => throw new InvalidDataException()
         };
@@ -51,9 +62,10 @@ internal sealed partial class InstalledSourceWorker
             string[] args;
             if (query.Mode == DiscoveryMode.Search)
             {
-                bool generated = operation is 2 or 3;
                 var filter = query.Filters?.GetValueOrDefault("status");
                 StockSearchCommand.Write(frame, query, uploadedAscending: filter == "ongoing", paired: operation == 2);
+#if !STOCK_SEARCH_ONLY
+                bool generated = operation is 2 or 3;
                 // The generated plan only authenticates the request against a fixture.
                 // The network callback below accepts the independently pinned live plan only.
                 var target = generated
@@ -62,9 +74,13 @@ internal sealed partial class InstalledSourceWorker
                         "&contentRating%5B%5D=safe&status%5B%5D=ongoing&order%5BlatestUploadedChapter%5D=asc" +
                         "&includedTagsMode=AND&excludedTagsMode=OR")
                     : FactoryMetadataSmoke.Plan(filter);
+#else
+                var target = FactoryMetadataSmoke.Plan(filter);
+#endif
                 slot = new DiscoveryReplySlot(source, target, async ct =>
                 {
                     _ = artifact(source);
+#if !STOCK_SEARCH_ONLY
                     if (generated)
                     {
                         var firstPage = language == "fr" ? "factory-preview-verbose.bin" : "factory-preview-full.bin";
@@ -80,6 +96,7 @@ internal sealed partial class InstalledSourceWorker
                         search = StockSearchPage.Bind(bytes.AsMemory(4), query.Page, true);
                         return bytes;
                     }
+#endif
                     if (operation != 4 || query.Text != "Ubunchu") throw new InvalidDataException();
                     var approved = await FactoryMetadataSmoke.Approved(transport, source, filter, ct);
                     byte[] packet = new byte[4 + approved.Length];
@@ -104,13 +121,17 @@ internal sealed partial class InstalledSourceWorker
                     _ = artifact(source);
                     return packet;
                 });
-                args = ["FactoryProbe", "preview", "search", source.SourceId];
+                args = ["FactorySearch", "search", source.SourceId];
             }
             else
             {
+#if STOCK_SEARCH_ONLY
+                throw new InvalidDataException();
+#else
                 frame.Write(await Fixture($"factory-{language}-{operation}.bin", token));
                 args = ["FactoryProbe", "preview", "operation", source.SourceId,
                     operation == 0 ? "popular" : "latest", "1"];
+#endif
             }
             frame.Position = 0;
             _ = artifact(source);
@@ -127,6 +148,9 @@ internal sealed partial class InstalledSourceWorker
                 var live = accepted.Items[0] with { VerifiedLive = true, Metadata = approvedMetadata };
                 return new([live], false);
             }
+#if STOCK_SEARCH_ONLY
+            throw new InvalidDataException();
+#else
             var prefix = operation == 1 ? "\u0001\u0002/manga/" : "\u0001/manga/";
             if (result.Length > 600 || !result.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidDataException();
             string[] fields = result[prefix.Length..].Split('\t');
@@ -134,6 +158,7 @@ internal sealed partial class InstalledSourceWorker
                 throw new InvalidDataException();
             var title = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(fields[1]));
             return new([new(fields[0], title)], fields[2] == "1");
+#endif
         }
         finally { Active.Release(); }
     }

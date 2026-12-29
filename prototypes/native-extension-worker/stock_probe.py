@@ -146,10 +146,11 @@ def main():
         from factory.transcript import replies, preview_page, verbose_page
         stage = args.prepare
         subprocess.run([args.javac, "--release", "21", "-proc:none", "-cp", stage,
-                        "-d", stage, HERE / "factory/FactoryProbe.java"], check=True)
+                        "-d", stage, HERE / "factory/FactoryLoader.java", HERE / "factory/FactorySearch.java",
+                        HERE / "factory/FactoryProbe.java"], check=True)
         subprocess.run([args.javac, "--release", "8", "-Xlint:-options", "-proc:none",
                         "-cp", os.pathsep.join([str(stage / "api"), str(stage / "*")]),
-                        "-d", stage / "api", HERE / "factory/FactoryCheck.java"], check=True)
+                        "-d", stage / "api", HERE / "factory/BrokerSearch.java", HERE / "factory/FactoryCheck.java"], check=True)
         (args.inputs / "factory-preview-full.bin").write_bytes(preview_page())
         (args.inputs / "factory-preview-verbose.bin").write_bytes(verbose_page())
         (args.inputs / "factory.bin").write_bytes(replies())

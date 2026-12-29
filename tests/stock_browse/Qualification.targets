@@ -1,11 +1,12 @@
 <Project>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
+    <DefineConstants Condition="'$(BrokerOnly)' == 'true'">$(DefineConstants);STOCK_SEARCH_ONLY</DefineConstants>
     <DefineConstants>$(DefineConstants);STOCK_BROWSE_QUALIFICATION</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
     <Compile Include="$(MSBuildThisFileDirectory)FactoryPreview.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../publication_evidence/FactoryMetadataSmoke.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../publication_evidence/StockSearchPage.cs" />
-    <EmbeddedResource Include="$(StockInputs)/factory-*-*.bin" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Condition="'$(BrokerOnly)' != 'true'" Include="$(StockInputs)/factory-*-*.bin" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
