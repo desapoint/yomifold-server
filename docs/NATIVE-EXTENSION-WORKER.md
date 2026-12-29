@@ -475,7 +475,7 @@ actual title Ubunchu! and ID a6bfedbc-9846-4a97-9fcb-77a426d978e6.
 Select ongoing and search Yomifold in each language. Confirm the two
 successive generated responses report next page then end, with distinct
 IDs and titles. The browser combines them into one Library-sized page.
-The preview supplies no retained selection, artwork, chapters or reader.
+Generated results have no retained selection. The preview supplies no artwork, chapters or reader.
 Real Popular, Latest, arbitrary search, full-size pages and unrestricted
 filter combinations remain unqualified. No artwork or page was requested
 from MangaDex. The installed factory only receives bounded metadata.
@@ -521,7 +521,21 @@ children was 152,496 KiB (maximum individual child, not combined usage).
 Chromium verified 20 ordered IDs and a distinct final result at 390 and
 1440 pixels. Oversized, truncated, corrupted and trailing frames failed.
 Live single-title search retained the one-frame limit. Verbose live pages
-remain unqualified and the preview still cannot create Library selections.
+remain unqualified and generated pages cannot create Library selections.
+
+Only the test build may retain a review selection for the approved live
+English result after the host verifies the exact signed source and matches
+the complete worker transcript to the approved response. Generated hits
+never receive a selection. Use the normal Import editor, confirmation,
+duplicate and revision checks on disposable data. Never change an existing
+association or transfer reading progress on the basis of a title.
+
+Local owner qualification on non-root Linux x64 opened the prefilled
+Ubunchu! review in Chromium at 390 and 1440 pixels. Leaving mobile review
+unconfirmed left the result unlinked. Confirming the desktop review made
+one work visible in the ordinary Library. The test-only profile passes
+validated publication status, year and original language to Browse.
+It does not grant any new live queries or ship a stock activation.
 
 Keep the temporary metadata route until the shared broker can validate
 user-selected operations, language, filters, page and ordering, return

@@ -58,19 +58,40 @@ def preview(client):
             expected = [f"Sample {i:02d}" for i in range(20)] if page == 1 else ["Second page"]
             assert [hit["title"] for hit in result["hits"]] == expected
             for hit in result["hits"]:
-                assert hit["remoteId"] not in seen and hit["selection"] == "00000000-0000-0000-0000-000000000000"
+                assert not hit["reviewable"] and hit["remoteId"] not in seen and hit["selection"] == "00000000-0000-0000-0000-000000000000"
                 seen.add(hit["remoteId"])
         assert len(seen) == 21
         for mode in ("popular", "latest"):
             result = client.write("/browse", dict(identity=row["identity"], mode=mode, page=1, runIsolated=True))
             assert result["status"] == "Success" and result["hits"][0]["title"] == "Generated sample"
+    generated = result["hits"][0]
+    assert not generated["reviewable"]
+    client.write("/review", {"selection": generated["selection"], "query": "Generated"}, status=409)
+    client.write("/series", {"selection": generated["selection"], "confirmNew": True}, status=409)
     live = dict(identity=sources["en"]["identity"], mode="search", query="Ubunchu", page=1, runIsolated=True)
     result = client.write("/browse", live)
     assert result["status"] == "Success" and not result["hasNext"]
     hit, = result["hits"]
     assert hit["title"] == "Ubunchu!" and hit["remoteId"] == "a6bfedbc-9846-4a97-9fcb-77a426d978e6"
     assert not client.state("/series")["items"]
-    print("Owner Browse passed generated English/French operations and approved live English search.")
+    assert hit["reviewable"] and hit["metadata"]["originalLanguage"] == "ja"
+    selection = hit["selection"]
+    assert not client.write("/review", {"selection": selection, "query": hit["title"]})
+    client.write("/series", {"selection": selection, "confirmNew": False}, status=400)
+    assert not client.state("/series")["items"]
+    review = {"selection": selection, "confirmNew": True,
+              "edited": {"title": hit["title"], "kind": "manga", "summary": "Owner reviewed"}}
+    work = client.write("/series", review)["workId"]
+    client.write("/series", review, status=409)
+    client.write("/link", {"selection": selection, "workId": work})
+    item, = client.state("/series")["items"]
+    assert (item["workId"], item["sourceId"], item["remoteId"]) == (work, live["identity"]["sourceId"], hit["remoteId"])
+    client.write("/settings", {"enabled": False})
+    library = "/api/library/roots/00000000-0000-0000-0000-000000000000/series?view=library&linkedWorks=true"
+    saved = client.request(library + "&search=Ubunchu")
+    assert saved["total"] == 1 and saved["items"][0]["sourceWork"] == work
+    assert client.state("/series?work=" + work)["summary"] == "Owner reviewed"
+    print("Approved live review persisted exactly one canonical work. Generated hits rejected.")
 
 
 def exercise(client, password, test):
