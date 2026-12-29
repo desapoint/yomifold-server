@@ -666,3 +666,28 @@ contains one work. Live multi-item order and pagination require a query
 known to return multiple authorized works (over 20 for a second page).
 A blanket feed query is outside this scope. Reading and downloads for
 this factory remain disabled.
+
+### Two-page broker measurement
+
+For an explicitly authorized diagnostic only, add `-p:PagingAudit=true` to the
+broker-only qualification publish above. Use disposable data, install the pinned
+1.6.9 APK and select English source 2499283573021220255. With owner consent,
+submit Search for School, ongoing, at pages 1 and 2 through the authenticated
+Browse endpoint. The signed extension selects ascending latest chapter upload
+order. The host checks each request against its pinned URL. Page 2 needs an
+explicit API request because the diagnostic deliberately sends no worker reply.
+Capture server stderr privately and run
+`python tests/stock_browse/check_paging.py <log>` on that single isolated run.
+Do not automate live requests in routine CI or commit logs. The checker tests
+offsets, totals and disjoint ordered ID lists, not provider snapshot consistency.
+
+The Linux x64 Chromium investigation on the #321 base recorded 176 available
+results. The broker observed 20 safe ongoing records at each offset, 40 distinct
+IDs. Offset 0 measured 49,612 bytes and offset 20 measured 63,654. Removing
+only synopsis text left 43,344 and 54,807 bytes respectively. One and three
+records respectively lacked a primary English title. Neither page fits 16,352
+bytes. Desktop Browse showed a failure and the 390 px layout retained that
+state. The second request was diagnostic, not successful UI navigation.
+No proof of signed result parsing, displayed order, or complete UI pagination
+follows. Preserve the existing limits and fail closed pending qualification of
+a bounded wire representation and the actual title-selection rules.
