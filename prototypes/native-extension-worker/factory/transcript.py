@@ -34,6 +34,21 @@ def replies(language="en", operation=None):
     return b"".join(parts) if operation is None else parts[operation]
 
 
+def preview_page():
+    """Full generated search page, including all DTO fields required by the pinned parser."""
+    data = json.loads(replies(operation=2)[4:])
+    template, = data["data"]
+    attributes = {k: template["attributes"][k] for k in (
+        "title", "status", "contentRating", "originalLanguage", "description", "year",
+        "altTitles", "lastVolume", "lastChapter", "links", "publicationDemographic", "tags")}
+    data["data"] = [dict(template, id=f"11111111-1111-4111-8111-{i:012d}",
+                         attributes=dict(attributes, title={"en": f"Sample {i:02d}"})) for i in range(20)]
+    body = json.dumps(data, separators=(",", ":")).encode()
+    if len(body) > 8192:
+        raise ValueError("Generated page exceeds broker budget")
+    return frame(body)
+
+
 def qualify(stage, java, env, apk, signer, digest):
     def run(args, data):
         return subprocess.run(java + args, cwd=stage, input=data, env=env, capture_output=True, timeout=20)

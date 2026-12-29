@@ -38,6 +38,7 @@ internal static class FactoryMetadataSmoke
 
     internal static async Task Controls()
     {
+        PageControls();
         const string sample = """
             {"total":1,"offset":0,"data":[{"id":"a6bfedbc-9846-4a97-9fcb-77a426d978e6","attributes":{"contentRating":"safe"}}]}
             """;
@@ -49,6 +50,41 @@ internal static class FactoryMetadataSmoke
             try { await Read(input, CancellationToken.None); }
             catch (Exception error) when (error is JsonException or InvalidDataException) { continue; }
             throw new Exception("Accepted an invalid factory response");
+        }
+    }
+
+    private static void PageControls()
+    {
+        const string id = "11111111-1111-4111-8111-111111111111";
+        const string other = "22222222-2222-4222-8222-222222222222";
+        const string first = """
+            {"id":"11111111-1111-4111-8111-111111111111","type":"manga","attributes":{"title":{"en":"A"},"status":"ongoing","contentRating":"safe"}}
+            """;
+        string second = first.Replace(id, other).Replace("\"A\"", "\"B\"");
+        string sample = "{\"result\":\"ok\",\"response\":\"collection\",\"limit\":20,\"offset\":0,\"total\":2,\"data\":["
+            + first + "," + second + "]}";
+        static StockSearchPage Bind(string text) => StockSearchPage.Bind(System.Text.Encoding.UTF8.GetBytes(text), 1, true);
+        var page = Bind(sample);
+        const string a = "/manga/" + id + "\tQQ==\t0\t";
+        const string b = "/manga/" + other + "\tQg==\t0\t";
+        const string valid = "\u0001" + a + b + "factory=62";
+        if (page.Accept(valid).Items.Count != 2) throw new Exception("Invalid search count");
+        foreach (string bad in new[] { valid.Replace(a, ""), valid.Replace(a, a + b), valid.Replace(a + b, b + a),
+            valid.Replace(b, a), valid.Replace("QQ==", "Qw=="), valid.Replace("\t0", "\t1"), valid[1..], valid + "x" })
+        {
+            try { page.Accept(bad); }
+            catch (InvalidDataException) { continue; }
+            throw new Exception("Accepted altered stock output");
+        }
+        foreach (string bad in new[] { sample.Replace(other, id), sample.Replace("safe", "unknown"),
+            sample.Replace("ongoing", "completed"), sample.Replace("offset\":0", "offset\":20"),
+            sample.Replace("total\":2", "total\":21"), sample.Replace("limit\":20", "limit\":1"),
+            sample.Replace("\"A\"", "\"\\n\""), sample.Replace("\"en\":\"A\"", "\"en\":\"A\",\"en\":\"B\""),
+            sample.PadRight(8193) })
+        {
+            try { Bind(bad); }
+            catch (Exception e) when (e is InvalidDataException or JsonException) { continue; }
+            throw new Exception("Accepted unbound search metadata");
         }
     }
 
