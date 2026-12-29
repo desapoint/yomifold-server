@@ -10,6 +10,8 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
     internal const string Signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
     internal const string Revision = "302230f24066ef0ddd5c954d9c0a66e5386d7eba8b7beab8361e8204f9a4e729";
     internal const string Revision169 = "e9049cc86d2289565f228420777c2f09d1970b4753ed0dd999beb33719044b96";
+    // Identity comparison only. Never include this digest in adapter routing.
+    internal const string Stock169 = "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04";
     internal static string[] StatusOptions => ["ongoing", "completed", "hiatus", "cancelled"];
     private const int Size = 3;
     private static readonly Uri Origin = new("https://api.mangadex.org/");

@@ -162,6 +162,7 @@ internal static class MangaDexDiscoverySmoke
             cmd.ExecuteNonQuery();
             var match = new ReleaseMatch(a, saved.RefreshedAt!, saved.Feed.Releases.Single().Id, null, "gap");
             await store.MatchReleaseAsync(match, owner, default);
+            StockLinkReviewSmoke.Run(db);
             await ReviewedTransferSmoke.Run(directory.FullName, store, owner, new(a, match.RefreshedAt, match.ReleaseId, "gap"));
             var review = store.ReviewReleases(a, owner);
             if (!review.Targets.Any(x => x.Id == "local" && x.Local) || review.Targets.Single(x => x.Id == "gap").Local || review.Matches[match.ReleaseId] != "gap" ||
