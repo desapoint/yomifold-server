@@ -100,6 +100,23 @@ internal static class FactoryMetadataSmoke
         const string a = "/manga/" + id + "\tQQ==\t0\t";
         const string b = "/manga/" + other + "\tQg==\t0\t";
         const string valid = "\u0001" + a + b + "factory=62";
+        string verbose = sample.Replace("\"title\":", "\"description\":{\"en\":\"" + new string('x', 16000) + "\"},\"title\":");
+        using (var packet = new MemoryStream())
+        {
+            var bound = StockSearchPage.WriteSearchPage(System.Text.Encoding.UTF8.GetBytes(verbose.PadRight(131072)), packet);
+            if (bound.Accept(valid).Items.Count != 2 || packet.Length is <= 8232 or > 16392)
+                throw new Exception("Projected page changed result or exceeded frame cap");
+        }
+        foreach (var bad in new[] { verbose.PadRight(131073), verbose.Replace("safe", "unknown"),
+            verbose.Replace(other, id), verbose.Replace("\"description\"", "\"unrelated\""),
+            verbose.Replace("\"en\":\"xxx", "\"en\":null,\"extra\":\"xxx"),
+            verbose.Replace("\"title\":", "\"description\":{},\"title\":") })
+        {
+            using var target = new MemoryStream();
+            try { StockSearchPage.WriteSearchPage(System.Text.Encoding.UTF8.GetBytes(bad), target); }
+            catch (Exception error) when ((error is JsonException or InvalidDataException) && target.Length == 0) { continue; }
+            throw new Exception("Unsafe verbose response reached worker");
+        }
         if (page.Accept(valid).Items.Count != 2) throw new Exception("Invalid search count");
         foreach (string bad in new[] { valid.Replace(a, ""), valid.Replace(a, a + b), valid.Replace(a + b, b + a),
             valid.Replace(b, a), valid.Replace("QQ==", "Qw=="), valid.Replace("\t0", "\t1"), valid[1..], valid + "x" })

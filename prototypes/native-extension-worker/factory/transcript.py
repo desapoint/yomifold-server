@@ -55,6 +55,17 @@ def preview_page():
     return body
 
 
+def verbose_page():
+    """Exercise the host ceiling with generated multilingual summaries only."""
+    page = json.loads(preview_page())
+    for row in page["data"]:
+        row["attributes"]["description"] = {"en": "Overview " * 500, "fr": "Texte " * 100}
+    encoded = json.dumps(page, separators=(",", ":")).encode()
+    if not 100000 < len(encoded) <= 128 * 1024:
+        raise ValueError("Unexpected broker fixture size")
+    return encoded
+
+
 def reject_bad_pages(run, apk_frame):
     page = preview_page()
     source = "2499283573021220255"

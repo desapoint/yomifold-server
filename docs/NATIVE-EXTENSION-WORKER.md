@@ -585,3 +585,29 @@ installed identity after isolated signature verification and before any
 metadata work. Frame the same verified bytes without reopening the path
 for execution. Keep the final identity checks and separate capability
 gates. A same-size replacement must fail owner Browse before transport.
+
+### Verbose catalog pages
+
+A signed factory may need a full page before it can decide pagination.
+For generated search qualification, validate the original collection
+within the existing 128 KiB broker ceiling before reducing any fields.
+Only a search synopsis map may be emptied. Preserve all other fields,
+order and IDs. Compare the complete worker output against the original
+page. Never use the reduced representation for details or Library edits.
+Fail closed if the result cannot fit two existing frames. This does not
+authorize new live searches or enable factory distribution.
+
+The English generated search retains the split UTF-8 regression. The
+French generated search exercises a 113,481-byte first page with 20
+ordered IDs, then one distinct final ID. The two payload frames remain
+at most 8,192 bytes each, including the first frame's 32-byte digest.
+The original 128 KiB network limit and one-frame live limit still apply.
+A response dominated by tags, relationships or other retained fields may
+still exceed the paired limit and must be rejected in full.
+
+Production activation still requires authorized representative live
+queries beyond the single test title, per-operation agreement on live
+ordering, filters and pagination, and reviewed packaging of the factory
+entry points without generated responses or qualification dependencies.
+The signed APK is installed by the owner and is never redistributed.
+Do not advertise general stock search, Popular or Latest from these tests.
