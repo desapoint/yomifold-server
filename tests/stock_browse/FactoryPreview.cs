@@ -55,18 +55,30 @@ internal sealed partial class InstalledSourceWorker
                 frame.Write(bytes);
             }
             Append(apk);
+            StockSearchPage? search = null;
             string[] args;
             if (operation == 4)
             {
-                Append(await FactoryMetadataSmoke.Approved(transport, token));
+                var approved = await FactoryMetadataSmoke.Approved(transport, token);
+                search = StockSearchPage.Bind(approved, query.Page, false);
+                Append(approved);
                 args = ["FactoryProbe", "preview", "approved-search"];
             }
             else
             {
                 using var data = typeof(InstalledSourceWorker).Assembly.GetManifestResourceStream(
-                    $"factory-{language}-{operation}.bin") ?? throw new InvalidDataException();
+                    operation == 2 ? "factory-preview-full.bin" : $"factory-{language}-{operation}.bin") ?? throw new InvalidDataException();
                 if (data.Length is < 1 or > 16392) throw new InvalidDataException();
-                await data.CopyToAsync(frame, token);
+                if (operation >= 2)
+                {
+                    var bytes = new byte[data.Length];
+                    await data.ReadExactlyAsync(bytes, token);
+                    if (bytes.Length < 5 || BinaryPrimitives.ReadInt32BigEndian(bytes) != bytes.Length - 4)
+                        throw new InvalidDataException();
+                    search = StockSearchPage.Bind(bytes.AsMemory(4), query.Page, true);
+                    frame.Write(bytes);
+                }
+                else await data.CopyToAsync(frame, token);
                 args = ["FactoryProbe", "preview", "operation", source.SourceId,
                     operation switch { 0 => "popular", 1 => "latest", _ => "ongoing" }, query.Page == 1 ? "1" : "2"];
             }
@@ -75,6 +87,7 @@ internal sealed partial class InstalledSourceWorker
             var result = await Launch(frame, token, args);
             token.ThrowIfCancellationRequested();
             _ = artifact(source);
+            if (search != null) return search.Accept(result);
             var prefix = operation == 1 ? "\u0001\u0002/manga/" : "\u0001/manga/";
             if (result.Length > 600 || !result.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidDataException();
             string[] fields = result[prefix.Length..].Split('\t');

@@ -51,11 +51,16 @@ def preview(client):
         for field in ("signer", "sourceId", "packageSha256"):
             client.write("/browse", dict(request, identity={**row["identity"], field: "0"*64}), status=409)
         client.write("/browse", dict(request, status="unknown"), status=400)
-        for page, title in ((1, "Generated sample"), (2, "Second page")):
+        seen = set()
+        for page in (1, 2):
             result = client.write("/browse", dict(request, page=page))
             assert result["status"] == "Success" and result["hasNext"] == (page == 1), result["status"]
-            hit, = result["hits"]
-            assert hit["title"] == title and hit["selection"] == "00000000-0000-0000-0000-000000000000"
+            expected = [f"Sample {i:02d}" for i in range(20)] if page == 1 else ["Second page"]
+            assert [hit["title"] for hit in result["hits"]] == expected
+            for hit in result["hits"]:
+                assert hit["remoteId"] not in seen and hit["selection"] == "00000000-0000-0000-0000-000000000000"
+                seen.add(hit["remoteId"])
+        assert len(seen) == 21
         for mode in ("popular", "latest"):
             result = client.write("/browse", dict(identity=row["identity"], mode=mode, page=1, runIsolated=True))
             assert result["status"] == "Success" and result["hits"][0]["title"] == "Generated sample"

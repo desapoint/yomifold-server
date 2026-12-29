@@ -480,6 +480,26 @@ Real Popular, Latest, arbitrary search, full-size pages and unrestricted
 filter combinations remain unqualified. No artwork or page was requested
 from MangaDex. The installed factory only receives bounded metadata.
 
+Bind stock search results to broker-validated metadata before accepting
+a page. Reject missing, extra, duplicate or reordered IDs, changed titles,
+incorrect continuation and wrong query offsets. Keep each input within
+8192 bytes. Never discard required data to make a response fit. Test the
+20-result boundary with generated compact records and a distinct final
+page. This does not authorize live feeds or unreviewed Library changes.
+
+Local non-root Linux x64 Chromium qualification at 390 px (French) and
+1440 px (English) returned 20 ordered titles then one distinct final
+title through the owner-installed factory. The generated first page
+measured 6,961 bytes without its length header. A generated verbose
+20-row example measured 11,661 bytes and exceeds the unchanged limit.
+The preview accepts only one or two pages, exact English title fields,
+a safe rating and a matching ongoing status when filtered. Each page
+is compared independently. The test checks 21 distinct IDs across
+pages. There is no live multi-page consistency guarantee.
+Live verification still covers only the single approved English title.
+Keep existing links on their current revisions until live operation
+coverage and reviewed migration of each source identity are qualified.
+
 Keep the temporary metadata route until the shared broker can validate
 user-selected operations, language, filters, page and ordering, return
 bounded progressive results, and preserve existing canonical links and

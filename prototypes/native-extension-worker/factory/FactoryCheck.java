@@ -112,6 +112,16 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
             reply.finish(mode == 0 ? source.getPopularManga(1, reply)
                 : mode == 1 ? source.getLatestUpdates(1, reply)
                 : source.getSearchManga(mode - 1, "Yomifold", filters, reply));
+            if (preview && operation >= 2) {
+                int count = reply.result.getMangas().size();
+                if (count < 1 || count > 20) throw new SecurityException();
+                for (SManga item : reply.result.getMangas()) {
+                    if (!item.getUrl().matches("/manga/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"))
+                        throw new SecurityException();
+                    emit(item, reply.result.getHasNextPage());
+                }
+                continue;
+            }
             if (reply.result.getMangas().size() != 1) throw new SecurityException();
             if (mode >= 2 && reply.result.getHasNextPage() != (mode == 2)) throw new SecurityException();
             SManga manga = reply.result.getMangas().get(0);
