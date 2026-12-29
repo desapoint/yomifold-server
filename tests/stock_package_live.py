@@ -28,10 +28,44 @@ def installed_factory(client, repo, test):
     apk = path.read_bytes()
     if hashlib.sha256(apk).hexdigest() != digest:
         raise ValueError("Installed factory revision changed")
+    if sys.argv[2:] == ["--preview"]:
+        preview(client)
+        return
     if any(row["identity"]["package"] == package for row in client.state("/sources")["sources"]):
         raise ValueError("Unqualified factory exposed by packaged server")
     with Path("stock-inputs/installed.apk").open("xb") as target:
         target.write(apk)
+
+
+def preview(client):
+    rows = client.state("/sources")["sources"]
+    sources = {row["language"]: row for row in rows}
+    assert len(rows) == 2 and set(sources) == {"en", "fr"}
+    for language, expected_id in (("en", "2499283573021220255"), ("fr", "4505830566611664829")):
+        row = sources[language]
+        assert row["preview"] and row["isolated"] and row["executionNotice"] and not row["directReading"]
+        assert row["identity"]["sourceId"] == expected_id and row["statusOptions"] == ["ongoing"]
+        request = dict(identity=row["identity"], mode="search", query="Yomifold", status="ongoing", page=1)
+        client.write("/browse", request, status=400)
+        request["runIsolated"] = True
+        for field in ("signer", "sourceId", "packageSha256"):
+            client.write("/browse", dict(request, identity={**row["identity"], field: "0"*64}), status=409)
+        client.write("/browse", dict(request, status="unknown"), status=400)
+        for page, title in ((1, "Generated sample"), (2, "Second page")):
+            result = client.write("/browse", dict(request, page=page))
+            assert result["status"] == "Success" and result["hasNext"] == (page == 1), result["status"]
+            hit, = result["hits"]
+            assert hit["title"] == title and hit["selection"] == "00000000-0000-0000-0000-000000000000"
+        for mode in ("popular", "latest"):
+            result = client.write("/browse", dict(identity=row["identity"], mode=mode, page=1, runIsolated=True))
+            assert result["status"] == "Success" and result["hits"][0]["title"] == "Generated sample"
+    live = dict(identity=sources["en"]["identity"], mode="search", query="Ubunchu", page=1, runIsolated=True)
+    result = client.write("/browse", live)
+    assert result["status"] == "Success" and not result["hasNext"]
+    hit, = result["hits"]
+    assert hit["title"] == "Ubunchu!" and hit["remoteId"] == "a6bfedbc-9846-4a97-9fcb-77a426d978e6"
+    assert not client.state("/series")["items"]
+    print("Owner Browse passed generated English/French operations and approved live English search.")
 
 
 def exercise(client, password, test):
@@ -42,7 +76,7 @@ def exercise(client, password, test):
     assert info["signer"] == SIGNER and info["url"] == URL
     client.write("/repositories", {"url": URL, "signer": SIGNER})
     repo, = client.state()["repositories"]
-    if sys.argv[2:] == ["--factory"]:
+    if sys.argv[2:] in (["--factory"], ["--preview"]):
         installed_factory(client, repo, test)
         return
     client.write("/install", {"repositoryId": repo["id"], "packageName": PACKAGE,

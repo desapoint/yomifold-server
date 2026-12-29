@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 namespace MangaOrganizer.Server;
 
 // One qualified profile. Identity, transport plan and arguments are host-owned.
-internal sealed class InstalledSourceWorker(NativeExtensionTransport transport, Func<DiscoverySource, string> artifact)
+internal sealed partial class InstalledSourceWorker(NativeExtensionTransport transport, Func<DiscoverySource, string> artifact)
     : IDiscoveryTransport
 {
     private static readonly SemaphoreSlim Active = new(1, 1);
@@ -39,6 +39,9 @@ internal sealed class InstalledSourceWorker(NativeExtensionTransport transport, 
 
     public async Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
     {
+#if STOCK_BROWSE_QUALIFICATION
+        if (FactoryLanguage(source) != null) return await FactoryPage(source, query, token);
+#endif
         if (!Qualified(source) || query.Mode != DiscoveryMode.Popular || query.Page != 1 || query.Text.Length != 0 ||
             query.Filters?.Count > 0) throw new InvalidOperationException();
         return Parse(await ExecuteAsync(source, null, null, token));

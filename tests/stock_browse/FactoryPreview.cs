@@ -1,0 +1,88 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace MangaOrganizer.Server;
+
+// Test assembly only. This profile never creates a retained Library selection.
+internal sealed partial class InstalledSourceWorker
+{
+    private static string? FactoryLanguage(DiscoverySource source) =>
+        source.Package != MangaDexDiscovery.Package || source.Signer != MangaDexDiscovery.Signer ||
+        source.PackageSha256 != "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04" ? null :
+        source.SourceId switch { "2499283573021220255" => "en", "4505830566611664829" => "fr", _ => null };
+
+    internal static BrowseOption? FactoryOption(NativeStoredExtension package, NativeExtensionSource source,
+        DiscoverySource key) =>
+        package.VersionCode == 106009 && package.VersionName == "1.6.9" && package.LibraryVersion == "1.6" &&
+        source.Name == "MangaDex" && FactoryLanguage(key) is { } language && language == source.Language &&
+        PrivateApkTool.Available && File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class")) && SupportedUser()
+        ? new(key, source.Name, language, new(true, true, true, true), ["ongoing"], Isolated: true, Preview: true,
+            ExecutionNotice: "Allow isolated MangaDex 1.6.9 qualification. Only English Ubunchu searches contact api.mangadex.org. Popular, Latest and Yomifold ongoing searches use generated records.")
+        : null;
+
+    private async Task<DiscoveryPage> FactoryPage(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
+    {
+        string language = FactoryLanguage(source) ?? throw new InvalidDataException();
+        int operation = (query.Mode, query.Text, query.Page, query.Filters?.GetValueOrDefault("status")) switch
+        {
+            (DiscoveryMode.Popular, "", 1, null) => 0,
+            (DiscoveryMode.Latest, "", 1, null) => 1,
+            (DiscoveryMode.Search, "Yomifold", 1 or 2, "ongoing") => query.Page + 1,
+            (DiscoveryMode.Search, "Ubunchu", 1, null) when language == "en" => 4,
+            _ => throw new InvalidDataException()
+        };
+        if (!SupportedUser() || !await Active.WaitAsync(0, token)) throw new InvalidOperationException();
+        try
+        {
+            var apk = new byte[118194];
+            await using (var file = File.OpenRead(artifact(source)))
+            {
+                if (file.Length != apk.Length) throw new InvalidDataException();
+                await file.ReadExactlyAsync(apk, token);
+            }
+            if (Convert.ToHexStringLower(SHA256.HashData(apk)) != source.PackageSha256) throw new InvalidDataException();
+            using var signed = new MemoryStream(apk, false);
+            if (await Launch(signed, token, "VerifyPackage", source.Signer, source.Package, "106009", "1.6.9")
+                != source.PackageSha256) throw new InvalidDataException();
+            _ = artifact(source);
+            using var frame = new MemoryStream();
+            void Append(byte[] bytes)
+            {
+                Span<byte> length = stackalloc byte[4];
+                BinaryPrimitives.WriteInt32BigEndian(length, bytes.Length);
+                frame.Write(length);
+                frame.Write(bytes);
+            }
+            Append(apk);
+            string[] args;
+            if (operation == 4)
+            {
+                Append(await FactoryMetadataSmoke.Approved(transport, token));
+                args = ["FactoryProbe", "preview", "approved-search"];
+            }
+            else
+            {
+                using var data = typeof(InstalledSourceWorker).Assembly.GetManifestResourceStream(
+                    $"factory-{language}-{operation}.bin") ?? throw new InvalidDataException();
+                if (data.Length is < 1 or > 16392) throw new InvalidDataException();
+                await data.CopyToAsync(frame, token);
+                args = ["FactoryProbe", "preview", "operation", source.SourceId,
+                    operation switch { 0 => "popular", 1 => "latest", _ => "ongoing" }, query.Page == 1 ? "1" : "2"];
+            }
+            frame.Position = 0;
+            _ = artifact(source);
+            var result = await Launch(frame, token, args);
+            token.ThrowIfCancellationRequested();
+            _ = artifact(source);
+            var prefix = operation == 1 ? "\u0001\u0002/manga/" : "\u0001/manga/";
+            if (result.Length > 600 || !result.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidDataException();
+            string[] fields = result[prefix.Length..].Split('\t');
+            if (fields is not [_, _, "0" or "1", "factory=62"] || !Guid.TryParseExact(fields[0], "D", out _))
+                throw new InvalidDataException();
+            var title = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(fields[1]));
+            return new([new(fields[0], title)], fields[2] == "1");
+        }
+        finally { Active.Release(); }
+    }
+}

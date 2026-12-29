@@ -8,17 +8,23 @@ internal static class FactoryMetadataSmoke
     internal static async Task Fetch()
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        var bytes = await Approved(new NativeExtensionTransport(builder.Configuration, builder.Environment), CancellationToken.None);
+        await Console.OpenStandardOutput().WriteAsync(bytes);
+    }
+
+    internal static async Task<byte[]> Approved(NativeExtensionTransport transport, CancellationToken token)
+    {
         var origin = new Uri("https://api.mangadex.org/");
         var target = new Uri(origin, "manga?limit=20&offset=0&includes%5B%5D=cover_art&title=Ubunchu" +
             "&contentRating%5B%5D=safe&order%5Brelevance%5D=desc&includedTagsMode=AND&excludedTagsMode=OR");
         var identity = new DiscoverySource(MangaDexDiscovery.Package, MangaDexDiscovery.Signer,
             "2499283573021220255", "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04");
-        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using var broker = new DiscoveryRequestBroker(new NativeExtensionTransport(builder.Configuration,
-            builder.Environment), identity, origin, [target], budget.Token);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(5));
+        using var broker = new DiscoveryRequestBroker(transport, identity, origin, [target], budget.Token);
         var bytes = await broker.ReadAsync(identity, 0);
         Validate(bytes);
-        await Console.OpenStandardOutput().WriteAsync(bytes, budget.Token);
+        return bytes;
     }
 
     internal static async Task<byte[]> Read(Stream input, CancellationToken token)

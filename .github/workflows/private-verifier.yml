@@ -297,6 +297,24 @@ jobs:
           } | docker build -f - -t verifier-local:test candidate
           test "$(docker image inspect --format '{{.Config.User}}' verifier-local:test)" = app
           python tests/verifier_linux.py --image verifier-local:test fixtures
+      - name: Exercise the owner Browse API in a separate test-only factory build
+        if: inputs.dex_fixture && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.title, '[live stock]')
+        shell: bash
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          test ! -e stage/FactoryProbe.class
+          python packaging/apk-verifier/build.py "$PWD/qualification-jdk/jdk-21.0.13.1+2" apksig.jar preview-stage --worker --qualify-factory
+          python packaging/apk-verifier/check_stage.py preview-stage
+          root="$(python -c 'from pathlib import Path; print(Path.cwd().as_posix())')"
+          option=--no-self-contained
+          if [[ "$RID" == win-x64 ]]; then option=--self-contained; fi
+          dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release "$option" \
+            "-p:PrivateApkVerifierDir=$root/preview-stage" "-p:StockInputs=$root/stock-inputs" \
+            "-p:CustomAfterMicrosoftCommonTargets=$root/tests/stock_browse/Qualification.targets" -o preview
+          mkdir -p preview/wwwroot
+          python packaging/apk-verifier/check_stage.py preview-stage preview/apk-verifier
+          python tests/stock_package_live.py preview/MangaOrganizer.Server.dll --preview
       - name: Preserve qualified binaries and executable modes
         shell: bash
         run: tar -cf verifier.tar -C stage .
