@@ -137,6 +137,31 @@ public final class FixtureFeed {
     private static int offset;
     public static int preferenceLimit() { return plan == null ? 2048 : 12288; }
     private static int remaining = 212992;
+    // Only the single-request factory preview can reserve a second reply frame.
+    static boolean paired;
+    private static byte[] joined(DataInputStream data, int first) throws IOException {
+        if (transcript == null || plan.length != 1 || offset != 1 || first != 8192)
+            throw new SecurityException("Unexpected page frame");
+        byte[] digest = new byte[32];
+        data.readFully(digest);
+        byte[] head = new byte[first - digest.length];
+        data.readFully(head);
+        int second = data.readInt();
+        if (second < 33 || second > 8192 || second > remaining)
+            throw new SecurityException("Invalid continuation size");
+        remaining -= second;
+        byte[] page = java.util.Arrays.copyOf(head, head.length + second);
+        data.readFully(page, head.length, second);
+        if (data.read() != -1) throw new SecurityException("Trailing page data");
+        try {
+            if (!java.security.MessageDigest.isEqual(digest, java.security.MessageDigest.getInstance("SHA-256").digest(page)))
+                throw new SecurityException("Page digest mismatch");
+        } catch (java.security.NoSuchAlgorithmException error) {
+            throw new SecurityException(error);
+        }
+        return page;
+    }
+
     static void script(InputStream stream, String... urls) {
         if (input != null || urls.length > 8) throw new SecurityException();
         input = stream;
@@ -155,8 +180,12 @@ public final class FixtureFeed {
                 int limit = transcript != null ? 8192 : offset == 8 ? 65536 : offset == 7 ? 81920 : offset == 2 ? 49152 : offset == 3 ? 163840 : offset == 4 ? 24576 : 128;
                 if (size < 1 || size > limit || (offset < 7 && size > remaining)) throw new SecurityException("Invalid reply size");
                 if (offset < 7) remaining -= size;
-                byte[] bytes = new byte[size];
-                data.readFully(bytes);
+                byte[] bytes;
+                if (paired) bytes = joined(data, size);
+                else {
+                    bytes = new byte[size];
+                    data.readFully(bytes);
+                }
                 return new okhttp3.Response.Builder().request(value).protocol(Protocol.HTTP_1_1)
                         .code(200).message("OK").body(ResponseBody.create(bytes, null)).build();
             } catch (IOException failure) {

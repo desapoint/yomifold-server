@@ -482,7 +482,7 @@ from MangaDex. The installed factory only receives bounded metadata.
 
 Bind stock search results to broker-validated metadata before accepting
 a page. Reject missing, extra, duplicate or reordered IDs, changed titles,
-incorrect continuation and wrong query offsets. Keep each input within
+incorrect continuation and wrong query offsets. Keep each frame payload within
 8192 bytes. Never discard required data to make a response fit. Test the
 20-result boundary with generated compact records and a distinct final
 page. This does not authorize live feeds or unreviewed Library changes.
@@ -491,7 +491,7 @@ Local non-root Linux x64 Chromium qualification at 390 px (French) and
 1440 px (English) returned 20 ordered titles then one distinct final
 title through the owner-installed factory. The generated first page
 measured 6,961 bytes without its length header. A generated verbose
-20-row example measured 11,661 bytes and exceeds the unchanged limit.
+20-row example measured 11,661 bytes and exceeds a single frame.
 The preview accepts only one or two pages, exact English title fields,
 a safe rating and a matching ongoing status when filtered. Each page
 is compared independently. The test checks 21 distinct IDs across
@@ -499,6 +499,29 @@ pages. There is no live multi-page consistency guarantee.
 Live verification still covers only the single approved English title.
 Keep existing links on their current revisions until live operation
 coverage and reviewed migration of each source identity are qualified.
+
+For verbose generated search qualification, bind one page to one request
+and one acknowledgement. Use two length-prefixed frames within the existing
+two-reply allowance, including a SHA-256 checksum in the first frame.
+Check exact framing, digest and EOF before the signed parser receives any
+metadata. Keep the original JSON byte-for-byte, including UTF-8 across
+frame boundaries. Do not change any live transport limit, approval or
+Library selection policy.
+
+The first frame contains the 32-byte checksum and 8,160 page bytes.
+The second contains the remaining 33 to 8,192 bytes. The maximum page
+is 16,352 bytes. Larger pages fail closed. The checksum detects transport
+corruption. Package identity and request authorization remain separate
+checks. Only the preview's generated first filtered page uses this framing.
+
+Non-root Linux x64 qualification exercised a 12,075-byte page split
+inside a UTF-8 character. The isolated operation returned 1,191 bytes in
+2.266 seconds in one local run. Peak RSS across the verifier and worker
+children was 152,496 KiB (maximum individual child, not combined usage).
+Chromium verified 20 ordered IDs and a distinct final result at 390 and
+1440 pixels. Oversized, truncated, corrupted and trailing frames failed.
+Live single-title search retained the one-frame limit. Verbose live pages
+remain unqualified and the preview still cannot create Library selections.
 
 Keep the temporary metadata route until the shared broker can validate
 user-selected operations, language, filters, page and ordering, return
