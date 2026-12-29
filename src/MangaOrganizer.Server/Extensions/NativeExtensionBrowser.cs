@@ -8,7 +8,7 @@ namespace MangaOrganizer.Server;
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
-    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false);
+    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);

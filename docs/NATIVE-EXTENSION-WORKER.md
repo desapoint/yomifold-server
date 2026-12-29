@@ -667,27 +667,39 @@ known to return multiple authorized works (over 20 for a second page).
 A blanket feed query is outside this scope. Reading and downloads for
 this factory remain disabled.
 
-### Two-page broker measurement
+### Two-page read-only stock qualification
 
-For an explicitly authorized diagnostic only, add `-p:PagingAudit=true` to the
-broker-only qualification publish above. Use disposable data, install the pinned
-1.6.9 APK and select English source 2499283573021220255. With owner consent,
-submit Search for School, ongoing, at pages 1 and 2 through the authenticated
-Browse endpoint. The signed extension selects ascending latest chapter upload
-order. The host checks each request against its pinned URL. Page 2 needs an
-explicit API request because the diagnostic deliberately sends no worker reply.
-Capture server stderr privately and run
-`python tests/stock_browse/check_paging.py <log>` on that single isolated run.
-Do not automate live requests in routine CI or commit logs. The checker tests
-offsets, totals and disjoint ordered ID lists, not provider snapshot consistency.
+Build the broker-only candidate with `-p:PagingAudit=true` as well. Run
+`dotnet run --project tests/publication_evidence -c Release -- --projection`
+first. With explicit permission for the fixed live scope, run
+`python tests/stock_package_live.py <candidate> --paging`. The dedicated
+`[stock paging]` PR check uses disposable owner data. The package, signer,
+revision, English source 2499283573021220255, School query, safe rating,
+ongoing filter, ascending latest chapter upload order and offsets 0 and 20
+are fixed. No chapters, review tokens, links or Library writes are authorized.
 
-The Linux x64 Chromium investigation on the #321 base recorded 176 available
-results. The broker observed 20 safe ongoing records at each offset, 40 distinct
-IDs. Offset 0 measured 49,612 bytes and offset 20 measured 63,654. Removing
-only synopsis text left 43,344 and 54,807 bytes respectively. One and three
-records respectively lacked a primary English title. Neither page fits 16,352
-bytes. Desktop Browse showed a failure and the 390 px layout retained that
-state. The second request was diagnostic, not successful UI navigation.
-No proof of signed result parsing, displayed order, or complete UI pagination
-follows. Preserve the existing limits and fail closed pending qualification of
-a bounded wire representation and the actual title-selection rules.
+The ordinary 128 KiB limit per broker response remains. Two pages allow at
+most 262,144 network bytes and 40 records in this check. Validate the original
+collection, offset, count, type, IDs, rating and status before projection.
+Prefer the English primary title, otherwise the first nonblank primary title
+in provider order. Keep the entire primary title map. Reject disagreement
+with the signed parser. Never invent or truncate a title.
+
+Only this read-only qualification profile clears descriptions, links, tags,
+alternate titles, translated language lists and relationships. The projection
+cannot supply details, covers or Library metadata. Compare the complete
+ordered ID, title and continuation transcript against the original response
+both after projection and after signed parsing. Preserve the two 8,192-byte
+frames with a 32-byte checksum, at most 16,352 payload bytes per page.
+An oversized page fails as a unit. The shared Browse UI uses a 20-item
+page only for this two-page preview. It stops before a third request even
+when the source reports more results. Production factory activation remains off.
+
+Linux x64 owner qualification measured 49,612 and 63,654 bytes. The earlier
+synopsis-only reduction left 43,344 and 54,807 bytes. The search projection
+measured 12,730 and 12,659 bytes with one and three missing English titles.
+All 40 IDs were distinct. The 1440 and 390 pixel Chromium layouts matched
+the worker order for both pages. Previous and Next reused the results.
+This establishes order against those two responses only, not a stable
+snapshot of the provider or support for other operations. The offline
+check_paging.py checker covers the broker log alone.

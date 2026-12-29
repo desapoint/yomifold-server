@@ -55,6 +55,27 @@ def installed_factory(client, repo, test):
     apk = path.read_bytes()
     if hashlib.sha256(apk).hexdigest() != digest:
         raise ValueError("Installed factory revision changed")
+    if sys.argv[2:] == ["--paging"]:
+        rows = client.state("/sources")["sources"]
+        source, = [row for row in rows if row["language"] == "en" and row["identity"]["package"] == package]
+        identity = source["identity"]
+        assert source["isolated"] and source["preview"] and source["twoPagePreview"]
+        assert identity["sourceId"] == "2499283573021220255" and identity["packageSha256"] == digest
+        assert identity["signer"] == SIGNER and not source["directReading"]
+        request = dict(identity=identity, mode="search", query="School", status="ongoing", page=1)
+        client.write("/browse", request, status=400)
+        seen = set()
+        for page in (1, 2):
+            result = client.write("/browse", dict(request, page=page, runIsolated=True))
+            assert result["status"] == "Success" and len(result["hits"]) == 20, result["status"]
+            assert result["hasNext"] or page == 2
+            for hit in result["hits"]:
+                assert hit["remoteId"] not in seen and hit["title"].strip()
+                assert not hit.get("reviewable") and not hit["linked"] and not uuid.UUID(hit["selection"]).int
+                seen.add(hit["remoteId"])
+        assert len(seen) == 40 and not client.state("/series")["items"]
+        print("Signed search returned 40 distinct ordered read-only records.")
+        return
     if sys.argv[2:] in (["--preview"], ["--broker-only"]):
         preview(client, path)
         return
@@ -231,7 +252,7 @@ def exercise(client, password, test):
     assert info["signer"] == SIGNER and info["url"] == URL
     client.write("/repositories", {"url": URL, "signer": SIGNER})
     repo, = client.state()["repositories"]
-    if sys.argv[2:] in (["--factory"], ["--preview"], ["--broker-only"]):
+    if sys.argv[2:] in (["--factory"], ["--preview"], ["--broker-only"], ["--paging"]):
         installed_factory(client, repo, test)
         return
     client.write("/install", {"repositoryId": repo["id"], "packageName": PACKAGE,
@@ -336,7 +357,7 @@ if __name__ == "__main__":
                    MANGA_ORGANIZER_DATA_DIR=test)
         env.pop("YOMIFOLD_NATIVE_REPOSITORIES_ENABLED", None)
         server = Path(sys.argv[1]).resolve(strict=True)
-        if sys.argv[2:] == ["--broker-only"]:
+        if sys.argv[2:] in (["--broker-only"], ["--paging"]):
             verify_search_package(server.parent)
         cmd = ["dotnet", server] if server.suffix == ".dll" else [server]
         child = subprocess.Popen(cmd, cwd=server.parent, env=env, stdout=subprocess.DEVNULL)
