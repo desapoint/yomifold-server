@@ -755,3 +755,18 @@ edition mappings and progress. A matching record only establishes identity,
 not operational parity or permission to switch. Recheck the current records
 and artifact at any subsequent approval. Continue to require a separate
 review for refreshed chapter mappings on a different revision.
+
+### Durable identity review
+
+In Library, open the source association and choose Review extension identity.
+Saving records an owner-specific decision for the reviewed English or French
+identity after checking the installed artifact and rechecking the review
+inside the transaction. A stale decision requires fresh review. Removing
+the binding deletes only that evidence. Installation or link updates invalidate
+it. Neither action changes the original association, canonical work, cover,
+chapter mappings or reading state, or authorizes runtime or media access.
+
+Local qualification used a disposable database and a desktop save followed
+by mobile removal after restart. The confined Linux x64 worker ran the signed
+MangaDex 1.6.9 package with generated English and French Popular, Latest and
+two-page Search responses. Live operation parity remains a separate gate.
