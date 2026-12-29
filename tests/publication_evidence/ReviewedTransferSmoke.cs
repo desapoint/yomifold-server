@@ -105,6 +105,8 @@ internal static class ReviewedTransferSmoke
 
             var library = new LibraryStore(data, () => [folder]);
             var root = library.ReadRoots().Single(r => r.Path == folder);
+            if (OperatingSystem.IsLinux())
+                PinnedIntakeSmoke.Run(sandbox, archive, Guid.Parse(key.ReleaseId), default);
             var incoming = sandbox.CreateSubdirectory("incoming").FullName;
             var intake = library.SaveFolder(null, new(incoming, "Incoming", "import", true, false))
                 ?? throw new InvalidDataException();

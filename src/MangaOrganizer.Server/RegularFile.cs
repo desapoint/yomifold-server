@@ -56,6 +56,16 @@ internal static class RegularFile
         return FormattableString.Invariant($"windows/{info.Volume}/{info.IndexHigh}/{info.IndexLow}/{info.CreationTime.dwHighDateTime}/{info.CreationTime.dwLowDateTime}");
     }
 
+    internal static string? LinuxDirectoryIdentity(SafeFileHandle handle)
+    {
+        const uint required = 0x101;
+        if (!OperatingSystem.IsLinux() || handle.IsInvalid ||
+            StatLinux(handle.DangerousGetHandle().ToInt32(), "", 0x1000, required | 0x800, out var stat) != 0 ||
+            (stat.Mask & required) != required || (stat.Mode & 0xF000) != 0x4000 || stat.Inode == 0)
+            return null;
+        return FormattableString.Invariant($"linux/{stat.DeviceMajor}/{stat.DeviceMinor}/{stat.Inode}/{stat.BirthSeconds}/{stat.BirthNanoseconds}");
+    }
+
     public static PhysicalFile? Identity(FileInfo file, long size, DateTime modifiedAt) =>
         Read(file, size, modifiedAt, handle =>
         {

@@ -340,3 +340,19 @@ handoff. The signed episode fixture checks attribution and identical reader page
 These tests use private temporary paths. Production publication remains disabled
 pending handle-relative staging and commit, durable owner and chapter authorization
 at commit, and reconciliation through the actual reviewed Import operation.
+
+### Linux descriptor-relative publication qualification
+
+The generated and signed intake tests also exercise a Linux-only primitive in
+disposable folders. It checks the pinned directory descriptor against the
+reviewed identity, writes an unnamed O_TMPFILE, verifies the flushed bytes,
+then checks the decision callback, cancellation and identity again before
+linkat publishes a single release-GUID filename with no overwrite. A directory
+fsync failure after linking is an uncertain result requiring reconciliation.
+Unsupported filesystems and missing procfs must fail closed without a named
+temporary-file fallback. The Windows-mounted WSL checkout returned errno 95.
+
+This primitive is confined to the test assembly. It does not replace durable
+authorization or recovery. Windows handle-relative publication, transactionally
+rechecking actual owner decisions and canonical matches, durable reconciliation
+and the reviewed Import operation remain prerequisites for activation.
