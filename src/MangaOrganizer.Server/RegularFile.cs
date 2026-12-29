@@ -34,6 +34,28 @@ internal static class RegularFile
         }
     }
 
+    // Path consent must not follow a replacement directory. This is an observation,
+    // not a write capability. Publication still requires a pinned directory handle.
+    internal static string? DirectoryIdentity(string path)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            const uint required = 0x101; // STATX_TYPE | STATX_INO
+            if (StatLinux(-100, path, 0x100, required | 0x800, out var stat) != 0 ||
+                (stat.Mask & required) != required || (stat.Mode & 0xF000) != 0x4000 || stat.Inode == 0)
+                return null;
+            return FormattableString.Invariant($"linux/{stat.DeviceMajor}/{stat.DeviceMinor}/{stat.Inode}/{stat.BirthSeconds}/{stat.BirthNanoseconds}");
+        }
+        if (!OperatingSystem.IsWindows()) return null;
+        const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
+        using var handle = CreateFile(path, 0x80, 7, IntPtr.Zero, 3,
+            backupSemantics | openReparsePoint, IntPtr.Zero);
+        if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info) ||
+            (File.GetAttributes(handle) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory ||
+            (info.IndexHigh | info.IndexLow) == 0) return null;
+        return FormattableString.Invariant($"windows/{info.Volume}/{info.IndexHigh}/{info.IndexLow}/{info.CreationTime.dwHighDateTime}/{info.CreationTime.dwLowDateTime}");
+    }
+
     public static PhysicalFile? Identity(FileInfo file, long size, DateTime modifiedAt) =>
         Read(file, size, modifiedAt, handle =>
         {
@@ -186,6 +208,8 @@ internal static class RegularFile
         [FieldOffset(28)] public ushort Mode;
         [FieldOffset(32)] public ulong Inode;
         [FieldOffset(40)] public long Size;
+        [FieldOffset(80)] public long BirthSeconds;
+        [FieldOffset(88)] public uint BirthNanoseconds;
         [FieldOffset(96)] public long ChangeSeconds;
         [FieldOffset(104)] public uint ChangeNanoseconds;
         [FieldOffset(112)] public long ModifiedSeconds;

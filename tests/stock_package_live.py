@@ -200,6 +200,19 @@ def episode_consent(client, session, linked, folder):
     collision.unlink()
     approved = episode("approve", folder=key)
     assert approved["approvedFolder"] == key and episode("inspect") == approved
+    # Replace only our disposable test directory, keeping the same configured path.
+    with tempfile.TemporaryDirectory(dir=folder.parent) as container:
+        parked = Path(container) / "original"
+        folder.rename(parked)
+        try:
+            folder.mkdir()
+            replacement = episode("inspect")
+            assert not replacement.get("approvedFolder") and replacement["folders"][0]["key"] != key
+            episode("approve", 409, folder=key, expected=approved["decision"])
+        finally:
+            folder.rmdir()
+            parked.rename(folder)
+    assert episode("inspect") == approved
     episode("revoke", 409, expected=str(uuid.uuid4()))
     assert not episode("revoke", expected=approved["decision"]).get("decision")
     episode("approve", folder=key)

@@ -325,3 +325,18 @@ folder creation or automatic approval. Revoke stale decisions and check
 for collisions. This milestone stores decisions only. A future publisher
 must recheck consent, current chapter match, local absence, approved
 filesystem identity and no-replace semantics before any file write.
+
+Folder approval now includes the observed directory identity (device and inode
+on Linux, volume and file index on Windows, plus creation time where available).
+Older path-only approvals require explicit renewal. An unavailable identity or
+replacement directory cannot use the old key. Observation alone cannot prevent
+an ancestor swap between validation and a write.
+
+The isolated intake rehearsal persists an intent before a no-overwrite rename,
+then reopens it after simulated loss of the completion acknowledgement. It checks
+the exact transfer key, decision, physical file, directory and archive digest.
+A generated fixture exercises managed Import scanning and a simulated reviewed
+handoff. The signed episode fixture checks attribution and identical reader pages.
+These tests use private temporary paths. Production publication remains disabled
+pending handle-relative staging and commit, durable owner and chapter authorization
+at commit, and reconciliation through the actual reviewed Import operation.

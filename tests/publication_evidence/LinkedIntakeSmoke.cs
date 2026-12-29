@@ -81,8 +81,7 @@ internal static class LinkedIntakeSmoke
             var library = new LibraryStore(data, () => [folder]);
             var root = library.ReadRoots().Single(r => r.Path == folder);
             var file = Path.Combine(folder, "Pepper and Carrot Ch. 1.cbz");
-            await using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write))
-                await output.WriteAsync(archive.Bytes, intake.Token);
+            await IntakeRecoverySmoke.Run(sandbox.FullName, file, grant.Key, archive, intake.Token);
             for (int i = 0; i < 2; i++)
             {
                 if (!library.TryQueue(root.Id)) throw new InvalidOperationException();

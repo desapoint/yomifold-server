@@ -74,7 +74,8 @@ internal sealed partial class NativeExtensionStore
             foreach (var folder in folders)
             {
                 token.ThrowIfCancellationRequested();
-                if (AvailableFolder(folder.Path, name)) choices.Add(Fingerprint(folder.Id, folder.Path), folder);
+                if (AvailableFolder(folder.Path, name) && RegularFile.DirectoryIdentity(folder.Path) is { } identity)
+                    choices.Add(Fingerprint(folder.Id, folder.Path, identity), folder);
             }
             using var tx = db.BeginTransaction();
             using var cmd = Command(db, tx, """
