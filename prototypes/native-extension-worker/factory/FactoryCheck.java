@@ -25,13 +25,31 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
             + SAFE + "&order%5Brelevance%5D=desc" + TAGS;
     private static boolean live;
 
-    public static void start(InputStream input, boolean approved) {
+    private static int first;
+    private static int operation = -1;
+    private static String[] plan;
+
+    public static void start(InputStream input, boolean approved, String language, String mode, String page) {
         live = approved;
-        FixtureFeed.script(input, live ? new String[]{APPROVED} : PLAN);
+        plan = PLAN.clone();
+        if (!mode.isEmpty()) {
+            if ("popular".equals(mode) && "1".equals(page)) operation = 0;
+            else if ("latest".equals(mode) && "1".equals(page)) operation = 1;
+            else if ("ongoing".equals(mode) && ("1".equals(page) || "2".equals(page))) {
+                operation = "1".equals(page) ? 2 : 3;
+                plan[operation + 1] = "/manga?limit=20&offset=" + (operation == 2 ? 0 : 20)
+                        + SEARCH + "&status%5B%5D=ongoing&order%5BlatestUploadedChapter%5D=asc" + TAGS;
+            } else throw new IllegalArgumentException("Unsupported operation");
+            first = operation < 2 ? operation : operation + 1;
+            int count = operation == 1 ? 2 : 1;
+            plan = Arrays.copyOfRange(plan, first, first + count);
+            for (int i = 0; i < plan.length; i++) plan[i] = plan[i].replace("%5D=en", "%5D=" + language);
+        }
+        FixtureFeed.script(input, live ? new String[]{APPROVED} : plan);
         FixtureFeed.transcript = new FactoryCheck();
         Map<String, String> values = new HashMap<>();
-        values.put("contentRating_en", "safe");
-        values.put("contentRatingLevel_en", "safe");
+        values.put("contentRating_" + language, "safe");
+        values.put("contentRatingLevel_" + language, "safe");
         FixtureFeed.preferences = Collections.unmodifiableMap(values);
     }
 
@@ -41,10 +59,11 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
         if (url.length() > 4096 || request.headers().size() != 4
                 || !"https://mangadex.org/".equals(request.header("Referer"))
                 || !"Android/Yomifold Tachiyomi/Yomifold-compat MangaDex/1.6.9 Keiyoushi".equals(request.header("Extra"))
-                || !(!live && slot == 0 ? "max-age=600" : "no-cache").equals(request.header("Cache-Control"))
+                || !(!live && first + slot == 0 ? "max-age=600" : "no-cache").equals(request.header("Cache-Control"))
                 || !"gzip, deflate, br, zstd".equals(request.header("Accept-Encoding"))) return false;
         if (live) return slot == 0 && url.equals("https://api.mangadex.org" + APPROVED);
-        String expected = "https://api.mangadex.org" + PLAN[slot];
+        String expected = "https://api.mangadex.org" + plan[slot];
+        slot += first;
         if (slot == 0) return url.startsWith(expected)
                 && url.substring(expected.length()).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T00%3A00%3A00");
         if (slot == 1) {
@@ -67,10 +86,21 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
     public static void offline(Object instance) throws Exception {
         Source source = (Source)instance;
         for (int mode = 0; mode < 4; mode++) {
+            if (operation >= 0 && mode != operation) continue;
             StockCheck<MangasPage> reply = new StockCheck<>();
             FilterList filters = source.getFilterList();
-            if (mode == 3) for (Object f : filters) if (f instanceof Filter.Sort)
-                ((Filter.Sort)f).setState(new Filter.Sort.Selection(1, true));
+            if (operation >= 2) {
+                Filter.Group<?> status = (Filter.Group<?>)filters.get(5);
+                Filter.CheckBox ongoing = (Filter.CheckBox)status.getState().get(0);
+                if (!"Status".equals(status.getName()) || !"Ongoing".equals(ongoing.getName()))
+                    throw new SecurityException("Changed status filter");
+                ongoing.setState(true);
+            }
+            if (mode == 3 || operation == 2) {
+                Filter.Sort sort = (Filter.Sort)filters.get(6);
+                if (!"Chapter uploaded at".equals(sort.getValues()[1])) throw new SecurityException("Changed sort");
+                sort.setState(new Filter.Sort.Selection(1, true));
+            }
             reply.finish(mode == 0 ? source.getPopularManga(1, reply)
                 : mode == 1 ? source.getLatestUpdates(1, reply)
                 : source.getSearchManga(mode - 1, "Yomifold", filters, reply));
@@ -81,10 +111,9 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
                 if (!"Second page".equals(manga.getTitle()) ||
                         !"/manga/22222222-2222-4222-8222-222222222222".equals(manga.getUrl()))
                     throw new SecurityException();
-                continue;
-            }
-            if (!manga.getTitle().equals("Generated sample")) throw new SecurityException();
-            if (!"/manga/11111111-1111-4111-8111-111111111111".equals(manga.getUrl())) throw new SecurityException();
+            } else if (!manga.getTitle().equals("Generated sample") ||
+                    !"/manga/11111111-1111-4111-8111-111111111111".equals(manga.getUrl())) throw new SecurityException();
+            if (operation >= 0) System.out.print(manga.getUrl() + ":" + reply.result.getHasNextPage() + ":");
         }
     }
 }
