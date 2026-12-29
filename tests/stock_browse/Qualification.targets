@@ -7,7 +7,6 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
     <Compile Include="$(MSBuildThisFileDirectory)FactoryPreview.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../publication_evidence/FactoryMetadataSmoke.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../publication_evidence/StockSearchPage.cs" />
     <EmbeddedResource Condition="'$(BrokerOnly)' != 'true'" Include="$(StockInputs)/factory-*-*.bin" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

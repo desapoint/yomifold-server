@@ -776,3 +776,13 @@ the reviewing owner, exact source, language, installed revision and current
 canonical work can open saved Library sources via this shortcut. Recheck
 the decision before opening. Keep legacy linked badges after revocation.
 Generated pages must never mint a selection or grant new media access.
+
+### Stock search execution boundary
+
+The server owns the signed factory identity, command encoding, single reply
+slot, isolated launch and full transcript comparison. The qualification
+assembly supplies the approved operation and bounded response callback.
+Only its independently authorized live single-result profile can mark a
+selection reviewable. Generated pages and the two-page audit remain read-only.
+No release route registers a factory until its live scope and packaging are
+qualified. A Library binding never authorizes execution or external traffic.
