@@ -8,8 +8,8 @@ namespace MangaOrganizer.Server;
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
-    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false);
-internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false);
+    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null);
+internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false, Guid? Approval = null);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false, ReviewedTarget? Reviewed = null);
 internal sealed record ReviewedTarget(string WorkId, string Decision);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
@@ -39,7 +39,11 @@ internal sealed partial class NativeExtensionStore
 #if STOCK_BROWSE_QUALIFICATION
             if (discovery.BuiltIn && InstalledSourceWorker.FactoryOption(package, source, key) is { } factory)
             {
+#if STOCK_PAGING_AUDIT || STOCK_GENERATED_SEARCH
+                yield return RegisterSearch(package, factory);
+#else
                 yield return factory;
+#endif
                 continue;
             }
 #endif
@@ -88,6 +92,9 @@ internal sealed partial class NativeExtensionStore
             request.Query != "School" || request.Status != "ongoing"))
             throw new NativeExtensionFailure(400, "Outside approved search scope.");
 #endif
+        using var authorization = option.ApprovalScope == null ? null :
+            searchApprovals.Begin(owner, option, request, token);
+        if (authorization != null) token = authorization.Token;
         var mode = request.Mode switch {
             "popular" => DiscoveryMode.Popular, "latest" => DiscoveryMode.Latest, "search" => DiscoveryMode.Search,
             _ => throw new NativeExtensionFailure(400, "Invalid discovery mode.")
@@ -112,7 +119,11 @@ internal sealed partial class NativeExtensionStore
             result = await service.BrowseAsync(enabled, [option.Identity], query, token).SingleAsync(token);
         }
         catch (ArgumentException) { throw new NativeExtensionFailure(400, "Invalid discovery query."); }
-        RequireOption(option.Identity, option.Isolated);
+        var current = RequireOption(option.Identity, option.Isolated);
+        if (current.ApprovalScope != option.ApprovalScope) throw ReviewChanged();
+        token.ThrowIfCancellationRequested();
+        if (authorization != null && result.Status == DiscoveryStatus.Success)
+            searchApprovals.Complete(owner, current, request);
         List<BrowseHit> hits = [];
         if (result.Page is { Items.Count: > 0 })
         {

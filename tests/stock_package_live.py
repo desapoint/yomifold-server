@@ -71,6 +71,14 @@ def installed_factory(client, repo, test):
             client.write("/browse", dict(request, **mismatch, runIsolated=True), status=400)
         client.write("/browse", dict(request, identity=dict(identity, sourceId="4505830566611664829"),
                                      runIsolated=True), status=409)
+        decision = dict(identity=identity, scope=source["approvalScope"], action="approve")
+        client.write("/browse", dict(request, runIsolated=True), status=409)
+        client.write("/factory-approval", dict(decision, scope="stale"), status=409)
+        revoked = client.write("/factory-approval", decision)["approval"]
+        client.write("/factory-approval", dict(decision, action="revoke", approval=revoked))
+        client.write("/browse", dict(request, runIsolated=True, approval=revoked), status=409)
+        request["approval"] = client.write("/factory-approval", decision)["approval"]
+        client.write("/browse", dict(request, runIsolated=True, page=2), status=409)
         seen = set()
         for page in (1, 2):
             result = client.write("/browse", dict(request, page=page, runIsolated=True))
@@ -80,6 +88,7 @@ def installed_factory(client, repo, test):
                 assert hit["remoteId"] not in seen and hit["title"].strip()
                 assert not hit.get("reviewable") and not hit["linked"] and not uuid.UUID(hit["selection"]).int
                 seen.add(hit["remoteId"])
+        client.write("/browse", dict(request, runIsolated=True), status=409)
         assert len(seen) == 40 and not client.state("/series")["items"]
         print("Signed search returned 40 distinct ordered read-only records.")
         return

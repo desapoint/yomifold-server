@@ -60,6 +60,40 @@ internal static class StockLinkReviewSmoke
             || InstalledSourceWorker.MatchesFactory(installed with { Sha256 = MangaDexDiscovery.Revision169 }, english, key))
             throw new Exception("Factory identity mismatch");
         var option = new BrowseOption(key, "MangaDex", "en", new(true, true, true, true), Isolated: true);
+        var scoped = NativeExtensionStore.RegisterSearch(installed, option with {
+            Preview = true, Modes = new(false, false, true, true), StatusOptions = ["ongoing"], ExecutionNotice = "generated"
+        });
+        var approvals = new FactoryApprovals();
+        var first = new BrowseRequest(key, "search", 1, "Yomifold", "ongoing", true, approvals.Approve(owner, scoped));
+        var second = first with { Page = 2 };
+        void Deny(FactoryApprovals store, Guid user, BrowseOption profile, BrowseRequest request)
+        {
+            try
+            {
+                using var denied = store.Begin(user, profile, request, default);
+                throw new Exception("Unexpected factory approval");
+            }
+            catch (NativeExtensionFailure) { }
+        }
+        Deny(new FactoryApprovals(), owner, scoped, first);
+        Deny(approvals, Guid.NewGuid(), scoped, first);
+        Deny(approvals, owner, scoped with { ApprovalScope = "stale" }, first);
+        Deny(approvals, owner, scoped, first with { Identity = frKey });
+        Deny(approvals, owner, scoped, first with { Mode = "popular" });
+        Deny(approvals, owner, scoped, second);
+        using var active = approvals.Begin(owner, scoped, first, default);
+        Deny(approvals, owner, scoped, first);
+        Deny(approvals, owner, scoped, second);
+        approvals.Complete(owner, scoped, first);
+        using var next = approvals.Begin(owner, scoped, second, default);
+        approvals.Complete(owner, scoped, second);
+        Deny(approvals, owner, scoped, second);
+        approvals.Revoke(owner, first.Approval!.Value);
+        if (!next.IsCancellationRequested) throw new Exception("Revocation did not cancel the session");
+        Deny(approvals, owner, scoped, first);
+        var replacement = first with { Approval = approvals.Approve(owner, scoped) };
+        approvals.Clear();
+        Deny(approvals, owner, scoped, replacement);
         ReviewedTarget? Target(BrowseOption route, Guid user) =>
             NativeExtensionStore.BrowseLinks(db, route, user, [link.RemoteId], tx)[link.RemoteId];
         if (Target(option, owner) != new ReviewedTarget("work", saved.Decision)
