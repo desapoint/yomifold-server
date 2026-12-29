@@ -59,8 +59,8 @@ function ReviewIdentity({ link }: { link: SavedLink }) {
   </div>;
 }
 
-export function SourceSeries({ work }: { work?: string }) {
-  const [chosen, choose] = useState(0);
+export function SourceSeries({ work, preferred }: { work?: string; preferred?: Pick<SavedLink, 'package' | 'sourceId' | 'remoteId'> }) {
+  const [manual, choose] = useState<number>();
   const [snapshotVersion, refreshSaved] = useState(0);
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState('');
@@ -81,7 +81,11 @@ export function SourceSeries({ work }: { work?: string }) {
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, page, work]);
+  const chosen = manual ?? (preferred && result ? result.items.findIndex(item =>
+    item.workId === work && item.package === preferred.package && item.sourceId === preferred.sourceId &&
+    item.remoteId === preferred.remoteId) : 0);
   const selected = result?.items[chosen];
+  if (chosen < 0) return <p role="alert">This source link is no longer available. Refresh Browse and try again.</p>;
   function changePage(value: number) { choose(0); setPage(value); setResult(undefined); setError(''); }
   return <section aria-label="Source series" className="surface grid min-w-0 gap-3 p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">

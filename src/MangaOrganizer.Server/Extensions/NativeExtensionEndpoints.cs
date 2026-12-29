@@ -28,7 +28,7 @@ internal static class NativeExtensionEndpoints
                 }, log));
         group.MapPost("/browse", (BrowseRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
-                async () => Results.Ok(await store.BrowseAsync(request, context.RequestAborted)), log))
+                async () => Results.Ok(await store.BrowseAsync(request, context.RequestAborted, ownerId)), log))
             .WithMetadata(new RequestSizeLimitAttribute(4096));
         group.MapPost("/episodes", (EpisodeRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
