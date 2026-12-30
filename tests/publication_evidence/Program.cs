@@ -13,6 +13,20 @@ if (args is [] or ["--source-artwork"])
     if (args.Length != 0) return;
 }
 
+if (args is ["--windows-intake"])
+{
+    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+    var pinnedFolder = Directory.CreateTempSubdirectory("pinned-test-");
+    try
+    {
+        byte[] bytes = new byte[130000];
+        var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        PinnedIntakeSmoke.Run(pinnedFolder, new(bytes, digest, []), Guid.NewGuid(), default);
+    }
+    finally { pinnedFolder.Delete(true); }
+    return;
+}
+
 if (args is [] or ["--projection"])
 {
     FactoryMetadataSmoke.ProjectionControls();
