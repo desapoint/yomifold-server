@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory(prefix="dispatch-") as tmp:
     env = dict(os.environ, MANGA_ORGANIZER_BOOTSTRAP_PASSWORD=secrets.token_hex(20),
                MANGA_ORGANIZER_DATA_DIR=str(data), ASPNETCORE_URLS=url,
                OFFLINE_FIXTURE_APK=str(Path(sys.argv[2]).resolve()))
+    if len(sys.argv) > 3:
+        env["OFFLINE_READER_INPUTS"] = str(Path(sys.argv[3]).resolve())
     for phase, width in [("queue", "1440"), ("stage", "390")]:
         server = subprocess.Popen([app], env=env, cwd=app.parent, stdout=subprocess.DEVNULL)
         try:
@@ -55,7 +57,8 @@ with tempfile.TemporaryDirectory(prefix="dispatch-") as tmp:
                 work = current.execute("SELECT work_id FROM extension_work_link").fetchone()[0]
             current.close()
             details = client.state("/series?work=" + work)
-            assert len(details["items"]) == 1 and details["items"][0]["reader"]
+            assert len(details["items"]) == (2 if "OFFLINE_READER_INPUTS" in env else 1)
+            assert all(item["reader"] for item in details["items"]), details["items"]
             subprocess.run(["node", Path(__file__).with_name("review.cjs"), width, phase],
                            env=env, check=True, timeout=180)
             db = sqlite3.connect(data / "organizer.sqlite")
@@ -78,9 +81,11 @@ with tempfile.TemporaryDirectory(prefix="dispatch-") as tmp:
                 else:
                     assert keys == before_restart
                 assert db.execute("SELECT count(*) FROM series_metadata").fetchone()[0] == 1
-                assert db.execute("""SELECT count(*) FROM extension_work_link l
+                assert db.execute("""SELECT count(DISTINCT c.id) FROM extension_work_link l
                     JOIN catalog_work w ON w.id=l.work_id JOIN catalog_work_alias a ON a.work_id=w.id
                     JOIN canonical_chapter c ON c.work_key=a.work_key WHERE c.label='3'""").fetchone()[0] == 1
+                if "OFFLINE_READER_INPUTS" in env:
+                    assert db.execute("SELECT count(*),count(DISTINCT work_id) FROM extension_work_link").fetchone() == (2, 1)
                 assert not db.execute("PRAGMA foreign_key_check").fetchall()
             finally:
                 db.close()

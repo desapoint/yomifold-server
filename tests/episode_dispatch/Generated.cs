@@ -44,6 +44,8 @@ namespace MangaOrganizer.Server
                 !temp.Name.StartsWith("dispatch-") || !File.Exists(Path.Combine(temp.FullName,"fixture.marker")))
                 throw new InvalidOperationException();
             var folder = Path.Combine(temp.FullName,"intake");
+            var readerInputs = Environment.GetEnvironmentVariable("OFFLINE_READER_INPUTS");
+            if (readerInputs != null) stockReaderRoot = readerInputs;
             if (Directory.Exists(folder)) return;
             Directory.CreateDirectory(folder);
             library.SaveFolder(null,new(folder,"Intake","import",true,false));
@@ -51,6 +53,7 @@ namespace MangaOrganizer.Server
             var chapter = Guid.NewGuid().ToString("N");
             var apk = Environment.GetEnvironmentVariable("OFFLINE_FIXTURE_APK")!;
             var source = await PrepareTest(apk,work,chapter,owner);
+            if (readerInputs != null) await SeedReader(readerInputs,work);
             var link = new ChapterLink(work,source.Package,source.SourceId,FixtureLanguage);
             var session = await GeneratedSession(source,work);
             var saved = await EpisodeAsync(new(session,"save"),owner,default);

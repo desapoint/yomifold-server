@@ -115,6 +115,12 @@ internal sealed class FactoryApprovals
         }
     }
 
+    internal void RequireResult(Guid owner, BrowseOption option, BrowseRequest request, string remoteId)
+    {
+        lock (grants)
+            if (!Current(owner, option, request).Seen.Contains(remoteId)) throw Expired();
+    }
+
     internal void Complete(Guid owner, BrowseOption option, BrowseRequest request, DiscoveryPage? page)
     {
         lock (grants)

@@ -67,3 +67,58 @@ internal sealed partial class NativeExtensionStore
         }
     }
 }
+
+internal sealed record ReaderReview(Guid Offer, ReaderRelease Release, string Name, string Version,
+    string MetadataOrigin, string ImageOrigin, bool Offline);
+internal sealed record ReaderProfile(ReaderRelease Release, string Title, byte[] Catalog,
+    ReaderTransport Feed, ReaderTransport Manifest, ReaderTransport Images);
+
+internal sealed partial class NativeExtensionStore
+{
+    // No live registration. A profile must supply locally reviewed chapter evidence before any feed access.
+    partial void ResolveReaderProfile(ExtensionSelection hit, ref ReaderProfile? profile);
+
+    private ReaderProfile? ReaderProfileFor(ExtensionSelection hit)
+    {
+        ReaderProfile? profile = null;
+        ResolveReaderProfile(hit, ref profile);
+        if (profile == null || profile.Release.Source != hit.Source ||
+            profile.Release.Work.ToString("D") != hit.RemoteId ||
+            profile.Release.Language != InstalledSourceWorker.FactoryLanguage(hit.Source)) return null;
+        return profile;
+    }
+
+    private DirectResponse ReviewReader(Guid owner, ExtensionSelection hit, ReaderProfile profile, Action revalidate)
+    {
+        RequireEnabled();
+        var release = profile.Release;
+        NativeStoredExtension Installed()
+        {
+            using var db = Open();
+            var package = FindInstalled(db, hit.Source.Package) ?? throw ReviewChanged();
+            var row = package.Sources.SingleOrDefault(x => x.Id == hit.Source.SourceId);
+            if (row == null || !InstalledSourceWorker.MatchesFactory(package, row, hit.Source)) throw ReviewChanged();
+            return package;
+        }
+        _ = RequireOption(hit.Source, true);
+        var original = Installed();
+        void Check()
+        {
+            RequireEnabled();
+            revalidate();
+            if (Installed().InstalledAt != original.InstalledAt) throw ReviewChanged();
+        }
+        var worker = new InstalledSourceWorker(transport, key =>
+        {
+            if (key != hit.Source) throw ReviewChanged();
+            Check();
+            return ArtifactPath(key.PackageSha256);
+        });
+        var id = OfferReader(owner, release, _ => Check(), (consent, token) =>
+            StockReaderPolicy.PrepareOffline(owner, consent, profile.Catalog, profile.Feed, profile.Manifest, token),
+            worker, profile.Images);
+        var review = new ReaderReview(id, release, original.Name, original.VersionName,
+            "https://api.mangadex.org", "https://pages.example.invalid", true);
+        return new([new(id, profile.Title, review)], null, null);
+    }
+}

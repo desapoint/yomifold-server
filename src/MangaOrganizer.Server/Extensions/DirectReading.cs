@@ -5,7 +5,7 @@ using Microsoft.Extensions.Caching.Memory;
 namespace MangaOrganizer.Server;
 
 internal sealed record DirectRequest(Guid Selection, Guid? Chapter = null, string? Release = null, string? Target = null);
-internal sealed record DirectRow(Guid Id, string Title);
+internal sealed record DirectRow(Guid Id, string Title, ReaderReview? Review = null);
 internal sealed record DirectResponse(List<DirectRow>? Chapters, Guid? Session, DirectSize[]? Sizes);
 internal sealed record DirectSize(int Width, int Height);
 
@@ -61,6 +61,7 @@ internal static class DirectReading
 
 internal sealed partial class NativeExtensionStore
 {
+    private sealed record ReaderSelection(Guid Owner, ExtensionSelection Hit, BrowseRequest Request, string Scope);
     private sealed record LinkedReading(ExtensionSelection Series, string WorkId);
     private sealed record MatchedReading(Guid Owner, LinkedReading Link, string RefreshedAt);
     private sealed record OpenChapter(Guid Selection, string Path, string Title);
@@ -124,6 +125,20 @@ internal sealed partial class NativeExtensionStore
             deadline.CancelAfter(TimeSpan.FromSeconds(90));
             var ct = deadline.Token;
             var selection = selections.Get(request.Selection);
+            if (selection is ReaderSelection result)
+            {
+                if (request.Chapter != null || request.Release != null || request.Target != null ||
+                    owner != result.Owner || ReaderProfileFor(result.Hit) is not { } approved) throw ReviewChanged();
+                void CheckResult()
+                {
+                    var option = RequireOption(result.Hit.Source);
+                    if (!ReferenceEquals(selection, selections.Get(request.Selection)) || option.ApprovalScope != result.Scope)
+                        throw ReviewChanged();
+                    searchApprovals.RequireResult(owner, option, result.Request, result.Hit.RemoteId);
+                }
+                CheckResult();
+                return ReviewReader(owner, result.Hit, approved, CheckResult);
+            }
             var mapped = selection as MatchedReading;
             if (mapped == null && (request.Release != null || request.Target != null)) throw ReviewChanged();
             var link = mapped?.Link ?? selection as LinkedReading;
@@ -141,6 +156,8 @@ internal sealed partial class NativeExtensionStore
                 else if (Selection(request.Selection).Selection != hit) throw new InvalidDataException();
             }
             Revalidate();
+            if (mapped == null && request.Chapter == null && ReaderProfileFor(hit) is { } profile)
+                return ReviewReader(owner, hit, profile, Revalidate);
             CheckDirect(hit.Source);
             OpenChapter? episode = null;
             if (mapped != null)

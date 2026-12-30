@@ -3,9 +3,10 @@
     <DefineConstants>$(DefineConstants);GENERATED_EPISODE_RESPONSES</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
-    <DefineConstants>$(DefineConstants);OFFLINE_EPISODE_FIXTURE</DefineConstants>
+    <DefineConstants>$(DefineConstants);OFFLINE_EPISODE_FIXTURE;STOCK_GENERATED_SEARCH</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
+    <Compile Include="$(MSBuildThisFileDirectory)ReaderWeb.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Generated.cs" />
   </ItemGroup>
 </Project>
