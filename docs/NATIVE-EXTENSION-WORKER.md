@@ -887,8 +887,8 @@ and 1–128 contiguous pages with distinct bounded locators. Source-specific
 validation still applies before any locator can become a broker request.
 
 For signed MangaDex 1.6.9, the development probe uses the APK's Popular
-result in English or French, one generated chapter and two ordered page
-paths. Each language pins all three framed responses (1,496 bytes total).
+result in English or French, eleven generated chapters and two ordered page
+paths. Each language pins all three framed responses (5,975 bytes total).
 The stock chapter feed requests all four content ratings despite safe-only
 preferences. This offline observation grants no network permission. Live
 reading requires a qualified safe-rated feed with bounded pagination,
@@ -908,11 +908,18 @@ origin. The qualification origin is reserved under .invalid. No production
 image host or reader grant is registered.
 
 The host qualification accepts up to five contiguous pages of ten releases,
-8 KiB per response. Oversized feeds fail as a whole. For the signed Windows
-probe the host validates the same generated single-release feed with a
-ten-row envelope while the APK receives its original pinned 500-row
-envelope. Both refer to the same generated row. Multi-page tests exercise
-the host independently. A live bridge still needs a bounded projection into
-the worker protocol and independent proof of feed and image authorization.
+8 KiB per response. Oversized feeds fail as a whole. The Windows host projects ten rows and one row
+into the pinned worker collection. Linux checks the same projected bytes
+using the independently generated transcript. The APK requests a 500-row
+envelope. This does not increase the 50-release host ceiling. Each worker
+frame remains bounded to 8 KiB, with 16,352 bytes overall.
 The host compares the complete reported page sequence before decoding
 generated JPEGs with the normal page validator. No client route is enabled.
+
+### Bounded worker bridge
+
+Validate every safe feed page before returning one complete collection to
+the isolated source. Preserve row order and reject overflow rather than
+truncating. Pin the generated projection for each language. Require separate
+release-scoped manifest and image authorization, including after each reply.
+The offline probe selects chapter one from the second host page.
