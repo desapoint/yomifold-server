@@ -181,6 +181,7 @@ function Chapters({ link }: { link: SavedLink }) {
     } finally { setEditing(''); setBusy(false); }
   }
 
+  const [saveCover, setSaveCover] = useState<boolean>();
   async function load(refresh: boolean) {
     setBusy(true);
     setError('');
@@ -188,7 +189,7 @@ function Chapters({ link }: { link: SavedLink }) {
     try {
       const response = refresh
         ? await csrfFetch('/api/extensions/chapters/refresh', { method: 'POST',
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(key) })
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...key, saveSourceCover: saveCover }) })
         : await fetch('/api/extensions/chapters?' + new URLSearchParams(key), { cache: 'no-store' });
       if (!response.ok) throw new Error();
       setSnapshot(await response.json());
@@ -202,6 +203,10 @@ function Chapters({ link }: { link: SavedLink }) {
     </Button>
     {error && <span role="alert">{error}</span>}
     {snapshot && <>
+      {snapshot.canRefresh && !link.reader && <label className="flex items-center gap-2">
+        <input type="checkbox" checked={saveCover ?? false} onChange={event => setSaveCover(event.target.checked)} />
+        Request a missing source cover even when automatic metadata is off
+      </label>}
       {snapshot.canRefresh ? <Button disabled={busy} onClick={() => void load(true)}>
         {busy ? 'Refreshing...' : 'Refresh chapters'}
       </Button> : !link.reader && <span>Refresh requires a supported, verified installation.</span>}

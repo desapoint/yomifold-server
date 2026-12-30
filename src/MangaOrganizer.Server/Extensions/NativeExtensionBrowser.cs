@@ -6,7 +6,8 @@ namespace MangaOrganizer.Server;
 // Only an explicitly provisioned, isolated transport can supply opted-in, revision-specific approvals.
 // The built-in adapter never loads APK code.
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
-    Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
+    Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null,
+    ISourceArtwork? Artwork = null);
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
     string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null, bool OwnerSearch = false);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false, Guid? Approval = null);
@@ -15,7 +16,7 @@ internal sealed record ReviewedTarget(string WorkId, string Decision);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
 internal sealed record ReviewRequest(Guid Selection, string? Query, bool Automatic = false);
 internal sealed record RetainedHit(ExtensionSelection Selection, string Title, SourceMetadata? Metadata = null);
-internal sealed record AddSeriesRequest(Guid Selection, bool ConfirmNew, bool IncludeMetadata = false, MetadataChange? Edited = null);
+internal sealed record AddSeriesRequest(Guid Selection, bool ConfirmNew, bool IncludeMetadata = false, MetadataChange? Edited = null, bool? SaveSourceCover = null);
 internal sealed record LinkRequest(Guid Selection, string? WorkId);
 internal sealed record WorkChoice(string WorkId, string Title, bool Preferred = false, string Kind = "manga");
 
@@ -150,10 +151,15 @@ internal sealed partial class NativeExtensionStore
                 }
                 var id = Guid.NewGuid();
                 if (selections.Count >= 2300) selections.Compact(0.25);
-                selections.Set(id, new RetainedHit(result.SelectItem(item.RemoteId)!, item.Title, discovery.BuiltIn ? item.Metadata : null), new MemoryCacheEntryOptions()
+                var selection = result.SelectItem(item.RemoteId)!;
+                var policy = discovery.Artwork;
+                var cover = policy?.Provider(selection.Source) != null ? policy.Validate(selection, item.Metadata?.Cover) : null;
+                var metadata = discovery.BuiltIn && item.Metadata != null ? item.Metadata with { Cover = cover }
+                    : cover == null ? null : new SourceMetadata(null, null, null, null, cover);
+                selections.Set(id, new RetainedHit(selection, item.Title, metadata), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
                 hits.Add(new(id, item.Title, item.RemoteId, isLinked,
-                    discovery.BuiltIn ? item.Metadata : null, option.ResultLanguages?.Contains(item.RemoteId) == true ? item.RemoteId : null, Reviewable: true, Reviewed: reviewed));
+                    metadata, option.ResultLanguages?.Contains(item.RemoteId) == true ? item.RemoteId : null, Reviewable: true, Reviewed: reviewed));
             }
         }
         return new(result.Status.ToString(), result.Page?.HasNext == true, hits);

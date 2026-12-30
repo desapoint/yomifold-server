@@ -356,3 +356,9 @@ This primitive is confined to the test assembly. It does not replace durable
 authorization or recovery. Windows handle-relative publication, transactionally
 rechecking actual owner decisions and canonical matches, durable reconciliation
 and the reviewed Import operation remain prerequisites for activation.
+
+### Reviewed source artwork
+
+In Browse → Link to library, a new series with eligible artwork offers to save its cover by default. Uncheck the box to skip it. The choice applies to this one image only. It does not enable automatic metadata or replace a cover when attaching to an existing series. To fill a missing remote-only cover, open the saved source's Chapters, request missing artwork and refresh. Older clients that omit the choice retain the provider's automatic setting.
+
+The owner submits a retained selection or a saved link, never an image URL. Host-registered policies bind the signed package revision and source to an approved artwork provider and validate the remote work and path. The bounded provider service decodes the image and the normal Library stores the cover and thumbnail. Missing artwork is optional. Local files and saved choices take precedence, and Library reads never initiate backfill. Only the previously supported MangaDex discovery revisions have a production image policy. Read-only stock search grants confer no artwork permission. Generated multi-source fixtures exercise independent permissions, retry on explicit refresh and offline persistence.

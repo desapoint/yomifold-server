@@ -7,7 +7,7 @@ internal sealed record SavedSourcePage(IReadOnlyList<SavedSourceLink> Items, boo
 
 internal sealed partial class NativeExtensionStore
 {
-    internal Task<WorkChoice> AddSeriesAsync(AddSeriesRequest request, CancellationToken token, ProviderArtworkService? artwork = null) => MutateAsync(async () =>
+    internal Task<WorkChoice> AddSeriesAsync(AddSeriesRequest request, CancellationToken token, SourceCoverRequest? artwork = null) => MutateAsync(async () =>
     {
         if (!request.ConfirmNew) throw new NativeExtensionFailure(400, "Confirm new series creation.");
         var hit = Selection(request.Selection);
@@ -34,7 +34,7 @@ internal sealed partial class NativeExtensionStore
             throw new NativeExtensionFailure(400, "Choose an existing series for this source title.");
         var names = (review?.AlternateTitles ?? []).Append(hit.Title).Append(title)
             .Select(SeriesSuggestions.Normalize).Where(value => value.Length != 0).ToHashSet(StringComparer.Ordinal);
-        var cover = await DownloadSourceCover(artwork, selected, hit.Metadata?.Cover, token);
+        var cover = await DownloadSourceCover(artwork, discovery?.Artwork, selected, hit.Metadata?.Cover, token);
         RequireOption(selected.Source, true);
         using var db = Open();
         using var tx = db.BeginTransaction();
