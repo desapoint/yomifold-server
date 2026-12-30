@@ -206,9 +206,12 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         update(false, true);
         return;
       }
-      // Validate the entire preview batch before committing any cursor state.
-      if (bounded && (batch.hits.length !== pageSize || (cursor.next === 1 && !batch.hasNext) ||
-        new Set(batch.hits.map(hit => hit.remoteId)).size !== pageSize ||
+      // Reject an inconsistent signed-source batch before changing the cursor.
+      // Owner searches can finish with a short page, including no matches.
+      if ((bounded || source.ownerSearch) && (batch.hits.length > pageSize ||
+        ((bounded || batch.hasNext) && batch.hits.length !== pageSize) ||
+        (bounded && cursor.next === 1 && !batch.hasNext) ||
+        new Set(batch.hits.map(hit => hit.remoteId)).size !== batch.hits.length ||
         batch.hits.some(hit => !hit.remoteId || cursor.seen.has(hit.remoteId)))) {
         update(false, true);
         return;
