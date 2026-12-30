@@ -1,5 +1,8 @@
 <Project>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
+    <DefineConstants>$(DefineConstants);GENERATED_EPISODE_RESPONSES</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
     <DefineConstants>$(DefineConstants);OFFLINE_EPISODE_FIXTURE</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">

@@ -11,7 +11,7 @@ internal sealed partial class NativeExtensionStore
 {
     // Offline preparation only. No dispatch, grant creation or implicit permission to download.
     internal TransferPlan? TransferReview(TransferReviewRequest request, Guid owner, CancellationToken token) =>
-        request.Action == "inspect" && IntakeEnabled ? InspectIntake(request, owner, token) :
+        request.Action == "inspect" ? InspectIntake(request, owner, token) :
             ResolveReview(request, owner, token, false);
 
     private TransferPlan? ResolveReview(TransferReviewRequest request, Guid owner, CancellationToken token, bool recorded)

@@ -173,7 +173,11 @@ internal sealed class NativeExtensionTransport
     {
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timer.CancelAfter(timeout);
+#if GENERATED_EPISODE_RESPONSES
+        using var client = new HttpClient(new GeneratedEpisodeResponses());
+#else
         using var client = CreateClient(uri);
+#endif
         try
         {
             var github = apkIndex != null && GitHubRelease(apkIndex, uri);

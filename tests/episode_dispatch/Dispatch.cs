@@ -37,8 +37,8 @@ try
     var chapter = Guid.NewGuid().ToString("N");
     using var store = Store();
     var source = await store.PrepareTest(args.Single(),work,chapter,owner);
-    var link = new ChapterLink(work,source.Package,source.SourceId,"en");
-    var session = store.GeneratedSession(source,work);
+    var link = new ChapterLink(work,source.Package,source.SourceId,NativeExtensionStore.FixtureLanguage);
+    var session = await store.GeneratedSession(source,work);
     var saved = await store.EpisodeAsync(new(session,"save"),owner,default);
     var approval = await store.EpisodeAsync(new(session,"approve",saved.Folders.Single().Key),owner,default);
     var release = saved.ReleaseId;
@@ -119,7 +119,7 @@ try
         if (count!=3 || page == null || !page.Bytes.AsSpan().SequenceEqual(store.DirectPage(session,i)))
             throw new InvalidDataException();
     }
-    Console.WriteLine("Signed installation, generated linked session, cancel, revoke, queue, journal, scanner, Import draft and exact reader pages passed.");
+    Console.WriteLine("Signed installation, isolated stock catalog, chapter and page list with generated HTTP responses, cancel, revoke, queue, journal, scanner, Import draft and exact reader pages passed.");
 }
 finally
 {
