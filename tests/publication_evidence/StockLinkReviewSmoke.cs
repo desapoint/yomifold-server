@@ -64,7 +64,13 @@ internal static class StockLinkReviewSmoke
             Preview = true, Modes = new(false, false, true, true), StatusOptions = ["ongoing"], ExecutionNotice = "generated"
         });
         var approvals = new FactoryApprovals();
-        var first = new BrowseRequest(key, "search", 1, "Yomifold", "ongoing", true, approvals.Approve(owner, scoped));
+        if (InstalledSourceWorker.ValidOwnerTitle(" ") || InstalledSourceWorker.ValidOwnerTitle("bad\nquery")
+            || InstalledSourceWorker.ValidOwnerTitle(new string('x', 257))) throw new Exception("Invalid title accepted");
+        var target = InstalledSourceWorker.OwnerTarget(new(DiscoveryMode.Search, 2, "A&B# +",
+            new Dictionary<string,string> { ["status"] = "ongoing" }));
+        if (target.Host != "api.mangadex.org" || !target.AbsoluteUri.Contains("title=A%26B%23%20%2B&contentRating%5B%5D=safe")
+            || !target.Query.Contains("offset=20")) throw new Exception("Unsafe search plan");
+        var first = new BrowseRequest(key, "search", 1, "Yomifold", "ongoing", true, approvals.Approve(owner, scoped, "Yomifold"));
         var second = first with { Page = 2 };
         void Deny(FactoryApprovals store, Guid user, BrowseOption profile, BrowseRequest request)
         {
@@ -84,14 +90,26 @@ internal static class StockLinkReviewSmoke
         using var active = approvals.Begin(owner, scoped, first, default);
         Deny(approvals, owner, scoped, first);
         Deny(approvals, owner, scoped, second);
-        approvals.Complete(owner, scoped, first);
+        approvals.Complete(owner, scoped, first, new([new("one", "One")], true));
+        Deny(approvals, owner, scoped, second with { Query = "other" });
         using var next = approvals.Begin(owner, scoped, second, default);
-        approvals.Complete(owner, scoped, second);
+        approvals.Complete(owner, scoped, second, new([new("two", "Two")], false));
         Deny(approvals, owner, scoped, second);
         approvals.Revoke(owner, first.Approval!.Value);
         if (!next.IsCancellationRequested) throw new Exception("Revocation did not cancel the session");
         Deny(approvals, owner, scoped, first);
-        var replacement = first with { Approval = approvals.Approve(owner, scoped) };
+        var duplicate = first with { Approval = approvals.Approve(owner, scoped, "Yomifold") };
+        using var initial = approvals.Begin(owner, scoped, duplicate, default);
+        approvals.Complete(owner, scoped, duplicate, new([new("one", "One")], true));
+        duplicate = duplicate with { Page = 2 };
+        using var repeated = approvals.Begin(owner, scoped, duplicate, default);
+        try
+        {
+            approvals.Complete(owner, scoped, duplicate, new([new("one", "One")], false));
+            throw new Exception("Overlapping stock pages accepted");
+        }
+        catch (NativeExtensionFailure) { }
+        var replacement = first with { Approval = approvals.Approve(owner, scoped, "Yomifold") };
         approvals.Clear();
         Deny(approvals, owner, scoped, replacement);
         ReviewedTarget? Target(BrowseOption route, Guid user) =>

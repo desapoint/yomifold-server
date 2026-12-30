@@ -828,3 +828,17 @@ and French (390 px) pages. Each returned 20 results then one final result
 after Next page. Revoking cleared results. A fresh server rejected the prior
 approval against the same test database. The regular Library page size does
 not request a second authorized batch automatically.
+
+### Owner-entered native title search
+
+Offer the exact signed stock MangaDex 1.6.9 English source as an inactive
+search candidate in Browse. The owner selects that extension, types a title,
+approves sending that title to api.mangadex.org, then searches. Each grant
+binds that exact title, installation, signer, language and revision for
+five minutes and at most two ordered pages. The only operation is the APK's
+safe-rated ongoing metadata search in ascending latest chapter upload order.
+Each page requires a separate action. No cross-source automatic opt-in,
+fallback, review token, file access, cover fetch or Library mutation.
+Keep all other factory operations disabled. Live development qualification
+remains restricted to the fixed School paging audit. Exercise other titles
+against generated inputs, never by widening that audit.

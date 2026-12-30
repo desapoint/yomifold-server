@@ -8,7 +8,7 @@ namespace MangaOrganizer.Server;
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null);
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
-    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null);
+    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null, bool OwnerSearch = false);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false, Guid? Approval = null);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false, ReviewedTarget? Reviewed = null);
 internal sealed record ReviewedTarget(string WorkId, string Decision);
@@ -36,11 +36,20 @@ internal sealed partial class NativeExtensionStore
                     DirectReading: true);
                 continue;
             }
-#if STOCK_BROWSE_QUALIFICATION
+#if !STOCK_BROWSE_QUALIFICATION
+            if (discovery.BuiltIn && source.Language == "en" &&
+                InstalledSourceWorker.BrokerFactoryAvailable(package, source, key))
+            {
+                yield return RegisterSearch(package, new(key, source.Name, source.Language,
+                    new(false, false, true, true), ["ongoing"], Isolated: true, Preview: true, OwnerSearch: true,
+                    ExecutionNotice: "Allow the signed MangaDex 1.6.9 English extension to send this title to api.mangadex.org. Safe-rated ongoing titles only, oldest chapter update first. Read-only metadata."));
+                continue;
+            }
+#else
             if (discovery.BuiltIn && InstalledSourceWorker.FactoryOption(package, source, key) is { } factory)
             {
 #if STOCK_PAGING_AUDIT || STOCK_GENERATED_SEARCH
-                yield return RegisterSearch(package, factory);
+                yield return RegisterSearch(package, factory with { OwnerSearch = true });
 #else
                 yield return factory;
 #endif
@@ -112,9 +121,11 @@ internal sealed partial class NativeExtensionStore
             {
                 service = new ExtensionDiscovery(new InstalledSourceWorker(transport, key =>
                 {
-                    if (!RequireOption(key, true).Isolated) throw new InvalidDataException();
+                    var installed = RequireOption(key, true);
+                    if (!installed.Isolated || installed.ApprovalScope != option.ApprovalScope)
+                        throw new InvalidDataException();
                     return ArtifactPath(key.PackageSha256);
-                })) { Timeout = TimeSpan.FromSeconds(35) };
+                }, authorization != null)) { Timeout = TimeSpan.FromSeconds(35) };
             }
             result = await service.BrowseAsync(enabled, [option.Identity], query, token).SingleAsync(token);
         }
@@ -123,7 +134,7 @@ internal sealed partial class NativeExtensionStore
         if (current.ApprovalScope != option.ApprovalScope) throw ReviewChanged();
         token.ThrowIfCancellationRequested();
         if (authorization != null && result.Status == DiscoveryStatus.Success)
-            searchApprovals.Complete(owner, current, request);
+            searchApprovals.Complete(owner, current, request, result.Page);
         List<BrowseHit> hits = [];
         if (result.Page is { Items.Count: > 0 })
         {
@@ -132,7 +143,7 @@ internal sealed partial class NativeExtensionStore
             foreach (var item in result.Page.Items)
             {
                 var isLinked = linked.TryGetValue(item.RemoteId, out var reviewed);
-                if (option.Preview && !item.VerifiedLive)
+                if (option.OwnerSearch || (option.Preview && !item.VerifiedLive))
                 {
                     hits.Add(new(Guid.Empty, item.Title, item.RemoteId, isLinked, null));
                     continue;

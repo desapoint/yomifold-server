@@ -1,6 +1,6 @@
 namespace MangaOrganizer.Server;
 
-internal sealed record FactoryDecision(DiscoverySource Identity, string Scope, string Action, Guid? Approval);
+internal sealed record FactoryDecision(DiscoverySource Identity, string Scope, string Action, Guid? Approval, string? Query = null);
 
 internal sealed partial class NativeExtensionStore
 {
@@ -31,7 +31,7 @@ internal sealed partial class NativeExtensionStore
             if (decision.Action != "approve" || decision.Approval != null || option.ApprovalScope == null ||
                 option.ApprovalScope != decision.Scope) throw ReviewChanged();
             token.ThrowIfCancellationRequested();
-            return Task.FromResult<Guid?>(searchApprovals.Approve(owner, option));
+            return Task.FromResult<Guid?>(searchApprovals.Approve(owner, option, decision.Query));
         }, token);
     }
 }
@@ -39,22 +39,28 @@ internal sealed partial class NativeExtensionStore
 // One short-lived grant per qualified source. The browser never supplies a network target.
 internal sealed class FactoryApprovals
 {
-    private sealed class Grant(Guid owner, BrowseOption option)
+    private sealed class Grant(Guid owner, BrowseOption option, string query)
     {
         internal readonly Guid Id = Guid.NewGuid();
         internal readonly Guid Owner = owner;
         internal readonly string Scope = option.ApprovalScope!;
         internal readonly CancellationTokenSource Stop = new(TimeSpan.FromMinutes(5));
+        internal readonly string Query = query;
+        internal readonly HashSet<string> Seen = new(StringComparer.Ordinal);
         internal int Next = 1;
     }
 
     private readonly Dictionary<DiscoverySource, Grant> grants = new();
     private static NativeExtensionFailure Expired() => new(409, "Review this search again.");
 
-    internal Guid Approve(Guid owner, BrowseOption option)
+    internal Guid Approve(Guid owner, BrowseOption option, string? query)
     {
         if (owner == Guid.Empty || option.ApprovalScope == null) throw Expired();
-        var grant = new Grant(owner, option);
+        if (!InstalledSourceWorker.ValidOwnerTitle(query)) throw new NativeExtensionFailure(400, "Enter a valid title.");
+#if STOCK_PAGING_AUDIT
+        if (query != "School") throw Expired();
+#endif
+        var grant = new Grant(owner, option, query!);
         Grant? old;
         lock (grants)
         {
@@ -101,7 +107,7 @@ internal sealed class FactoryApprovals
         lock (grants)
         {
             var grant = Current(owner, option, request);
-            if (request.Identity != option.Identity || !request.RunIsolated || request.Mode != "search" ||
+            if (request.Query != grant.Query || request.Identity != option.Identity || !request.RunIsolated || request.Mode != "search" ||
                 request.Status != "ongoing" || request.Page is not (1 or 2) || request.Page != grant.Next)
                 throw Expired();
             grant.Next = 0;
@@ -109,12 +115,13 @@ internal sealed class FactoryApprovals
         }
     }
 
-    internal void Complete(Guid owner, BrowseOption option, BrowseRequest request)
+    internal void Complete(Guid owner, BrowseOption option, BrowseRequest request, DiscoveryPage? page)
     {
         lock (grants)
         {
             var grant = Current(owner, option, request);
-            if (request.Page == 1) grant.Next = 2;
+            if (page == null || page.Items.Any(i => !grant.Seen.Add(i.RemoteId))) throw Expired();
+            if (request.Page == 1 && page.HasNext) grant.Next = 2;
         }
     }
 }
