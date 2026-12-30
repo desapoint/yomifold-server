@@ -252,6 +252,17 @@ def episode_consent(client, session, linked, folder):
     assert episode("inspect") == approved
     episode("revoke", 409, expected=str(uuid.uuid4()))
     assert not episode("revoke", expected=approved["decision"]).get("decision")
+    consent = episode("approve", folder=key)
+    decision = consent["decision"]
+    assert chapters("en")["destinationDecisions"] == {release["id"]: decision}
+    assert not chapters("fr").get("destinationDecisions")
+    revoke = dict(link=links["en"], releaseId=release["id"], decision=decision)
+    for wrong in (dict(link=links["fr"]), dict(decision=approved["decision"]), dict(releaseId=str(uuid.uuid4()))):
+        client.write("/episodes/revoke", {**revoke, **wrong}, status=409)
+    assert episode("inspect") == consent
+    client.write("/episodes/revoke", revoke, status=204)
+    client.write("/episodes/revoke", revoke, status=409)
+    assert not episode("inspect").get("decision") and chapters("en") == snapshot
     episode("approve", folder=key)
     client.request(root + "/" + saved["id"], 200, method="PUT", payload=dict(config, managed=False), csrf=True)
     revoked = episode("inspect")
