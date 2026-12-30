@@ -261,8 +261,11 @@ internal static class SourceWorkerSmoke
             const string prefix = "/data/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/";
             var expected = $"\u0001\u0002\u0003R1\t{language}\t/manga/11111111-1111-4111-8111-111111111111" +
                 $"\t/chapter/22222222-2222-4222-8222-222222222222\t{prefix}one.jpg\t{prefix}two.jpg\tfactory=62";
-            if (await run(input, ["FactoryProbe", "reader", source]) != expected)
+            var layout = await ReaderPolicySmoke.Transcript(source, data);
+            var report = await run(input, ["FactoryProbe", "reader", source]);
+            if (report != expected)
                 throw new InvalidDataException("Reader identity or ordering failed");
+            await ReaderPolicySmoke.VerifyReport(layout, report);
         }
         Console.WriteLine("Signed stock factory passed offline Popular, Latest, search and sorted page checks.");
     }

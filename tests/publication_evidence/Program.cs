@@ -1,5 +1,11 @@
 using MangaOrganizer.Server;
 
+if (args is [] or ["--reader-policy"] or ["--dex-probe"])
+{
+    ReaderPolicySmoke.Controls().GetAwaiter().GetResult();
+    if (args.Length != 0 && args[0] == "--reader-policy") return;
+}
+
 if (args is ["--generated-artwork-review"])
 {
     SourceWorkerSmoke.GeneratedArtworkReview().GetAwaiter().GetResult();
