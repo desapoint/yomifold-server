@@ -111,10 +111,55 @@ internal static class ReviewedTransferSmoke
             var intake = library.SaveFolder(null, new(incoming, "Incoming", "import", true, false))
                 ?? throw new InvalidDataException();
             var grant = store.AuthorizeTransfer(key, owner);
+            ArchiveReceipt? recorded = null;
             var staged = await IntakeRecoverySmoke.Run(sandbox.FullName, incoming, grant, archive, default, () =>
             {
                 if (store.AuthorizeTransfer(key, owner) != grant) throw new InvalidDataException();
+            }, intent =>
+            {
+                // Only this generated transfer seeds a destination without a live reader session.
+                using var connection = ServerStore.CreateConnection(data);
+                connection.Open();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "SELECT root_id FROM library_folder WHERE path=$path";
+                cmd.Parameters.AddWithValue("$path",incoming);
+                string rootId = (string)cmd.ExecuteScalar()!;
+                var fields = new[] { rootId, incoming, intent.DirectoryId };
+                var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                    JsonSerializer.SerializeToUtf8Bytes(fields)));
+                cmd.CommandText = """
+                    INSERT INTO extension_episode_destination
+                    VALUES ($pkg,$src,$remote,$release,$owner,$work,$signer,$hash,$json,$root,$digest,$decision,'now')
+                    """;
+                cmd.Parameters.AddWithValue("$pkg",key.Link.Package);
+                cmd.Parameters.AddWithValue("$src",key.Link.SourceId);
+                cmd.Parameters.AddWithValue("$remote",key.Link.RemoteId);
+                cmd.Parameters.AddWithValue("$release",key.ReleaseId);
+                cmd.Parameters.AddWithValue("$owner",owner);
+                cmd.Parameters.AddWithValue("$work",key.Link.WorkId);
+                cmd.Parameters.AddWithValue("$signer",grant.Source.Signer);
+                cmd.Parameters.AddWithValue("$hash",grant.Source.PackageSha256);
+                cmd.Parameters.AddWithValue("$json",JsonSerializer.Serialize(grant.Release));
+                cmd.Parameters.AddWithValue("$root",rootId);
+                cmd.Parameters.AddWithValue("$digest",digest);
+                cmd.Parameters.AddWithValue("$decision",intent.Decision.ToString("D"));
+                cmd.ExecuteNonQuery();
+                store.RecordIntent(owner,incoming,intent,default);
+                store.RecordIntent(owner,incoming,intent,default);
+                recorded = intent;
             });
+            var receipt = recorded ?? throw new InvalidDataException();
+            void Denied(Action action)
+            {
+                try { action(); throw new Exception("Unexpected journal access"); }
+                catch (NativeExtensionFailure) { }
+            }
+            Denied(() => store.RecordIntent(owner,incoming,receipt with { Length = receipt.Length + 1 },default));
+            Denied(() => store.RecoverIntent(Guid.NewGuid(),incoming,receipt.Decision,key,default));
+            Denied(() => store.RecoverIntent(owner,folder,receipt.Decision,key,default));
+            Denied(() => store.RecoverIntent(owner,incoming,Guid.NewGuid(),key,default));
+            if (store.RecoverIntent(owner,incoming,receipt.Decision,key,default) != receipt)
+                throw new InvalidDataException();
             var restart = new LibraryStore(data, () => []);
             if (!restart.TryQueue(intake.Id)) throw new InvalidDataException();
             restart.Refresh(new(intake.Id, incoming), new ScanProgress(true), false, default);
@@ -126,9 +171,47 @@ internal static class ReviewedTransferSmoke
                 query.Parameters.AddWithValue("$id", intake.Id);
                 if (Convert.ToInt64(query.ExecuteScalar()) != 1) throw new InvalidDataException();
             }
+            if (store.RecoverIntent(owner,incoming,receipt.Decision,key,default) != receipt)
+                throw new InvalidDataException();
+            using (var scan = ServerStore.CreateConnection(data))
+            {
+                scan.Open();
+                using var tx = scan.BeginTransaction(deferred: true);
+                var target = LibraryStore.LinkedChapterTargets(tx, key.Link.WorkId, owner).Single(t => t.Id == key.ChapterId);
+                using var query = scan.CreateCommand();
+                query.Transaction = tx;
+                query.CommandText = "SELECT id,content_id FROM library_file WHERE root_id=$root";
+                query.Parameters.AddWithValue("$root",intake.Id);
+                using var row = query.ExecuteReader();
+                if (!row.Read()) throw new InvalidDataException();
+                var review = new ArchiveImportReview(row.GetString(0),row.GetString(1),target);
+                row.Close();
+                tx.Commit();
+                void Stage(ArchiveImportReview choice) =>
+                    store.StageReviewedArchive(owner,incoming,receipt.Decision,key,choice,default);
+                Denied(() => Stage(review with { ContentId = "changed" }));
+                Denied(() => Stage(review with { Chapter = target with { Label = "changed" } }));
+                query.Transaction = null;
+                query.Parameters.Clear();
+                query.Parameters.AddWithValue("$file",review.FileId);
+                query.Parameters.AddWithValue("$content",review.ContentId);
+                query.CommandText = "INSERT INTO import_file_coverage VALUES ($file,$content,'manual','[]',0)";
+                query.ExecuteNonQuery();
+                Denied(() => Stage(review));
+                query.CommandText = "DELETE FROM import_file_coverage WHERE file_id=$file AND volume='manual'";
+                if (query.ExecuteNonQuery() != 1) throw new InvalidDataException();
+                Stage(review);
+                Denied(() => Stage(review));
+                query.CommandText = "SELECT chapters FROM import_file_coverage WHERE file_id=$file AND content_id=$content";
+                if (JsonSerializer.Deserialize<SeriesChapter[]>((string)query.ExecuteScalar()!)!.Single().CanonicalId != target.Id)
+                    throw new InvalidDataException();
+            }
+            Console.WriteLine("Durable receipt and transactional Import draft, rollback and replay passed.");
             // Simulate a reviewed handoff in this disposable fixture only.
             var file = Path.Combine(folder, "Generated Ch. 1.cbz");
             File.Move(staged, file, overwrite: false);
+            store.RevokeDestination(new(key.Link,key.ReleaseId,receipt.Decision.ToString("D")),owner);
+            Denied(() => store.RecordIntent(owner,incoming,receipt,default));
             if (!restart.TryQueue(intake.Id)) throw new InvalidDataException();
             restart.Refresh(new(intake.Id, incoming), new ScanProgress(true), false, default);
             if (!library.TryQueue(root.Id)) throw new Exception("Scan unavailable.");

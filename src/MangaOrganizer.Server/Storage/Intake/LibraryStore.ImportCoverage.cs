@@ -25,6 +25,20 @@ internal sealed partial class LibraryStore
             wholeVolume ? volume : null, null);
     }
 
+    internal static bool StageArchiveCoverage(SqliteTransaction tx, string root, ArchiveImportReview review)
+    {
+        using var group = tx.Connection!.CreateCommand();
+        group.Transaction = tx;
+        group.Parameters.AddWithValue("$root", root);
+        group.Parameters.AddWithValue("$content", review.ContentId);
+        group.Parameters.AddWithValue("$file", review.FileId);
+        group.CommandText = "SELECT 1 FROM import_file_coverage WHERE file_id=$file AND content_id=$content";
+        if (group.ExecuteScalar() != null) return false;
+        var target = review.Chapter;
+        return StageImportCoverage(group, review.FileId, target.Volume,
+            [new(target.Volume, target.Label, target.Edition, target.Id)], false);
+    }
+
     private static bool StageImportCoverage(SqliteCommand group, string? fileId, string volume,
         IReadOnlyList<SeriesChapter> chapters, bool wholeVolume)
     {

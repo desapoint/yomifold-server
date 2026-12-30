@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 internal static class IntakeRecoverySmoke
 {
     internal static async Task<string> Run(string sandbox, string folder, TransferGrant grant,
-        VerifiedArchive archive, CancellationToken token, Action authorize)
+        VerifiedArchive archive, CancellationToken token, Action authorize, Action<ArchiveReceipt>? record = null)
     {
         var release = Guid.ParseExact(grant.Key.ReleaseId, "D");
         var destination = Path.Combine(folder, $"episode-{release:D}.cbz");
@@ -16,6 +16,7 @@ internal static class IntakeRecoverySmoke
         if (archive.Bytes.Length is < 1 or > ReviewedPageTransfer.ChapterLimit + 65536)
             throw new InvalidDataException();
 
+        bool collision = true;
         void Publish(Guid currentDecision, CancellationToken ct)
         {
             void Check()
@@ -26,6 +27,7 @@ internal static class IntakeRecoverySmoke
             PinnedArchivePublication.Publish(folder, folderId, release, archive, Check, ct, file =>
             {
                 var intent = new ArchiveReceipt(grant, decision, folderId, file, archive.Bytes.Length, archive.Digest);
+                if (!collision) record?.Invoke(intent);
                 using var journal = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 JsonSerializer.Serialize(journal, intent);
                 journal.Flush(true);
@@ -51,6 +53,7 @@ internal static class IntakeRecoverySmoke
         // The fixture owns the collision and explicitly clears it after reconciliation failed.
         File.Delete(destination);
         File.Delete(receipt);
+        collision = false;
         Publish(decision, token);
         try { Reconcile(Guid.NewGuid()); throw new Exception("Accepted revoked decision"); }
         catch (InvalidDataException) { }

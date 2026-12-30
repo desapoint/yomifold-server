@@ -157,6 +157,7 @@ try
         DROP TRIGGER extension_episode_folder_changed;
         DROP TRIGGER stock_binding_install;
         DROP TRIGGER stock_binding_link;
+        DROP TABLE extension_archive_intent;
         DROP TABLE extension_stock_binding;
         DROP TABLE extension_episode_destination;
         DROP TABLE extension_chapter_match;
