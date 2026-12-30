@@ -451,3 +451,26 @@ This queue schedules owner review only. It neither performs nor authorizes
 a future unattended transfer. No page fetching, folder probes or file writes
 run on startup. Final transfer consent, qualified page acquisition, fresh
 directory checks and reviewed file placement remain separate requirements.
+
+### Foreground episode dispatch qualification
+
+The internal dispatcher accepts an exact review ticket and a current linked
+reader session. It does not request fresh pages, credentials or URLs. It
+rebuilds the release identity from ordered page hashes and verifies the
+installed revision, language, chapter target, approval, root and ticket.
+It uses the bounded transfer and no-replace publication path. An isolated
+receipt retains its ticket and review fingerprint. Recovery and draft
+staging require the same current approval, package and chapter match.
+After a restart a new transfer needs a new reader session. An existing
+receipt can be verified without that session.
+
+The offline qualification target replaces the server entry point only in
+the test executable. It verifies the pinned signed APK and supplies generated
+JPEGs at the reader cache boundary. It exercises interrupted acquisition,
+queue withdrawal, publication, separate-process recovery, scanner ingestion,
+manual draft rollback, reviewed staging and reader byte equality. It does
+not prove live source execution. The normal server exposes no dispatch
+endpoint. Final owner consent, reconciliation of a failed link after intent
+recording, serialized revocation at placement, live session qualification
+and final Library placement remain gated. A review is never standing
+permission to write a file.

@@ -40,7 +40,7 @@ internal sealed partial class NativeExtensionStore
         token.ThrowIfCancellationRequested();
         if (owner == Guid.Empty || decision == Guid.Empty || !Path.IsPathFullyQualified(folder) ||
             RegularFile.DirectoryIdentity(folder) is not { } identity) throw ReviewChanged();
-        var grant = AuthorizeTransfer(key, owner);
+        var grant = ResolveTransfer(key, owner, episodeJournal: true);
         var link = key.Link;
         using var db = Open();
         if (pending != null)
@@ -92,6 +92,22 @@ internal sealed partial class NativeExtensionStore
             saved.Grant != grant || saved.DirectoryId != identity || saved.Decision != decision ||
             (pending != null && saved != pending)) throw ReviewChanged();
         token.ThrowIfCancellationRequested();
+        if (InstalledSourceWorker.Qualified(grant.Source))
+        {
+            if (saved.Ticket == null || saved.ReviewFingerprint == null) throw ReviewChanged();
+            using var ticket = Command(db, tx, """
+                SELECT 1 FROM extension_transfer_review WHERE owner_id=$owner AND decision_id=$decision
+                    AND ticket=$ticket AND fingerprint=$fingerprint
+                """, ("$owner",owner), ("$decision",decision.ToString("D")), ("$ticket",saved.Ticket),
+                ("$fingerprint",saved.ReviewFingerprint));
+            if (ticket.ExecuteScalar() == null) throw ReviewChanged();
+            var target = LibraryStore.LinkedChapterTargets(tx, link.WorkId, owner)
+                .SingleOrDefault(t => t.Id == key.ChapterId && !t.Local) ?? throw ReviewChanged();
+            var binding = Fingerprint(decision.ToString("D"), link.WorkId, link.Package, link.SourceId, link.RemoteId,
+                key.ReleaseId, folder, digest, grant.Source.PackageSha256, grant.Source.Signer,
+                JsonSerializer.Serialize(grant.Release), root);
+            if (Fingerprint(binding, JsonSerializer.Serialize(target)) != saved.ReviewFingerprint) throw ReviewChanged();
+        }
         if (review != null)
         {
             if (verified != saved || review.Chapter.Id != key.ChapterId || review.Chapter.Local ||

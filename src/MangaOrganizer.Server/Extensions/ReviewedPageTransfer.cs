@@ -96,16 +96,25 @@ internal sealed class ReviewedPageTransfer(IReviewedPageProvider provider)
 
 internal sealed partial class NativeExtensionStore
 {
-    internal TransferGrant AuthorizeTransfer(TransferKey key, Guid owner)
+    internal TransferGrant AuthorizeTransfer(TransferKey key, Guid owner) =>
+        ResolveTransfer(key, owner, episodeJournal: false);
+
+    private TransferGrant ResolveTransfer(TransferKey key, Guid owner, bool episodeJournal)
     {
         var link = key.Link ?? throw ReviewChanged();
         var (source, snapshot) = ReadSnapshot(link);
         if (source == null || !snapshot.CurrentPackage || snapshot.RefreshedAt != key.RefreshedAt ||
             string.IsNullOrWhiteSpace(key.ChapterId)) throw ReviewChanged();
         var release = snapshot.Feed.Releases.SingleOrDefault(r => r.Id == key.ReleaseId) ?? throw ReviewChanged();
-        // Linked episode review is metadata only until publication is independently qualified.
-        if (InstalledSourceWorker.Qualified(source)) throw ReviewChanged();
-        RequireOption(source, true);
+        // Generic providers must never acquire an isolated episode.
+        if (InstalledSourceWorker.Qualified(source))
+        {
+            if (!episodeJournal || release.EpisodePath == null || release.LayoutDigest is not { Length: 64 } ||
+                release.Language != link.RemoteId) throw ReviewChanged();
+            DirectReading.CheckPath(link.RemoteId, release.EpisodePath);
+            CheckDirect(source);
+        }
+        else RequireOption(source, true);
         using var db = Open();
         using var tx = db.BeginTransaction(deferred: true);
         var review = ReviewState(tx, link, owner, source, snapshot);

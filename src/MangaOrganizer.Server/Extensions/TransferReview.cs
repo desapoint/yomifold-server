@@ -10,7 +10,10 @@ internal sealed record TransferPlan(string Folder, string FileName, ChapterTarge
 internal sealed partial class NativeExtensionStore
 {
     // Offline preparation only. No dispatch, grant creation or implicit permission to download.
-    internal TransferPlan? TransferReview(TransferReviewRequest request, Guid owner, CancellationToken token)
+    internal TransferPlan? TransferReview(TransferReviewRequest request, Guid owner, CancellationToken token) =>
+        ResolveReview(request, owner, token, false);
+
+    private TransferPlan? ResolveReview(TransferReviewRequest request, Guid owner, CancellationToken token, bool recorded)
     {
         if (request.Link is not { } key || owner == Guid.Empty ||
             new[] { key.WorkId, key.Package, key.SourceId, key.RemoteId }.Any(string.IsNullOrWhiteSpace) ||
@@ -48,10 +51,10 @@ internal sealed partial class NativeExtensionStore
             WHERE d.decision_id=$decision AND d.owner_id=$owner AND d.work_id=$work
               AND l.package_sha256=d.package_sha256
               AND EXISTS (SELECT 1 FROM json_each(s.releases) WHERE value=json(d.release_json))
-              AND NOT EXISTS (SELECT 1 FROM extension_archive_intent a WHERE a.owner_id=d.owner_id
+              AND $recorded = EXISTS (SELECT 1 FROM extension_archive_intent a WHERE a.owner_id=d.owner_id
                 AND a.package_name=d.package_name AND a.source_id=d.source_id
                 AND a.remote_id=d.remote_id AND a.release_id=d.release_id)
-            """, ("$decision",request.Decision), ("$owner",owner), ("$work",key.WorkId));
+            """, ("$decision",request.Decision), ("$owner",owner), ("$work",key.WorkId), ("$recorded",recorded));
         string folder, chapter, binding;
         string? ticket, previous;
         using (var row = cmd.ExecuteReader())

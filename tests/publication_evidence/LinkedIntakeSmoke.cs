@@ -6,21 +6,6 @@ using System.Security.Cryptography;
 // credentials, external URL or arbitrary file from the test caller.
 internal static class LinkedIntakeSmoke
 {
-    private sealed class SessionPages(byte[][] images) : IReviewedPageProvider
-    {
-        public Task<PageSession> OpenAsync(TransferGrant grant, Action authorize, CancellationToken token)
-        {
-            int next = 0;
-            return Task.FromResult(new PageSession((index, limit, ct) =>
-            {
-                ct.ThrowIfCancellationRequested();
-                authorize();
-                if (index != next++ || images[index].Length > limit) throw new InvalidDataException();
-                return Task.FromResult(new PagePayload(images[index], "image/jpeg"));
-            }, ct => next == images.Length ? Task.CompletedTask : throw new InvalidDataException()));
-        }
-    }
-
     internal static async Task Run(Stream input)
     {
         using var frame = new BinaryReader(input);
@@ -53,7 +38,7 @@ internal static class LinkedIntakeSmoke
             NativeExtensionStore.EpisodeRelease(new(source, "en"), path, "Test", images.Reverse().ToArray()).Id == expected)
             throw new InvalidDataException("Episode identity is not bound to ordered images and language");
         var grant = new TransferGrant(new(link, session, release.Id, session), source, release);
-        var transfer = new ReviewedPageTransfer(new SessionPages(images));
+        var transfer = new ReviewedPageTransfer(new LinkedSessionPages(images));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var token = deadline.Token;
         var archive = await transfer.AcquireAsync(grant, token.ThrowIfCancellationRequested, token);

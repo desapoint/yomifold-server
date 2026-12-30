@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
+    <Compile Remove="Program.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Dispatch.cs" />
+  </ItemGroup>
+</Project>
