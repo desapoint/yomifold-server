@@ -7,12 +7,19 @@ internal sealed record SavedSourcePage(IReadOnlyList<SavedSourceLink> Items, boo
 
 internal sealed partial class NativeExtensionStore
 {
+    private static MetadataFieldOrigin ExtensionOrigin(BrowseOption option, ExtensionSelection selected)
+    {
+        var language = option.ResultLanguages?.Contains(selected.RemoteId) == true ? selected.RemoteId : option.Language;
+        return new("extension", DateTimeOffset.UtcNow, System.Text.Json.JsonSerializer.Serialize(
+            new { option.Name, Language = language, selected.Source, selected.RemoteId }));
+    }
+
     internal Task<WorkChoice> AddSeriesAsync(AddSeriesRequest request, CancellationToken token, SourceCoverRequest? artwork = null) => MutateAsync(async () =>
     {
         if (!request.ConfirmNew) throw new NativeExtensionFailure(400, "Confirm new series creation.");
         var hit = Selection(request.Selection);
         var selected = hit.Selection;
-        RequireOption(selected.Source, true);
+        var option = RequireOption(selected.Source, true);
         SeriesMetadata? review = null;
         if (request.Edited is { } fields)
         {
@@ -26,7 +33,6 @@ internal sealed partial class NativeExtensionStore
             if (fields.Genres != null || fields.PublicationFacts != null)
                 review = MetadataRefreshPlan.WithEditableDetails(review, fields.Genres?.Select(g => g!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), fields.PublicationFacts);
             review = SeriesStaff.PrepareWrite(null, review);
-            review = review with { FieldOrigins = MetadataRefreshPlan.TrackWrite(null, review) };
         }
         var title = review?.Title ?? hit.Title.Trim();
         var normalized = SeriesSuggestions.Normalize(title);
@@ -64,10 +70,19 @@ internal sealed partial class NativeExtensionStore
         var proposed = request.IncludeMetadata ? hit.Metadata : null;
         var summary = proposed?.Description is { Length: > 0 and <= 4096 } text ? text : null;
         var status = proposed?.Status is { Length: > 0 and <= 40 } value ? value : null;
+        review ??= new SeriesMetadata(title, "manga", null, summary, status, null, null, null);
+        // Attribute only exact retained values. Client-supplied provenance never enters the record.
+        var origins = MetadataRefreshPlan.TrackWrite(null, review);
+        var origin = ExtensionOrigin(option, selected);
+        if (review.Title == hit.Title) origins["title"] = origin;
+        if (review.Summary != null && review.Summary == hit.Metadata?.Description) origins["summary"] = origin;
+        if (review.Status != null && review.Status == hit.Metadata?.Status) origins["status"] = origin;
+        if (cover != null) origins["cover"] = origin;
+        review = review with { FieldOrigins = origins };
         var metadata = Guid.NewGuid().ToString("N");
         var work = Guid.NewGuid().ToString("N");
         using (var row = Command(db, tx, "", ("$series", "extension/" + metadata)))
-            LibraryStore.WriteMetadataRow(row, review ?? new SeriesMetadata(title, "manga", null, summary, status, null, null, null),
+            LibraryStore.WriteMetadataRow(row, review,
                 metadata, DateTimeOffset.UtcNow);
         Execute(db, tx, """
             INSERT INTO catalog_work(id,first_key) VALUES($work,$metadata);

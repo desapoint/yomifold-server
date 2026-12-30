@@ -445,7 +445,12 @@ function Review({ source, hit, close, linked, onSignedOut }: {
       linked(choice.title);
     } catch (reason) { setError((reason as Error).message); setBusy(false); }
   }
-  if (draft) return <MetadataDraftDialog {...context} metadata={draft} onClose={() => edit(undefined)} />;
+  if (draft) {
+    const origin = { source: label(source) };
+    const reviewOrigins = Object.fromEntries((['title', 'summary', 'status'] as const)
+      .filter(field => draft[field] && draft[field] === initial[field]).map(field => [field, origin]));
+    return <MetadataDraftDialog {...context} metadata={draft} reviewOrigins={reviewOrigins} onClose={() => edit(undefined)} />;
+  }
   return <Modal title="Link to library" wide onClose={() => { if (!busy) close(); }}>
     <div className="grid min-w-0 gap-3">
       <div className="action-row">

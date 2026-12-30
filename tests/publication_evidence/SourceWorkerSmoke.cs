@@ -548,6 +548,15 @@ internal static class SourceWorkerSmoke
                 restarted.ReadCover(card.RootId, new string('0', 32) + artworkId) != null)
                 throw new Exception("Offline linked artwork or route isolation failed.");
             var savedMetadata = restarted.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)!.Metadata!;
+            if (savedMetadata.FieldOrigins?.GetValueOrDefault("title") is not { Source: "extension", Reference: { } reference } ||
+                savedMetadata.FieldOrigins.GetValueOrDefault("summary")?.Source != "manual" ||
+                savedMetadata.FieldOrigins.GetValueOrDefault("cover")?.Reference != reference)
+                throw new Exception("Reviewed extension provenance or manual edits lost.");
+            using var provenance = System.Text.Json.JsonDocument.Parse(reference);
+            if (provenance.RootElement.GetProperty("RemoteId").GetString() != first.RemoteId ||
+                provenance.RootElement.GetProperty("Language").GetString() != "en" ||
+                provenance.RootElement.GetProperty("Source").GetProperty("SourceId").GetString() != source.SourceId)
+                throw new Exception("Another source replaced the original attribution.");
             if (restarted.SaveLinkedMetadata(card.Key, savedMetadata with { Summary = "Offline synopsis" }, false, null, null) == null ||
                 library.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)?.Metadata?.Summary != "Offline synopsis" ||
                 library.ReadCover(card.RootId, card.Key, highResolution: true)?.Data?.SequenceEqual(picture) != true)
