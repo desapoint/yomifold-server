@@ -82,7 +82,7 @@ internal static class LinkedIntakeSmoke
             DatabaseMigrations.Apply(data);
             var library = new LibraryStore(data, () => [folder]);
             var root = library.ReadRoots().Single(r => r.Path == folder);
-            await IntakeRecoverySmoke.Run(sandbox.FullName, folder, grant.Key, archive, intake.Token,
+            await IntakeRecoverySmoke.Run(sandbox.FullName, folder, grant, archive, intake.Token,
                 intake.Token.ThrowIfCancellationRequested);
             for (int i = 0; i < 2; i++)
             {

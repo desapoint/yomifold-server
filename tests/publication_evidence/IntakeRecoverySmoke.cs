@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace MangaOrganizer.Server;
@@ -6,33 +5,18 @@ namespace MangaOrganizer.Server;
 // Controlled temporary directories only. The durable record precedes the no-replace link.
 internal static class IntakeRecoverySmoke
 {
-    private sealed record Receipt(TransferKey Key, string Decision, string DirectoryId,
-        PhysicalFile File, string Digest, string Name);
-
-    internal static async Task<string> Run(string sandbox, string folder, TransferKey key,
+    internal static async Task<string> Run(string sandbox, string folder, TransferGrant grant,
         VerifiedArchive archive, CancellationToken token, Action authorize)
     {
-        var release = Guid.ParseExact(key.ReleaseId, "D");
+        var release = Guid.ParseExact(grant.Key.ReleaseId, "D");
         var destination = Path.Combine(folder, $"episode-{release:D}.cbz");
         var folderId = RegularFile.DirectoryIdentity(folder) ?? throw new InvalidDataException();
-        var decision = Guid.NewGuid().ToString("N");
+        var decision = Guid.NewGuid();
         var receipt = Path.Combine(sandbox, "intent.json");
         if (archive.Bytes.Length is < 1 or > ReviewedPageTransfer.ChapterLimit + 65536)
             throw new InvalidDataException();
 
-        PhysicalFile Verify(string path)
-        {
-            var file = new FileInfo(path);
-            if (file.Length != archive.Bytes.Length ||
-                RegularFile.Identity(file, file.Length, file.LastWriteTimeUtc) is not { Links: 1 } id)
-                throw new InvalidDataException();
-            using var input = File.OpenRead(path);
-            if (Convert.ToHexStringLower(SHA256.HashData(input)) != archive.Digest)
-                throw new InvalidDataException();
-            return id;
-        }
-
-        void Publish(string currentDecision, CancellationToken ct)
+        void Publish(Guid currentDecision, CancellationToken ct)
         {
             void Check()
             {
@@ -41,22 +25,18 @@ internal static class IntakeRecoverySmoke
             }
             PinnedArchivePublication.Publish(folder, folderId, release, archive, Check, ct, file =>
             {
-                var intent = new Receipt(key, decision, folderId, file, archive.Digest, Path.GetFileName(destination));
+                var intent = new ArchiveReceipt(grant, decision, folderId, file, archive.Bytes.Length, archive.Digest);
                 using var journal = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 JsonSerializer.Serialize(journal, intent);
                 journal.Flush(true);
             });
         }
 
-        void Reconcile(string currentDecision)
+        void Reconcile(Guid currentDecision)
         {
-            authorize();
             using var journal = File.OpenRead(receipt);
-            var intent = JsonSerializer.Deserialize<Receipt>(journal) ?? throw new InvalidDataException();
-            if (intent.Key != key || intent.Decision != currentDecision || intent.Digest != archive.Digest ||
-                intent.Name != Path.GetFileName(destination) || RegularFile.DirectoryIdentity(folder) != intent.DirectoryId ||
-                Verify(destination) != intent.File) throw new InvalidDataException();
-            token.ThrowIfCancellationRequested();
+            var intent = JsonSerializer.Deserialize<ArchiveReceipt>(journal) ?? throw new InvalidDataException();
+            intent.Verify(folder, grant, currentDecision, authorize, token);
         }
 
         try { Publish(decision, new CancellationToken(true)); throw new InvalidDataException(); }
@@ -72,9 +52,33 @@ internal static class IntakeRecoverySmoke
         File.Delete(destination);
         File.Delete(receipt);
         Publish(decision, token);
-        try { Reconcile("revoked"); throw new Exception("Accepted revoked decision"); }
+        try { Reconcile(Guid.NewGuid()); throw new Exception("Accepted revoked decision"); }
         catch (InvalidDataException) { }
         Reconcile(decision);
+        var saved = JsonSerializer.Deserialize<ArchiveReceipt>(File.ReadAllBytes(receipt))!;
+        foreach (var wrong in new[] {
+            saved with { Length = saved.Length + 1 },
+            saved with { DirectoryId = "replaced" },
+            saved with { Digest = new string('0',64) },
+            saved with { Grant = grant with { Source = grant.Source with { PackageSha256 = "changed" } } },
+            saved with { Grant = grant with { Key = grant.Key with { ChapterId = "changed" } } }
+        })
+        {
+            try { wrong.Verify(folder, grant, decision, authorize, token); throw new Exception("Accepted stale receipt"); }
+            catch (InvalidDataException) { }
+        }
+        int checks = 0;
+        try
+        {
+            saved.Verify(folder, grant, decision, () =>
+            {
+                if (++checks == 2) throw new UnauthorizedAccessException();
+            }, token);
+            throw new Exception("Ignored late revocation");
+        }
+        catch (UnauthorizedAccessException) when (checks == 2) { }
+        try { saved.Verify(folder, grant, decision, authorize, new CancellationToken(true)); throw new Exception("Ignored cancellation"); }
+        catch (OperationCanceledException) { }
         // A byte-identical copy at the same name is still not the approved physical file.
         var parked = Path.Combine(folder, ".parked");
         File.Move(destination, parked);
