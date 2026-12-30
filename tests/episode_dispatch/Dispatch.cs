@@ -44,6 +44,26 @@ try
     var release = saved.ReleaseId;
     var snapshot = store.Chapters(link,owner);
     await store.MatchReleaseAsync(new(link,snapshot.RefreshedAt!,release,null,chapter),owner,default);
+    var matched = store.ReviewReleases(link,owner);
+    var opening = new DirectRequest(matched.Reader ?? throw new InvalidDataException(),Release:release,Target:chapter);
+    async Task RejectReading(DirectRequest attempt,Guid user)
+    {
+        try { await store.DirectAsync(attempt,default,user); throw new Exception("Accepted mismatched reading"); }
+        catch (NativeExtensionFailure failure) when (failure.Status == 409) { }
+    }
+    await RejectReading(opening,Guid.NewGuid());
+    await RejectReading(opening with { Target=Guid.NewGuid().ToString("N") },owner);
+    await RejectReading(opening with { Release=Guid.NewGuid().ToString() },owner);
+    await RejectReading(opening with { Chapter=Guid.NewGuid() },owner);
+    var first = store.DirectPage(session,0);
+    GeneratedEpisodeResponses.ChangedLayout = true;
+    try { await RejectReading(opening,owner); }
+    finally { GeneratedEpisodeResponses.ChangedLayout = false; }
+    if (!ReferenceEquals(first,store.DirectPage(session,0))) throw new InvalidDataException();
+    var exact = await store.DirectAsync(opening,default,owner);
+    session = exact.Session ?? throw new InvalidDataException();
+    if (!first.AsSpan().SequenceEqual(store.DirectPage(session,0))) throw new InvalidDataException();
+    Console.WriteLine("Matched signed reader rejected wrong owner, target, release, mixed request and changed layout.");
     var inspect = new TransferReviewRequest(link,release,approval.Decision!,"inspect");
     var plan = store.TransferReview(inspect,owner,default)!;
     var add = inspect with { Action="queue", Expected=plan.Fingerprint };
@@ -119,6 +139,11 @@ try
         if (count!=3 || page == null || !page.Bytes.AsSpan().SequenceEqual(store.DirectPage(session,i)))
             throw new InvalidDataException();
     }
+    query.CommandText = "DELETE FROM extension_chapter_match";
+    if (query.ExecuteNonQuery() != 1) throw new InvalidDataException();
+    try { store.DirectPage(session,0); throw new Exception("Reader survived match withdrawal"); }
+    catch (NativeExtensionFailure) { }
+    await RejectReading(opening,owner);
     Console.WriteLine("Signed installation, isolated stock catalog, chapter and page list with generated HTTP responses, cancel, revoke, queue, journal, scanner, Import draft and exact reader pages passed.");
 }
 finally

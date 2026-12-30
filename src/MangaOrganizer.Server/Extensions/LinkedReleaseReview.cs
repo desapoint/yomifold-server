@@ -1,10 +1,11 @@
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Caching.Memory;
 using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
 internal sealed record ReleaseMatch(ChapterLink Link, string RefreshedAt, string ReleaseId, string? Expected, string? ChapterId);
-internal sealed record ReleaseReview(string RefreshedAt, ChapterTarget[] Targets, Dictionary<string,string> Matches);
+internal sealed record ReleaseReview(string RefreshedAt, ChapterTarget[] Targets, Dictionary<string,string> Matches, Guid? Reader = null);
 
 internal sealed partial class NativeExtensionStore
 {
@@ -46,7 +47,14 @@ internal sealed partial class NativeExtensionStore
         if (source == null || !snapshot.CurrentPackage) throw ReviewChanged();
         using var db = Open();
         using var tx = db.BeginTransaction(deferred: true);
-        return ReviewState(tx, key, owner, source, snapshot);
+        var review = ReviewState(tx, key, owner, source, snapshot);
+        if (owner == Guid.Empty || review.Matches.Count == 0 ||
+            RequireOption(source) is not { Isolated: true, DirectReading: true } option ||
+            option.ResultLanguages?.Contains(key.RemoteId) != true) return review;
+        var id = Guid.NewGuid();
+        selections.Set(id,new MatchedReading(owner, new(new(source,key.RemoteId),key.WorkId), review.RefreshedAt),
+            new MemoryCacheEntryOptions().SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
+        return review with { Reader = id };
     }
 
     internal Task<bool> MatchReleaseAsync(ReleaseMatch change, Guid owner, CancellationToken token) => MutateAsync(() =>

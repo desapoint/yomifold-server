@@ -4,7 +4,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record DirectRequest(Guid Selection, Guid? Chapter = null);
+internal sealed record DirectRequest(Guid Selection, Guid? Chapter = null, string? Release = null, string? Target = null);
 internal sealed record DirectRow(Guid Id, string Title);
 internal sealed record DirectResponse(List<DirectRow>? Chapters, Guid? Session, DirectSize[]? Sizes);
 internal sealed record DirectSize(int Width, int Height);
@@ -62,8 +62,9 @@ internal static class DirectReading
 internal sealed partial class NativeExtensionStore
 {
     private sealed record LinkedReading(ExtensionSelection Series, string WorkId);
+    private sealed record MatchedReading(Guid Owner, LinkedReading Link, string RefreshedAt);
     private sealed record OpenChapter(Guid Selection, string Path, string Title);
-    private sealed record OpenPages(ExtensionSelection Hit, LinkedReading? Link, OpenChapter Episode, byte[][] Images);
+    private sealed record OpenPages(ExtensionSelection Hit, LinkedReading? Link, OpenChapter Episode, byte[][] Images, TransferGrant? Match = null);
     private readonly MemoryCache directPages = new(new MemoryCacheOptions { SizeLimit = 1 });
     private readonly SemaphoreSlim directSlot = new(1, 1);
 
@@ -96,10 +97,17 @@ internal sealed partial class NativeExtensionStore
             throw new NativeExtensionFailure(410, "Reading session expired. Open the chapter again.");
         CheckDirect(open.Hit.Source);
         if (open.Link != null) RequireReadingLink(open.Link);
+        if (open.Match != null) ValidateReadingMatch(open.Match);
         return open.Images[index];
     }
 
-    internal async Task<DirectResponse> DirectAsync(DirectRequest request, CancellationToken token)
+    private void ValidateReadingMatch(TransferGrant match)
+    {
+        using var db = Open();
+        CheckTransfer(db,null,match);
+    }
+
+    internal async Task<DirectResponse> DirectAsync(DirectRequest request, CancellationToken token, Guid owner = default)
     {
         if (!await directSlot.WaitAsync(0, token)) throw new NativeExtensionFailure(429, "Another chapter is loading.");
         try
@@ -107,13 +115,18 @@ internal sealed partial class NativeExtensionStore
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(90));
             var ct = deadline.Token;
-            var link = selections.Get(request.Selection) as LinkedReading;
+            var selection = selections.Get(request.Selection);
+            var mapped = selection as MatchedReading;
+            if (mapped == null && (request.Release != null || request.Target != null)) throw ReviewChanged();
+            var link = mapped?.Link ?? selection as LinkedReading;
+            TransferGrant? match = null;
             var hit = link?.Series ?? Selection(request.Selection).Selection;
             void Revalidate()
             {
                 if (link != null)
                 {
-                    if (selections.Get<LinkedReading>(request.Selection) != link)
+                    if (match != null) ValidateReadingMatch(match);
+                    if (!ReferenceEquals(selections.Get(request.Selection), selection))
                         throw new NativeExtensionFailure(409, "Linked selection expired. Refresh the series.");
                     RequireReadingLink(link);
                 }
@@ -122,7 +135,26 @@ internal sealed partial class NativeExtensionStore
             Revalidate();
             CheckDirect(hit.Source);
             OpenChapter? episode = null;
-            if (request.Chapter is { } id)
+            if (mapped != null)
+            {
+                if (owner != mapped.Owner || request.Chapter != null || string.IsNullOrEmpty(request.Target) ||
+                    !Guid.TryParseExact(request.Release,"D",out _)) throw ReviewChanged();
+                var key = new ChapterLink(mapped.Link.WorkId,hit.Source.Package,hit.Source.SourceId,hit.RemoteId);
+                var (source,snapshot) = ReadSnapshot(key);
+                if (source != hit.Source || !snapshot.CurrentPackage || snapshot.RefreshedAt != mapped.RefreshedAt)
+                    throw ReviewChanged();
+                using (var db = Open())
+                using (var tx = db.BeginTransaction(deferred:true))
+                    if (ReviewState(tx,key,owner,source,snapshot).Matches.GetValueOrDefault(request.Release) != request.Target)
+                        throw ReviewChanged();
+                var saved = snapshot.Feed.Releases.SingleOrDefault(r => r.Id == request.Release);
+                if (saved?.EpisodePath == null || saved.Title == null || saved.Language != hit.RemoteId ||
+                    saved.LayoutDigest is not { Length: 64 }) throw ReviewChanged();
+                match = new(new(key,mapped.RefreshedAt,saved.Id,request.Target),source,saved);
+                ValidateReadingMatch(match);
+                episode = new(request.Selection,saved.EpisodePath,saved.Title);
+            }
+            else if (request.Chapter is { } id)
             {
                 if (selections.Get<OpenChapter>(id) is not { } row || row.Selection != request.Selection)
                     throw new NativeExtensionFailure(409, "Refresh the chapter list.");
@@ -165,9 +197,11 @@ internal sealed partial class NativeExtensionStore
             ct.ThrowIfCancellationRequested();
             Revalidate();
             CheckDirect(hit.Source);
+            if (match != null && EpisodeRelease(hit,episode.Path,episode.Title,images) != match.Release)
+                throw ReviewChanged();
             var session = Guid.NewGuid();
             directPages.Clear();
-            directPages.Set(session, new OpenPages(hit, link, episode, images), new MemoryCacheEntryOptions()
+            directPages.Set(session, new OpenPages(hit, link, episode, images,match), new MemoryCacheEntryOptions()
                 .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromHours(1)));
             return new(null, session, sizes);
         }

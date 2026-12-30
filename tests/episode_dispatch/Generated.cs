@@ -104,6 +104,7 @@ namespace MangaOrganizer.Server
 
     internal sealed class GeneratedEpisodeResponses : HttpMessageHandler
     {
+        internal static bool ChangedLayout { get; set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -132,7 +133,7 @@ namespace MangaOrganizer.Server
                     Text($"<html><figure class='translated'><a href='{host}{path}'><img src='test.jpg' title='Episode 1: Generated (2026-01-01)'></a><figcaption>Generated 2026-01-01</figcaption></figure></html>"),
                 host + path => Text("<html><div class='webcomic-page'>" +
                     string.Concat(Enumerable.Range(0,2).Select(i => $"<img src='{prefix}{i}.jpg'>")) + "</div></html>"),
-                prefix + "1.jpg" => Image(SKColors.Gold),
+                prefix + "1.jpg" => Image(ChangedLayout ? SKColors.Red : SKColors.Gold),
                 cover + ".jpg" => Image(SKColors.Green),
                 prefix + "0.jpg" => Image(SKColors.Blue),
                 _ => throw new InvalidDataException("Unexpected offline request")

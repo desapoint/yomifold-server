@@ -850,3 +850,25 @@ pages remain valid. Test with generated responses first. In the approved
 School paging test the injected overlap never reaches the server, so retry
 uses the still-unspent second-page authorization. A server failure after a
 request has consumed its grant requires new owner approval.
+
+### Linked reading boundary
+
+The Library detail selector resolves the installed package, signer, source ID,
+revision and language against the registered DirectReading capability. Only
+the existing isolated Pepper&Carrot profile qualifies. A match selection is
+owner-bound for ten minutes. The host resolves the episode from the current
+snapshot, checks the current canonical target and compares the ordered image
+digest before replacing the reader session. No local position is copied.
+The English generated fixture changes one JPEG and withdraws a match. The
+French WebUI fixture exercises page-two resume on desktop and mobile.
+
+Static inspection of the local MangaDex 1.6.9 APK matching Stock169
+(`2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04`)
+found getMangaUpdate, getPageList, /feed, /chapter/, /at-home/server/,
+/data/, /data-saver/ and externalUrl references. These strings are not
+runtime evidence. FactorySearch permits only search and BrokerSearch binds
+a title and search filters. Qualify chapter-list requests separately using
+generated responses and a dedicated grant. Verify series and chapter identity,
+language, rating, pagination and external-release rejection before considering
+a separate manifest and image-host policy. Never reuse the search grant for
+pages or trust a returned baseUrl as authorization.

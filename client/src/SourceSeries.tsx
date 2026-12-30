@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import DirectChapters from './DirectChapters';
+import DirectChapters, { MatchedReader } from './DirectChapters';
 import { ChapterListFrame } from './ChapterListFrame';
 import { csrfFetch } from './api';
 import { ActionLink, Button } from './ui';
@@ -149,7 +149,7 @@ type Snapshot = { transferReviews?: Record<string, string>; destinationDecisions
   feed: { partial: boolean; releases: Release[] } };
 
 type Target = { id: string; label: string; volume: string; edition: string; local: boolean };
-type Review = { refreshedAt: string; targets: Target[]; matches: Record<string, string> };
+type Review = { reader?: string; refreshedAt: string; targets: Target[]; matches: Record<string, string> };
 function describe(t: Target) {
   return [t.edition, t.volume && 'Vol. ' + t.volume, 'Ch. ' + t.label,
     t.local ? 'Local first' : 'Gap candidate', t.id].filter(Boolean).join(' / ');
@@ -326,7 +326,11 @@ function Chapters({ link }: { link: SavedLink }) {
             </div>}
             {review && review.targets.length > 0 && <div className="grid min-w-0 gap-2 py-1">
               {review.targets.filter(t => t.id === review.matches[r.id]).map(t =>
-                <strong key={t.id}>{describe(t)}</strong>)}
+                <div key={t.id}>
+                  <strong>{describe(t)}</strong>
+                  {review.reader && <MatchedReader key={review.reader} selection={review.reader}
+                    release={r.id} target={t.id} title={r.title ?? t.label} />}
+                </div>)}
               {editing === r.id ? <>
                 <select className="min-w-0 max-w-full" aria-label="Library chapter" disabled={busy}
                   value={target} onChange={e => setTarget(e.target.value)}>

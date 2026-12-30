@@ -499,3 +499,18 @@ the qualified PrivateApkVerifierDir and CustomAfterMicrosoftCommonTargets set
 to the absolute path of tests/episode_dispatch/Web.targets. Run
 `python tests/episode_dispatch/web.py <fixture-apphost> <pinned-apk>` with
 Playwright and Chromium available. Never distribute that test build.
+
+### Reading a matched source release
+
+In Library, open the linked source's saved chapters and review chapter matches.
+An exact match from an installed isolated reader can offer **Read this release**.
+This explicit action runs the signed source, validates its current chapter and
+page list and compares the ordered page hashes with the reviewed layout before
+opening the shared reader. A changed layout needs fresh review. Reading never
+approves an Import destination, moves local progress or replaces a local copy.
+The normal local reader remains the default.
+
+MangaDex factory registration currently accepts only the search operation.
+Its search grant and response broker cannot authorize a chapter feed, page
+manifest or image host. Those operations need independent, source-bound
+request and response validation before the same reader route can offer them.
