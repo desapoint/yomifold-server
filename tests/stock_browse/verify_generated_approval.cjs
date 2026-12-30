@@ -28,10 +28,23 @@ module.exports = async function verifyGeneratedApproval(page) {
     assert.equal(res.request().postDataJSON().page,name==='Search'?1:2)
     assert.equal(data.status,'Success')
     assert(data.hits.every(h=>!h.reviewable))
+    return data.hits
   }
-  await run('Search')
+  const first=await run('Search')
   await page.getByText('Sample 00',{exact:true}).first().waitFor()
-  await run('Next page')
+  // Intercept before grant consumption. Reject the whole overlapping batch, even its unique prefix.
+  const overlap=async route=>{
+    assert.equal(route.request().postDataJSON().page,2)
+    await route.fulfill({json:{status:'Success',hasNext:false,hits:[
+      {...first[0],remoteId:'fixture-only',title:'Do not show'},first[0]
+    ]}})
+  }
+  await page.route('**/api/extensions/browse',overlap)
+  await button('Next page').click()
+  await button('Retry source').waitFor()
+  assert.equal(await page.locator('button[aria-label^="View series "]').count(),0)
+  await page.unroute('**/api/extensions/browse',overlap)
+  await run('Retry source')
   await page.getByText('Second page',{exact:true}).first().waitFor()
   const revoke=page.waitForResponse(r=>r.url().endsWith('/factory-approval'))
   await box.click()

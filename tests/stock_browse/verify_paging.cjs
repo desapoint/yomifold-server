@@ -1,4 +1,4 @@
-// Use an isolated signed paging candidate with a disposable authenticated owner.
+// Use the signed paging candidate or a release build with a disposable authenticated owner.
 const assert = require('node:assert/strict')
 module.exports = async function verifyPaging(page) {
  const url = new URL(page.url()).origin
@@ -13,7 +13,7 @@ module.exports = async function verifyPaging(page) {
  }
  await pick('Extension','MangaDex')
  assert.equal(await page.getByRole('combobox',{name:/Language/}).count(),0)
- const opt=page.getByRole('checkbox',{name:/Allow isolated/})
+ const opt=page.getByRole('checkbox',{name:/Allow isolated|Allow the signed MangaDex/})
  await opt.waitFor()
  assert.equal(await opt.isChecked(),false)
  assert.equal(await button('Popular').count(),0)
@@ -34,7 +34,8 @@ module.exports = async function verifyPaging(page) {
  const q=r.postDataJSON()
  assert.equal(q.approval,token)
  console.log('request',q.page,q.mode,q.query)
- if(seen.has(q.page)||![1,2].includes(q.page)||q.query!=='School')return route.abort()
+ if(seen.has(q.page)||![1,2].includes(q.page)||q.query!=='School'||q.mode!=='search'||
+    q.status!=='ongoing'||q.identity.sourceId!=='2499283573021220255')return route.abort()
  if(q.page===2 && overlap){
   overlap=false
   const hits=rows[0].hits.map((h,i)=>i===19?h:{...h,remoteId:'fixture-'+i,title:'Rejected '+i})

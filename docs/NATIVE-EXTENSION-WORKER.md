@@ -842,3 +842,11 @@ fallback, review token, file access, cover fetch or Library mutation.
 Keep all other factory operations disabled. Live development qualification
 remains restricted to the fixed School paging audit. Exercise other titles
 against generated inputs, never by widening that audit.
+
+The release Browse client also checks the entire signed search response before
+advancing a page. An overlapping, oversized or incomplete non-final response
+is rejected without displaying a partial list. Empty results and short final
+pages remain valid. Test with generated responses first. In the approved
+School paging test the injected overlap never reaches the server, so retry
+uses the still-unspent second-page authorization. A server failure after a
+request has consumed its grant requires new owner approval.
