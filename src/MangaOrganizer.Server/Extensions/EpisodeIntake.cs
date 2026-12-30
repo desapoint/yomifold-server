@@ -59,7 +59,7 @@ internal sealed partial class NativeExtensionStore
         {
             foreach (var id in directPages.Keys.OfType<Guid>())
             {
-                if (directPages.Get<OpenPages>(id) is not { Link: { } link } open ||
+                if (directPages.Get(id) is not OpenPages { Link: { } link } open ||
                     link.WorkId != request.Link.WorkId || open.Hit.RemoteId != request.Link.RemoteId ||
                     open.Hit.Source.PackageSha256 != revision || open.Hit.Source.Package != request.Link.Package ||
                     open.Hit.Source.SourceId != request.Link.SourceId || !InstalledSourceWorker.Qualified(open.Hit.Source))

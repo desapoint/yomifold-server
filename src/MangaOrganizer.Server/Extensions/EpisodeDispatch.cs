@@ -88,7 +88,7 @@ internal sealed partial class NativeExtensionStore
             deadline.CancelAfter(TimeSpan.FromMinutes(3));
             var ct = deadline.Token;
             var plan = RequireTicket(request, owner, false, ct);
-            if (directPages.Get<OpenPages>(request.Session) is not { Link: { } linked } open ||
+            if (directPages.Get(request.Session) is not OpenPages { Link: { } linked } open ||
                 linked.WorkId != request.Link.WorkId || linked.Series != open.Hit ||
                 open.Hit.RemoteId != request.Link.RemoteId ||
                 !InstalledSourceWorker.Qualified(open.Hit.Source)) throw ReviewChanged();
@@ -106,7 +106,7 @@ internal sealed partial class NativeExtensionStore
             void Check()
             {
                 ct.ThrowIfCancellationRequested();
-                if (!ReferenceEquals(directPages.Get<OpenPages>(request.Session), open)) throw ReviewChanged();
+                if (!ReferenceEquals(directPages.Get(request.Session), open)) throw ReviewChanged();
                 using var db = Open();
                 CheckTransfer(db, null, grant);
                 using var cmd = Command(db, null, """
@@ -157,7 +157,7 @@ internal sealed partial class NativeExtensionStore
                         intent = armed;
                         Journal(owner, plan.Folder, decision, key, null, ct, verified: armed, place: () =>
                         {
-                            if (!ReferenceEquals(directPages.Get<OpenPages>(request.Session), open)) throw ReviewChanged();
+                            if (!ReferenceEquals(directPages.Get(request.Session), open)) throw ReviewChanged();
                             enteredPlacement = true;
                             place();
                         });

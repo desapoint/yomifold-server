@@ -3,6 +3,7 @@ using System.Text.Json;
 
 internal static class ReaderPolicySmoke
 {
+    internal static readonly Guid Owner = Guid.NewGuid();
     static readonly Guid Work = Guid.Parse("11111111-1111-4111-8111-111111111111");
     static DiscoverySource Key(string source) =>
         new(MangaDexDiscovery.Package, MangaDexDiscovery.Signer, source, MangaDexDiscovery.Stock169);
@@ -25,22 +26,26 @@ internal static class ReaderPolicySmoke
         int count = 0;
         var release = new ReaderRelease(Key(source), Work, selected, 1,
             InstalledSourceWorker.FactoryLanguage(Key(source))!, 2);
-        var grants = new HashSet<ReaderPermission> { new(release, ReaderOperation.Manifest), new(release, ReaderOperation.Image) };
-        var layout = await StockReaderPolicy.PrepareOffline(Key(source), Work, selected, catalog,
-            (uri, _) =>
+        var grants = new HashSet<ReaderPermission>
+        {
+            new(release, ReaderOperation.Feed), new(release, ReaderOperation.Manifest), new(release, ReaderOperation.Image)
+        };
+        var consent = new ReaderConsent(Owner, release, grants, permission =>
+        {
+            if (!grants.Contains(permission)) throw new InvalidDataException();
+            check?.Invoke(permission);
+        });
+        var layout = await StockReaderPolicy.PrepareOffline(Owner, consent, catalog,
+            (uri, type, limit, _) =>
             {
                 if (!uri.Query.StartsWith($"?limit=10&offset={count++ * 10}&", StringComparison.Ordinal) ||
                     !uri.Query.Contains("&contentRating%5B%5D=safe&")) throw new InvalidDataException();
-                return Task.FromResult(Read());
-            }, permission =>
-            {
-                if (!grants.Contains(permission)) throw new InvalidDataException();
-                check?.Invoke(permission);
-            }, (uri, _) =>
+                return Task.FromResult(new ReaderReply(uri, 200, type, Read()));
+            }, (uri, type, limit, _) =>
             {
                 if (count != 2 || uri.AbsoluteUri != $"https://api.mangadex.org/at-home/server/{selected:D}")
                     throw new InvalidDataException();
-                return Task.FromResult(Read());
+                return Task.FromResult(new ReaderReply(uri, 200, type, Read()));
             }, default);
         if (input.Position != input.Length) throw new InvalidDataException();
         return layout;
@@ -48,35 +53,59 @@ internal static class ReaderPolicySmoke
 
     internal static async Task VerifyReport(ReaderBridge layout, string report)
     {
-        var parts = report.Split('\t');
-        var row = layout.Release;
-        if (parts.Length != 7 || parts[0] != "\u0001\u0002\u0003R1" || parts[1] != row.Language ||
-            parts[2] != $"/manga/{row.Work:D}" || parts[3] != $"/chapter/{row.Chapter:D}" || parts[6] != "factory=62")
-            throw new InvalidDataException();
-        using var bitmap = new SkiaSharp.SKBitmap(16, 16);
-        for (int index = 0; index < row.Pages; index++)
+        var directory = Directory.CreateTempSubdirectory("reader-session-");
+        try
         {
-            bitmap.Erase(index == 0 ? SkiaSharp.SKColors.Red : SkiaSharp.SKColors.Green);
-            using var jpeg = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 90);
-            var image = await layout.Read(parts[4..^1], index, (uri, type, limit, token) =>
+            DatabaseMigrations.Apply(directory.FullName);
+            var builder = Microsoft.AspNetCore.Builder.WebApplication.CreateBuilder();
+            using var store = new NativeExtensionStore(directory.FullName, builder.Configuration, builder.Environment);
+            await store.SetEnabledAsync(true, default);
+            using var bitmap = new SkiaSharp.SKBitmap(16, 16);
+            var expected = new List<byte[]>();
+            Task<ReaderReply> Fetch(Uri uri, string type, int limit, CancellationToken token)
             {
+                int index = expected.Count;
                 string name = index == 0 ? "one.jpg" : "two.jpg";
                 if (uri.AbsoluteUri != $"https://pages.example.invalid/data/{new string('a', 32)}/{name}")
                     throw new InvalidDataException();
-                return Task.FromResult(jpeg.ToArray());
-            }, default);
-            if (!image.Bytes.SequenceEqual(jpeg.ToArray())) throw new InvalidDataException();
+                bitmap.Erase(index == 0 ? SkiaSharp.SKColors.Red : SkiaSharp.SKColors.Green);
+                using var jpeg = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 90);
+                expected.Add(jpeg.ToArray());
+                return Task.FromResult(new ReaderReply(uri, 200, type, jpeg.ToArray()));
+            }
+            var opened = await store.OpenStockSession(Owner, layout, report, Fetch, default);
+            if (opened.Session is not Guid id || opened.Sizes?.Length != 2 || expected.Count != 2)
+                throw new InvalidDataException();
+            for (int i = 0; i < 2; i++)
+                if (!store.DirectPage(id, i, Owner).SequenceEqual(expected[i])) throw new InvalidDataException();
+            void Reject(Guid caller)
+            {
+                try { store.DirectPage(id, 0, caller); }
+                catch (NativeExtensionFailure) { return; }
+                throw new Exception("Cached page survived lost owner authority");
+            }
+            Reject(Guid.NewGuid());
+            try
+            {
+                await store.EpisodeAsync(new(id, "save"), Owner, default);
+                throw new Exception("Reader permission allowed transfer");
+            }
+            catch (NativeExtensionFailure error) when (error.Status == 409) { }
+            layout.Consent.Revoke();
+            Reject(Owner);
         }
+        finally { directory.Delete(true); }
     }
 
     internal static async Task BridgeControls(string source, byte[] frames, string report)
     {
         var paths = report.Split('\t')[4..^1];
-        bool manifest = false, image = true;
+        bool feed = false, manifest = true, image = true;
         void Check(ReaderPermission permission)
         {
             if (!(permission.Operation switch
                 {
+                    ReaderOperation.Feed => feed,
                     ReaderOperation.Manifest => manifest,
                     ReaderOperation.Image => image,
                     _ => false
@@ -88,6 +117,9 @@ internal static class ReaderPolicySmoke
             catch (UnauthorizedAccessException) { return; }
             throw new Exception("Missing independent reader authorization");
         }
+        await Denied(() => Transcript(source, frames, Check));
+        feed = true;
+        manifest = false;
         await Denied(() => Transcript(source, frames, Check));
         manifest = true;
         image = false;
@@ -102,20 +134,20 @@ internal static class ReaderPolicySmoke
             image = false;
             return Task.FromResult(jpeg.ToArray());
         }
-        await Denied(() => bridge.Read(paths, 0, Fetch, default));
+        await Denied(() => bridge.Read(Owner, paths, 0, Fetch, default));
         image = true;
         manifest = false;
-        await Denied(() => bridge.Read(paths, 0, Fetch, default));
-        await Denied(() => Task.FromResult(bridge.Frames()));
+        await Denied(() => bridge.Read(Owner, paths, 0, Fetch, default));
+        await Denied(() => Task.FromResult(bridge.Frames(Owner)));
         if (requests != 0) throw new Exception("Grant denial reached transport");
         manifest = true;
-        await Denied(() => bridge.Read(paths, 0, Fetch, default));
+        await Denied(() => bridge.Read(Owner, paths, 0, Fetch, default));
         if (requests != 1) throw new Exception("Image revocation was not exercised");
         image = true;
         using var stop = new CancellationTokenSource();
         try
         {
-            await bridge.Read(paths, 1, (_, _, _, _) =>
+            await bridge.Read(Owner, paths, 1, (_, _, _, _) =>
             {
                 stop.Cancel();
                 return Task.FromResult(jpeg.ToArray());
@@ -136,6 +168,35 @@ internal static class ReaderPolicySmoke
             catch (InvalidDataException) { return; }
             throw new Exception("Unsafe evidence accepted");
         }
+        var selected = new ReaderRelease(key, Work, Guid.NewGuid(), 1, "en", 2);
+        var permissions = Enum.GetValues<ReaderOperation>().Select(op => new ReaderPermission(selected, op)).ToArray();
+        var imageGrant = new ReaderPermission(selected, ReaderOperation.Image);
+        static void Reject(Action action)
+        {
+            try { action(); }
+            catch (NativeExtensionFailure) { return; }
+            throw new Exception("Unexpected reader grant");
+        }
+        foreach (var missing in permissions)
+        {
+            var partial = new ReaderConsent(Owner, selected, permissions.Except([missing]), _ => {});
+            Reject(() => partial.Require(Owner, imageGrant));
+        }
+        var full = new ReaderConsent(Owner, selected, permissions, _ => {});
+        full.Require(Owner, imageGrant);
+        Reject(() => full.Require(Guid.NewGuid(), imageGrant));
+        foreach (var changed in new[] { selected with { Work = Guid.NewGuid() }, selected with { Chapter = Guid.NewGuid() },
+            selected with { Version = 2 }, selected with { Language = "fr" },
+            selected with { Source = key with { PackageSha256 = new string('0', 64) } } })
+            Reject(() => full.Require(Owner, new(changed, ReaderOperation.Image)));
+        full.Revoke();
+        Reject(() => full.Require(Owner, imageGrant));
+        var address = new Uri("https://pages.example.invalid/data/a/one.jpg");
+        var reply = new ReaderReply(address, 200, "image/jpeg", new byte[24]);
+        foreach (var bad in new[] { reply with { Status = 302 }, reply with { MediaType = "text/html" },
+            reply with { Destination = new Uri("https://other.invalid/data/a/one.jpg") },
+            reply with { Destination = new Uri(address, "two.jpg") }, reply with { Body = new byte[25] } })
+            await Deny(() => Task.FromResult(bad.Accept(address, "image/jpeg", 24)));
         int calls = 0;
         Task<IReadOnlyList<ReaderRelease>> Load(string fault) =>
             StockReaderPolicy.Feed(key, Work, Title(fault == "title" ? "suggestive" : "safe"), (uri, _) =>
