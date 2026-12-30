@@ -34,6 +34,12 @@ internal static class NativeExtensionEndpoints
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.BrowseAsync(request, context.RequestAborted, ownerId)), log))
             .WithMetadata(new RequestSizeLimitAttribute(4096));
+        group.MapPost("/episodes/revoke", (DestinationRevocation request, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context), () =>
+            {
+                store.RevokeDestination(request, ownerId);
+                return Task.FromResult<IResult>(Results.NoContent());
+            }, log)).WithMetadata(new RequestSizeLimitAttribute(4096));
         group.MapPost("/episodes", (EpisodeRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.EpisodeAsync(request, ownerId, context.RequestAborted)), log))
@@ -76,7 +82,7 @@ internal static class NativeExtensionEndpoints
         group.MapGet("/chapters", (string workId, string package, string sourceId, string remoteId,
             HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
             IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(
-                Results.Ok(store.Chapters(new(workId, package, sourceId, remoteId)))), log)
+                Results.Ok(store.Chapters(new(workId, package, sourceId, remoteId), ownerId))), log)
                 : Task.FromResult<IResult>(Results.Forbid()));
         group.MapPost("/chapters/refresh", (ChapterRefreshRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ProviderArtworkService artwork, LibraryStore library, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),

@@ -380,3 +380,17 @@ Run `python tests/extension_metadata_review.py PATH_TO_SERVER_EXECUTABLE` with a
 The x64 publication code holds the reviewed Windows directory without delete sharing and rejects final reparse points. It opens one exclusive, randomly named staging file relative to the handle with create-only and delete-on-close semantics. After flushing and checking the digest it repeats authorization, cancellation, path and directory identity checks. It links a single generated release filename relative to the same directory handle without replacing an existing entry. Closing the staging handle removes the temporary name. Failure to support these operations fails closed. No path-based fallback is permitted.
 
 Use the publication evidence runner with `--windows-intake` for a generated multi-buffer test. The signed intake and synthetic archive regressions also exercise this primitive on Windows. These checks cover stale identity, digest failure, revoked consent, cancellation, attempted destination movement, collision and final byte identity. They do not prove power-loss durability, network filesystem support or reviewed Import reconciliation. Production writes remain disabled until durable approval and recovery are integrated.
+
+### Revoke a saved episode destination offline
+
+In Library, open Source series, expand the linked work and open Chapters or Saved
+episodes. The owner can revoke a recorded destination approval beside the saved
+release, including after the source becomes unavailable. This reads the local
+chapter snapshot only when expanded. It does not check the folder, contact the
+provider, authorize a replacement, schedule a download or affect existing files.
+
+The server checks the authenticated owner and CSRF token. A single conditional
+delete checks the canonical work (including redirects), package, source, remote
+language key, release and exact decision. A stale tab cannot delete a newer
+decision. Reopen the saved list after a conflict. A new approval still requires
+the normal reader review. Archive publication and reviewed Import remain gated.

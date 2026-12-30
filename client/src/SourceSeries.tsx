@@ -139,7 +139,7 @@ export function SourceSeries({ work, preferred }: { work?: string; preferred?: P
 
 type Release = { id: string; revision: number; language: string; pages: number;
   number?: string; volume?: string; title?: string };
-type Snapshot = { refreshedAt?: string; currentPackage: boolean; canRefresh: boolean;
+type Snapshot = { destinationDecisions?: Record<string, string>; refreshedAt?: string; currentPackage: boolean; canRefresh: boolean;
   feed: { partial: boolean; releases: Release[] } };
 
 type Target = { id: string; label: string; volume: string; edition: string; local: boolean };
@@ -182,6 +182,20 @@ function Chapters({ link }: { link: SavedLink }) {
   }
 
   const [saveCover, setSaveCover] = useState<boolean>();
+  async function revoke(releaseId: string) {
+    const decision = snapshot?.destinationDecisions?.[releaseId];
+    if (!decision) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await csrfFetch('/api/extensions/episodes/revoke', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link: key, releaseId, decision }) });
+      if (!response.ok) throw new Error();
+      await load(false);
+    } catch {
+      setError('Could not confirm revocation. Reopen the saved list to check the current approval.');
+    } finally { setBusy(false); }
+  }
   async function load(refresh: boolean) {
     setBusy(true);
     setError('');
@@ -225,6 +239,11 @@ function Chapters({ link }: { link: SavedLink }) {
             {r.volume && 'Vol. ' + r.volume + ' / '}{r.number ? 'Ch. ' + r.number : 'Unnumbered'}
             {r.title && ' - ' + r.title} ({r.language}, {r.pages} pages)
             <small className="block text-muted">{r.id} &middot; revision {r.revision}</small>
+            {snapshot.destinationDecisions?.[r.id] && <div className="flex flex-wrap items-center gap-2">
+              <span>Destination approval recorded. No download scheduled.</span>
+              <Button variant="secondary" disabled={busy}
+                onClick={() => void revoke(r.id)}>Revoke destination approval</Button>
+            </div>}
             {review && review.targets.length > 0 && <div className="grid min-w-0 gap-2 py-1">
               {review.targets.filter(t => t.id === review.matches[r.id]).map(t =>
                 <strong key={t.id}>{describe(t)}</strong>)}
