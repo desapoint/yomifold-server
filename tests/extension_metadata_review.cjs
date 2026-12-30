@@ -1,6 +1,21 @@
 // Authenticated, disposable Library with the generated Synthetic Series canonical work.
 const assert = require('node:assert/strict');
 async function verify(page, url) {
+  // Exercise the real owner endpoint before intercepting valid selections for the UI.
+  const rejected = await page.evaluate(async () => {
+    const { token } = await (await fetch('/api/csrf')).json();
+    const statuses = [];
+    for (const header of [{}, { 'X-CSRF-Token': token }]) {
+      const response = await fetch('/api/extensions/metadata', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...header }, body: '{}' });
+      statuses.push(response.status);
+    }
+    const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': token };
+    statuses.push((await fetch('/api/extensions/settings', { method: 'POST', headers, body: '{"enabled":true}' })).status);
+    statuses.push((await fetch('/api/extensions/metadata', { method: 'POST', headers, body: '{}' })).status);
+    return statuses;
+  });
+  assert.deepEqual(rejected, [400, 403, 204, 409]);
   const calls = [];
   let reviewing = false, updates = 0;
   const sources = ['all', 'en', 'fr'].map((language, index) => ({
@@ -45,6 +60,7 @@ async function verify(page, url) {
     await page.locator('a[href^="/series/"]').filter({hasText: 'Synthetic Series'}).first().click();
     await button('Find metadata').click();
     const before = calls.length;
+    assert.equal(before, width === 390 ? 0 : 4);
     await pick('Metadata provider', 'Synthetic (extension)');
     assert.equal(calls.length, before);
     for (const [language, index] of [['All languages', 0], ['English', 1], ['French', 2]]) {
@@ -55,6 +71,7 @@ async function verify(page, url) {
       assert.equal(calls.at(-1).mode, 'search');
     }
     assert.equal(calls.length, before + 3);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await button('Review link').click();
     await page.getByText('Link Synthetic title to Synthetic Series?', {exact:true}).waitFor();
     assert.equal(links, width === 390 ? 0 : 1);
@@ -67,6 +84,7 @@ async function verify(page, url) {
     await button('Review linked metadata').click();
     await button('Apply selected fields').waitFor();
     assert(await button('Apply selected fields').isDisabled());
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.getByRole('checkbox', { name: /Status.*Synthetic/ }).press('Space');
     await button('Apply selected fields').click();
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
@@ -86,6 +104,8 @@ async function run() {
   try {
     const page = await browser.newPage();
     await page.route('**/*', route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
+    const guest = await page.request.post(url + '/api/extensions/metadata', { data: {}, maxRedirects: 0 });
+    assert.equal(guest.status(), 401);
     await page.goto(url + '/tools/extensions');
     await page.locator('#password').fill(process.env.MANGA_ORGANIZER_BOOTSTRAP_PASSWORD);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();

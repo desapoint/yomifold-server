@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
         url = f"http://127.0.0.1:{probe.getsockname()[1]}"
     env = dict(os.environ, MANGA_ORGANIZER_DATA_DIR=tmp, ASPNETCORE_URLS=url,
                MANGA_ORGANIZER_BOOTSTRAP_PASSWORD=secrets.token_hex(20))
+    env.pop("YOMIFOLD_NATIVE_REPOSITORIES_ENABLED", None)
     subprocess.run([app, "--migrate"], env=env, check=True, stdout=subprocess.DEVNULL)
     db = sqlite3.connect(Path(tmp) / "organizer.sqlite")
     try:
