@@ -56,6 +56,14 @@ internal sealed partial class NativeExtensionStore
     // Deliberately distinct from linked OpenPages. Reading grants never authorize Import.
     private sealed record StockPages(ReaderConsent Consent, byte[][] Images);
 
+    internal async Task<DirectResponse> OpenGrantedReader(Guid owner, ReaderBridge bridge, InstalledSourceWorker worker,
+        ReaderTransport images, CancellationToken token)
+    {
+        RequireEnabled();
+        var report = await worker.RunGrantedReader(owner, bridge, token);
+        return await OpenStockSession(owner, bridge, report, images, token);
+    }
+
     internal async Task<DirectResponse> OpenStockSession(Guid owner, ReaderBridge bridge, string report,
         ReaderTransport transport, CancellationToken token)
     {
@@ -71,11 +79,12 @@ internal sealed partial class NativeExtensionStore
             bridge.Consent.Require(owner, grant);
             if (report.Length > 16352) throw new InvalidDataException();
             var fields = report.Split('\t');
-            if (fields.Length != release.Pages + 5 || fields[0] != "\u0001\u0002\u0003R1" ||
+            if (fields.Length != release.Pages + 6 || fields[0] != "\u0001\u0002\u0003R2" ||
                 fields[1] != release.Language || fields[2] != $"/manga/{release.Work:D}" ||
-                fields[3] != $"/chapter/{release.Chapter:D}" || fields[^1] != "factory=62")
+                fields[3] != $"/chapter/{release.Chapter:D}" ||
+                fields[4] != release.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) || fields[^1] != "factory=62")
                 throw new InvalidDataException();
-            var paths = fields[4..^1];
+            var paths = fields[5..^1];
             var images = new byte[release.Pages][];
             var sizes = new DirectSize[release.Pages];
             int remaining = ReviewedPageTransfer.ChapterLimit;
@@ -108,5 +117,36 @@ internal sealed partial class NativeExtensionStore
             return new(null, session, sizes);
         }
         finally { directSlot.Release(); }
+    }
+}
+
+internal sealed partial class InstalledSourceWorker
+{
+    internal async Task<string> RunGrantedReader(Guid owner, ReaderBridge bridge, CancellationToken token)
+    {
+        var release = bridge.Release;
+        var grant = new ReaderPermission(release, ReaderOperation.Image);
+        bridge.Consent.Require(owner, grant);
+        if (FactoryLanguage(release.Source) != release.Language || !SupportedUser() ||
+            !PrivateApkTool.Available || !File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryReader.class")) ||
+            !File.Exists(Path.Combine(PrivateApkTool.Root, "api", "fixture", "BrokerReader.class")) ||
+            File.Exists(Path.Combine(PrivateApkTool.Root, "FactoryProbe.class")) ||
+            !await Active.WaitAsync(0, token)) throw new InvalidOperationException();
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(30));
+            var source = release.Source;
+            using var frame = await VerifiedInput(source, 118194, "106009", "1.6.9", deadline.Token);
+            frame.Write(bridge.Command(owner));
+            frame.Position = 0;
+            _ = artifact(source);
+            var report = await Launch(frame, deadline.Token, "FactoryReader", "read", source.SourceId);
+            deadline.Token.ThrowIfCancellationRequested();
+            _ = artifact(source);
+            bridge.Consent.Require(owner, grant);
+            return report;
+        }
+        finally { Active.Release(); }
     }
 }

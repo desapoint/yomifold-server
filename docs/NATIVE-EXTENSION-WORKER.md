@@ -944,3 +944,20 @@ owner review and approved image origins have been qualified.
 * Web reader transfer does not provide Android chapter selection. Offer
   Download to server alongside device download using stable source, work
   and release identity, reviewed Import, deduplication, cancel and retry.
+
+### Packaged reader command
+
+Keep search and reading separate. The host verifies the installed signed
+revision and current release permissions, then supplies a bounded packet
+containing the selected source, work, release revision, ordered chapter
+identities and three validated replies. The worker checks the packet digest,
+selected identity and APK ordering before returning relative page paths.
+The digest detects corruption and does not confer authority. No development
+probe, network grant or automatic owner approval belongs in the package.
+
+POST /api/extensions/direct/approval requires owner authentication, CSRF,
+an unexpired offer and an exact release echo. Explicit feed, manifest and
+image approval consumes the offer once. Revocation invalidates the cached
+session. Only the offline qualification supplies an offer. Live admission
+requires a qualified provider profile, authorized image origin and review
+UI. No caller can provide a transport, APK path or command via this route.

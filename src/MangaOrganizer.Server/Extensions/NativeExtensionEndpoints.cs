@@ -60,6 +60,10 @@ internal static class NativeExtensionEndpoints
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.EpisodeAsync(request, ownerId, context.RequestAborted)), log))
             .WithMetadata(new RequestSizeLimitAttribute(1024));
+        group.MapPost("/direct/approval", (ReaderDecision decision, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
+                async () => Results.Ok(await store.DecideReader(ownerId, decision, context.RequestAborted)), log))
+            .WithMetadata(new RequestSizeLimitAttribute(4096));
         group.MapPost("/direct", (DirectRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.DirectAsync(request, context.RequestAborted, ownerId)), log))

@@ -40,7 +40,15 @@ with tempfile.TemporaryDirectory(prefix="dispatch-") as tmp:
             body = dict(action="publish", confirmation="00000000-0000-0000-0000-000000000001")
             path = "/api/extensions/episodes/intake"
             client.request(path, (401, 403), method="POST", payload=body, csrf=True)
+            reader = "/api/extensions/direct/approval"
+            forged = dict(offer=body["confirmation"], action="approve", feed=True, manifest=True, images=True,
+                          release=dict(work=body["confirmation"], chapter=body["confirmation"], version=1,
+                                       language="en", pages=2, source=dict(package="unknown", signer="unknown",
+                                                                          sourceId="1", packageSha256="unknown")))
+            client.request(reader, (401, 403), method="POST", payload=forged, csrf=True)
             client.login(env["MANGA_ORGANIZER_BOOTSTRAP_PASSWORD"])
+            client.request(reader, 400, method="POST", payload=forged)
+            client.request(reader, 409, method="POST", payload=forged, csrf=True)
             client.request(path, 400, method="POST", payload=body)
             client.request(path, 409, method="POST", payload=body, csrf=True)
             with sqlite3.connect(data / "organizer.sqlite") as current:

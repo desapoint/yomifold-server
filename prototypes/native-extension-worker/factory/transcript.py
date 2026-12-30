@@ -120,6 +120,22 @@ def qualify(stage, java, env, apk, signer, digest):
             raise ValueError("Wrong factory signer accepted")
     body = frame(apk)
     reject_bad_pages(run, body)
+    source = "2499283573021220255"
+    for invalid in ([], ["reader", source], ["read", "0"], ["read", source, "extra"]):
+        result = run(["FactoryReader", *invalid], b"")
+        if not result.returncode or result.stdout or b"Unsupported reader request" not in result.stderr:
+            raise ValueError("Invalid reader command accepted")
+    chapter = bytes.fromhex("22222222222242228222222222222222")
+    header = struct.pack(">BQ16s16sIBB", 1, int(source), b"w" * 16, chapter, 1, 2, 1) + chapter
+    extra = header + frame(b"{}") * 3 + b"x"
+    trailing = struct.pack(">I", len(extra)) + hashlib.sha256(extra).digest() + extra
+    for invalid, reason in ((trailing, b"Trailing reader data"),
+                            (struct.pack(">I", 16353), b"Reader length"),
+                            (struct.pack(">I", 80) + bytes(112), b"Reader integrity"),
+                            (struct.pack(">I", 80) + hashlib.sha256(bytes(80)).digest() + bytes(80), b"Reader source")):
+        result = run(["FactoryReader", "read", source], body + invalid)
+        if not result.returncode or result.stdout or reason not in result.stderr:
+            raise ValueError("Reader packet denial missing", result.stderr[-300:])
     reader = replies("en", "reader")
     for invalid in (replies("fr", "reader"), reader + b"x",
                     reader.replace(b'["one.jpg", "two.jpg"]', b'["two.jpg", "one.jpg"]'),

@@ -266,7 +266,12 @@ internal static class SourceWorkerSmoke
             var report = await run(input, ["FactoryProbe", "reader", source]);
             if (report != expected)
                 throw new InvalidDataException("Reader identity or ordering failed");
-            await ReaderPolicySmoke.VerifyReport(bridge, report);
+            var packet = bridge.Command(ReaderPolicySmoke.Owner);
+            var command = new byte[4 + apk.Length + packet.Length];
+            frame.AsSpan(0, 4 + apk.Length).CopyTo(command);
+            packet.CopyTo(command, 4 + apk.Length);
+            var packaged = await run(command, ["FactoryReader", "read", source]);
+            await ReaderPolicySmoke.VerifyReport(bridge, packaged);
             await ReaderPolicySmoke.BridgeControls(source, data, report);
         }
         Console.WriteLine("Signed stock factory passed offline Popular, Latest, search and sorted page checks.");

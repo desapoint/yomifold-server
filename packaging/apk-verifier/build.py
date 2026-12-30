@@ -14,7 +14,7 @@ cli.add_argument("out", type=Path)
 cli.add_argument("--worker", action="store_true")
 cli.add_argument("--qualify-factory", action="store_true", help="Test-only, never publish this stage")
 cli.add_argument("--broker-search", "--qualify-search", dest="qualify_search", action="store_true",
-                 help="Include only broker search classes and matching sources alongside the worker")
+                 help="Include broker search and reader classes and matching sources alongside the worker")
 args = cli.parse_args()
 if args.qualify_search and (not args.worker or args.qualify_factory):
     cli.error("Search candidate requires worker without offline factory")
@@ -68,8 +68,8 @@ if args.worker:
         import os
         from worker_stage import WORK
         factory = WORK / "factory"
-        loader = ["FactoryLoader.java", "FactorySearch.java"]
-        api = ["BrokerSearch.java"]
+        loader = ["FactoryLoader.java", "FactorySearch.java", "FactoryReader.java"]
+        api = ["BrokerSearch.java", "BrokerReader.java"]
         if args.qualify_factory:
             loader.append("FactoryProbe.java")
             api.append("FactoryCheck.java")
