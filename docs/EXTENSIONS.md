@@ -429,3 +429,25 @@ delete checks the canonical work (including redirects), package, source, remote
 language key, release and exact decision. A stale tab cannot delete a newer
 decision. Reopen the saved list after a conflict. A new approval still requires
 the normal reader review. Archive publication and reviewed Import remain gated.
+
+### Saved transfer reviews
+
+In Library → Source series, expand a linked series and open its saved chapters.
+After approving an Import destination in the linked reader and matching the
+saved episode to a missing canonical chapter, use **Review transfer**. Check
+the episode, language, chapter, edition, filename and approved folder, then
+choose **Save for transfer review**. The queue filter finds these series
+after a restart. It reads local metadata even if the provider is offline.
+
+Only the owner can inspect, save or remove a review. Each confirmation binds
+the saved package revision, signer, source, language, release layout, chapter
+mapping and destination decision. The queue holds up to 100 reviews per owner.
+A repeated confirmation reuses the same ticket. Removing a ticket keeps the
+destination approval. Revoking or replacing that approval removes the ticket.
+Changes to a match require a fresh review. An existing archive intent blocks
+a new review for that release.
+
+This queue schedules owner review only. It neither performs nor authorizes
+a future unattended transfer. No page fetching, folder probes or file writes
+run on startup. Final transfer consent, qualified page acquisition, fresh
+directory checks and reviewed file placement remain separate requirements.

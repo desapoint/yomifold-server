@@ -34,6 +34,10 @@ internal static class NativeExtensionEndpoints
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.BrowseAsync(request, context.RequestAborted, ownerId)), log))
             .WithMetadata(new RequestSizeLimitAttribute(4096));
+        group.MapPost("/episodes/review", (TransferReviewRequest request, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context), () =>
+                Task.FromResult<IResult>(Results.Ok(store.TransferReview(request, ownerId, context.RequestAborted))), log))
+            .WithMetadata(new RequestSizeLimitAttribute(4096));
         group.MapPost("/episodes/revoke", (DestinationRevocation request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context), () =>
             {
@@ -92,8 +96,8 @@ internal static class NativeExtensionEndpoints
         group.MapGet("/sources", (HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
             IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(Results.Ok(store.BrowseSources())), log)
                 : Task.FromResult<IResult>(Results.Forbid()));
-        group.MapGet("/series", (int? page, string? query, string? work, HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
-            IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(Results.Ok(store.SourceSeries(page ?? 1, query, work))), log)
+        group.MapGet("/series", (int? page, string? query, string? work, bool? queued, HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
+            IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(Results.Ok(store.SourceSeries(page ?? 1, query, work, queued == true ? ownerId : null))), log)
                 : Task.FromResult<IResult>(Results.Forbid()));
         group.MapPost("/series", (AddSeriesRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ProviderArtworkService artwork, LibraryStore library, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),

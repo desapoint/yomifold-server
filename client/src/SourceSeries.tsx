@@ -60,6 +60,7 @@ function ReviewIdentity({ link }: { link: SavedLink }) {
 }
 
 export function SourceSeries({ work, preferred }: { work?: string; preferred?: Pick<SavedLink, 'package' | 'sourceId' | 'remoteId'> }) {
+  const [queued, setQueued] = useState(false);
   const [manual, choose] = useState<number>();
   const [snapshotVersion, refreshSaved] = useState(0);
   const [page, setPage] = useState(1);
@@ -70,7 +71,7 @@ export function SourceSeries({ work, preferred }: { work?: string; preferred?: P
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch('/api/extensions/series?' + new URLSearchParams({ page: String(page), query, ...(work ? { work } : {}) }),
+        const response = await fetch('/api/extensions/series?' + new URLSearchParams({ page: String(page), query, ...(work ? { work } : queued ? { queued: "true" } : {}) }),
           { signal: controller.signal, cache: 'no-store' });
         if (!response.ok) throw new Error();
         const data: SavedPage = await response.json();
@@ -80,7 +81,7 @@ export function SourceSeries({ work, preferred }: { work?: string; preferred?: P
       }
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, page, work]);
+  }, [query, page, work, queued]);
   const chosen = manual ?? (preferred && result ? result.items.findIndex(item =>
     item.workId === work && item.package === preferred.package && item.sourceId === preferred.sourceId &&
     item.remoteId === preferred.remoteId) : 0);
@@ -95,10 +96,15 @@ export function SourceSeries({ work, preferred }: { work?: string; preferred?: P
     {!work && result?.status && <span className="text-sm text-muted">{result.status}</span>}
     {!work && result?.summary && <p className="m-0 whitespace-pre-line wrap-anywhere">{result.summary}</p>}
     {!work && <p className="m-0 text-sm text-muted">Saved source links. Local files remain in their library folders.</p>}
+    {!work && <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" checked={queued} onChange={event => {
+        setResult(undefined); setQueued(event.target.checked); changePage(1);
+      }} />Only series in the transfer review queue
+    </label>}
     {!work && <input type="search" aria-label="Find saved source series" placeholder="Search saved titles"
       maxLength={256} value={query} onChange={e => { setQuery(e.target.value); changePage(1); }} />}
     {error ? <p role="alert">{error}</p> : !result ? <p role="status">Loading saved links.</p> : <>
-      {!result.items.length && <span>{query ? 'No matches.' : 'No linked series yet.'}</span>}
+      {!result.items.length && <span>{query ? 'No matches.' : queued ? 'No saved transfer reviews.' : 'No linked series yet.'}</span>}
       {work && selected && <>
         <label className="grid gap-1 text-sm">Chapter source
           <select className="min-w-0 max-w-full" value={chosen} onChange={e => choose(Number(e.target.value))}>
@@ -139,7 +145,7 @@ export function SourceSeries({ work, preferred }: { work?: string; preferred?: P
 
 type Release = { id: string; revision: number; language: string; pages: number;
   number?: string; volume?: string; title?: string };
-type Snapshot = { destinationDecisions?: Record<string, string>; refreshedAt?: string; currentPackage: boolean; canRefresh: boolean;
+type Snapshot = { transferReviews?: Record<string, string>; destinationDecisions?: Record<string, string>; refreshedAt?: string; currentPackage: boolean; canRefresh: boolean;
   feed: { partial: boolean; releases: Release[] } };
 
 type Target = { id: string; label: string; volume: string; edition: string; local: boolean };
@@ -151,6 +157,8 @@ function describe(t: Target) {
 
 function Chapters({ link }: { link: SavedLink }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [plan, setPlan] = useState<{ releaseId: string; folder: string; fileName: string;
+    target: Target; fingerprint: string; stale: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [review, setReview] = useState<Review>();
@@ -196,7 +204,26 @@ function Chapters({ link }: { link: SavedLink }) {
       setError('Could not confirm revocation. Reopen the saved list to check the current approval.');
     } finally { setBusy(false); }
   }
+  async function transferReview(releaseId: string, action: 'inspect' | 'queue' | 'cancel') {
+    const decision = snapshot?.destinationDecisions?.[releaseId];
+    if (!decision) return;
+    const expected = action === 'cancel' ? snapshot?.transferReviews?.[releaseId] : plan?.fingerprint;
+    setBusy(true);
+    setPlan(undefined);
+    setError('');
+    try {
+      const response = await csrfFetch('/api/extensions/episodes/review', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ link: key, releaseId, decision, action, expected }) });
+      if (!response.ok) throw new Error();
+      if (action === 'inspect') setPlan({ ...await response.json(), releaseId });
+      else await load(false);
+    } catch {
+      setError('Could not verify this review. Check the destination and match the episode to a missing chapter, then reopen the list.');
+    } finally { setBusy(false); }
+  }
   async function load(refresh: boolean) {
+    setPlan(undefined);
     setBusy(true);
     setError('');
     setReview(undefined); setEditing('');
@@ -240,7 +267,23 @@ function Chapters({ link }: { link: SavedLink }) {
             {r.title && ' - ' + r.title} ({r.language}, {r.pages} pages)
             <small className="block text-muted">{r.id} &middot; revision {r.revision}</small>
             {snapshot.destinationDecisions?.[r.id] && <div className="flex flex-wrap items-center gap-2">
-              <span>Destination approval recorded. No download scheduled.</span>
+              <span>{snapshot.transferReviews?.[r.id] ? 'Saved for transfer review.' : 'Destination approval recorded.'} No download scheduled.</span>
+              <Button variant="secondary" disabled={busy} onClick={() => void transferReview(r.id, 'inspect')}>
+                Review transfer
+              </Button>
+              {snapshot.transferReviews?.[r.id] && <Button variant="secondary" disabled={busy}
+                onClick={() => void transferReview(r.id, 'cancel')}>Remove from review queue</Button>}
+              {plan?.releaseId === r.id && <div className="grid w-full gap-2 rounded border border-line p-3">
+                <strong>{link.title} · {[plan.target.edition, plan.target.volume && 'Vol. ' + plan.target.volume,
+                  'Ch. ' + plan.target.label].filter(Boolean).join(' / ')}</strong>
+                <span>Approved Import folder: {plan.folder}</span>
+                <span>Archive: {plan.fileName}</span>
+                <span>Saving this review does not authorize a download. Final placement needs separate confirmation.</span>
+                {plan.stale ? <span role="alert">The chapter changed. Remove the saved review and review again.</span>
+                  : !snapshot.transferReviews?.[r.id] && <Button disabled={busy}
+                    onClick={() => void transferReview(r.id, 'queue')}>Save for transfer review</Button>}
+                <Button variant="secondary" disabled={busy} onClick={() => setPlan(undefined)}>Close review</Button>
+              </div>}
               <Button variant="secondary" disabled={busy}
                 onClick={() => void revoke(r.id)}>Revoke destination approval</Button>
             </div>}

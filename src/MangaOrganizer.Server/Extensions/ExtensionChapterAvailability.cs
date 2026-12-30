@@ -5,7 +5,8 @@ namespace MangaOrganizer.Server;
 internal sealed record ChapterRefreshRequest(string WorkId, string Package, string SourceId, string RemoteId, bool? SaveSourceCover = null);
 internal sealed record ChapterLink(string WorkId, string Package, string SourceId, string RemoteId);
 internal sealed record ChapterSnapshot(string? RefreshedAt, bool CurrentPackage, bool CanRefresh, SourceFeed Feed,
-    Dictionary<string, string>? DestinationDecisions = null);
+    Dictionary<string, string>? DestinationDecisions = null,
+    Dictionary<string, string>? TransferReviews = null);
 internal sealed record DestinationRevocation(ChapterLink Link, string ReleaseId, string Decision);
 
 internal sealed partial class NativeExtensionStore
@@ -69,12 +70,25 @@ internal sealed partial class NativeExtensionStore
         if (owner == Guid.Empty || snapshot.Feed.Releases.Length == 0) return snapshot;
         using var db = Open();
         using var cmd = Command(db, null,
-            "SELECT release_id, decision_id FROM extension_episode_destination WHERE " + DestinationScope,
+            """
+            SELECT release_id, decision_id,
+                (SELECT ticket FROM extension_transfer_review q
+                 WHERE q.decision_id=extension_episode_destination.decision_id AND q.owner_id=$owner)
+            FROM extension_episode_destination WHERE
+            """ + " " + DestinationScope,
             ("$owner",owner), ("$pkg",key.Package), ("$src",key.SourceId), ("$remote",key.RemoteId), ("$work",key.WorkId));
         using var row = cmd.ExecuteReader();
         var decisions = new Dictionary<string, string>();
-        while (row.Read()) decisions.Add(row.GetString(0),row.GetString(1));
-        return decisions.Count == 0 ? snapshot : snapshot with { DestinationDecisions = decisions };
+        var tickets = new Dictionary<string, string>();
+        while (row.Read())
+        {
+            decisions.Add(row.GetString(0),row.GetString(1));
+            if (!row.IsDBNull(2)) tickets.Add(row.GetString(0),row.GetString(2));
+        }
+        return decisions.Count == 0 ? snapshot : snapshot with
+        {
+            DestinationDecisions = decisions, TransferReviews = tickets.Count == 0 ? null : tickets
+        };
     }
 
     // One conditional delete. Revocation cannot grant access or publish a file.
