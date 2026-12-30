@@ -2,6 +2,8 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record ArchiveImportReview(string FileId, string ContentId, ChapterTarget Chapter);
+
 internal sealed partial class NativeExtensionStore
 {
     internal void RecordIntent(Guid owner, string folder, ArchiveReceipt receipt, CancellationToken token)
@@ -23,8 +25,17 @@ internal sealed partial class NativeExtensionStore
         return saved;
     }
 
+    // An explicit, reviewed draft only. Never infer a canonical chapter from the file name.
+    internal void StageReviewedArchive(Guid owner, string folder, Guid decision, TransferKey key,
+        ArchiveImportReview review, CancellationToken token)
+    {
+        var verified = RecoverIntent(owner, folder, decision, key, token);
+        Journal(owner, folder, decision, key, null, token, review, verified);
+    }
+
     private ArchiveReceipt Journal(Guid owner, string folder, Guid decision, TransferKey key,
-        ArchiveReceipt? pending, CancellationToken token)
+        ArchiveReceipt? pending, CancellationToken token,
+        ArchiveImportReview? review = null, ArchiveReceipt? verified = null)
     {
         token.ThrowIfCancellationRequested();
         if (owner == Guid.Empty || decision == Guid.Empty || !Path.IsPathFullyQualified(folder) ||
@@ -38,7 +49,7 @@ internal sealed partial class NativeExtensionStore
             sync.ExecuteNonQuery();
         }
         // No filesystem or network work under the writer lock.
-        using var tx = db.BeginTransaction(deferred: pending == null);
+        using var tx = db.BeginTransaction(deferred: pending == null && review == null);
         CheckTransfer(db, tx, grant);
         using var scope = Command(db, tx, """
             SELECT d.root_id,d.path_digest FROM extension_episode_destination d
@@ -81,6 +92,30 @@ internal sealed partial class NativeExtensionStore
             saved.Grant != grant || saved.DirectoryId != identity || saved.Decision != decision ||
             (pending != null && saved != pending)) throw ReviewChanged();
         token.ThrowIfCancellationRequested();
+        if (review != null)
+        {
+            if (verified != saved || review.Chapter.Id != key.ChapterId || review.Chapter.Local ||
+                string.IsNullOrWhiteSpace(review.Chapter.Label) ||
+                !LibraryStore.LinkedChapterTargets(tx, link.WorkId, owner).Contains(review.Chapter))
+                throw ReviewChanged();
+            using var file = Command(db, tx, """
+                SELECT 1 FROM library_file f JOIN library_content c ON c.id=f.content_id
+                WHERE f.id=$file AND f.content_id=$content AND f.root_id=$root AND f.relative_path=$path
+                    AND f.size=$size AND c.sha256=$sha
+                """, ("$file",review.FileId), ("$content",review.ContentId), ("$root",root),
+                ("$path",$"episode-{Guid.ParseExact(key.ReleaseId, "D"):D}.cbz"),
+                ("$size",saved.Length), ("$sha",Convert.FromHexString(saved.Digest)));
+            if (file.ExecuteScalar() == null) throw ReviewChanged();
+            var chapter = JsonSerializer.Serialize(review.Chapter);
+            using var claim = Command(db, tx, """
+                UPDATE extension_archive_intent SET staged_file=$file, staged_content=$content, staged_chapter=$chapter
+                WHERE decision_id=$decision AND owner_id=$owner AND staged_file IS NULL
+                """, ("$decision",decision.ToString("D")), ("$owner",owner), ("$file",review.FileId),
+                ("$content",review.ContentId), ("$chapter",chapter));
+            if (claim.ExecuteNonQuery() != 1 ||
+                !LibraryStore.StageArchiveCoverage(tx, root, review)) throw ReviewChanged();
+            token.ThrowIfCancellationRequested();
+        }
         tx.Commit();
         return saved;
     }

@@ -173,7 +173,40 @@ internal static class ReviewedTransferSmoke
             }
             if (store.RecoverIntent(owner,incoming,receipt.Decision,key,default) != receipt)
                 throw new InvalidDataException();
-            Console.WriteLine("Durable receipt and owner, conflict, destination and scanner checks passed.");
+            using (var scan = ServerStore.CreateConnection(data))
+            {
+                scan.Open();
+                using var tx = scan.BeginTransaction(deferred: true);
+                var target = LibraryStore.LinkedChapterTargets(tx, key.Link.WorkId, owner).Single(t => t.Id == key.ChapterId);
+                using var query = scan.CreateCommand();
+                query.Transaction = tx;
+                query.CommandText = "SELECT id,content_id FROM library_file WHERE root_id=$root";
+                query.Parameters.AddWithValue("$root",intake.Id);
+                using var row = query.ExecuteReader();
+                if (!row.Read()) throw new InvalidDataException();
+                var review = new ArchiveImportReview(row.GetString(0),row.GetString(1),target);
+                row.Close();
+                tx.Commit();
+                void Stage(ArchiveImportReview choice) =>
+                    store.StageReviewedArchive(owner,incoming,receipt.Decision,key,choice,default);
+                Denied(() => Stage(review with { ContentId = "changed" }));
+                Denied(() => Stage(review with { Chapter = target with { Label = "changed" } }));
+                query.Transaction = null;
+                query.Parameters.Clear();
+                query.Parameters.AddWithValue("$file",review.FileId);
+                query.Parameters.AddWithValue("$content",review.ContentId);
+                query.CommandText = "INSERT INTO import_file_coverage VALUES ($file,$content,'manual','[]',0)";
+                query.ExecuteNonQuery();
+                Denied(() => Stage(review));
+                query.CommandText = "DELETE FROM import_file_coverage WHERE file_id=$file AND volume='manual'";
+                if (query.ExecuteNonQuery() != 1) throw new InvalidDataException();
+                Stage(review);
+                Denied(() => Stage(review));
+                query.CommandText = "SELECT chapters FROM import_file_coverage WHERE file_id=$file AND content_id=$content";
+                if (JsonSerializer.Deserialize<SeriesChapter[]>((string)query.ExecuteScalar()!)!.Single().CanonicalId != target.Id)
+                    throw new InvalidDataException();
+            }
+            Console.WriteLine("Durable receipt and transactional Import draft, rollback and replay passed.");
             // Simulate a reviewed handoff in this disposable fixture only.
             var file = Path.Combine(folder, "Generated Ch. 1.cbz");
             File.Move(staged, file, overwrite: false);

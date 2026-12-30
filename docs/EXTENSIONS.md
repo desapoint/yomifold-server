@@ -397,9 +397,18 @@ but leaves evidence intact. A subsequent decision cannot silently replace
 a prior intent for the same owner and release. The journal is separate from
 ordinary Library reads. Generated fixtures seed consent, reload the record
 and verify scanner readback. The real episode transfer gate stays closed.
-Resolving abandoned intents, restart scheduling and a transactional reviewed
-Import handoff with fresh file and approval checks are still required.
-No transfer endpoint or automatic move is enabled here.
+After scanner refresh, the internal handoff requires explicit review of the
+file ID, content ID and exact canonical chapter, including edition and volume.
+Recovery verifies the file outside the write transaction. Inside it, the
+server checks the approval again, checks the scanner row and content digest,
+rejects local coverage and stores the journal claim and ordinary Import
+chapter draft together. A manual draft wins. A conflict rolls back both
+changes, and replay cannot recreate a cleared draft.
+
+This only stages chapter coverage. Resolving abandoned intents, restart
+scheduling, the owner-facing review, canonical series confirmation and
+fresh authorization at final file placement remain required. No transfer
+endpoint or automatic move is enabled here.
 
 ### Windows pinned publication qualification
 
