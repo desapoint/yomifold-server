@@ -1,11 +1,11 @@
-"""Verify the search-only release profile in addition to the complete digest manifest."""
+"""Verify the broker-only release profile in addition to the complete digest manifest."""
 from pathlib import Path
 import sys
 import zipfile
 
 HERE = Path(__file__).resolve().parent
 FACTORY = HERE.parents[1] / "prototypes/native-extension-worker/factory"
-CLASSES = {"FactoryLoader.class", "FactorySearch.class", "api/fixture/BrokerSearch.class"}
+CLASSES = {"FactoryReader.class", "api/fixture/BrokerReader.class", "FactoryLoader.class", "FactorySearch.class", "api/fixture/BrokerSearch.class"}
 
 
 def check(root):
@@ -13,7 +13,7 @@ def check(root):
     if (legal / "NOTICE.txt").read_bytes() != (HERE / "WORKER-NOTICE.txt").read_bytes():
         raise ValueError("Worker notice mismatch")
     entries = {p.relative_to(root).as_posix() for p in root.rglob("*.class")
-               if p.name.startswith(("Factory", "BrokerSearch"))}
+               if p.name.startswith(("Factory", "BrokerSearch", "BrokerReader"))}
     if entries != CLASSES:
         raise ValueError(f"Unexpected factory inventory: {sorted(entries ^ CLASSES)}")
     with zipfile.ZipFile(legal / "sources.zip") as kit:

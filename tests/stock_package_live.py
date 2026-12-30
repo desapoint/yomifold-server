@@ -25,7 +25,7 @@ def verify_search_package(root):
     stage = root / "apk-verifier"
     sources = Path(__file__).resolve().parents[1] / "prototypes/native-extension-worker/factory"
     with zipfile.ZipFile(stage / "worker-legal/sources.zip") as kit:
-        for name in ("FactoryLoader", "FactorySearch", "BrokerSearch"):
+        for name in ("FactoryLoader", "FactorySearch", "BrokerSearch", "FactoryReader", "BrokerReader"):
             entry = f"factory/{name}.java"
             assert kit.namelist().count(entry) == 1
             assert kit.read(entry) == (sources / f"{name}.java").read_bytes()
@@ -33,6 +33,8 @@ def verify_search_package(root):
             assert f"factory/{name}.java" not in kit.namelist()
             assert not list(stage.rglob(f"{name}*.class"))
     assert (stage / "FactoryLoader.class").is_file()
+    assert (stage / "FactoryReader.class").is_file()
+    assert (stage / "api/fixture/BrokerReader.class").is_file()
     assert (stage / "FactorySearch.class").is_file()
     assert (stage / "api/fixture/BrokerSearch.class").is_file()
     assembly = (root / "MangaOrganizer.Server.dll").read_bytes()

@@ -8,7 +8,8 @@ internal static class ReaderPolicySmoke
     static DiscoverySource Key(string source) =>
         new(MangaDexDiscovery.Package, MangaDexDiscovery.Signer, source, MangaDexDiscovery.Stock169);
 
-    internal static async Task<ReaderBridge> Transcript(string source, byte[] frames, Action<ReaderPermission>? check = null)
+    internal static async Task<ReaderBridge> Transcript(string source, byte[] frames, Action<ReaderPermission>? check = null,
+        ReaderConsent? approved = null, CancellationToken token = default)
     {
         using var input = new MemoryStream(frames);
         byte[] Read()
@@ -30,7 +31,7 @@ internal static class ReaderPolicySmoke
         {
             new(release, ReaderOperation.Feed), new(release, ReaderOperation.Manifest), new(release, ReaderOperation.Image)
         };
-        var consent = new ReaderConsent(Owner, release, grants, permission =>
+        var consent = approved ?? new ReaderConsent(Owner, release, grants, permission =>
         {
             if (!grants.Contains(permission)) throw new InvalidDataException();
             check?.Invoke(permission);
@@ -46,12 +47,12 @@ internal static class ReaderPolicySmoke
                 if (count != 2 || uri.AbsoluteUri != $"https://api.mangadex.org/at-home/server/{selected:D}")
                     throw new InvalidDataException();
                 return Task.FromResult(new ReaderReply(uri, 200, type, Read()));
-            }, default);
+            }, token);
         if (input.Position != input.Length) throw new InvalidDataException();
         return layout;
     }
 
-    internal static async Task VerifyReport(ReaderBridge layout, string report)
+    internal static async Task VerifyReport(ReaderBridge layout, string? report, string? installed = null, byte[]? frames = null)
     {
         var directory = Directory.CreateTempSubdirectory("reader-session-");
         try
@@ -73,7 +74,33 @@ internal static class ReaderPolicySmoke
                 expected.Add(jpeg.ToArray());
                 return Task.FromResult(new ReaderReply(uri, 200, type, jpeg.ToArray()));
             }
-            var opened = await store.OpenStockSession(Owner, layout, report, Fetch, default);
+            ReaderDecision? approval = null;
+            DirectResponse opened;
+            if (installed == null)
+                opened = await store.OpenStockSession(Owner, layout, report ?? throw new InvalidDataException(), Fetch, default);
+            else
+            {
+                var worker = new InstalledSourceWorker(new NativeExtensionTransport(builder.Configuration, builder.Environment),
+                    key => key == layout.Release.Source ? installed : throw new InvalidDataException());
+                var offer = store.OfferReader(Owner, layout.Release, p =>
+                {
+                    if (p.Release != layout.Release) throw new InvalidDataException();
+                }, (consent, ct) => Transcript(layout.Release.Source.SourceId, frames!, approved: consent, token: ct), worker, Fetch);
+                approval = new ReaderDecision(offer, layout.Release, "approve", true, true, true);
+                async Task RejectDecision(Guid owner, ReaderDecision request)
+                {
+                    try { await store.DecideReader(owner, request, default); }
+                    catch (NativeExtensionFailure error) when (error.Status == 409) { return; }
+                    throw new InvalidDataException("Unexpected approval");
+                }
+                await RejectDecision(Guid.NewGuid(), approval);
+                await RejectDecision(Owner, approval with { Images = false });
+                await RejectDecision(Owner, approval with { Feed = false });
+                await RejectDecision(Owner, approval with { Manifest = false });
+                await RejectDecision(Owner, approval with { Release = layout.Release with { Version = 2 } });
+                opened = await store.DecideReader(Owner, approval, default) ?? throw new InvalidDataException();
+                await RejectDecision(Owner, approval);
+            }
             if (opened.Session is not Guid id || opened.Sizes?.Length != 2 || expected.Count != 2)
                 throw new InvalidDataException();
             for (int i = 0; i < 2; i++)
@@ -91,7 +118,8 @@ internal static class ReaderPolicySmoke
                 throw new Exception("Reader permission allowed transfer");
             }
             catch (NativeExtensionFailure error) when (error.Status == 409) { }
-            layout.Consent.Revoke();
+            if (approval == null) layout.Consent.Revoke();
+            else await store.DecideReader(Owner, approval with { Action = "revoke" }, default);
             Reject(Owner);
         }
         finally { directory.Delete(true); }

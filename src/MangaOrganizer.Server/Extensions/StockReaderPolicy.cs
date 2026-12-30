@@ -54,11 +54,34 @@ internal sealed class ReaderLayout
 internal sealed record ReaderPermission(ReaderRelease Release, ReaderOperation Operation);
 internal enum ReaderOperation { Feed, Manifest, Image }
 
-internal sealed class ReaderBridge(ReaderLayout layout, byte[] frames, ReaderConsent consent)
+internal sealed class ReaderBridge(ReaderLayout layout, byte[] frames, ReaderConsent consent, Guid[] order)
 {
     internal ReaderRelease Release => layout.Release;
 
     internal ReaderConsent Consent => consent;
+    internal byte[] Command(Guid owner)
+    {
+        consent.Require(owner, new(Release, ReaderOperation.Image));
+        using var body = new MemoryStream();
+        var bytes = new byte[8];
+        body.WriteByte(1);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(bytes, long.Parse(Release.Source.SourceId,
+            System.Globalization.CultureInfo.InvariantCulture));
+        body.Write(bytes);
+        body.Write(Release.Work.ToByteArray(bigEndian: true));
+        body.Write(Release.Chapter.ToByteArray(bigEndian: true));
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(bytes, Release.Version);
+        body.Write(bytes, 0, 4);
+        body.WriteByte(checked((byte)Release.Pages));
+        body.WriteByte(checked((byte)order.Length));
+        foreach (var id in order) body.Write(id.ToByteArray(bigEndian: true));
+        body.Write(Frames(owner));
+        if (body.Length + 36 > 16352) throw new InvalidDataException();
+        var payload = body.ToArray();
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(bytes, payload.Length);
+        return [.. bytes.AsSpan(0, 4), .. System.Security.Cryptography.SHA256.HashData(payload), .. payload];
+    }
+
     internal byte[] Frames(Guid owner)
     {
         consent.Require(owner, new(Release, ReaderOperation.Manifest));
@@ -161,7 +184,7 @@ internal static class StockReaderPolicy
             frames.Write(part);
         }
         Require(frames.Length <= 16352);
-        return new ReaderBridge(layout, frames.ToArray(), consent);
+        return new ReaderBridge(layout, frames.ToArray(), consent, releases.Select(r => r.Chapter).ToArray());
     }
 
     internal static Task<IReadOnlyList<ReaderRelease>> Feed(DiscoverySource source, Guid work,

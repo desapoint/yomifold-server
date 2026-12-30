@@ -21,6 +21,15 @@ if (args is ["--recover"])
     Console.WriteLine("Recovered from SQLite in a fresh process without the session.");
     return;
 }
+var inputs = Path.GetDirectoryName(Path.GetFullPath(args.Single()))!;
+foreach (var (language, sourceId) in new[] { ("en", "2499283573021220255"), ("fr", "4505830566611664829") })
+{
+    var pages = await File.ReadAllBytesAsync(Path.Combine(inputs, $"factory-{language}-reader.bin"));
+    var bridge = await ReaderPolicySmoke.Transcript(sourceId, pages);
+    await ReaderPolicySmoke.VerifyReport(bridge, null, Path.Combine(inputs, "tachiyomi-all.mangadex-v1.6.9.apk"), pages);
+    Console.WriteLine($"Packaged signed reader passed for {language}.");
+}
+
 var fixture = Directory.CreateTempSubdirectory("dispatch-");
 try
 {
