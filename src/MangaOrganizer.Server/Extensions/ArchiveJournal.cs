@@ -18,6 +18,7 @@ internal sealed partial class NativeExtensionStore
     internal ArchiveReceipt RecoverIntent(Guid owner, string folder, Guid decision, TransferKey key, CancellationToken token)
     {
         var saved = Journal(owner, folder, decision, key, null, token);
+        if (saved.Preparing != null) throw ReviewChanged();
         saved.Verify(folder, saved.Grant, decision, () =>
         {
             if (Journal(owner, folder, decision, key, null, token) != saved) throw ReviewChanged();
@@ -35,7 +36,7 @@ internal sealed partial class NativeExtensionStore
 
     private ArchiveReceipt Journal(Guid owner, string folder, Guid decision, TransferKey key,
         ArchiveReceipt? pending, CancellationToken token,
-        ArchiveImportReview? review = null, ArchiveReceipt? verified = null)
+        ArchiveImportReview? review = null, ArchiveReceipt? verified = null, Action? place = null)
     {
         token.ThrowIfCancellationRequested();
         if (owner == Guid.Empty || decision == Guid.Empty || !Path.IsPathFullyQualified(folder) ||
@@ -48,8 +49,8 @@ internal sealed partial class NativeExtensionStore
             using var sync = Command(db, null, "PRAGMA synchronous=FULL");
             sync.ExecuteNonQuery();
         }
-        // No filesystem or network work under the writer lock.
-        using var tx = db.BeginTransaction(deferred: pending == null && review == null);
+        // Only the final pinned no-replace operation runs under the writer lock. No hashing or network.
+        using var tx = db.BeginTransaction(deferred: pending == null && review == null && place == null);
         CheckTransfer(db, tx, grant);
         using var scope = Command(db, tx, """
             SELECT d.root_id,d.path_digest FROM extension_episode_destination d
@@ -131,6 +132,14 @@ internal sealed partial class NativeExtensionStore
             if (claim.ExecuteNonQuery() != 1 ||
                 !LibraryStore.StageArchiveCoverage(tx, root, review)) throw ReviewChanged();
             token.ThrowIfCancellationRequested();
+        }
+        if (place != null)
+        {
+            // Revocation and placement serialize on this writer. Cancellation observed
+            // before the syscall wins. Once linked, recovery must retain the receipt.
+            if (verified != saved || saved.Ticket == null || saved.Preparing != null) throw ReviewChanged();
+            token.ThrowIfCancellationRequested();
+            place();
         }
         tx.Commit();
         return saved;

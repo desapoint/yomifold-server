@@ -34,6 +34,18 @@ internal static class NativeExtensionEndpoints
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.BrowseAsync(request, context.RequestAborted, ownerId)), log))
             .WithMetadata(new RequestSizeLimitAttribute(4096));
+        group.MapPost("/episodes/intake", (IntakeConfirmation request, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, LibraryStore library, LibraryScanQueue scans, ILoggerFactory log) =>
+            WriteAsync(context, csrf, IsOwner(context), async () =>
+            {
+                try { await store.ConfirmIntakeAsync(request, ownerId, library, scans, context.RequestAborted); }
+                catch (InvalidDataException) { return Results.Conflict(); }
+                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.StatusCode(StatusCodes.Status408RequestTimeout);
+                }
+                return Results.NoContent();
+            }, log)).WithMetadata(new RequestSizeLimitAttribute(1024));
         group.MapPost("/episodes/review", (TransferReviewRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context), () =>
                 Task.FromResult<IResult>(Results.Ok(store.TransferReview(request, ownerId, context.RequestAborted))), log))

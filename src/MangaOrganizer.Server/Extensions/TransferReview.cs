@@ -5,13 +5,14 @@ namespace MangaOrganizer.Server;
 internal sealed record TransferReviewRequest(ChapterLink Link, string ReleaseId, string Decision,
     string Action, string? Expected = null);
 internal sealed record TransferPlan(string Folder, string FileName, ChapterTarget Target, string Fingerprint,
-    string? Ticket, bool Stale);
+    string? Ticket, bool Stale, IntakeOffer? Intake = null);
 
 internal sealed partial class NativeExtensionStore
 {
     // Offline preparation only. No dispatch, grant creation or implicit permission to download.
     internal TransferPlan? TransferReview(TransferReviewRequest request, Guid owner, CancellationToken token) =>
-        ResolveReview(request, owner, token, false);
+        request.Action == "inspect" && IntakeEnabled ? InspectIntake(request, owner, token) :
+            ResolveReview(request, owner, token, false);
 
     private TransferPlan? ResolveReview(TransferReviewRequest request, Guid owner, CancellationToken token, bool recorded)
     {

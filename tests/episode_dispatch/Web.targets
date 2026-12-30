@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
+    <DefineConstants>$(DefineConstants);OFFLINE_EPISODE_FIXTURE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'MangaOrganizer.Server'">
+    <Compile Include="$(MSBuildThisFileDirectory)Generated.cs" />
+  </ItemGroup>
+</Project>

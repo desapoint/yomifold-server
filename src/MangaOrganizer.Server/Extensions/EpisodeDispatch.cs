@@ -101,7 +101,8 @@ internal sealed partial class NativeExtensionStore
             var decision = Guid.ParseExact(request.Decision, "D");
             var identity = RegularFile.DirectoryIdentity(plan.Folder) ?? throw ReviewChanged();
             if (!AvailableFolder(plan.Folder, plan.FileName)) throw ReviewChanged();
-            bool recorded = false;
+            ArchiveReceipt? intent = null;
+            bool enteredPlacement = false;
             void Check()
             {
                 ct.ThrowIfCancellationRequested();
@@ -125,17 +126,55 @@ internal sealed partial class NativeExtensionStore
             void FinalCheck()
             {
                 Check();
-                if (RequireTicket(request, owner, recorded, ct) != plan ||
+                if (RequireTicket(request, owner, intent != null, ct) != plan ||
                     ResolveTransfer(key, owner, episodeJournal: true) != grant) throw ReviewChanged();
             }
-            PinnedArchivePublication.Publish(plan.Folder, identity, Guid.ParseExact(key.ReleaseId, "D"),
-                archive, FinalCheck, ct, physical =>
-                {
-                    FinalCheck();
-                    RecordIntent(owner, plan.Folder, new(grant, decision, identity, physical,
-                        archive.Bytes.Length, archive.Digest, request.Ticket, request.Fingerprint), ct);
-                    recorded = true;
-                });
+            try
+            {
+                PinnedArchivePublication.Publish(plan.Folder, identity, Guid.ParseExact(key.ReleaseId, "D"),
+                    archive, FinalCheck, ct, physical =>
+                    {
+                        FinalCheck();
+                        var staged = new ArchiveReceipt(grant, decision, identity, physical,
+                            archive.Bytes.Length, archive.Digest, request.Ticket, request.Fingerprint, Guid.NewGuid());
+                        RecordIntent(owner, plan.Folder, staged, ct);
+                        intent = staged;
+                    }, place =>
+                    {
+                        // Durable boundary before a link can possibly have been attempted.
+                        var armed = intent! with { Preparing = null };
+                        using (var db = Open())
+                        {
+                            Execute(db, null, "PRAGMA synchronous=FULL");
+                            using var arm = Command(db, null, """
+                                UPDATE extension_archive_intent SET receipt=$armed
+                                WHERE owner_id=$owner AND decision_id=$decision AND receipt=$prior AND staged_file IS NULL
+                                """, ("$owner",owner), ("$decision",request.Decision),
+                                ("$prior",System.Text.Json.JsonSerializer.Serialize(intent)),
+                                ("$armed",System.Text.Json.JsonSerializer.Serialize(armed)));
+                            if (arm.ExecuteNonQuery() != 1) throw ReviewChanged();
+                        }
+                        intent = armed;
+                        Journal(owner, plan.Folder, decision, key, null, ct, verified: armed, place: () =>
+                        {
+                            if (!ReferenceEquals(directPages.Get<OpenPages>(request.Session), open)) throw ReviewChanged();
+                            enteredPlacement = true;
+                            place();
+                        });
+                    });
+            }
+            catch when (intent != null && !enteredPlacement)
+            {
+                // This invocation never entered the link syscall. Only retire its exact
+                // receipt. After a crash or uncertain link, never infer absence from a path.
+                using var db = Open();
+                Execute(db, null, """
+                    DELETE FROM extension_archive_intent WHERE decision_id=$decision AND owner_id=$owner
+                        AND receipt=$receipt AND staged_file IS NULL
+                    """, ("$decision",request.Decision), ("$owner",owner),
+                    ("$receipt",System.Text.Json.JsonSerializer.Serialize(intent)));
+                throw;
+            }
             FinalCheck();
             return RecoverIntent(owner, plan.Folder, decision, key, ct);
         }

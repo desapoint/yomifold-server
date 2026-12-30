@@ -158,7 +158,8 @@ function describe(t: Target) {
 function Chapters({ link }: { link: SavedLink }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [plan, setPlan] = useState<{ releaseId: string; folder: string; fileName: string;
-    target: Target; fingerprint: string; stale: boolean }>();
+    target: Target; fingerprint: string; stale: boolean;
+    intake?: { action: string; revision: string; confirmation?: string } }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [review, setReview] = useState<Review>();
@@ -204,6 +205,30 @@ function Chapters({ link }: { link: SavedLink }) {
       setError('Could not confirm revocation. Reopen the saved list to check the current approval.');
     } finally { setBusy(false); }
   }
+  const [transfer, setTransfer] = useState<{ controller: AbortController; releaseId: string }>();
+  async function confirmIntake() {
+    if (!plan?.intake?.confirmation || busy) return;
+    const { action, confirmation } = plan.intake;
+    const controller = new AbortController();
+    setTransfer({ controller, releaseId: plan.releaseId });
+    setBusy(true);
+    setPlan(undefined);
+    setError('');
+    try {
+      const result = await csrfFetch('/api/extensions/episodes/intake', {
+        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, confirmation })
+      });
+      if (!result.ok) throw new Error();
+      await transferReview(plan.releaseId, 'inspect');
+    } catch {
+      setError('Reopen the review to check placement. Existing files and manual drafts are never replaced.');
+    } finally {
+      setTransfer(undefined);
+      setBusy(false);
+    }
+  }
+
   async function transferReview(releaseId: string, action: 'inspect' | 'queue' | 'cancel') {
     const decision = snapshot?.destinationDecisions?.[releaseId];
     if (!decision) return;
@@ -273,6 +298,7 @@ function Chapters({ link }: { link: SavedLink }) {
               </Button>
               {snapshot.transferReviews?.[r.id] && <Button variant="secondary" disabled={busy}
                 onClick={() => void transferReview(r.id, 'cancel')}>Remove from review queue</Button>}
+              {transfer && transfer.releaseId === r.id && <Button variant="secondary" onClick={() => transfer.controller.abort()}>Cancel request</Button>}
               {plan?.releaseId === r.id && <div className="grid w-full gap-2 rounded border border-line p-3">
                 <strong>{link.title} · {[plan.target.edition, plan.target.volume && 'Vol. ' + plan.target.volume,
                   'Ch. ' + plan.target.label].filter(Boolean).join(' / ')}</strong>
@@ -282,6 +308,16 @@ function Chapters({ link }: { link: SavedLink }) {
                 {plan.stale ? <span role="alert">The chapter changed. Remove the saved review and review again.</span>
                   : !snapshot.transferReviews?.[r.id] && <Button disabled={busy}
                     onClick={() => void transferReview(r.id, 'queue')}>Save for transfer review</Button>}
+                {plan.intake && <>
+                  <span className="break-all">Signed revision SHA-256 {plan.intake.revision}</span>
+                  {plan.intake.action === 'submitted' && <ActionLink href="/intake">Review staged draft in Import</ActionLink>}
+                  {plan.intake.action === 'reopen' && <span>Open this linked episode in the reader first.</span>}
+                  {plan.intake.action === 'scan' && <span>Check again after scanning. A missing or changed archive cannot be staged.</span>}
+                  {plan.intake.confirmation && <Button disabled={busy} onClick={() => void confirmIntake()}>
+                    {({ publish: 'Save CBZ to Import and scan folder', stage: 'Stage Import draft',
+                      scan: 'Verify archive and rescan folder', retire: 'Discard interrupted preparation' } as Record<string, string>)[plan.intake.action]}
+                  </Button>}
+                </>}
                 <Button variant="secondary" disabled={busy} onClick={() => setPlan(undefined)}>Close review</Button>
               </div>}
               <Button variant="secondary" disabled={busy}

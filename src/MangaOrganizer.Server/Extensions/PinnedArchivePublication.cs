@@ -23,7 +23,7 @@ internal static partial class PinnedArchivePublication
     }
 
     internal static void Publish(string path, string identity, Guid release, VerifiedArchive archive,
-        Action authorize, CancellationToken token, Action<PhysicalFile> record)
+        Action authorize, CancellationToken token, Action<PhysicalFile> record, Action<Action>? commit = null)
     {
         ArgumentNullException.ThrowIfNull(authorize);
         ArgumentNullException.ThrowIfNull(record);
@@ -33,7 +33,7 @@ internal static partial class PinnedArchivePublication
         token.ThrowIfCancellationRequested();
         if (OperatingSystem.IsWindows())
         {
-            PublishWindows(path, identity, release, archive, authorize, token, record);
+            PublishWindows(path, identity, release, archive, authorize, token, record, commit);
             return;
         }
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
@@ -68,8 +68,15 @@ internal static partial class PinnedArchivePublication
         var source = $"/proc/self/fd/{file.DangerousGetHandle().ToInt32()}";
         Check();
         // Non-root linkat via this process's own descriptor. Never replace a target.
-        if (Link(cwd, source, parent, $"episode-{release:D}.cbz", followSource) != 0)
-            throw new IOException($"Pinned intake link failed: errno {Marshal.GetLastPInvokeError()}");
+        void Place()
+        {
+            if (RegularFile.LinuxDirectoryIdentity(root) != identity || RegularFile.DirectoryIdentity(path) != identity)
+                throw new InvalidDataException();
+            token.ThrowIfCancellationRequested();
+            if (Link(cwd, source, parent, $"episode-{release:D}.cbz", followSource) != 0)
+                throw new IOException($"Pinned intake link failed: errno {Marshal.GetLastPInvokeError()}");
+        }
+        if (commit == null) Place(); else commit(Place);
         GC.KeepAlive(stream);
         if (Sync(parent) != 0) throw new IOException("Publication uncertain; reconcile before retry.");
         GC.KeepAlive(root);

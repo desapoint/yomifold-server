@@ -469,8 +469,30 @@ the test executable. It verifies the pinned signed APK and supplies generated
 JPEGs at the reader cache boundary. It exercises interrupted acquisition,
 queue withdrawal, publication, separate-process recovery, scanner ingestion,
 manual draft rollback, reviewed staging and reader byte equality. It does
-not prove live source execution. The normal server exposes no dispatch
-endpoint. Final owner consent, reconciliation of a failed link after intent
-recording, serialized revocation at placement, live session qualification
-and final Library placement remain gated. A review is never standing
-permission to write a file.
+not prove live source execution.
+
+The separate Web.targets build seeds only a disposable test database with a
+verified package and generated reader pages. Ordinary releases do not enable
+intake confirmations. In the fixture, open Library → Source series → Chapters,
+save the review and reopen it. Check the signed revision, source, target and
+Import destination. **Save CBZ to Import and scan folder** consumes a single-use
+two-minute owner confirmation. It cannot run on startup. After scanning,
+reopen the review and choose **Stage Import draft** to submit chapter coverage
+for the exact scanned file. **Review staged draft in Import** opens the usual
+intake view. The scanner assigns a provisional intake key. Association and
+final placement in the Library still require normal review.
+
+The durable preparation gets a nonce. The owner can discard a preparation
+that never reached the placement boundary. Before placement the publisher
+must durably clear that nonce by compare-and-swap. The final directory-relative
+link and current authorization check share the SQLite writer lock with
+revocation. Cancellation before placement leaves no published file. Once a
+link could have succeeded, retain its receipt even on disconnect. Recover
+only the identical verified file. Missing or conflicting evidence after this
+boundary needs manual investigation and never triggers automatic republication.
+
+For local browser qualification build the client, publish the server with
+the qualified PrivateApkVerifierDir and CustomAfterMicrosoftCommonTargets set
+to the absolute path of tests/episode_dispatch/Web.targets. Run
+`python tests/episode_dispatch/web.py <fixture-apphost> <pinned-apk>` with
+Playwright and Chromium available. Never distribute that test build.
