@@ -51,6 +51,28 @@ internal sealed class ReaderLayout
     }
 }
 
+internal sealed record ReaderPermission(ReaderRelease Release, ReaderOperation Operation);
+internal enum ReaderOperation { Manifest, Image }
+
+internal sealed class ReaderBridge(ReaderLayout layout, byte[] frames, Action<ReaderPermission> authorize)
+{
+    internal ReaderRelease Release => layout.Release;
+
+    internal byte[] Frames()
+    {
+        authorize(new(Release, ReaderOperation.Manifest));
+        return frames.ToArray();
+    }
+
+    internal Task<PagePayload> Read(IReadOnlyList<string> paths, int index,
+        Func<Uri, string, int, CancellationToken, Task<byte[]>> fetch, CancellationToken token) =>
+        layout.Read(Release, paths, index, () =>
+        {
+            authorize(new(Release, ReaderOperation.Manifest));
+            authorize(new(Release, ReaderOperation.Image));
+        }, fetch, token);
+}
+
 internal static class StockReaderPolicy
 {
     private static void Require(bool ok)
@@ -75,8 +97,57 @@ internal static class StockReaderPolicy
         return id;
     }
 
-    internal static async Task<IReadOnlyList<ReaderRelease>> Feed(DiscoverySource source, Guid work,
-        byte[] catalog, Func<Uri, CancellationToken, Task<byte[]>> request, CancellationToken token)
+    internal static async Task<ReaderBridge> PrepareOffline(DiscoverySource source, Guid work, Guid selected,
+        byte[] catalog, Func<Uri, CancellationToken, Task<byte[]>> feed,
+        Action<ReaderPermission> authorize, Func<Uri, CancellationToken, Task<byte[]>> manifest, CancellationToken token)
+    {
+        Require(catalog.Length <= 8192);
+        var snapshot = catalog.ToArray();
+        var rows = new List<JsonElement>();
+        var releases = await Collect(source, work, snapshot, feed, token, rows);
+        var release = releases.Single(r => r.Chapter == selected);
+        using var projected = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(projected))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("result", "ok");
+            writer.WriteString("response", "collection");
+            writer.WriteStartArray("data");
+            foreach (var row in rows) writer.WriteRawValue(row.GetRawText());
+            writer.WriteEndArray();
+            writer.WriteNumber("total", rows.Count);
+            writer.WriteNumber("limit", 500);
+            writer.WriteNumber("offset", 0);
+            writer.WriteEndObject();
+        }
+        Require(projected.Length <= 8192);
+        var permission = new ReaderPermission(release, ReaderOperation.Manifest);
+        token.ThrowIfCancellationRequested();
+        authorize(permission);
+        var reply = await manifest(new Uri($"https://api.mangadex.org/at-home/server/{selected:D}"), token);
+        token.ThrowIfCancellationRequested();
+        authorize(permission);
+        Require(reply.Length <= 8192);
+        var document = reply.ToArray();
+        var layout = OfflineManifest(release, document);
+        using var frames = new MemoryStream();
+        var size = new byte[4];
+        foreach (var part in new[] { snapshot, projected.ToArray(), document })
+        {
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(size, part.Length);
+            frames.Write(size);
+            frames.Write(part);
+        }
+        Require(frames.Length <= 16352);
+        return new ReaderBridge(layout, frames.ToArray(), authorize);
+    }
+
+    internal static Task<IReadOnlyList<ReaderRelease>> Feed(DiscoverySource source, Guid work,
+        byte[] catalog, Func<Uri, CancellationToken, Task<byte[]>> request, CancellationToken token) =>
+        Collect(source, work, catalog, request, token, null);
+
+    private static async Task<IReadOnlyList<ReaderRelease>> Collect(DiscoverySource source, Guid work,
+        byte[] catalog, Func<Uri, CancellationToken, Task<byte[]>> request, CancellationToken token, List<JsonElement>? projection)
     {
         var language = InstalledSourceWorker.FactoryLanguage(source);
         Require(language is "en" or "fr");
@@ -115,6 +186,7 @@ internal static class StockReaderPolicy
                     a.GetProperty("externalUrl").ValueKind == JsonValueKind.Null &&
                     !a.GetProperty("isUnavailable").GetBoolean() &&
                     (!a.TryGetProperty("contentRating", out var rating) || rating.GetString() == "safe"));
+                projection?.Add(row);
                 releases.Add(new(source, work, id, version, language!, pages));
             }
             if (releases.Count == total) return releases.AsReadOnly();

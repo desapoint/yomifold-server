@@ -1,6 +1,5 @@
 using MangaOrganizer.Server;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 internal static class ReaderPolicySmoke
 {
@@ -8,7 +7,7 @@ internal static class ReaderPolicySmoke
     static DiscoverySource Key(string source) =>
         new(MangaDexDiscovery.Package, MangaDexDiscovery.Signer, source, MangaDexDiscovery.Stock169);
 
-    internal static async Task<ReaderLayout> Transcript(string source, byte[] frames)
+    internal static async Task<ReaderBridge> Transcript(string source, byte[] frames, Action<ReaderPermission>? check = null)
     {
         using var input = new MemoryStream(frames);
         byte[] Read()
@@ -22,18 +21,32 @@ internal static class ReaderPolicySmoke
             return data;
         }
         var catalog = Read();
-        var page = JsonNode.Parse(Read())!;
-        // Adapt the single generated response to the smaller host request.
-        page["limit"] = 10;
-        var releases = await StockReaderPolicy.Feed(Key(source), Work, catalog,
-            (_, _) => Task.FromResult(JsonSerializer.SerializeToUtf8Bytes(page)), default);
-        var layout = StockReaderPolicy.OfflineManifest(releases.Single(), Read());
-        if (input.Position != input.Length || layout.Release.Chapter != Guid.Parse("22222222-2222-4222-8222-222222222222"))
-            throw new InvalidDataException();
+        var selected = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        int count = 0;
+        var release = new ReaderRelease(Key(source), Work, selected, 1,
+            InstalledSourceWorker.FactoryLanguage(Key(source))!, 2);
+        var grants = new HashSet<ReaderPermission> { new(release, ReaderOperation.Manifest), new(release, ReaderOperation.Image) };
+        var layout = await StockReaderPolicy.PrepareOffline(Key(source), Work, selected, catalog,
+            (uri, _) =>
+            {
+                if (!uri.Query.StartsWith($"?limit=10&offset={count++ * 10}&", StringComparison.Ordinal) ||
+                    !uri.Query.Contains("&contentRating%5B%5D=safe&")) throw new InvalidDataException();
+                return Task.FromResult(Read());
+            }, permission =>
+            {
+                if (!grants.Contains(permission)) throw new InvalidDataException();
+                check?.Invoke(permission);
+            }, (uri, _) =>
+            {
+                if (count != 2 || uri.AbsoluteUri != $"https://api.mangadex.org/at-home/server/{selected:D}")
+                    throw new InvalidDataException();
+                return Task.FromResult(Read());
+            }, default);
+        if (input.Position != input.Length) throw new InvalidDataException();
         return layout;
     }
 
-    internal static async Task VerifyReport(ReaderLayout layout, string report)
+    internal static async Task VerifyReport(ReaderBridge layout, string report)
     {
         var parts = report.Split('\t');
         var row = layout.Release;
@@ -45,7 +58,7 @@ internal static class ReaderPolicySmoke
         {
             bitmap.Erase(index == 0 ? SkiaSharp.SKColors.Red : SkiaSharp.SKColors.Green);
             using var jpeg = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 90);
-            var image = await layout.Read(row, parts[4..^1], index, () => {}, (uri, type, limit, token) =>
+            var image = await layout.Read(parts[4..^1], index, (uri, type, limit, token) =>
             {
                 string name = index == 0 ? "one.jpg" : "two.jpg";
                 if (uri.AbsoluteUri != $"https://pages.example.invalid/data/{new string('a', 32)}/{name}")
@@ -54,6 +67,62 @@ internal static class ReaderPolicySmoke
             }, default);
             if (!image.Bytes.SequenceEqual(jpeg.ToArray())) throw new InvalidDataException();
         }
+    }
+
+    internal static async Task BridgeControls(string source, byte[] frames, string report)
+    {
+        var paths = report.Split('\t')[4..^1];
+        bool manifest = false, image = true;
+        void Check(ReaderPermission permission)
+        {
+            if (!(permission.Operation switch
+                {
+                    ReaderOperation.Manifest => manifest,
+                    ReaderOperation.Image => image,
+                    _ => false
+                })) throw new UnauthorizedAccessException();
+        }
+        static async Task Denied(Func<Task> action)
+        {
+            try { await action(); }
+            catch (UnauthorizedAccessException) { return; }
+            throw new Exception("Missing independent reader authorization");
+        }
+        await Denied(() => Transcript(source, frames, Check));
+        manifest = true;
+        image = false;
+        var bridge = await Transcript(source, frames, Check);
+        int requests = 0;
+        using var bitmap = new SkiaSharp.SKBitmap(16, 16);
+        bitmap.Erase(SkiaSharp.SKColors.Green);
+        using var jpeg = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 90);
+        Task<byte[]> Fetch(Uri uri, string type, int limit, CancellationToken token)
+        {
+            requests++;
+            image = false;
+            return Task.FromResult(jpeg.ToArray());
+        }
+        await Denied(() => bridge.Read(paths, 0, Fetch, default));
+        image = true;
+        manifest = false;
+        await Denied(() => bridge.Read(paths, 0, Fetch, default));
+        await Denied(() => Task.FromResult(bridge.Frames()));
+        if (requests != 0) throw new Exception("Grant denial reached transport");
+        manifest = true;
+        await Denied(() => bridge.Read(paths, 0, Fetch, default));
+        if (requests != 1) throw new Exception("Image revocation was not exercised");
+        image = true;
+        using var stop = new CancellationTokenSource();
+        try
+        {
+            await bridge.Read(paths, 1, (_, _, _, _) =>
+            {
+                stop.Cancel();
+                return Task.FromResult(jpeg.ToArray());
+            }, stop.Token);
+            throw new Exception("Cancelled image returned");
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
     internal static async Task Controls()

@@ -254,18 +254,20 @@ internal static class SourceWorkerSmoke
                 await CheckOperation(run, apk, language, index);
             var source = language == "en" ? "2499283573021220255" : "4505830566611664829";
             var data = await File.ReadAllBytesAsync($"stock-inputs/factory-{language}-reader.bin");
-            if (data.Length != 1496) throw new InvalidDataException();
-            var input = new byte[4 + apk.Length + data.Length];
+            if (data.Length != 6060) throw new InvalidDataException();
+            var bridge = await ReaderPolicySmoke.Transcript(source, data);
+            var projected = bridge.Frames();
+            var input = new byte[4 + apk.Length + projected.Length];
             frame.AsSpan(0, 4 + apk.Length).CopyTo(input);
-            data.CopyTo(input, 4 + apk.Length);
+            projected.CopyTo(input, 4 + apk.Length);
             const string prefix = "/data/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/";
             var expected = $"\u0001\u0002\u0003R1\t{language}\t/manga/11111111-1111-4111-8111-111111111111" +
                 $"\t/chapter/22222222-2222-4222-8222-222222222222\t{prefix}one.jpg\t{prefix}two.jpg\tfactory=62";
-            var layout = await ReaderPolicySmoke.Transcript(source, data);
             var report = await run(input, ["FactoryProbe", "reader", source]);
             if (report != expected)
                 throw new InvalidDataException("Reader identity or ordering failed");
-            await ReaderPolicySmoke.VerifyReport(layout, report);
+            await ReaderPolicySmoke.VerifyReport(bridge, report);
+            await ReaderPolicySmoke.BridgeControls(source, data, report);
         }
         Console.WriteLine("Signed stock factory passed offline Popular, Latest, search and sorted page checks.");
     }

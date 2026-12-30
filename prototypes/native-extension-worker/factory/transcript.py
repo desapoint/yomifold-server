@@ -32,10 +32,18 @@ def replies(language="en", operation=None):
                   attributes=dict(manga["attributes"], title={"en": "Second page"}))
     parts = (item, collection(chapter, 100) + collection(manga, 1),
              collection(manga, 20, 21), collection(second, 20, 21, 20))
-    if operation == "reader":
+    if operation in ("reader", "reader-pages"):
         manifest = dict(result="ok", baseUrl="https://pages.example.invalid",
                         chapter=dict(hash="a"*32, data=["one.jpg", "two.jpg"], dataSaver=["a.jpg", "b.jpg"]))
-        return item + collection(chapter, 500) + frame(json.dumps(manifest).encode())
+        rows = [dict(chapter, id=f"22222222-2222-4222-8222-{n:012d}",
+                     attributes=dict(chapter["attributes"], chapter=str(n))) for n in range(11, 1, -1)] + [chapter]
+
+        def batch(start, limit):
+            return frame(json.dumps(dict(result="ok", response="collection", data=rows[start:start + limit],
+                                         total=len(rows), limit=limit, offset=start), separators=(",", ":")).encode())
+
+        feed = batch(0, 500) if operation == "reader" else batch(0, 10) + batch(10, 10)
+        return item + feed + frame(json.dumps(manifest).encode())
     return b"".join(parts) if operation is None else parts[operation]
 
 

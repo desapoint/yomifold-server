@@ -63,10 +63,10 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
     // Offline only. Even a structurally valid alternate feed is not authorized.
     // Pin the entire generated catalog, feed and manifest before any APK operation.
     public static void bindReader(InputStream input, String language) throws Exception {
-        byte[] transcript = new byte[1496];
+        byte[] transcript = new byte[5975];
         new java.io.DataInputStream(input).readFully(transcript);
-        String expected = language.equals("en") ? "NFa9J5RfcKWjgID6KDOlodT4QA0LfgcleYcSv4Q6QzE="
-            : "Xfw/Rn6cg1HVG/MdCS7mKBLChDYXKHDWwpwPU9AdBSU=";
+        String expected = language.equals("en") ? "fxJ+/c+LEJ+/eOFJ4siLe3bp3ga/Zr0u1UKM5AKwkzk="
+            : "ZTEYzagwkj4oQivOlpXzmtR/R/lcLfsQp53AQdoIIOA=";
         if (input.read() != -1 || !java.security.MessageDigest.isEqual(Base64.getDecoder().decode(expected),
                 java.security.MessageDigest.getInstance("SHA-256").digest(transcript)))
             throw new SecurityException("Unexpected reader transcript");
@@ -96,8 +96,12 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
         SManga work = popular.result.getMangas().get(0);
         if (!"/manga/11111111-1111-4111-8111-111111111111".equals(work.getUrl())) throw new SecurityException();
         List<SChapter> chapters = StockCheck.update(source, work, false, true).getChapters();
-        if (chapters.size() != 1) throw new SecurityException("Chapter identity");
-        SChapter chapter = chapters.get(0);
+        if (chapters.size() != 11) throw new SecurityException("Chapter identity");
+        for (int i = 0; i < 10; i++) {
+            String key = String.format(Locale.ROOT, "/chapter/22222222-2222-4222-8222-%012d", 11 - i);
+            if (!key.equals(chapters.get(i).getUrl())) throw new SecurityException("Release order");
+        }
+        SChapter chapter = chapters.get(10);
         if (chapter.getContentAccess() != SChapter.ContentAccess.Open.INSTANCE ||
                 !"/chapter/22222222-2222-4222-8222-222222222222".equals(chapter.getUrl()) ||
                 !"Ch.1 - Sample".equals(chapter.getName())) throw new SecurityException("Unexpected chapter");
