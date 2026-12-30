@@ -872,3 +872,26 @@ generated responses and a dedicated grant. Verify series and chapter identity,
 language, rating, pagination and external-release rejection before considering
 a separate manifest and image-host policy. Never reuse the search grant for
 pages or trust a returned baseUrl as authorization.
+
+### Factory reader qualification
+
+Exercise chapter and page operations only in the offline qualification stage.
+A signed source must return chapters for the selected work and language,
+then an ordered manifest for a selected open chapter. Treat returned URLs
+as untrusted evidence. Never forward one to a client or fetch it as part of
+this test. Keep the release search entry point and its grants unchanged.
+
+The shared worker invokes the source's asynchronous getMangaUpdate and
+getPageList. It checks work identity, at most 100 chapters, open access,
+and 1–128 contiguous pages with distinct bounded locators. Source-specific
+validation still applies before any locator can become a broker request.
+
+For signed MangaDex 1.6.9, the development probe uses the APK's Popular
+result in English or French, one generated chapter and two ordered page
+paths. Each language pins all three framed responses (1,496 bytes total).
+The stock chapter feed requests all four content ratings despite safe-only
+preferences. This offline observation grants no network permission. Live
+reading requires a qualified safe-rated feed with bounded pagination,
+independent manifest and image authorization, validated origins and layout
+binding to the selected release. Search consent does not cover these steps.
+No page bytes are requested or returned by the probe.

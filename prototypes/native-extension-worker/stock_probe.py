@@ -155,6 +155,7 @@ def main():
         (args.inputs / "factory-preview-verbose.bin").write_bytes(verbose_page())
         (args.inputs / "factory.bin").write_bytes(replies())
         for language in ("en", "fr"):
+            (args.inputs / f"factory-{language}-reader.bin").write_bytes(replies(language, "reader"))
             for index in range(4):
                 (args.inputs / f"factory-{language}-{index}.bin").write_bytes(replies(language, index))
         # WindowsVerifier owns AppContainer process creation and pipe bounds.

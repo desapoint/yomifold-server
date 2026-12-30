@@ -59,6 +59,62 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
         FixtureFeed.preferences = Collections.unmodifiableMap(values);
     }
 
+    private static String reading;
+    // Offline only. Even a structurally valid alternate feed is not authorized.
+    // Pin the entire generated catalog, feed and manifest before any APK operation.
+    public static void bindReader(InputStream input, String language) throws Exception {
+        byte[] transcript = new byte[1496];
+        new java.io.DataInputStream(input).readFully(transcript);
+        String expected = language.equals("en") ? "NFa9J5RfcKWjgID6KDOlodT4QA0LfgcleYcSv4Q6QzE="
+            : "Xfw/Rn6cg1HVG/MdCS7mKBLChDYXKHDWwpwPU9AdBSU=";
+        if (input.read() != -1 || !java.security.MessageDigest.isEqual(Base64.getDecoder().decode(expected),
+                java.security.MessageDigest.getInstance("SHA-256").digest(transcript)))
+            throw new SecurityException("Unexpected reader transcript");
+        input = new java.io.ByteArrayInputStream(transcript);
+        reading = language;
+        // The APK emits a multi-rating feed even with safe-only preferences.
+        // This literal is an offline assertion, never a permitted network route.
+        plan = new String[] {
+            PLAN[0].replace("%5D=en","%5D=" + language),
+            "/manga/11111111-1111-4111-8111-111111111111/feed?includes%5B%5D=scanlation_group&includes%5B%5D=user"
+                + "&limit=500&offset=0&order%5Bvolume%5D=desc&order%5Bchapter%5D=desc&includeFuturePublishAt=0"
+                + "&translatedLanguage%5B%5D=" + language + "&" + SAFE
+                + "&contentRating%5B%5D=suggestive&contentRating%5B%5D=erotica&contentRating%5B%5D=pornographic&includeUnavailable=0",
+            "/at-home/server/22222222-2222-4222-8222-222222222222"
+        };
+        FixtureFeed.script(input, plan);
+        FixtureFeed.transcript = new FactoryCheck();
+        Map<String,String> prefs = new HashMap<>();
+        prefs.put("contentRating_" + language,"safe");
+        prefs.put("contentRatingLevel_" + language,"safe");
+        FixtureFeed.preferences = Collections.unmodifiableMap(prefs);
+    }
+    public static void reader(Object source) throws Exception {
+        StockCheck<MangasPage> popular = new StockCheck<>();
+        popular.finish(((Source)source).getPopularManga(1, popular));
+        if (popular.result.getMangas().size() != 1) throw new SecurityException();
+        SManga work = popular.result.getMangas().get(0);
+        if (!"/manga/11111111-1111-4111-8111-111111111111".equals(work.getUrl())) throw new SecurityException();
+        List<SChapter> chapters = StockCheck.update(source, work, false, true).getChapters();
+        if (chapters.size() != 1) throw new SecurityException("Chapter identity");
+        SChapter chapter = chapters.get(0);
+        if (chapter.getContentAccess() != SChapter.ContentAccess.Open.INSTANCE ||
+                !"/chapter/22222222-2222-4222-8222-222222222222".equals(chapter.getUrl()) ||
+                !"Ch.1 - Sample".equals(chapter.getName())) throw new SecurityException("Unexpected chapter");
+        List<Page> pages = StockCheck.manifest(source, chapter);
+        if (pages.size() != 2) throw new SecurityException("Page count");
+        StringBuilder report = new StringBuilder("R1").append('\t').append(reading)
+            .append('\t').append(work.getUrl()).append('\t').append(chapter.getUrl());
+        for (int index = 0; index < pages.size(); index++) {
+            Page page = pages.get(index);
+            String image = page.getImageUrl();
+            String expected = "/data/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/" + (index == 0 ? "one.jpg" : "two.jpg");
+            if (page.getIndex() != index || !expected.equals(image)) throw new SecurityException("Page identity");
+            report.append('\t').append(image);
+        }
+        System.out.print(report.append('\t').toString());
+    }
+
     public boolean test(Integer slot, Request request) {
         String url = request.url().toString();
         // Recognise the exact offline transcript. No child header is ever forwarded.
@@ -69,6 +125,7 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
                 || !"gzip, deflate, br, zstd".equals(request.header("Accept-Encoding"))) return false;
         if (live) return slot == 0 && url.equals("https://api.mangadex.org" + APPROVED);
         String expected = "https://api.mangadex.org" + plan[slot];
+        if (reading != null && slot > 0) return url.equals(expected);
         slot += first;
         if (slot == 0) return url.startsWith(expected)
                 && url.substring(expected.length()).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T00%3A00%3A00");
