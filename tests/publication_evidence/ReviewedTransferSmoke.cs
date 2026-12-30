@@ -111,7 +111,7 @@ internal static class ReviewedTransferSmoke
             var intake = library.SaveFolder(null, new(incoming, "Incoming", "import", true, false))
                 ?? throw new InvalidDataException();
             var grant = store.AuthorizeTransfer(key, owner);
-            var staged = await IntakeRecoverySmoke.Run(sandbox.FullName, incoming, key, archive, default, () =>
+            var staged = await IntakeRecoverySmoke.Run(sandbox.FullName, incoming, grant, archive, default, () =>
             {
                 if (store.AuthorizeTransfer(key, owner) != grant) throw new InvalidDataException();
             });

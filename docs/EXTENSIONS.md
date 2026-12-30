@@ -375,6 +375,23 @@ Review a result and confirm the link to keep existing artwork, progress and fiel
 
 Run `python tests/extension_metadata_review.py PATH_TO_SERVER_EXECUTABLE` with a built WebUI and Playwright Chromium to exercise the picker at desktop and phone widths on disposable generated data. This test intercepts source and association responses. The separate `--generated-artwork-review` evidence test exercises the real store with signed fixture inventory, generated provider data and a loopback image.
 
+### Reconciliation before Import review
+
+The internal archive receipt verifier needs a trusted receipt, the current transfer
+grant, the current destination decision and an authorization recheck. It derives
+the leaf name from the release GUID. It checks the directory identity, single-link
+file identity and bounded length, hashes through the checked handle in 64 KiB
+blocks, then rechecks authorization and the named file. It needs no original
+archive in memory and performs no network requests.
+
+Verification is evidence for review at that instant only. Never read receipts
+from the intake directory or accept them from clients. A missing or mismatched
+file must not be adopted, deleted or republished automatically. The disposable
+qualification journal exercises recovery and scanner readback. A server-owned
+durable journal tied to owner and destination, restart scheduling and an atomic
+reviewed Import handoff with fresh identity checks remain prerequisites for
+activation. No transfer endpoint or automatic move is enabled here.
+
 ### Windows pinned publication qualification
 
 The x64 publication code holds the reviewed Windows directory without delete sharing and rejects final reparse points. It opens one exclusive, randomly named staging file relative to the handle with create-only and delete-on-close semantics. After flushing and checking the digest it repeats authorization, cancellation, path and directory identity checks. It links a single generated release filename relative to the same directory handle without replacing an existing entry. Closing the staging handle removes the temporary name. Failure to support these operations fails closed. No path-based fallback is permitted.
