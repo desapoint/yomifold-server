@@ -895,3 +895,24 @@ reading requires a qualified safe-rated feed with bounded pagination,
 independent manifest and image authorization, validated origins and layout
 binding to the selected release. Search consent does not cover these steps.
 No page bytes are requested or returned by the probe.
+
+### Host policy for offline chapter qualification
+
+Never forward the worker's multi-rating URL. Build safe-only feed requests
+from the selected work and verified source language. Require a safe title
+and one exact parent per chapter. A chapter without a separate rating
+inherits only that verified parent's rating. Reject conflicting ratings,
+external chapters, unstable totals, repeated releases and partial results.
+Bind an ordered page layout to that release and an independently approved
+origin. The qualification origin is reserved under .invalid. No production
+image host or reader grant is registered.
+
+The host qualification accepts up to five contiguous pages of ten releases,
+8 KiB per response. Oversized feeds fail as a whole. For the signed Windows
+probe the host validates the same generated single-release feed with a
+ten-row envelope while the APK receives its original pinned 500-row
+envelope. Both refer to the same generated row. Multi-page tests exercise
+the host independently. A live bridge still needs a bounded projection into
+the worker protocol and independent proof of feed and image authorization.
+The host compares the complete reported page sequence before decoding
+generated JPEGs with the normal page validator. No client route is enabled.

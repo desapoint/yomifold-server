@@ -2,7 +2,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class InstalledSourceWorker
 {
-    private static string? FactoryLanguage(DiscoverySource source) =>
+    internal static string? FactoryLanguage(DiscoverySource source) =>
         source.Package != MangaDexDiscovery.Package || source.Signer != MangaDexDiscovery.Signer ||
         source.PackageSha256 != MangaDexDiscovery.Stock169 ? null :
         source.SourceId switch { "2499283573021220255" => "en", "4505830566611664829" => "fr", _ => null };
