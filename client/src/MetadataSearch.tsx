@@ -29,7 +29,9 @@ import { providerNames } from './providerPresentation';
 export { providerNames } from './providerPresentation';
 
 export function ProviderSearchForm({ query, setQuery, busy, searching = false, onCancel, onSubmit, onSignedOut, excluded = '', fixedProvider,
-  searchLabel, providers }: {
+  searchLabel, providers, onProvider, extensionControls, manualOnly }: {
+  manualOnly?: boolean;
+  onProvider?: (value: string) => void; extensionControls?: ReactNode;
   query: string; setQuery: (query: string) => void; busy: boolean; onSubmit: (provider: string, exact: boolean) => void;
   onSignedOut: () => void; excluded?: string; fixedProvider?: string; searchLabel?: string;
   providers?: SearchProvider[] | null;
@@ -57,22 +59,22 @@ export function ProviderSearchForm({ query, setQuery, busy, searching = false, o
   const selected = fixedProvider ?? (options.some(option => option.value === provider) ? provider : 'all');
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!busy && query.trim()) onSubmit(selected === 'all' ? '' : selected, exact);
+    if (!busy && (!manualOnly || extensionControls) && query.trim()) onSubmit(selected === 'all' ? '' : selected, extensionControls ? false : exact);
   }
   return <form className={`grid min-w-0 items-end gap-2 ${fixedProvider
     ? 'sm:grid-cols-[minmax(0,1fr)_auto]' : 'sm:grid-cols-[minmax(0,1fr)_13rem_auto]'}`} onSubmit={submit}>
     <SearchField aria-label="Metadata title or provider ID" placeholder="Title or provider ID" value={query} maxLength={300}
       onChange={event => setQuery(event.target.value)} />
-    {!fixedProvider && <Select label="Metadata provider" hideLabel value={selected} onChange={setProvider} disabled={busy}
-        options={[{ value: 'all', label: 'All available providers' }, ...options]} />}
+    {!fixedProvider && <Select label="Metadata provider" hideLabel value={selected} onChange={value => { setProvider(value); onProvider?.(value); }} disabled={busy}
+        options={[{ value: 'all', label: manualOnly ? 'Choose extension' : 'All available providers' }, ...options]} />}
     <div className="flex flex-wrap gap-2">
-      <Button icon={Search} type="submit" disabled={busy || !query.trim()}>{searching ? 'Search again' : searchLabel ?? (fixedProvider ? 'Search' : 'Search providers')}</Button>
+      <Button icon={Search} type="submit" disabled={busy || !query.trim() || (manualOnly && !extensionControls)}>{searching ? 'Search again' : searchLabel ?? (fixedProvider ? 'Search' : 'Search providers')}</Button>
       {searching && onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Stop search</Button>}
     </div>
-    <label className="flex items-center gap-2 text-sm text-muted sm:col-span-full">
+    {extensionControls ?? (!manualOnly && <label className="flex items-center gap-2 text-sm text-muted sm:col-span-full">
       <input type="checkbox" checked={exact} disabled={busy} onChange={event => setExact(event.target.checked)} />
       Look up an exact ID
-    </label>
+    </label>)}
   </form>;
 }
 

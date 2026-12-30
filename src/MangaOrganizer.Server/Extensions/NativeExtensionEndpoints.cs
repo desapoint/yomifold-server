@@ -94,6 +94,10 @@ internal static class NativeExtensionEndpoints
                 async () => Results.Ok(await store.AddSeriesAsync(request, context.RequestAborted,
                     new(artwork, request.SaveSourceCover, id => MetadataProviderSettings.AllowsAutomatic(library, id)))), log))
             .WithMetadata(new RequestSizeLimitAttribute(65536));
+        group.MapPost("/metadata", (ExtensionMetadataRequest request, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
+                async () => Results.Ok(await store.ReviewMetadataAsync(request, context.RequestAborted)), log))
+            .WithMetadata(new RequestSizeLimitAttribute(4096));
         group.MapPost("/link", (LinkRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(await store.LinkAsync(request, context.RequestAborted)), log))

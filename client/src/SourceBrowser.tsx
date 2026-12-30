@@ -17,7 +17,7 @@ const DirectChapters = lazy(() => import('./DirectChapters'));
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
-  name: string; language: string; approvalScope?: string; ownerSearch?: boolean; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
+  name: string; language: string; metadataProvider?: boolean; approvalScope?: string; ownerSearch?: boolean; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
 type Hit = { reviewed?: { workId: string; decision: string }; reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };

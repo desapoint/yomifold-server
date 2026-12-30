@@ -18,7 +18,7 @@ type Source = { id: string; label: string; description: string; canLink: boolean
 type Column = Pick<Source, 'id' | 'label' | 'canRefresh'>;
 type Artwork = { thumbnail: string; large?: string; width?: number; height?: number; localFile?: string; selection?: string };
 type Value = { text: string | null; origin: CreditOrigin; artwork?: Artwork; staff?: StaffCredit[] };
-type Field = { key: string; label: string; current: Value; candidates: Record<string, Value>; recommended: string; needsReview: boolean };
+export type Field = { key: string; label: string; current: Value; candidates: Record<string, Value>; recommended: string; needsReview: boolean };
 type Match = { provider: string; id: string; title: string; artwork?: Artwork; pending: boolean };
 type Row = { seriesKey: string; title?: string; status: 'skipped' | 'failed' | 'ready' | 'unchanged' | 'updated'; fields: Field[];
   links?: Match[]; message?: string;
@@ -442,6 +442,32 @@ const MetadataSeriesHeading = memo(function MetadataSeriesHeading({ row, columns
     </td>)}
   </tr>;
 });
+
+export function ExtensionFieldReview({ fields, title, provider, locked, apply, cancel }: {
+  fields: Field[]; title: string; provider: string; locked: boolean;
+  apply: (keys: string[]) => void; cancel: () => void;
+}) {
+  const [keys, select] = useState<string[]>([]);
+  const [expanded, expand] = useState<{ title: string; value: Value }>();
+  const columns = [{ id: currentValue, label: 'Current', canRefresh: false }, { id: 'extension', label: provider, canRefresh: true }];
+  const row: Row = { seriesKey: '', title, status: 'ready', fields, fieldsHeld: 0, fieldsUpdated: 0, linksUpdated: 0 };
+  return <div className="grid min-w-0 gap-3">
+    {!fields.length ? <p>No changes to synopsis or status.</p> : <>
+      <p>Choose fields to update for {title}. Other values stay unchanged.</p>
+      <div className="overflow-x-auto"><table className="w-full text-sm">
+        <thead><tr><th>Field</th>{columns.map(c => <th key={c.id}>{c.label}</th>)}</tr></thead>
+        <tbody>{fields.map(field => <MetadataFieldRow key={field.key} row={row} field={field} sources={[]}
+          columns={columns} locked={locked} source={keys.includes(field.key) ? 'extension' : currentValue}
+          onChoose={id => select(list => id === currentValue ? list.filter(k => k !== field.key)
+            : [...new Set([...list, field.key])])} onExpand={expand} />)}</tbody>
+      </table></div>
+      {expanded && <section className="wrap-anywhere"><strong>{expanded.title}</strong>
+        <p className="whitespace-pre-line">{expanded.value.text}</p></section>}
+      <Button disabled={locked || !keys.length} onClick={() => apply(keys)}>Apply selected fields</Button>
+    </>}
+    <Button variant="secondary" disabled={locked} onClick={cancel}>Back to results</Button>
+  </div>;
+}
 
 const MetadataFieldRow = memo(function MetadataFieldRow({ row, field, source, columns, sources, locked, onChoose, onExpand }: {
   row: Row; field: Field; source: string; columns: Column[]; sources: Source[]; locked: boolean;
