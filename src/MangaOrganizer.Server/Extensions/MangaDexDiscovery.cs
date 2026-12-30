@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 // A fixed public metadata adapter. No installed code, user credentials or repository URLs enter a request.
-internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transport) : IDiscoveryTransport, IChapterFeed
+internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transport) : IDiscoveryTransport, IChapterFeed, ISourceArtwork
 {
     internal const string Package = "eu.kanade.tachiyomi.extension.all.mangadex";
     internal const string Signer = "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2";
@@ -22,7 +22,7 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
     {
         var adapter = new MangaDexDiscovery(transport);
         return new(new ExtensionDiscovery(adapter),
-            key => Language(key) == null ? null : new(true, true, true, true), BuiltIn: true, Chapters: adapter);
+            key => Language(key) == null ? null : new(true, true, true, true), BuiltIn: true, Chapters: adapter, Artwork: adapter);
     }
 
     internal static bool Matches(NativeStoredExtension entry, NativeExtensionSource source) =>
@@ -69,6 +69,17 @@ internal sealed partial class MangaDexDiscovery(NativeExtensionTransport transpo
     {
         return await FetchPlan(source, Plan(source, query), query.Page, token);
     }
+
+    string? ISourceArtwork.Provider(DiscoverySource source) => Language(source) == null ? null : "mangadex";
+
+    string? ISourceArtwork.Validate(ExtensionSelection selected, string? url) =>
+        Language(selected.Source) != null && MangaDexPolicies.ValidateCover(url) is { } address &&
+        address.StartsWith($"https://uploads.mangadex.org/covers/{selected.RemoteId}/", StringComparison.Ordinal)
+            ? address : null;
+
+    Task<string?> ISourceArtwork.Lookup(ExtensionSelection selected, CancellationToken token) =>
+        Language(selected.Source) != null && Guid.TryParseExact(selected.RemoteId, "D", out var id)
+            ? LookupCover(selected.Source, id, token) : Task.FromResult<string?>(null);
 
     internal async Task<string?> LookupCover(DiscoverySource source, Guid id, CancellationToken token)
     {

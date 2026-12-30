@@ -78,9 +78,10 @@ internal static class NativeExtensionEndpoints
             IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(
                 Results.Ok(store.Chapters(new(workId, package, sourceId, remoteId)))), log)
                 : Task.FromResult<IResult>(Results.Forbid()));
-        group.MapPost("/chapters/refresh", (ChapterLink request, HttpContext context, IAntiforgery csrf,
+        group.MapPost("/chapters/refresh", (ChapterRefreshRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ProviderArtworkService artwork, LibraryStore library, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
-                async () => Results.Ok(await store.RefreshChaptersAsync(request, context.RequestAborted, MetadataProviderSettings.AllowsAutomatic(library, "mangadex") ? artwork : null)), log))
+                async () => Results.Ok(await store.RefreshChaptersAsync(new(request.WorkId, request.Package, request.SourceId, request.RemoteId), context.RequestAborted,
+                    new(artwork, request.SaveSourceCover, id => MetadataProviderSettings.AllowsAutomatic(library, id)))), log))
             .WithMetadata(new RequestSizeLimitAttribute(4096));
         group.MapGet("/sources", (HttpContext context, NativeExtensionStore store, ILoggerFactory log) =>
             IsOwner(context) ? ExecuteAsync(() => Task.FromResult<IResult>(Results.Ok(store.BrowseSources())), log)
@@ -90,7 +91,8 @@ internal static class NativeExtensionEndpoints
                 : Task.FromResult<IResult>(Results.Forbid()));
         group.MapPost("/series", (AddSeriesRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ProviderArtworkService artwork, LibraryStore library, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
-                async () => Results.Ok(await store.AddSeriesAsync(request, context.RequestAborted, MetadataProviderSettings.AllowsAutomatic(library, "mangadex") ? artwork : null)), log))
+                async () => Results.Ok(await store.AddSeriesAsync(request, context.RequestAborted,
+                    new(artwork, request.SaveSourceCover, id => MetadataProviderSettings.AllowsAutomatic(library, id)))), log))
             .WithMetadata(new RequestSizeLimitAttribute(65536));
         group.MapPost("/link", (LinkRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),

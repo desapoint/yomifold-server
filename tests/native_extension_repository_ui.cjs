@@ -385,12 +385,17 @@ async function reviewBrowser(page, button) {
   await button('Popular').click();
   await button('View series Alpha').click();
   await button('Link to library').click();
+  assert(await page.getByLabel('Download and save the source cover for a new series').isChecked());
   await button('Review new series').click();
+  const attribution = page.locator('details').filter({ has: page.getByText('Review metadata sources', { exact: true }) });
+  assert.match(await attribution.innerText(), /Review metadata sources/);
+  assert.match(await attribution.textContent(), /Synthetic/);
   await page.getByLabel('Series title', { exact: true }).fill('Edited Alpha');
   await button('Confirm new series').click();
   await region.getByText('Added Alpha to Library').waitFor();
   assert.equal(added.edited.title, 'Edited Alpha');
   assert.equal(added.edited.summary, 'Generated summary');
   assert.equal(added.confirmNew, true);
+  assert.equal(added.saveSourceCover, true);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 }

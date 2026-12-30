@@ -1,5 +1,18 @@
 using MangaOrganizer.Server;
 
+if (args is ["--generated-artwork-review"])
+{
+    SourceWorkerSmoke.GeneratedArtworkReview().GetAwaiter().GetResult();
+    return;
+}
+
+if (args is [] or ["--source-artwork"])
+{
+    SourceWorkerSmoke.ArtworkControls().GetAwaiter().GetResult();
+    Console.WriteLine("Passed source artwork consent, identity, path and generated image checks.");
+    if (args.Length != 0) return;
+}
+
 if (args is [] or ["--projection"])
 {
     FactoryMetadataSmoke.ProjectionControls();
@@ -45,6 +58,7 @@ if (args is ["--stock-live"])
 if (args is ["--dex-probe"])
 {
     SourceWorkerSmoke.RunDex().GetAwaiter().GetResult();
+    SourceWorkerSmoke.GeneratedArtworkReview().GetAwaiter().GetResult();
     return;
 }
 

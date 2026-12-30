@@ -158,7 +158,7 @@ internal static class SourceWorkerSmoke
             var fields = response.Split('|');
             if (fields.Length != 3 || fields[0] != selected.SourceId || fields[1] != "/series/a" || fields[2] != text)
                 throw new Exception("Unexpected brokered discovery result.");
-            return new DiscoveryPage([new(fields[1], fields[2])], false);
+            return new DiscoveryPage([new(fields[1], fields[2], new(null, null, null, null, FixtureArtwork.Address))], false);
         });
         var service = new ExtensionDiscovery(transport);
         var enabled = new[] { source, second }.ToDictionary(x => x, _ => new DiscoveryCapabilities(true, true, true, false));
@@ -317,7 +317,48 @@ internal static class SourceWorkerSmoke
         return frame;
     }
 
-    private static async Task<ProviderCoverDownload> AcquireCover(byte[] generated)
+    // A second signed source, explicitly scoped to a generated image on the test broker.
+    private sealed class FixtureArtwork(DiscoverySource source, string remote) : ISourceArtwork, IChapterFeed
+    {
+        internal const string Address = "https://uploads.mangadex.org/covers/11111111-1111-1111-1111-111111111111/generated.png";
+        public string? Provider(DiscoverySource key) => key == source ? "mangadex" : null;
+        public string? Validate(ExtensionSelection selection, string? url) =>
+            selection.Source == source && selection.RemoteId == remote && url == Address ? url : null;
+        public int Lookups { get; private set; }
+        public Task<string?> Lookup(ExtensionSelection selection, CancellationToken token)
+        {
+            Lookups++;
+            return Task.FromResult(Validate(selection, Address));
+        }
+        public Task<SourceFeed> ReadAsync(DiscoverySource key, Guid series, CancellationToken token) =>
+            key == source && series.ToString("D") == remote ? Task.FromResult(new SourceFeed([], false)) : throw new InvalidDataException();
+    }
+
+    internal static async Task GeneratedArtworkReview()
+    {
+        using var metadata = System.Text.Json.JsonDocument.Parse(await File.ReadAllBytesAsync("fixtures/public-fixture.json"));
+        var signer = metadata.RootElement.GetProperty("signers").GetProperty("trusted").GetString()!;
+        var revision = metadata.RootElement.GetProperty("digests").GetProperty("source.apk").GetString()!;
+        var apk = await File.ReadAllBytesAsync("fixtures/source.apk");
+        if (Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(apk)) != revision)
+            throw new InvalidDataException();
+        var source = new DiscoverySource("org.yomifold.synthetic.fixture", signer, "8557254305307731218", revision);
+        var second = source with { SourceId = "-712345678901234567" };
+        string title = Guid.NewGuid().ToString("N");
+        var remote = Guid.NewGuid().ToString("D");
+        var service = new ExtensionDiscovery(new SignedTransport((_, _, _) => Task.FromResult(
+            new DiscoveryPage([new(remote, title, new(null, null, null, null, FixtureArtwork.Address))], false))));
+        await Review([new(source, remote), new(second, remote)], service, apk, title);
+        Console.WriteLine("Generated multi-source artwork review and offline restart passed.");
+    }
+
+    internal static async Task ArtworkControls()
+    {
+        await AcquireCover(Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAwAAAASCAIAAADgy6hbAAAAFUlEQVR4nGMQkdMgiBhGFY0qorciAL6oS/F3VggQAAAAAElFTkSuQmCC"));
+    }
+
+    private static async Task<ProviderCoverDownload> AcquireCover(byte[] generated, Func<SourceCoverRequest, Task>? save = null)
     {
         using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
@@ -325,13 +366,18 @@ internal static class SourceWorkerSmoke
         var token = deadline.Token;
         using var service = new ProviderArtworkService($"http://{listener.LocalEndpoint}",
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ProviderArtworkService>.Instance);
-        var source = new DiscoverySource(MangaDexDiscovery.Package, MangaDexDiscovery.Signer, "fixture", new string('a', 64));
-        var selection = new ExtensionSelection(source, Guid.NewGuid().ToString("D"));
+        var source = new DiscoverySource(MangaDexDiscovery.Package, MangaDexDiscovery.Signer, "2499283573021220255", MangaDexDiscovery.Revision);
+        ISourceArtwork policy = new MangaDexDiscovery(null!);
+        SourceCoverRequest approved = new(service, true, _ => false);
+        var selection = new ExtensionSelection(source, "11111111-1111-1111-1111-111111111111");
         var path = $"/covers/{selection.RemoteId}/generated.png";
         var address = "https://uploads.mangadex.org" + path;
-        if (await NativeExtensionStore.DownloadSourceCover(service, selection with { RemoteId = "other" }, address, token) != null ||
-            await NativeExtensionStore.DownloadSourceCover(service, selection with { Source = source with { Signer = "other" } }, address, token) != null ||
-            await NativeExtensionStore.DownloadSourceCover(service, selection, "https://fixture.invalid" + path, token) != null ||
+        if (await NativeExtensionStore.DownloadSourceCover(approved with { Consent = false, Automatic = _ => true }, policy, selection, address, token) != null ||
+            await NativeExtensionStore.DownloadSourceCover(approved with { Consent = null }, policy, selection, address, token) != null ||
+            await NativeExtensionStore.DownloadSourceCover(approved, policy, selection with { Source = source with { PackageSha256 = new string('a', 64) } }, address, token) != null ||
+            await NativeExtensionStore.DownloadSourceCover(approved, policy, selection with { RemoteId = "other" }, address, token) != null ||
+            await NativeExtensionStore.DownloadSourceCover(approved, policy, selection with { Source = source with { Signer = "other" } }, address, token) != null ||
+            await NativeExtensionStore.DownloadSourceCover(approved, policy, selection, "https://fixture.invalid" + path, token) != null ||
             listener.Pending()) throw new Exception("Unapproved artwork request.");
         async Task Serve()
         {
@@ -345,7 +391,8 @@ internal static class SourceWorkerSmoke
             await stream.WriteAsync(generated, token);
         }
         var serving = Serve();
-        var image = await NativeExtensionStore.DownloadSourceCover(service, selection, address, token)
+        if (save != null) await save(approved);
+        var image = await NativeExtensionStore.DownloadSourceCover(approved, policy, selection, address, token)
             ?? throw new Exception("Generated source artwork rejected.");
         await serving;
         if (!image.SourceSha256.SequenceEqual(System.Security.Cryptography.SHA256.HashData(generated)))
@@ -389,8 +436,9 @@ internal static class SourceWorkerSmoke
             var file = Path.Combine(artifacts.FullName, source.PackageSha256 + ".apk");
             await File.WriteAllBytesAsync(file, apk);
             var builder = Microsoft.AspNetCore.Builder.WebApplication.CreateBuilder();
+            var policy = new FixtureArtwork(source, selections[0].RemoteId);
             using var store = new NativeExtensionStore(directory.FullName, builder.Configuration, builder.Environment,
-                new ApprovedDiscovery(service, key => selections.Any(s => s.Source == key) ? new(true,true,true,false) : null));
+                new ApprovedDiscovery(service, key => selections.Any(s => s.Source == key) ? new(true,true,true,false) : null, Artwork: policy, Chapters: policy));
             await store.SetEnabledAsync(true, default);
             if (store.Snapshot(null, null, null).BrowseSources?.Count != 2) throw new Exception("Source approval mismatch.");
             foreach (var selected in selections)
@@ -422,11 +470,19 @@ internal static class SourceWorkerSmoke
                 throw new Exception("Invalid edited title accepted.");
             }
             catch (NativeExtensionFailure e) when (e.Status == 400) { }
-            var created = await store.AddSeriesAsync(new(first.Selection, true, Edited: review), default);
+            var picture = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAwAAAASCAIAAADgy6hbAAAAFUlEQVR4nGMQkdMgiBhGFY0qorciAL6oS/F3VggQAAAAAElFTkSuQmCC");
+            if (first.Metadata?.Cover != FixtureArtwork.Address) throw new Exception("Missing approved cover.");
+            WorkChoice created = null!;
+            var downloaded = await AcquireCover(picture, async artwork =>
+            {
+                created = await store.AddSeriesAsync(new(first.Selection, true, Edited: review, SaveSourceCover: true), default, artwork);
+            });
             try { await store.AddSeriesAsync(new(first.Selection, true), default); throw new Exception("Duplicate accepted."); }
             catch (NativeExtensionFailure e) when (e.Status == 409) { }
             var alternate = selections.Single(x => x.Source != source);
             var other = (await store.BrowseAsync(new(alternate.Source, "latest", 1, ""), default)).Hits.Single();
+            if (other.Metadata?.Cover != null) throw new Exception("Another source inherited artwork access.");
             try { await store.AddSeriesAsync(new(other.Selection, true), default); throw new Exception("Title collision accepted."); }
             catch (NativeExtensionFailure e) when (e.Status == 409) { }
             if (store.Review(new(other.Selection, title, Automatic: true)).Single().WorkId != created.WorkId ||
@@ -440,13 +496,6 @@ internal static class SourceWorkerSmoke
                 throw new Exception("New series lost a source.");
             cmd.CommandText = "SELECT COUNT(*) FROM series_metadata";
             if ((long)cmd.ExecuteScalar()! != 3) throw new Exception("Duplicate metadata created.");
-            await File.WriteAllBytesAsync(file, apk[..^1]);
-            try { await store.BrowseAsync(new(source, "popular", 1, ""), default); throw new Exception("Modified APK accepted."); }
-            catch (NativeExtensionFailure e) when (e.Status == 409) { }
-            try { store.Review(new(Guid.NewGuid(), "")); throw new Exception("Unknown selection accepted."); }
-            catch (NativeExtensionFailure e) when (e.Status == 409) { }
-            await store.SetEnabledAsync(false, default);
-            if (store.SourceSeries(1, null).Items.Count != 2) throw new Exception("Disabling hid saved series.");
             var library = new LibraryStore(directory.FullName, () => []);
             var rootId = Guid.NewGuid();
             cmd.Parameters.AddWithValue("$root", rootId);
@@ -457,15 +506,35 @@ internal static class SourceWorkerSmoke
                 """;
             cmd.ExecuteNonQuery();
             // Generated artwork only. An explicit choice or a previous successful fetch always wins.
-            var picture = Convert.FromBase64String(
-                "iVBORw0KGgoAAAANSUhEUgAAAAwAAAASCAIAAADgy6hbAAAAFUlEQVR4nGMQkdMgiBhGFY0qorciAL6oS/F3VggQAAAAAElFTkSuQmCC");
             cmd.CommandText = "SELECT work_key FROM catalog_work_alias WHERE work_id=$created";
             var artworkId = (string)cmd.ExecuteScalar()!;
-            var downloaded = await AcquireCover(picture);
+
+            if (Guid.TryParseExact(first.RemoteId, "D", out _))
+            {
+                var key = new ChapterLink(created.WorkId, source.Package, source.SourceId, first.RemoteId);
+                cmd.CommandText = "DELETE FROM series_cover_preference WHERE series_id=$artId";
+                cmd.Parameters.AddWithValue("$artId", artworkId);
+                if (cmd.ExecuteNonQuery() != 1) throw new Exception("New cover missing.");
+                await AcquireCover(picture, async request =>
+                {
+                    await store.RefreshChaptersAsync(key, default, request with { Consent = false });
+                    if (policy.Lookups != 0) throw new Exception("Unapproved cover lookup.");
+                    await store.RefreshChaptersAsync(key, default, request);
+                    await store.RefreshChaptersAsync(key, default, request);
+                    if (policy.Lookups != 1) throw new Exception("Missing or repeated cover lookup.");
+                });
+            }
+            await File.WriteAllBytesAsync(file, apk[..^1]);
+            try { await store.BrowseAsync(new(source, "popular", 1, ""), default); throw new Exception("Modified APK accepted."); }
+            catch (NativeExtensionFailure e) when (e.Status == 409) { }
+            try { store.Review(new(Guid.NewGuid(), "")); throw new Exception("Unknown selection accepted."); }
+            catch (NativeExtensionFailure e) when (e.Status == 409) { }
+            await store.SetEnabledAsync(false, default);
+            if (store.SourceSeries(1, null).Items.Count != 2) throw new Exception("Disabling hid saved series.");
             picture = downloaded.Encoded;
             using (var coverTx = db.BeginTransaction())
             {
-                NativeExtensionStore.SaveSourceCover(coverTx, artworkId, downloaded);
+                // A subsequent write must not replace the saved or refreshed artwork.
                 NativeExtensionStore.SaveSourceCover(coverTx, artworkId, new([1,2,3], new byte[32], "https://fixture.invalid/replacement"));
                 coverTx.Commit();
             }
@@ -479,6 +548,15 @@ internal static class SourceWorkerSmoke
                 restarted.ReadCover(card.RootId, new string('0', 32) + artworkId) != null)
                 throw new Exception("Offline linked artwork or route isolation failed.");
             var savedMetadata = restarted.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)!.Metadata!;
+            if (savedMetadata.FieldOrigins?.GetValueOrDefault("title") is not { Source: "extension", Reference: { } reference } ||
+                savedMetadata.FieldOrigins.GetValueOrDefault("summary")?.Source != "manual" ||
+                savedMetadata.FieldOrigins.GetValueOrDefault("cover")?.Reference != reference)
+                throw new Exception("Reviewed extension provenance or manual edits lost.");
+            using var provenance = System.Text.Json.JsonDocument.Parse(reference);
+            if (provenance.RootElement.GetProperty("RemoteId").GetString() != first.RemoteId ||
+                provenance.RootElement.GetProperty("Language").GetString() != "en" ||
+                provenance.RootElement.GetProperty("Source").GetProperty("SourceId").GetString() != source.SourceId)
+                throw new Exception("Another source replaced the original attribution.");
             if (restarted.SaveLinkedMetadata(card.Key, savedMetadata with { Summary = "Offline synopsis" }, false, null, null) == null ||
                 library.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)?.Metadata?.Summary != "Offline synopsis" ||
                 library.ReadCover(card.RootId, card.Key, highResolution: true)?.Data?.SequenceEqual(picture) != true)

@@ -408,6 +408,7 @@ function Review({ source, hit, close, linked, onSignedOut }: {
   linked: (title: string, created?: boolean) => void;
 }) {
   const [matches, setMatches] = useState<SavedSeriesMatch[]>();
+  const [saveCover, setSaveCover] = useState(true);
   const [choice, select] = useState<SavedSeriesMatch>();
   const [draft, edit] = useState<Metadata>();
   const [busy, setBusy] = useState(false);
@@ -432,7 +433,7 @@ function Review({ source, hit, close, linked, onSignedOut }: {
   const context = {
     rootId: '', seriesKey: selection, title: hit.title, onSignedOut, onChange: close,
     remote: { search: find, select, edit, save: async (edited: object) => {
-      const saved = await post<Target>('series', { selection, confirmNew: true, edited });
+      const saved = await post<Target>('series', { selection, confirmNew: true, edited, saveSourceCover: !!hit.metadata?.cover && saveCover });
       linked(saved.title, true);
     } }
   };
@@ -444,7 +445,12 @@ function Review({ source, hit, close, linked, onSignedOut }: {
       linked(choice.title);
     } catch (reason) { setError((reason as Error).message); setBusy(false); }
   }
-  if (draft) return <MetadataDraftDialog {...context} metadata={draft} onClose={() => edit(undefined)} />;
+  if (draft) {
+    const origin = { source: label(source) };
+    const reviewOrigins = Object.fromEntries((['title', 'summary', 'status'] as const)
+      .filter(field => draft[field] && draft[field] === initial[field]).map(field => [field, origin]));
+    return <MetadataDraftDialog {...context} metadata={draft} reviewOrigins={reviewOrigins} onClose={() => edit(undefined)} />;
+  }
   return <Modal title="Link to library" wide onClose={() => { if (!busy) close(); }}>
     <div className="grid min-w-0 gap-3">
       <div className="action-row">
@@ -452,6 +458,10 @@ function Review({ source, hit, close, linked, onSignedOut }: {
         <MetadataSearchAction {...context} initialLibraryMatches={matches} disabled={busy} iconOnly />
         <Button icon={Pencil} variant="secondary" disabled={busy || !matches} onClick={() => edit(initial)}>Review new series</Button>
       </div>
+      {hit.metadata?.cover && <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={saveCover} onChange={event => setSaveCover(event.target.checked)} />
+        Download and save the source cover for a new series
+      </label>}
       <details className="break-all text-sm text-muted"><summary>{label(source)}</summary>
         {source.identity.package}<br />Source ID {source.identity.sourceId}<br />{source.identity.signer}<br />{source.identity.packageSha256}<br />{hit.remoteId}</details>
       {!matches && !error && <CatalogMessage loading>Checking Library matches...</CatalogMessage>}

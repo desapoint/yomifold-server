@@ -2,6 +2,7 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record ChapterRefreshRequest(string WorkId, string Package, string SourceId, string RemoteId, bool? SaveSourceCover = null);
 internal sealed record ChapterLink(string WorkId, string Package, string SourceId, string RemoteId);
 internal sealed record ChapterSnapshot(string? RefreshedAt, bool CurrentPackage, bool CanRefresh, SourceFeed Feed);
 
@@ -52,7 +53,7 @@ internal sealed partial class NativeExtensionStore
 
     internal ChapterSnapshot Chapters(ChapterLink key) => ReadSnapshot(key).Snapshot;
 
-    internal async Task<ChapterSnapshot> RefreshChaptersAsync(ChapterLink key, CancellationToken token, ProviderArtworkService? artwork = null)
+    internal async Task<ChapterSnapshot> RefreshChaptersAsync(ChapterLink key, CancellationToken token, SourceCoverRequest? artwork = null)
     {
         var source = ReadSnapshot(key).Source ?? throw new NativeExtensionFailure(409, "Source unavailable.");
         if (InstalledSourceWorker.Qualified(source)) throw ReviewChanged();
@@ -73,7 +74,7 @@ internal sealed partial class NativeExtensionStore
             {
                 token.ThrowIfCancellationRequested();
                 if (ReadSnapshot(key).Source != source) throw new NativeExtensionFailure(409, "Source changed.");
-                RequireOption(source, true);
+                var option = RequireOption(source, true);
                 var at = Now();
                 using var db = Open();
                 using var cmd = Command(db, null, """
@@ -93,7 +94,14 @@ internal sealed partial class NativeExtensionStore
                 {
                     using var tx = db.BeginTransaction();
                     if (MissingSourceMetadata(db, tx, key.WorkId) is { } metadata)
+                    {
                         SaveSourceCover(tx, metadata, backfill);
+                        var origin = ExtensionOrigin(option, new(source, key.RemoteId));
+                        Execute(db, tx, """
+                            UPDATE series_metadata SET field_origins=json_set(COALESCE(field_origins,'{}'),'$.cover',json($origin))
+                            WHERE id=$id
+                            """, ("$origin", JsonSerializer.Serialize(origin)), ("$id", metadata));
+                    }
                     token.ThrowIfCancellationRequested();
                     tx.Commit();
                 }

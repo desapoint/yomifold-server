@@ -487,6 +487,14 @@ const MetadataFieldRow = memo(function MetadataFieldRow({ row, field, source, co
 });
 
 function ValueOrigin({ origin, sources }: { origin: CreditOrigin; sources: Source[] }) {
+  if (origin.source === 'extension') {
+    let label = 'Extension';
+    try {
+      const info = JSON.parse(origin.reference ?? '');
+      if (typeof info?.Name === 'string' && typeof info.Language === 'string') label = info.Name + ' · ' + info.Language;
+    } catch { /* An older attribution may only identify the source type. */ }
+    return <span className="text-xs text-muted wrap-anywhere">{label}</span>;
+  }
   const name = sources.find(source => source.id === origin.source)?.label ??
     (origin.source === 'automatic' ? 'Automatic cover' : creditSourceName(origin.source));
   const date = origin.observedAt ? new Date(origin.observedAt) : null;
