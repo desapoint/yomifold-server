@@ -352,10 +352,12 @@ fsync failure after linking is an uncertain result requiring reconciliation.
 Unsupported filesystems and missing procfs must fail closed without a named
 temporary-file fallback. The Windows-mounted WSL checkout returned errno 95.
 
-This primitive is confined to the test assembly. It does not replace durable
-authorization or recovery. Windows handle-relative publication, transactionally
-rechecking actual owner decisions and canonical matches, durable reconciliation
-and the reviewed Import operation remain prerequisites for activation.
+The internal publication primitive is called only by qualification tests. Its caller must
+record the open staging file identity before linking and recheck authorization at commit.
+Tests persist a receipt, reject a byte-identical replacement and reopen the original
+file through the normal scanner. Transactionally rechecking owner decisions and
+canonical matches, durable reconciliation and the reviewed Import operation remain
+prerequisites for activation.
 
 ### Reviewed source artwork
 
@@ -372,8 +374,9 @@ Open a saved series in Library and choose **Find metadata**. Eligible installed 
 Review a result and confirm the link to keep existing artwork, progress and fields unchanged. For an existing link, choose **Review linked metadata** to compare synopsis and status in the shared field table. Current values are selected initially. The server requires the exact signed source, package revision, retained result, canonical link and unchanged saved metadata. It rejects expired, ambiguous or stale choices. Only the selected values and their origins are updated. Unassigned intake groups still require the ordinary Import association step before using this saved-work picker.
 
 Run `python tests/extension_metadata_review.py PATH_TO_SERVER_EXECUTABLE` with a built WebUI and Playwright Chromium to exercise the picker at desktop and phone widths on disposable generated data. This test intercepts source and association responses. The separate `--generated-artwork-review` evidence test exercises the real store with signed fixture inventory, generated provider data and a loopback image.
+
 ### Windows pinned publication qualification
 
-The x64 test assembly holds the reviewed Windows directory without delete sharing and rejects final reparse points. It opens one exclusive, randomly named staging file relative to the handle with create-only and delete-on-close semantics. After flushing and checking the digest it repeats authorization, cancellation, path and directory identity checks. It links a single generated release filename relative to the same directory handle without replacing an existing entry. Closing the staging handle removes the temporary name. Failure to support these operations fails closed. No path-based fallback is permitted.
+The x64 publication code holds the reviewed Windows directory without delete sharing and rejects final reparse points. It opens one exclusive, randomly named staging file relative to the handle with create-only and delete-on-close semantics. After flushing and checking the digest it repeats authorization, cancellation, path and directory identity checks. It links a single generated release filename relative to the same directory handle without replacing an existing entry. Closing the staging handle removes the temporary name. Failure to support these operations fails closed. No path-based fallback is permitted.
 
 Use the publication evidence runner with `--windows-intake` for a generated multi-buffer test. The signed intake and synthetic archive regressions also exercise this primitive on Windows. These checks cover stale identity, digest failure, revoked consent, cancellation, attempted destination movement, collision and final byte identity. They do not prove power-loss durability, network filesystem support or reviewed Import reconciliation. Production writes remain disabled until durable approval and recovery are integrated.

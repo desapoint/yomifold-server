@@ -72,19 +72,21 @@ internal static class RegularFile
     }
 
     public static PhysicalFile? Identity(FileInfo file, long size, DateTime modifiedAt) =>
-        Read(file, size, modifiedAt, handle =>
+        Read(file, size, modifiedAt, handle => Identity(handle));
+
+    internal static PhysicalFile? Identity(SafeFileHandle handle)
+    {
+        if (OperatingSystem.IsLinux())
         {
-            if (OperatingSystem.IsLinux())
-            {
-                return ReadLinuxStat(handle.DangerousGetHandle().ToInt32(), "", 0x1000, out var stat) && (stat.Mask & 4) != 0
-                    ? new PhysicalFile(((ulong)stat.DeviceMajor << 32) | stat.DeviceMinor, stat.Inode, stat.LinkCount) : null;
-            }
-            if (OperatingSystem.IsWindows() && GetFileInformationByHandle(handle, out var info))
-            {
-                return new PhysicalFile(info.Volume, ((ulong)info.IndexHigh << 32) | info.IndexLow, info.LinkCount);
-            }
-            return null;
-        });
+            return ReadLinuxStat(handle.DangerousGetHandle().ToInt32(), "", 0x1000, out var stat) && (stat.Mask & 4) != 0
+                ? new PhysicalFile(((ulong)stat.DeviceMajor << 32) | stat.DeviceMinor, stat.Inode, stat.LinkCount) : null;
+        }
+        if (OperatingSystem.IsWindows() && GetFileInformationByHandle(handle, out var info))
+        {
+            return new PhysicalFile(info.Volume, ((ulong)info.IndexHigh << 32) | info.IndexLow, info.LinkCount);
+        }
+        return null;
+    }
 
     private static readonly Lazy<string?> LinuxBootId = new(() =>
     {

@@ -3,21 +3,20 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
-// Controlled temporary directories only. Path-based renames are not safe for
-// owner folders whose ancestors can change while a transfer is in progress.
+// Controlled temporary directories only. The durable record precedes the no-replace link.
 internal static class IntakeRecoverySmoke
 {
     private sealed record Receipt(TransferKey Key, string Decision, string DirectoryId,
         PhysicalFile File, string Digest, string Name);
 
-    internal static async Task Run(string sandbox, string destination, TransferKey key,
-        VerifiedArchive archive, CancellationToken token)
+    internal static async Task<string> Run(string sandbox, string folder, TransferKey key,
+        VerifiedArchive archive, CancellationToken token, Action authorize)
     {
-        var folder = Path.GetDirectoryName(destination)!;
+        var release = Guid.ParseExact(key.ReleaseId, "D");
+        var destination = Path.Combine(folder, $"episode-{release:D}.cbz");
         var folderId = RegularFile.DirectoryIdentity(folder) ?? throw new InvalidDataException();
         var decision = Guid.NewGuid().ToString("N");
         var receipt = Path.Combine(sandbox, "intent.json");
-        var stage = Path.Combine(folder, "." + decision + ".partial");
         if (archive.Bytes.Length is < 1 or > ReviewedPageTransfer.ChapterLimit + 65536)
             throw new InvalidDataException();
 
@@ -33,51 +32,60 @@ internal static class IntakeRecoverySmoke
             return id;
         }
 
-        async Task Prepare(CancellationToken ct)
+        void Publish(string currentDecision, CancellationToken ct)
         {
-            await using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write))
+            void Check()
             {
-                await output.WriteAsync(archive.Bytes, ct);
-                output.Flush(true);
+                authorize();
+                if (currentDecision != decision) throw new InvalidDataException();
             }
-            var intent = new Receipt(key, decision, folderId, Verify(stage), archive.Digest,
-                Path.GetFileName(destination));
-            using var journal = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write);
-            JsonSerializer.Serialize(journal, intent);
-            journal.Flush(true);
+            PinnedArchivePublication.Publish(folder, folderId, release, archive, Check, ct, file =>
+            {
+                var intent = new Receipt(key, decision, folderId, file, archive.Digest, Path.GetFileName(destination));
+                using var journal = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                JsonSerializer.Serialize(journal, intent);
+                journal.Flush(true);
+            });
         }
 
-        bool Resume(string currentDecision)
+        void Reconcile(string currentDecision)
         {
+            authorize();
             using var journal = File.OpenRead(receipt);
             var intent = JsonSerializer.Deserialize<Receipt>(journal) ?? throw new InvalidDataException();
             if (intent.Key != key || intent.Decision != currentDecision || intent.Digest != archive.Digest ||
-                intent.Name != Path.GetFileName(destination) || RegularFile.DirectoryIdentity(folder) != intent.DirectoryId)
-                throw new InvalidDataException();
+                intent.Name != Path.GetFileName(destination) || RegularFile.DirectoryIdentity(folder) != intent.DirectoryId ||
+                Verify(destination) != intent.File) throw new InvalidDataException();
             token.ThrowIfCancellationRequested();
-            if (File.Exists(stage))
-            {
-                if (Verify(stage) != intent.File) throw new InvalidDataException();
-                File.Move(stage, destination, overwrite: false);
-                return true;
-            }
-            if (Verify(destination) != intent.File) throw new InvalidDataException();
-            return false;
         }
 
-        try { await Prepare(new CancellationToken(true)); throw new InvalidDataException(); }
-        catch (OperationCanceledException) { File.Delete(stage); }
-        await Prepare(token);
-        try { Resume("revoked"); throw new Exception("Accepted revoked decision"); }
-        catch (InvalidDataException) { }
+        try { Publish(decision, new CancellationToken(true)); throw new InvalidDataException(); }
+        catch (OperationCanceledException) { }
+        if (File.Exists(receipt) || Directory.EnumerateFileSystemEntries(folder).Any()) throw new InvalidDataException();
         await File.WriteAllBytesAsync(destination, [42], token);
-        try { Resume(decision); throw new Exception("Overwrote existing file"); }
+        try { Publish(decision, token); throw new Exception("Overwrote existing file"); }
         catch (IOException) { }
         if (!File.ReadAllBytes(destination).SequenceEqual(new byte[] { 42 })) throw new InvalidDataException();
+        try { Reconcile(decision); throw new Exception("Adopted unrelated file"); }
+        catch (InvalidDataException) { }
+        // The fixture owns the collision and explicitly clears it after reconciliation failed.
         File.Delete(destination);
-        // Lose the acknowledgement after rename. Reopen the durable intent and
-        // reconcile the same file before handing it to the ordinary scanner.
-        if (!Resume(decision) || Resume(decision) || File.Exists(stage)) throw new InvalidDataException();
+        File.Delete(receipt);
+        Publish(decision, token);
+        try { Reconcile("revoked"); throw new Exception("Accepted revoked decision"); }
+        catch (InvalidDataException) { }
+        Reconcile(decision);
+        // A byte-identical copy at the same name is still not the approved physical file.
+        var parked = Path.Combine(folder, ".parked");
+        File.Move(destination, parked);
+        File.Copy(parked, destination);
+        try { Reconcile(decision); throw new Exception("Adopted replacement with identical bytes"); }
+        catch (InvalidDataException) { }
+        File.Delete(destination);
+        File.Move(parked, destination);
+        Reconcile(decision);
+        if (Directory.EnumerateFileSystemEntries(folder).Count() != 1) throw new InvalidDataException();
         Console.WriteLine("Recovered staged and published CBZ with unchanged physical identity.");
+        return destination;
     }
 }

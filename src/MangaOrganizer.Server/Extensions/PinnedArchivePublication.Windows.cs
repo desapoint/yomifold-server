@@ -5,8 +5,8 @@ using System.Text;
 
 namespace MangaOrganizer.Server;
 
-// Qualification only. All names are single, generated components below a pinned test directory.
-internal static class WindowsIntakeSmoke
+// All names are single, generated components below a pinned directory.
+internal static partial class PinnedArchivePublication
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct Name
@@ -67,11 +67,11 @@ internal static class WindowsIntakeSmoke
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    internal static void Publish(string path, string identity, Guid release, VerifiedArchive archive, Action authorize,
-        CancellationToken token)
+    private static void PublishWindows(string path, string identity, Guid release, VerifiedArchive archive, Action authorize,
+        CancellationToken token, Action<PhysicalFile> record)
     {
-        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess || release == Guid.Empty ||
-            !Path.IsPathFullyQualified(path) || archive.Bytes.Length is < 1 or > ReviewedPageTransfer.ChapterLimit + 65536)
+        if (RuntimeInformation.ProcessArchitecture != Architecture.X64 || !Path.IsPathRooted(path) ||
+            path.StartsWith(@"\\", StringComparison.Ordinal) || Path.GetFullPath(path) != path)
             throw new InvalidDataException();
         // Hold the directory without FILE_SHARE_DELETE. Refuse reparse points.
         const uint addFile = 2, traverse = 0x20, attributes = 0x80, shareReadWrite = 3;
@@ -97,6 +97,8 @@ internal static class WindowsIntakeSmoke
         stream.Flush(true);
         stream.Position = 0;
         if (Convert.ToHexStringLower(SHA256.HashData(stream)) != archive.Digest) throw new InvalidDataException();
+        if (RegularFile.Identity(file) is not { Links: 1, Index: > 0 } staged) throw new InvalidDataException();
+        record.Invoke(staged);
         // FILE_LINK_INFORMATION on 64-bit Windows. ReplaceIfExists remains FALSE.
         var name = Encoding.Unicode.GetBytes($"episode-{release:D}.cbz");
         var link = new byte[20 + name.Length];

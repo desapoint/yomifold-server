@@ -110,8 +110,11 @@ internal static class ReviewedTransferSmoke
             var incoming = sandbox.CreateSubdirectory("incoming").FullName;
             var intake = library.SaveFolder(null, new(incoming, "Incoming", "import", true, false))
                 ?? throw new InvalidDataException();
-            var staged = Path.Combine(incoming, "Generated Ch. 1.cbz");
-            await IntakeRecoverySmoke.Run(sandbox.FullName, staged, key, archive, default);
+            var grant = store.AuthorizeTransfer(key, owner);
+            var staged = await IntakeRecoverySmoke.Run(sandbox.FullName, incoming, key, archive, default, () =>
+            {
+                if (store.AuthorizeTransfer(key, owner) != grant) throw new InvalidDataException();
+            });
             var restart = new LibraryStore(data, () => []);
             if (!restart.TryQueue(intake.Id)) throw new InvalidDataException();
             restart.Refresh(new(intake.Id, incoming), new ScanProgress(true), false, default);

@@ -82,8 +82,8 @@ internal static class LinkedIntakeSmoke
             DatabaseMigrations.Apply(data);
             var library = new LibraryStore(data, () => [folder]);
             var root = library.ReadRoots().Single(r => r.Path == folder);
-            var file = Path.Combine(folder, "Pepper and Carrot Ch. 1.cbz");
-            await IntakeRecoverySmoke.Run(sandbox.FullName, file, grant.Key, archive, intake.Token);
+            await IntakeRecoverySmoke.Run(sandbox.FullName, folder, grant.Key, archive, intake.Token,
+                intake.Token.ThrowIfCancellationRequested);
             for (int i = 0; i < 2; i++)
             {
                 if (!library.TryQueue(root.Id)) throw new InvalidOperationException();
