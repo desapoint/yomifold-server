@@ -337,9 +337,9 @@ then reopens it after simulated loss of the completion acknowledgement. It check
 the exact transfer key, decision, physical file, directory and archive digest.
 A generated fixture exercises managed Import scanning and a simulated reviewed
 handoff. The signed episode fixture checks attribution and identical reader pages.
-These tests use private temporary paths. Production publication remains disabled
-pending handle-relative staging and commit, durable owner and chapter authorization
-at commit, and reconciliation through the actual reviewed Import operation.
+These tests use private temporary paths. The foreground Import flow below
+combines handle-relative staging, durable owner approval and the reviewed
+chapter handoff. Generic page providers have no publication authority.
 
 ### Linux descriptor-relative publication qualification
 
@@ -405,16 +405,15 @@ rejects local coverage and stores the journal claim and ordinary Import
 chapter draft together. A manual draft wins. A conflict rolls back both
 changes, and replay cannot recreate a cleared draft.
 
-This only stages chapter coverage. Resolving abandoned intents, restart
-scheduling, the owner-facing review, canonical series confirmation and
-fresh authorization at final file placement remain required. No transfer
-endpoint or automatic move is enabled here.
+This transaction only stages chapter coverage. It neither schedules transfers
+nor authorizes a move from Import to Library. Confirm the canonical series
+and final placement in Import.
 
 ### Windows pinned publication qualification
 
 The x64 publication code holds the reviewed Windows directory without delete sharing and rejects final reparse points. It opens one exclusive, randomly named staging file relative to the handle with create-only and delete-on-close semantics. After flushing and checking the digest it repeats authorization, cancellation, path and directory identity checks. It links a single generated release filename relative to the same directory handle without replacing an existing entry. Closing the staging handle removes the temporary name. Failure to support these operations fails closed. No path-based fallback is permitted.
 
-Use the publication evidence runner with `--windows-intake` for a generated multi-buffer test. The signed intake and synthetic archive regressions also exercise this primitive on Windows. These checks cover stale identity, digest failure, revoked consent, cancellation, attempted destination movement, collision and final byte identity. They do not prove power-loss durability, network filesystem support or reviewed Import reconciliation. Production writes remain disabled until durable approval and recovery are integrated.
+Use the publication evidence runner with `--windows-intake` for a generated multi-buffer test. The signed intake and synthetic archive regressions also exercise this primitive on Windows. These checks cover stale identity, digest failure, revoked consent, cancellation, attempted destination movement, collision and final byte identity. They do not prove power-loss durability, network filesystem support or reviewed Import reconciliation. Only the explicitly confirmed foreground Import flow below can publish a linked episode.
 
 ### Revoke a saved episode destination offline
 
@@ -428,7 +427,7 @@ The server checks the authenticated owner and CSRF token. A single conditional
 delete checks the canonical work (including redirects), package, source, remote
 language key, release and exact decision. A stale tab cannot delete a newer
 decision. Reopen the saved list after a conflict. A new approval still requires
-the normal reader review. Archive publication and reviewed Import remain gated.
+the normal reader review. Publishing a file and staging its coverage each require a separate confirmation.
 
 ### Saved transfer reviews
 
@@ -452,7 +451,7 @@ a future unattended transfer. No page fetching, folder probes or file writes
 run on startup. Final transfer consent, qualified page acquisition, fresh
 directory checks and reviewed file placement remain separate requirements.
 
-### Foreground episode dispatch qualification
+### Save a linked episode to Import
 
 The internal dispatcher accepts an exact review ticket and a current linked
 reader session. It does not request fresh pages, credentials or URLs. It
@@ -466,14 +465,18 @@ receipt can be verified without that session.
 
 The offline qualification target replaces the server entry point only in
 the test executable. It verifies the pinned signed APK and supplies generated
-JPEGs at the reader cache boundary. It exercises interrupted acquisition,
+HTTP response bodies to the packaged isolated reader, including generated
+JPEGs. It exercises interrupted acquisition,
 queue withdrawal, publication, separate-process recovery, scanner ingestion,
 manual draft rollback, reviewed staging and reader byte equality. It does
-not prove live source execution.
+not prove live provider availability. The extension itself executes in isolation.
+The standalone fixture uses English and the browser fixture uses French.
 
-The separate Web.targets build seeds only a disposable test database with a
-verified package and generated reader pages. Ordinary releases do not enable
-intake confirmations. In the fixture, open Library → Source series → Chapters,
+Only current, linked Pepper&Carrot 1.6.2 sessions on the two pinned signed
+revisions qualify. The worker uses an English catalog baseline independent of
+the host locale. English and French reading remain explicit. The owner must
+open the episode through the linked reader, save its snapshot, approve a
+managed Import folder, and match a missing canonical chapter. Then open Library → Source series → Chapters,
 save the review and reopen it. Check the signed revision, source, target and
 Import destination. **Save CBZ to Import and scan folder** consumes a single-use
 two-minute owner confirmation. It cannot run on startup. After scanning,

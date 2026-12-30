@@ -139,11 +139,14 @@ internal sealed partial class InstalledSourceWorker(NativeExtensionTransport tra
     {
         if (!PrivateApkTool.Check()) throw new InvalidDataException();
         token.ThrowIfCancellationRequested();
+        // The signed stock catalog selects extra default results from the JVM locale.
+        // Keep its qualified baseline fixed. Reading language is an explicit frame field.
+        string[] locale = operation is ["StockProbe", ..] ? ["-Duser.language=en", "-Duser.country=US"] : [];
         return NativeExtensionVerifier.RunAsync(PrivateApkTool.Java,
             ["-XX:+DisableAttachMechanism", "-XX:-UsePerfData", "-XX:+UseSerialGC",
              "-Xmx192m", "-XX:MaxMetaspaceSize=64m", "-XX:ActiveProcessorCount=2", "-Xverify:all",
              "-Xshare:off", "-XX:ReservedCodeCacheSize=32m", "-XX:CompressedClassSpaceSize=32m",
              "-Xss512k", "-XX:+ExitOnOutOfMemoryError", "-XX:-CreateCoredumpOnCrash", "--disable-@files",
-             "-cp", ".:apksig.jar", ..operation], token, input, reply);
+             ..locale, "-cp", ".:apksig.jar", ..operation], token, input, reply);
     }
 }

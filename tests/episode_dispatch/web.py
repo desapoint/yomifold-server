@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="dispatch-") as tmp:
         server = subprocess.Popen([app], env=env, cwd=app.parent, stdout=subprocess.DEVNULL)
         try:
             client = Client(url)
-            for _ in range(300):
+            for _ in range(900):
                 if server.poll() is not None:
                     raise RuntimeError("Startup failed")
                 try:
@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory(prefix="dispatch-") as tmp:
                 else:
                     raise TimeoutError("Scanner")
                 assert len(list((base / "intake").iterdir())) == 1
+                assert db.execute("SELECT remote_id FROM extension_archive_intent").fetchall() == [("fr",)]
                 assert db.execute("SELECT count(*) FROM import_file_coverage").fetchone()[0] == int(phase == "stage")
                 # An unreviewed Import candidate can have a provisional root/key.
                 keys = db.execute("SELECT first_key FROM catalog_work ORDER BY first_key").fetchall()

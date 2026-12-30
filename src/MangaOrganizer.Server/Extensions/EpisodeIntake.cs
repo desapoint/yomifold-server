@@ -8,9 +8,6 @@ internal sealed record IntakeConfirmation(Guid Confirmation, string Action);
 
 internal sealed partial class NativeExtensionStore
 {
-    // Only the separately compiled disposable qualification host opts in.
-    private bool IntakeEnabled { get; set; }
-
     private sealed record IntakeChoice(Guid Owner, EpisodeDispatch Request, string Action, Guid Root,
         ArchiveReceipt? Receipt, ArchiveImportReview? Review)
     {
@@ -40,6 +37,14 @@ internal sealed partial class NativeExtensionStore
         }
         var plan = ResolveReview(request, owner, token, receipt != null) ?? throw ReviewChanged();
         if (plan.Stale || plan.Ticket == null) return plan;
+        // An ordinary saved review never confers the right to publish. Only an
+        // installed, pinned isolated reader can supply this exact episode.
+        var (source, snapshot) = ReadSnapshot(request.Link);
+        if (source == null || !InstalledSourceWorker.Qualified(source) || source.PackageSha256 != revision)
+            return plan;
+        var grant = ResolveTransfer(new(request.Link, snapshot.RefreshedAt ?? throw ReviewChanged(),
+            request.ReleaseId,plan.Target.Id),owner,episodeJournal:true);
+        if (grant.Source != source || (receipt != null && receipt.Grant != grant)) throw ReviewChanged();
         TransferPlan Offer(string action, Guid session = default, ArchiveImportReview? review = null)
         {
             var id = Guid.NewGuid();
@@ -59,11 +64,10 @@ internal sealed partial class NativeExtensionStore
                     open.Hit.Source.PackageSha256 != revision || open.Hit.Source.Package != request.Link.Package ||
                     open.Hit.Source.SourceId != request.Link.SourceId || !InstalledSourceWorker.Qualified(open.Hit.Source))
                     continue;
-                var snapshot = ReadSnapshot(request.Link).Snapshot;
-                var grant = ResolveTransfer(new(request.Link, snapshot.RefreshedAt ?? throw ReviewChanged(),
-                    request.ReleaseId,plan.Target.Id),owner,episodeJournal:true);
-                if (grant.Source == open.Hit.Source && grant.Release.EpisodePath == open.Episode.Path &&
-                    grant.Release.Title == open.Episode.Title) return Offer("publish",id);
+                if (link.Series == open.Hit && grant.Source == open.Hit.Source &&
+                    grant.Release.EpisodePath == open.Episode.Path && grant.Release.Title == open.Episode.Title &&
+                    EpisodeRelease(open.Hit,open.Episode.Path,open.Episode.Title,open.Images) == grant.Release)
+                    return Offer("publish",id);
             }
             return plan with { Intake = new("reopen",revision,null) };
         }
@@ -85,7 +89,7 @@ internal sealed partial class NativeExtensionStore
     internal async Task ConfirmIntakeAsync(IntakeConfirmation input, Guid owner, LibraryStore library,
         LibraryScanQueue scans, CancellationToken token)
     {
-        if (!IntakeEnabled || selections.Get<IntakeChoice>(input.Confirmation) is not { } choice ||
+        if (selections.Get<IntakeChoice>(input.Confirmation) is not { } choice ||
             choice.Owner != owner || input.Action != choice.Action || Interlocked.Exchange(ref choice.Used,1) != 0)
             throw ReviewChanged();
         selections.Remove(input.Confirmation);

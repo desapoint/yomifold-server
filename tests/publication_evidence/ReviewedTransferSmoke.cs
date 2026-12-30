@@ -148,7 +148,8 @@ internal static class ReviewedTransferSmoke
                 var plan = store.TransferReview(inspect,owner,default)!;
                 var queue = inspect with { Action = "queue", Expected = plan.Fingerprint };
                 var ticket = store.TransferReview(queue,owner,default)!.Ticket;
-                if (ticket == null || store.TransferReview(queue,owner,default)!.Ticket != ticket ||
+                if (ticket == null || store.TransferReview(inspect,owner,default)!.Intake != null ||
+                    store.TransferReview(queue,owner,default)!.Ticket != ticket ||
                     store.SourceSeries(1,null,null,owner).Items.Count != 1 ||
                     store.SourceSeries(1,null,null,Guid.NewGuid()).Items.Count != 0) throw new InvalidDataException();
                 try { store.TransferReview(queue with { Expected = "stale" },owner,default); throw new InvalidDataException(); }

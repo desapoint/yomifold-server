@@ -304,7 +304,8 @@ function Chapters({ link }: { link: SavedLink }) {
                   'Ch. ' + plan.target.label].filter(Boolean).join(' / ')}</strong>
                 <span>Approved Import folder: {plan.folder}</span>
                 <span>Archive: {plan.fileName}</span>
-                <span>Saving this review does not authorize a download. Final placement needs separate confirmation.</span>
+                {!plan.intake && <span>Saving a review does not write a file. Reopen the review to check eligibility.</span>}
+                {plan.intake?.action === 'publish' && <span>Save the open episode to this folder without replacing files. This scans the folder. Library import requires separate review.</span>}
                 {plan.stale ? <span role="alert">The chapter changed. Remove the saved review and review again.</span>
                   : !snapshot.transferReviews?.[r.id] && <Button disabled={busy}
                     onClick={() => void transferReview(r.id, 'queue')}>Save for transfer review</Button>}

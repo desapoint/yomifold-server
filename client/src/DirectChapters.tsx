@@ -126,7 +126,7 @@ function EpisodePanel({ current, onSaved }: { current: Open; onSaved: () => void
   const approved = state?.folders.find(f => f.key === state.approvedFolder);
   return <section aria-label="Episode review" className="grid min-w-0 gap-2 border-t border-line py-3 text-sm" aria-busy={busy}>
     <strong>{current.chapter.title}</strong>
-    <p>Save this edition for chapter matching. Server downloads are unavailable. No files will be written.</p>
+    <p>Save this edition, approve an Import folder, then match a missing chapter in Saved episodes. Only a separate transfer confirmation writes the archive.</p>
     {failed && <p role="alert">Unable to verify this episode or folder. Reopen the chapter and check again.</p>}
     {!state ? <Button disabled={busy} variant="secondary" onClick={() => void submit('inspect')}>Review episode</Button>
       : !state.saved ? <Button disabled={busy} onClick={() => void submit('save')}>Save episode for matching</Button>
