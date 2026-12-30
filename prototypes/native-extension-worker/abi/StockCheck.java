@@ -74,16 +74,9 @@ public final class StockCheck<T> implements Continuation<T> {
         if (!"Pepper&Carrot (FR)".equals(french.getTitle()) || !"fr".equals(french.getUrl()))
             throw new SecurityException();
         SManga selected = language.equals("en") ? item : french;
-        StockCheck<SMangaUpdate> details = new StockCheck<>();
-        details.finish(instance.getClass().getMethod("getMangaUpdate", SManga.class, java.util.List.class,
-                boolean.class, boolean.class, Continuation.class)
-                .invoke(instance, selected, java.util.Collections.emptyList(), true, reading, details));
-        if (!selected.getTitle().equals(details.result.getManga().getTitle()) ||
-                !selected.getUrl().equals(details.result.getManga().getUrl()) ||
-                reading == details.result.getChapters().isEmpty()) throw new SecurityException();
+        SMangaUpdate details = update(instance, selected, true, reading);
         if (reading) {
-            java.util.List<SChapter> rows = details.result.getChapters();
-            if (rows.size() > 100) throw new SecurityException();
+            java.util.List<SChapter> rows = details.getChapters();
             StringBuilder output = new StringBuilder("C1");
             SChapter match = null;
             for (SChapter row : rows) {
@@ -101,18 +94,8 @@ public final class StockCheck<T> implements Continuation<T> {
             }
             if (chapter.isEmpty()) return output.toString();
             if (match == null) throw new SecurityException();
-            StockCheck<java.util.List<Page>> pages = new StockCheck<>();
-            pages.finish(instance.getClass().getMethod("getPageList", SChapter.class, Continuation.class)
-                    .invoke(instance, match, pages));
-            if (pages.result.isEmpty() || pages.result.size() > 128) throw new SecurityException();
             output = new StringBuilder("P1");
-            int index = 0;
-            for (Page page : pages.result) {
-                String image = page.getImageUrl();
-                if (page.getIndex() != index++ || image.length() > 256 || image.contains("\t"))
-                    throw new SecurityException();
-                output.append('\t').append(image);
-            }
+            for (Page page : manifest(instance, match)) output.append('\t').append(page.getImageUrl());
             return output.toString();
         }
         if (!browse) {
@@ -123,9 +106,42 @@ public final class StockCheck<T> implements Continuation<T> {
                 if (!"No search".equals(unsupported.getMessage())) throw unsupported;
             }
         }
-        SManga updatedItem = details.result.getManga();
+        SManga updatedItem = details.getManga();
         return "V1\t" + item.getUrl() + "\t" + item.getTitle() + "\t" +
                 updatedItem.getUrl() + "\t" + updatedItem.getTitle();
+    }
+
+    // Shared source ABI. The caller authorizes the operation, allowed requests
+    // and exact paths separately. A returned locator is never network authority.
+    static SMangaUpdate update(Object source, SManga selected, boolean details, boolean chapters) throws Exception {
+        String key = selected.getUrl(), title = selected.getTitle();
+        StockCheck<SMangaUpdate> reply = new StockCheck<>();
+        reply.finish(source.getClass().getMethod("getMangaUpdate", SManga.class, java.util.List.class,
+                boolean.class, boolean.class, Continuation.class)
+                .invoke(source, selected, java.util.Collections.emptyList(), details, chapters, reply));
+        SMangaUpdate result = reply.result;
+        if (!key.equals(result.getManga().getUrl()) || !title.equals(result.getManga().getTitle()) ||
+                chapters == result.getChapters().isEmpty() || result.getChapters().size() > 100)
+            throw new SecurityException("Unexpected source update");
+        return result;
+    }
+
+    static java.util.List<Page> manifest(Object source, SChapter chapter) throws Exception {
+        if (chapter.getContentAccess() != SChapter.ContentAccess.Open.INSTANCE) throw new SecurityException();
+        StockCheck<java.util.List<Page>> reply = new StockCheck<>();
+        reply.finish(source.getClass().getMethod("getPageList", SChapter.class, Continuation.class)
+                .invoke(source, chapter, reply));
+        if (reply.result.isEmpty() || reply.result.size() > 128) throw new SecurityException();
+        int index = 0;
+        java.util.Set<String> locators = new java.util.HashSet<>();
+        for (Page page : reply.result) {
+            String image = page.getImageUrl();
+            if (page.getIndex() != index++ || image == null || image.isEmpty() || image.length() > 256 ||
+                    !locators.add(image)) throw new SecurityException();
+            for (int i = 0; i < image.length(); i++)
+                if (Character.isISOControl(image.charAt(i))) throw new SecurityException();
+        }
+        return reply.result;
     }
 
     void finish(Object value) throws Exception {

@@ -1,4 +1,4 @@
-"""Generated records only. The confined child sees five fixed reply slots."""
+"""Generated records only. The confined child sees fixed reply slots."""
 import hashlib
 import json
 import struct
@@ -32,6 +32,10 @@ def replies(language="en", operation=None):
                   attributes=dict(manga["attributes"], title={"en": "Second page"}))
     parts = (item, collection(chapter, 100) + collection(manga, 1),
              collection(manga, 20, 21), collection(second, 20, 21, 20))
+    if operation == "reader":
+        manifest = dict(result="ok", baseUrl="https://pages.example.invalid",
+                        chapter=dict(hash="a"*32, data=["one.jpg", "two.jpg"], dataSaver=["a.jpg", "b.jpg"]))
+        return item + collection(chapter, 500) + frame(json.dumps(manifest).encode())
     return b"".join(parts) if operation is None else parts[operation]
 
 
@@ -70,7 +74,7 @@ def reject_bad_pages(run, apk_frame):
     page = preview_page()
     source = "2499283573021220255"
     args = ["FactorySearch", "search", source]
-    for denied in ([], ["approved-search"], ["operation", source, "popular", "1"],
+    for denied in ([], ["reader", source], ["approved-search"], ["operation", source, "popular", "1"],
                    ["preview", "search", source], ["search", "+" + source], ["search", "0"]):
         result = run(["FactorySearch", *denied], b"")
         if not result.returncode or result.stdout or b"Unsupported factory request" not in result.stderr:
@@ -108,6 +112,13 @@ def qualify(stage, java, env, apk, signer, digest):
             raise ValueError("Wrong factory signer accepted")
     body = frame(apk)
     reject_bad_pages(run, body)
+    reader = replies("en", "reader")
+    for invalid in (replies("fr", "reader"), reader + b"x",
+                    reader.replace(b'["one.jpg", "two.jpg"]', b'["two.jpg", "one.jpg"]'),
+                    reader.replace(b"pages.example.invalid", b"other.example.invalid")):
+        result = run(["FactoryProbe", "reader", "2499283573021220255"], body + invalid)
+        if not result.returncode or result.stdout or b"Unexpected reader transcript" not in result.stderr:
+            raise ValueError("Reader transcript rejection missing", result.stderr[:400])
     for data, reason in ((frame(b"x" + apk[1:]), b"Unreviewed APK"),
                          (body + struct.pack(">I", 8193), b"Invalid reply size"),
                          (body + replies()[:-1], b"Incomplete reply")):
@@ -118,6 +129,13 @@ def qualify(stage, java, env, apk, signer, digest):
     if result.returncode or result.stdout != bytes(range(1, 6)) + b"factory=62":
         raise ValueError("Unexpected factory response", result.stderr[:500])
     for source, language in (("2499283573021220255", "en"), ("4505830566611664829", "fr")):
+        result = run(["FactoryProbe", "reader", source], body + replies(language, "reader"))
+        prefix = b"/data/" + b"a" * 32
+        expected = b"\t".join((b"\1\2\3R1", language.encode(), b"/manga/11111111-1111-4111-8111-111111111111",
+                               b"/chapter/22222222-2222-4222-8222-222222222222", prefix + b"/one.jpg",
+                               prefix + b"/two.jpg", b"factory=62"))
+        if result.returncode or result.stdout != expected:
+            raise ValueError("Reader identity or ordering failed", language, result.stderr[-500:])
         for index, (mode, page) in enumerate((("popular", "1"), ("latest", "1"), ("ongoing", "1"), ("ongoing", "2"))):
             result = run(["FactoryProbe", "operation", source, mode, page], body + replies(language, index))
             ack = b"\1\2" if index == 1 else b"\1"
@@ -130,4 +148,4 @@ def qualify(stage, java, env, apk, signer, digest):
         result = run(["FactoryProbe", "operation", source, mode, page], body)
         if not result.returncode or result.stdout or b"Unsupported" not in result.stderr:
             raise ValueError("Invalid operation accepted")
-    print("Signed factory passed offline Popular, Latest, search and sorted page checks.")
+    print("Signed factory passed offline catalog, chapter and page manifest checks.")
