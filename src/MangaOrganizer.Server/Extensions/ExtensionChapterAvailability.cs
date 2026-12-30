@@ -4,7 +4,9 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ChapterRefreshRequest(string WorkId, string Package, string SourceId, string RemoteId, bool? SaveSourceCover = null);
 internal sealed record ChapterLink(string WorkId, string Package, string SourceId, string RemoteId);
-internal sealed record ChapterSnapshot(string? RefreshedAt, bool CurrentPackage, bool CanRefresh, SourceFeed Feed);
+internal sealed record ChapterSnapshot(string? RefreshedAt, bool CurrentPackage, bool CanRefresh, SourceFeed Feed,
+    Dictionary<string, string>? DestinationDecisions = null);
+internal sealed record DestinationRevocation(ChapterLink Link, string ReleaseId, string Decision);
 
 internal sealed partial class NativeExtensionStore
 {
@@ -51,7 +53,45 @@ internal sealed partial class NativeExtensionStore
                 new(JsonSerializer.Deserialize<SourceRelease[]>(row.GetString(5))!, row.GetBoolean(4))));
     }
 
-    internal ChapterSnapshot Chapters(ChapterLink key) => ReadSnapshot(key).Snapshot;
+    private const string DestinationScope = """
+        owner_id=$owner AND package_name=$pkg AND source_id=$src AND remote_id=$remote
+        AND coalesce((SELECT r.work_id FROM catalog_work_redirect r
+                      WHERE r.previous_id=extension_episode_destination.work_id), work_id)=$work
+        AND EXISTS (SELECT 1 FROM extension_work_link l
+                    LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
+                    WHERE l.package_name=$pkg AND l.source_id=$src AND l.remote_id=$remote
+                      AND coalesce(r.work_id,l.work_id)=$work)
+        """;
+
+    internal ChapterSnapshot Chapters(ChapterLink key, Guid owner = default)
+    {
+        var snapshot = ReadSnapshot(key).Snapshot;
+        if (owner == Guid.Empty || snapshot.Feed.Releases.Length == 0) return snapshot;
+        using var db = Open();
+        using var cmd = Command(db, null,
+            "SELECT release_id, decision_id FROM extension_episode_destination WHERE " + DestinationScope,
+            ("$owner",owner), ("$pkg",key.Package), ("$src",key.SourceId), ("$remote",key.RemoteId), ("$work",key.WorkId));
+        using var row = cmd.ExecuteReader();
+        var decisions = new Dictionary<string, string>();
+        while (row.Read()) decisions.Add(row.GetString(0),row.GetString(1));
+        return decisions.Count == 0 ? snapshot : snapshot with { DestinationDecisions = decisions };
+    }
+
+    // One conditional delete. Revocation cannot grant access or publish a file.
+    internal void RevokeDestination(DestinationRevocation request, Guid owner)
+    {
+        if (owner == Guid.Empty || request.Link is not { } key ||
+            !Guid.TryParseExact(request.Decision, "D", out _) || !Guid.TryParseExact(request.ReleaseId, "D", out _) ||
+            new[] { key.WorkId, key.Package, key.SourceId, key.RemoteId }.Any(string.IsNullOrWhiteSpace))
+            throw ReviewChanged();
+        using var db = Open();
+        using var cmd = Command(db, null,
+            "DELETE FROM extension_episode_destination WHERE " + DestinationScope +
+            " AND decision_id=$decision AND release_id=$release",
+            ("$owner",owner), ("$pkg",key.Package), ("$src",key.SourceId), ("$remote",key.RemoteId),
+            ("$work",key.WorkId), ("$decision",request.Decision), ("$release",request.ReleaseId));
+        if (cmd.ExecuteNonQuery() != 1) throw ReviewChanged();
+    }
 
     internal async Task<ChapterSnapshot> RefreshChaptersAsync(ChapterLink key, CancellationToken token, SourceCoverRequest? artwork = null)
     {
