@@ -256,7 +256,7 @@ internal static class SourceWorkerSmoke
             var data = await File.ReadAllBytesAsync($"stock-inputs/factory-{language}-reader.bin");
             if (data.Length != 6060) throw new InvalidDataException();
             var bridge = await ReaderPolicySmoke.Transcript(source, data);
-            var projected = bridge.Frames();
+            var projected = bridge.Frames(ReaderPolicySmoke.Owner);
             var input = new byte[4 + apk.Length + projected.Length];
             frame.AsSpan(0, 4 + apk.Length).CopyTo(input);
             projected.CopyTo(input, 4 + apk.Length);

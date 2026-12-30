@@ -52,24 +52,24 @@ internal sealed class ReaderLayout
 }
 
 internal sealed record ReaderPermission(ReaderRelease Release, ReaderOperation Operation);
-internal enum ReaderOperation { Manifest, Image }
+internal enum ReaderOperation { Feed, Manifest, Image }
 
-internal sealed class ReaderBridge(ReaderLayout layout, byte[] frames, Action<ReaderPermission> authorize)
+internal sealed class ReaderBridge(ReaderLayout layout, byte[] frames, ReaderConsent consent)
 {
     internal ReaderRelease Release => layout.Release;
 
-    internal byte[] Frames()
+    internal ReaderConsent Consent => consent;
+    internal byte[] Frames(Guid owner)
     {
-        authorize(new(Release, ReaderOperation.Manifest));
+        consent.Require(owner, new(Release, ReaderOperation.Manifest));
         return frames.ToArray();
     }
 
-    internal Task<PagePayload> Read(IReadOnlyList<string> paths, int index,
+    internal Task<PagePayload> Read(Guid owner, IReadOnlyList<string> paths, int index,
         Func<Uri, string, int, CancellationToken, Task<byte[]>> fetch, CancellationToken token) =>
         layout.Read(Release, paths, index, () =>
         {
-            authorize(new(Release, ReaderOperation.Manifest));
-            authorize(new(Release, ReaderOperation.Image));
+            consent.Require(owner, new(Release, ReaderOperation.Image));
         }, fetch, token);
 }
 
@@ -97,15 +97,37 @@ internal static class StockReaderPolicy
         return id;
     }
 
-    internal static async Task<ReaderBridge> PrepareOffline(DiscoverySource source, Guid work, Guid selected,
-        byte[] catalog, Func<Uri, CancellationToken, Task<byte[]>> feed,
-        Action<ReaderPermission> authorize, Func<Uri, CancellationToken, Task<byte[]>> manifest, CancellationToken token)
+    internal static async Task<ReaderBridge> PrepareOffline(Guid owner, ReaderConsent consent,
+        byte[] catalog, ReaderTransport feed, ReaderTransport manifest, CancellationToken token)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        token = deadline.Token;
+        async Task<byte[]> Metadata(Uri uri, ReaderTransport transport, CancellationToken ct)
+        {
+            if (uri.GetLeftPart(UriPartial.Authority) != "https://api.mangadex.org" ||
+                uri.UserInfo.Length != 0 || uri.Fragment.Length != 0) throw new InvalidDataException();
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            request.CancelAfter(TimeSpan.FromSeconds(8));
+            var reply = await transport(uri, "application/json", 8192, request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            return reply.Accept(uri, "application/json", 8192);
+        }
         Require(catalog.Length <= 8192);
         var snapshot = catalog.ToArray();
         var rows = new List<JsonElement>();
-        var releases = await Collect(source, work, snapshot, feed, token, rows);
-        var release = releases.Single(r => r.Chapter == selected);
+        var release = consent.Release;
+        var selected = release.Chapter;
+        var feedGrant = new ReaderPermission(release, ReaderOperation.Feed);
+        async Task<byte[]> Fetch(Uri uri, CancellationToken ct)
+        {
+            consent.Require(owner, feedGrant);
+            var body = await Metadata(uri, feed, ct);
+            consent.Require(owner, feedGrant);
+            return body;
+        }
+        var releases = await Collect(release.Source, release.Work, snapshot, Fetch, token, rows);
+        Require(releases.Contains(release));
         using var projected = new MemoryStream();
         using (var writer = new Utf8JsonWriter(projected))
         {
@@ -123,10 +145,10 @@ internal static class StockReaderPolicy
         Require(projected.Length <= 8192);
         var permission = new ReaderPermission(release, ReaderOperation.Manifest);
         token.ThrowIfCancellationRequested();
-        authorize(permission);
-        var reply = await manifest(new Uri($"https://api.mangadex.org/at-home/server/{selected:D}"), token);
+        consent.Require(owner, permission);
+        var reply = await Metadata(new Uri($"https://api.mangadex.org/at-home/server/{selected:D}"), manifest, token);
         token.ThrowIfCancellationRequested();
-        authorize(permission);
+        consent.Require(owner, permission);
         Require(reply.Length <= 8192);
         var document = reply.ToArray();
         var layout = OfflineManifest(release, document);
@@ -139,7 +161,7 @@ internal static class StockReaderPolicy
             frames.Write(part);
         }
         Require(frames.Length <= 16352);
-        return new ReaderBridge(layout, frames.ToArray(), authorize);
+        return new ReaderBridge(layout, frames.ToArray(), consent);
     }
 
     internal static Task<IReadOnlyList<ReaderRelease>> Feed(DiscoverySource source, Guid work,

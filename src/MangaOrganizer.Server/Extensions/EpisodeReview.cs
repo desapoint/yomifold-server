@@ -49,7 +49,7 @@ internal sealed partial class NativeExtensionStore
     internal Task<EpisodeReview> EpisodeAsync(EpisodeRequest request, Guid owner, CancellationToken token) =>
         MutateAsync(() =>
         {
-            if (directPages.Get<OpenPages>(request.Session) is not { Link: { } link } open ||
+            if (directPages.Get(request.Session) is not OpenPages { Link: { } link } open ||
                 link.Series != open.Hit || owner == Guid.Empty) throw ReviewChanged();
             var hit = open.Hit;
             var source = hit.Source;
@@ -174,7 +174,7 @@ internal sealed partial class NativeExtensionStore
             }
             else if (request.Action is not ("inspect" or "save")) throw ReviewChanged();
             token.ThrowIfCancellationRequested();
-            if (directPages.Get<OpenPages>(request.Session) != open) throw ReviewChanged();
+            if (!ReferenceEquals(directPages.Get(request.Session), open)) throw ReviewChanged();
             tx.Commit();
             return Task.FromResult(new EpisodeReview(release.Id, name, saved,
                 choices.Select(c => new EpisodeFolder(c.Key, c.Value.Path)).ToArray(), decision,

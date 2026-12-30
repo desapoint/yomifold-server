@@ -91,9 +91,17 @@ internal sealed partial class NativeExtensionStore
             throw new NativeExtensionFailure(409, "Source link changed. Refresh the series.");
     }
 
-    internal byte[] DirectPage(Guid session, int index)
+    internal byte[] DirectPage(Guid session, int index, Guid owner = default)
     {
-        if (directPages.Get<OpenPages>(session) is not { } open || index < 0 || index >= open.Images.Length)
+        var cached = directPages.Get(session);
+        if (cached is StockPages stock)
+        {
+            RequireEnabled();
+            stock.Consent.Require(owner, new(stock.Consent.Release, ReaderOperation.Image));
+            if ((uint)index >= stock.Images.Length) throw new NativeExtensionFailure(410, "Page unavailable.");
+            return stock.Images[index];
+        }
+        if (cached is not OpenPages open || index < 0 || index >= open.Images.Length)
             throw new NativeExtensionFailure(410, "Reading session expired. Open the chapter again.");
         CheckDirect(open.Hit.Source);
         if (open.Link != null) RequireReadingLink(open.Link);

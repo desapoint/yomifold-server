@@ -71,7 +71,7 @@ internal static class NativeExtensionEndpoints
             context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
             return !IsOwner(context) || context.Request.Headers["Sec-Fetch-Site"] == "cross-site"
                 ? Task.FromResult<IResult>(Results.Forbid())
-                : ExecuteAsync(() => Task.FromResult<IResult>(Results.File(store.DirectPage(session, index), "image/jpeg")), log);
+                : ExecuteAsync(() => Task.FromResult<IResult>(Results.File(store.DirectPage(session, index, ownerId), "image/jpeg")), log);
         });
         group.MapPost("/review", (ReviewRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),

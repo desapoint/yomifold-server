@@ -923,3 +923,24 @@ the isolated source. Preserve row order and reject overflow rather than
 truncating. Pin the generated projection for each language. Require separate
 release-scoped manifest and image authorization, including after each reply.
 The offline probe selects chapter one from the second host page.
+
+### Owner-scoped reader sessions
+
+A reviewed release binds owner, package, signer, digest, source, language,
+work, chapter, revision and page count. Feed, manifest and image access
+are independent and expire together. Check the grant before and after
+transport and on each cached read. Reject stale sessions after revocation
+or restart. Only generated transport is registered in qualification. No
+live factory reader admission exists until a packaged reader command,
+owner review and approved image origins have been qualified.
+
+### Pending product acceptance
+
+* Stock search permission does not cover artwork or Find metadata. Qualify
+  installed Browse through reviewed remote-only creation with a locally
+  cached default cover and the normal provider picker. Group package and
+  language, preserve manual artwork and progress, and use shared provider
+  contracts for refresh and multiple links.
+* Web reader transfer does not provide Android chapter selection. Offer
+  Download to server alongside device download using stable source, work
+  and release identity, reviewed Import, deduplication, cancel and retry.
