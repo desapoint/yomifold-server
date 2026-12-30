@@ -144,6 +144,17 @@ internal static class ReviewedTransferSmoke
                 cmd.Parameters.AddWithValue("$digest",digest);
                 cmd.Parameters.AddWithValue("$decision",intent.Decision.ToString("D"));
                 cmd.ExecuteNonQuery();
+                var inspect = new TransferReviewRequest(key.Link,key.ReleaseId,intent.Decision.ToString("D"),"inspect");
+                var plan = store.TransferReview(inspect,owner,default)!;
+                var queue = inspect with { Action = "queue", Expected = plan.Fingerprint };
+                var ticket = store.TransferReview(queue,owner,default)!.Ticket;
+                if (ticket == null || store.TransferReview(queue,owner,default)!.Ticket != ticket ||
+                    store.SourceSeries(1,null,null,owner).Items.Count != 1 ||
+                    store.SourceSeries(1,null,null,Guid.NewGuid()).Items.Count != 0) throw new InvalidDataException();
+                try { store.TransferReview(queue with { Expected = "stale" },owner,default); throw new InvalidDataException(); }
+                catch (NativeExtensionFailure) { }
+                store.TransferReview(inspect with { Action = "cancel", Expected = ticket },owner,default);
+                if (store.SourceSeries(1,null,null,owner).Items.Count != 0) throw new InvalidDataException();
                 store.RecordIntent(owner,incoming,intent,default);
                 store.RecordIntent(owner,incoming,intent,default);
                 recorded = intent;

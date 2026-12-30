@@ -429,3 +429,70 @@ delete checks the canonical work (including redirects), package, source, remote
 language key, release and exact decision. A stale tab cannot delete a newer
 decision. Reopen the saved list after a conflict. A new approval still requires
 the normal reader review. Archive publication and reviewed Import remain gated.
+
+### Saved transfer reviews
+
+In Library → Source series, expand a linked series and open its saved chapters.
+After approving an Import destination in the linked reader and matching the
+saved episode to a missing canonical chapter, use **Review transfer**. Check
+the episode, language, chapter, edition, filename and approved folder, then
+choose **Save for transfer review**. The queue filter finds these series
+after a restart. It reads local metadata even if the provider is offline.
+
+Only the owner can inspect, save or remove a review. Each confirmation binds
+the saved package revision, signer, source, language, release layout, chapter
+mapping and destination decision. The queue holds up to 100 reviews per owner.
+A repeated confirmation reuses the same ticket. Removing a ticket keeps the
+destination approval. Revoking or replacing that approval removes the ticket.
+Changes to a match require a fresh review. An existing archive intent blocks
+a new review for that release.
+
+This queue schedules owner review only. It neither performs nor authorizes
+a future unattended transfer. No page fetching, folder probes or file writes
+run on startup. Final transfer consent, qualified page acquisition, fresh
+directory checks and reviewed file placement remain separate requirements.
+
+### Foreground episode dispatch qualification
+
+The internal dispatcher accepts an exact review ticket and a current linked
+reader session. It does not request fresh pages, credentials or URLs. It
+rebuilds the release identity from ordered page hashes and verifies the
+installed revision, language, chapter target, approval, root and ticket.
+It uses the bounded transfer and no-replace publication path. An isolated
+receipt retains its ticket and review fingerprint. Recovery and draft
+staging require the same current approval, package and chapter match.
+After a restart a new transfer needs a new reader session. An existing
+receipt can be verified without that session.
+
+The offline qualification target replaces the server entry point only in
+the test executable. It verifies the pinned signed APK and supplies generated
+JPEGs at the reader cache boundary. It exercises interrupted acquisition,
+queue withdrawal, publication, separate-process recovery, scanner ingestion,
+manual draft rollback, reviewed staging and reader byte equality. It does
+not prove live source execution.
+
+The separate Web.targets build seeds only a disposable test database with a
+verified package and generated reader pages. Ordinary releases do not enable
+intake confirmations. In the fixture, open Library → Source series → Chapters,
+save the review and reopen it. Check the signed revision, source, target and
+Import destination. **Save CBZ to Import and scan folder** consumes a single-use
+two-minute owner confirmation. It cannot run on startup. After scanning,
+reopen the review and choose **Stage Import draft** to submit chapter coverage
+for the exact scanned file. **Review staged draft in Import** opens the usual
+intake view. The scanner assigns a provisional intake key. Association and
+final placement in the Library still require normal review.
+
+The durable preparation gets a nonce. The owner can discard a preparation
+that never reached the placement boundary. Before placement the publisher
+must durably clear that nonce by compare-and-swap. The final directory-relative
+link and current authorization check share the SQLite writer lock with
+revocation. Cancellation before placement leaves no published file. Once a
+link could have succeeded, retain its receipt even on disconnect. Recover
+only the identical verified file. Missing or conflicting evidence after this
+boundary needs manual investigation and never triggers automatic republication.
+
+For local browser qualification build the client, publish the server with
+the qualified PrivateApkVerifierDir and CustomAfterMicrosoftCommonTargets set
+to the absolute path of tests/episode_dispatch/Web.targets. Run
+`python tests/episode_dispatch/web.py <fixture-apphost> <pinned-apk>` with
+Playwright and Chromium available. Never distribute that test build.

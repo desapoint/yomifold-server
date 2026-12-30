@@ -68,7 +68,7 @@ internal static partial class PinnedArchivePublication
     }
 
     private static void PublishWindows(string path, string identity, Guid release, VerifiedArchive archive, Action authorize,
-        CancellationToken token, Action<PhysicalFile> record)
+        CancellationToken token, Action<PhysicalFile> record, Action<Action>? commit)
     {
         if (RuntimeInformation.ProcessArchitecture != Architecture.X64 || !Path.IsPathRooted(path) ||
             path.StartsWith(@"\\", StringComparison.Ordinal) || Path.GetFullPath(path) != path)
@@ -106,8 +106,15 @@ internal static partial class PinnedArchivePublication
         BitConverter.TryWriteBytes(link.AsSpan(16), name.Length);
         name.CopyTo(link, 20);
         Check();
-        var result = NtSetInformationFile(file, out _, link, (uint)link.Length, 11);
-        GC.KeepAlive(parent);
-        if (result != 0) throw new IOException($"Relative publication failed: {result:X8}");
+        void Place()
+        {
+            if (RegularFile.WindowsDirectoryIdentity(parent) != identity || RegularFile.DirectoryIdentity(path) != identity)
+                throw new InvalidDataException();
+            token.ThrowIfCancellationRequested();
+            var result = NtSetInformationFile(file, out _, link, (uint)link.Length, 11);
+            GC.KeepAlive(parent);
+            if (result != 0) throw new IOException($"Relative publication failed: {result:X8}");
+        }
+        if (commit == null) Place(); else commit(Place);
     }
 }

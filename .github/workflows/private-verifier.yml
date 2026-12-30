@@ -352,6 +352,32 @@ jobs:
           mkdir -p paging-candidate/wwwroot
           python packaging/apk-verifier/check_stage.py stage paging-candidate/apk-verifier
           python tests/stock_package_live.py paging-candidate/MangaOrganizer.Server.dll --paging
+      - name: Verify offline linked episode dispatch and restart
+        if: inputs.dex_fixture && github.event_name == 'pull_request'
+        shell: bash
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          root="$(python -c 'from pathlib import Path; print(Path.cwd().as_posix())')"
+          apk=tachiyomi-all.peppercarrot-v1.6.2.apk
+          test -s "stock-inputs/$apk"
+          option=--no-self-contained
+          if [[ "$RID" == win-x64 ]]; then option=--self-contained; fi
+          dotnet restore src/MangaOrganizer.Server --locked-mode -p:SelfContained=$([[ "$RID" == win-x64 ]] && echo true || echo false)
+          dotnet publish src/MangaOrganizer.Server --no-restore -r "$RID" -c Release "$option" \
+            "-p:PrivateApkVerifierDir=$root/stage" \
+            "-p:CustomAfterMicrosoftCommonTargets=$root/tests/episode_dispatch/Offline.targets" -o dispatch
+          python packaging/apk-verifier/check_stage.py stage dispatch/apk-verifier
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            ./dispatch/MangaOrganizer.Server.exe "stock-inputs/$apk"
+          else
+            docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --user 1654:1654 --memory 768m --memory-swap 768m --cpus 2 --pids-limit 160 \
+              --tmpfs /tmp:rw,noexec,size=128m,mode=1777 --workdir /app \
+              -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e DOTNET_ROOT=/dotnet \
+              -v "$PWD/dispatch:/app:ro" -v "$PWD/stock-inputs:/inputs:ro" -v "$DOTNET_ROOT:/dotnet:ro" \
+              python:3.12-bookworm /app/MangaOrganizer.Server "/inputs/$apk"
+          fi
       - name: Preserve qualified binaries and executable modes
         shell: bash
         run: tar -cf verifier.tar -C stage .

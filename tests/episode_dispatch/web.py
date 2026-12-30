@@ -1,0 +1,75 @@
+"""Run against the disposable Web.targets publish with built WebUI, verifier and pinned APK."""
+import os
+import secrets
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from native_extension_repository_smoke import Client
+
+app = Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory(prefix="dispatch-") as tmp:
+    base = Path(tmp)
+    (base / "fixture.marker").touch()
+    data = base / "data"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+    env = dict(os.environ, MANGA_ORGANIZER_BOOTSTRAP_PASSWORD=secrets.token_hex(20),
+               MANGA_ORGANIZER_DATA_DIR=str(data), ASPNETCORE_URLS=url,
+               OFFLINE_FIXTURE_APK=str(Path(sys.argv[2]).resolve()))
+    for phase, width in [("queue", "1440"), ("stage", "390")]:
+        server = subprocess.Popen([app], env=env, cwd=app.parent, stdout=subprocess.DEVNULL)
+        try:
+            client = Client(url)
+            for _ in range(300):
+                if server.poll() is not None:
+                    raise RuntimeError("Startup failed")
+                try:
+                    client.csrf()
+                    break
+                except OSError:
+                    time.sleep(0.2)
+            else:
+                raise TimeoutError()
+            body = dict(action="publish", confirmation="00000000-0000-0000-0000-000000000001")
+            path = "/api/extensions/episodes/intake"
+            client.request(path, (401, 403), method="POST", payload=body, csrf=True)
+            client.login(env["MANGA_ORGANIZER_BOOTSTRAP_PASSWORD"])
+            client.request(path, 400, method="POST", payload=body)
+            client.request(path, 409, method="POST", payload=body, csrf=True)
+            subprocess.run(["node", Path(__file__).with_name("review.cjs"), width, phase],
+                           env=env, check=True, timeout=100)
+            db = sqlite3.connect(data / "organizer.sqlite")
+            try:
+                for _ in range(100):
+                    if db.execute("SELECT count(*) FROM library_file").fetchone()[0] == 1:
+                        break
+                    time.sleep(0.2)
+                else:
+                    raise TimeoutError("Scanner")
+                assert len(list((base / "intake").iterdir())) == 1
+                assert db.execute("SELECT count(*) FROM import_file_coverage").fetchone()[0] == int(phase == "stage")
+                # An unreviewed Import candidate can have a provisional root/key.
+                keys = db.execute("SELECT first_key FROM catalog_work ORDER BY first_key").fetchall()
+                temporary = db.execute("SELECT lower(root_id)||'/'||series_key FROM library_file").fetchone()
+                assert len(keys) == 2 and temporary in keys
+                if phase == "queue":
+                    before_restart = keys
+                else:
+                    assert keys == before_restart
+                assert db.execute("SELECT count(*) FROM series_metadata").fetchone()[0] == 1
+                assert db.execute("""SELECT count(*) FROM extension_work_link l
+                    JOIN catalog_work w ON w.id=l.work_id JOIN catalog_work_alias a ON a.work_id=w.id
+                    JOIN canonical_chapter c ON c.work_key=a.work_key WHERE c.label='3'""").fetchone()[0] == 1
+                assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            finally:
+                db.close()
+        finally:
+            server.terminate()
+            server.wait(timeout=20)

@@ -4,7 +4,8 @@ namespace MangaOrganizer.Server;
 
 // Internal trusted journal data only. Never deserialize this from a request or an intake folder.
 internal sealed record ArchiveReceipt(TransferGrant Grant, Guid Decision, string DirectoryId,
-    PhysicalFile File, int Length, string Digest)
+    PhysicalFile File, int Length, string Digest, string? Ticket = null, string? ReviewFingerprint = null,
+    Guid? Preparing = null)
 {
     // Read-only evidence for review, never authority to move, delete or republish the path.
     internal void Verify(string folder, TransferGrant current, Guid decision, Action authorize, CancellationToken token)

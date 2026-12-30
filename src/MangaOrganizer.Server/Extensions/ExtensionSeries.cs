@@ -96,7 +96,7 @@ internal sealed partial class NativeExtensionStore
         return new WorkChoice(work, title);
     }, token);
 
-    internal SavedSourcePage SourceSeries(int page, string? query, string? work = null)
+    internal SavedSourcePage SourceSeries(int page, string? query, string? work = null, Guid? reviewOwner = null)
     {
         const int size = 30;
         if (page is < 1 or > 100000 || query?.Length > 256 || work != null && !Guid.TryParseExact(work, "N", out _))
@@ -131,6 +131,11 @@ internal sealed partial class NativeExtensionStore
                         ON a.work_key=lower(f.root_id)||'/'||f.series_key WHERE a.work_id=links.work),
                     'Unavailable series') AS title
                 FROM links
+                WHERE $reviewOwner IS NULL OR EXISTS (
+                    SELECT 1 FROM extension_episode_destination d
+                    JOIN extension_transfer_review q ON q.decision_id=d.decision_id AND q.owner_id=d.owner_id
+                    WHERE d.owner_id=$reviewOwner AND d.package_name=links.package_name
+                      AND d.source_id=links.source_id AND d.remote_id=links.remote_id)
             )
             SELECT work,title,package_name,source_id,remote_id,
                 (SELECT j.value ->> '$.language' FROM native_extension_installed i,json_each(i.sources_json) j
@@ -138,7 +143,8 @@ internal sealed partial class NativeExtensionStore
             FROM titled
             WHERE ($work IS NULL OR work=$work) AND instr(lower(title),lower($query))>0
             ORDER BY title COLLATE NOCASE,work,package_name,source_id,remote_id LIMIT $limit OFFSET $offset
-            """, ("$work", (object?)work ?? DBNull.Value), ("$query",query?.Trim() ?? ""), ("$limit",size+1), ("$offset",(page-1)*size));
+            """, ("$reviewOwner", (object?)reviewOwner ?? DBNull.Value),
+            ("$work", (object?)work ?? DBNull.Value), ("$query",query?.Trim() ?? ""), ("$limit",size+1), ("$offset",(page-1)*size));
         var direct = work != null && Enabled && FindInstalled(db, InstalledSourceWorker.Profile.Package) is { } installed
             ? Options(installed).FirstOrDefault(option => option.Isolated) : null;
         using var reader = command.ExecuteReader();
