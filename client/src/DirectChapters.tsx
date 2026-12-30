@@ -56,6 +56,41 @@ export default function DirectChapters({ request, onSaved }: {
   </section>;
 }
 
+export function MatchedReader({ selection, release, target, title }: {
+  selection: string; release: string; target: string; title: string;
+}) {
+  const [pending, setPending] = useState<AbortController>();
+  const [current, setCurrent] = useState<Open>();
+  const [visible, show] = useState(false);
+  const [error, fail] = useState(false);
+  useEffect(() => () => pending?.abort(), [pending]);
+  async function open() {
+    if (current) { show(true); return; }
+    const controller = new AbortController();
+    setPending(controller);
+    fail(false);
+    try {
+      const result = await csrfFetch('/api/extensions/direct', { method: 'POST', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selection, release, target }) });
+      if (!result.ok) throw new Error();
+      const data: Session = await result.json();
+      if (!controller.signal.aborted) {
+        setCurrent({ ...data, chapter: { id: release, title }, page: 1 });
+        show(true);
+      }
+    } catch { if (!controller.signal.aborted) fail(true); }
+    finally { setPending(undefined); }
+  }
+  return <div className="grid gap-1">
+    <span>Run the signed source to load this edition. Your local position stays unchanged.</span>
+    {pending ? <Button onClick={() => pending.abort()}>Cancel loading</Button>
+      : <Button variant="secondary" onClick={() => void open()}>{current ? 'Resume this release' : 'Read this release'}</Button>}
+    {error && <span role="alert">Release unavailable or changed. Reopen the chapter list and review the match.</span>}
+    {visible && current && <DirectReader current={current} move={page => setCurrent({ ...current, page })}
+      close={() => show(false)} expired={() => { setCurrent(undefined); show(false); fail(true); }} />}
+  </div>;
+}
+
 function DirectReader({ current, move, close, expired }: {
   current: Open; move: (page: number) => void; close: () => void; expired: () => void;
 }) {

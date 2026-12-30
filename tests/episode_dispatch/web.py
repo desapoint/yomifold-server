@@ -43,8 +43,13 @@ with tempfile.TemporaryDirectory(prefix="dispatch-") as tmp:
             client.login(env["MANGA_ORGANIZER_BOOTSTRAP_PASSWORD"])
             client.request(path, 400, method="POST", payload=body)
             client.request(path, 409, method="POST", payload=body, csrf=True)
+            with sqlite3.connect(data / "organizer.sqlite") as current:
+                work = current.execute("SELECT work_id FROM extension_work_link").fetchone()[0]
+            current.close()
+            details = client.state("/series?work=" + work)
+            assert len(details["items"]) == 1 and details["items"][0]["reader"]
             subprocess.run(["node", Path(__file__).with_name("review.cjs"), width, phase],
-                           env=env, check=True, timeout=100)
+                           env=env, check=True, timeout=180)
             db = sqlite3.connect(data / "organizer.sqlite")
             try:
                 for _ in range(100):

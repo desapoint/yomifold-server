@@ -62,7 +62,7 @@ internal static class NativeExtensionEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(1024));
         group.MapPost("/direct", (DirectRequest request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
-                async () => Results.Ok(await store.DirectAsync(request, context.RequestAborted)), log))
+                async () => Results.Ok(await store.DirectAsync(request, context.RequestAborted, ownerId)), log))
             .WithMetadata(new RequestSizeLimitAttribute(1024));
         group.MapGet("/direct/{session:guid}/{index:int}", (Guid session, int index, HttpContext context,
             NativeExtensionStore store, ILoggerFactory log) =>

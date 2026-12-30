@@ -6,6 +6,18 @@ await button('Source series').click()
 if(process.argv[3]==='stage')await p.getByLabel('Only series in the transfer review queue').check()
 await p.locator('summary').filter({hasText:'Generated Review'}).click()
 await button('Chapters').click()
+{
+ await button('Review chapter matches').click()
+ const ready = p.waitForResponse(r => r.url().includes('/api/extensions/direct/') && r.status()===200, {timeout:90000})
+ await button('Read this release').click()
+ await ready
+ await p.getByRole('dialog',{name:'Source reader'}).waitFor()
+ await button('Next page').click()
+ await button('Back to chapters').click()
+ await button('Resume this release').click()
+ await p.locator('[aria-valuetext="Page 2 of 3"]').waitFor({state:'attached'})
+ await button('Back to chapters').click()
+}
 if(process.argv[3]==='queue'){
  await button('Review transfer').click()
  await button('Save for transfer review').click()

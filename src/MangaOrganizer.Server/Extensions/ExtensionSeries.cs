@@ -145,8 +145,10 @@ internal sealed partial class NativeExtensionStore
             ORDER BY title COLLATE NOCASE,work,package_name,source_id,remote_id LIMIT $limit OFFSET $offset
             """, ("$reviewOwner", (object?)reviewOwner ?? DBNull.Value),
             ("$work", (object?)work ?? DBNull.Value), ("$query",query?.Trim() ?? ""), ("$limit",size+1), ("$offset",(page-1)*size));
-        var direct = work != null && Enabled && FindInstalled(db, InstalledSourceWorker.Profile.Package) is { } installed
-            ? Options(installed).FirstOrDefault(option => option.Isolated) : null;
+        // Resolve only packages present on the requested detail page. Never probe a
+        // provider or allocate reader sessions for the paginated Library list.
+        var readers = new Dictionary<string,BrowseOption[]>();
+        bool issueReaders = work != null && Enabled;
         using var reader = command.ExecuteReader();
         List<SavedSourceLink> items = [];
         while (reader.Read())
@@ -154,8 +156,13 @@ internal sealed partial class NativeExtensionStore
             if (items.Count == size) return new(items, true, summary, status);
             var remote = reader.GetString(4);
             Guid? ticket = null;
-            if (direct != null && direct.ResultLanguages?.Contains(remote) == true &&
-                direct.Identity == new DiscoverySource(reader.GetString(2), reader.GetString(6), reader.GetString(3), reader.GetString(7)))
+            var package = reader.GetString(2);
+            if (issueReaders && !readers.ContainsKey(package))
+                readers[package] = FindInstalled(db,package) is { } installed
+                    ? Options(installed).Where(x => x.Isolated && x.DirectReading).ToArray() : [];
+            if (readers.TryGetValue(package,out var candidates) && candidates.FirstOrDefault(x =>
+                x.ResultLanguages?.Contains(remote) == true && x.Identity ==
+                    new DiscoverySource(package,reader.GetString(6),reader.GetString(3),reader.GetString(7))) is { } direct)
             {
                 ticket = Guid.NewGuid();
                 selections.Set(ticket.Value, new LinkedReading(new(direct.Identity, remote), reader.GetString(0)), new MemoryCacheEntryOptions()
