@@ -25,6 +25,11 @@ internal static class PinnedIntakeSmoke
     private static void Publish(string path, string identity, Guid release, VerifiedArchive archive,
         Action authorize, CancellationToken token)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            WindowsIntakeSmoke.Publish(path, identity, release, archive, authorize, token);
+            return;
+        }
         if (!OperatingSystem.IsLinux() || release == Guid.Empty || !Path.IsPathFullyQualified(path) ||
             archive.Bytes.Length is < 1 or > ReviewedPageTransfer.ChapterLimit + 65536)
             throw new InvalidDataException();
@@ -74,22 +79,52 @@ internal static class PinnedIntakeSmoke
         int calls = 0;
         try
         {
+            Publish(path, identity + "-stale", release, archive, () => { }, token);
+            throw new Exception("Stale directory identity accepted.");
+        }
+        catch (InvalidDataException) { }
+        try
+        {
+            Publish(path, identity, release, archive with { Digest = "invalid" }, () => { }, token);
+            throw new Exception("Wrong digest accepted.");
+        }
+        catch (InvalidDataException) { }
+        try
+        {
+            Publish(path, identity, release, archive, () =>
+            {
+                if (++calls == 2) throw new UnauthorizedAccessException("Decision revoked.");
+            }, token);
+            throw new Exception("Revoked decision accepted.");
+        }
+        catch (UnauthorizedAccessException e) when (calls == 2 && e.Message == "Decision revoked.") { }
+        calls = 0;
+        try
+        {
             Publish(path, identity, release, archive, () => { if (++calls == 2) stop.Cancel(); }, stop.Token);
             throw new Exception("Cancelled intake published.");
         }
         catch (OperationCanceledException) when (calls == 2 && !token.IsCancellationRequested) { }
         calls = 0;
+        bool moveDenied = false;
         try
         {
             Publish(path, identity, release, archive, () =>
             {
                 if (++calls != 2) return;
-                Directory.Move(path, parked);
+                try { Directory.Move(path, parked); }
+                catch (IOException) when (OperatingSystem.IsWindows()) { moveDenied = true; throw; }
                 Directory.CreateDirectory(path);
             }, token);
             throw new Exception("Changed destination accepted.");
         }
         catch (InvalidDataException) when (calls == 2) { }
+        catch (IOException) when (moveDenied && !Directory.Exists(parked))
+        {
+            // Destination replacement was denied by the directory share mode.
+            Directory.Move(path, parked);
+            Directory.CreateDirectory(path);
+        }
         if (Directory.EnumerateFileSystemEntries(path).Any() || Directory.EnumerateFileSystemEntries(parked).Any())
             throw new InvalidDataException();
         Directory.Delete(path);
@@ -100,7 +135,7 @@ internal static class PinnedIntakeSmoke
             Publish(path, identity, release, archive, () => { }, token);
             throw new Exception("Collision accepted.");
         }
-        catch (IOException error) when (error.Message == "Pinned intake link failed: errno 17") { }
+        catch (IOException error) when (error.Message is "Pinned intake link failed: errno 17" or "Relative publication failed: C0000035") { }
         if (!File.ReadAllBytes(target).SequenceEqual(new byte[] { 42 })) throw new InvalidDataException();
         File.Delete(target);
         Publish(path, identity, release, archive, () => { }, token);
@@ -108,6 +143,6 @@ internal static class PinnedIntakeSmoke
         if (Directory.EnumerateFileSystemEntries(path).Count() != 1 ||
             Convert.ToHexStringLower(SHA256.HashData(input)) != archive.Digest)
             throw new InvalidDataException();
-        Console.WriteLine("Pinned anonymous intake passed cancellation, replacement, collision and digest checks.");
+        Console.WriteLine("Pinned intake passed cancellation, revocation, replacement, collision and digest checks.");
     }
 }

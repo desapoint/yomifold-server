@@ -50,7 +50,12 @@ internal static class RegularFile
         const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
         using var handle = CreateFile(path, 0x80, 7, IntPtr.Zero, 3,
             backupSemantics | openReparsePoint, IntPtr.Zero);
-        if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info) ||
+        return WindowsDirectoryIdentity(handle);
+    }
+
+    internal static string? WindowsDirectoryIdentity(SafeFileHandle handle)
+    {
+        if (!OperatingSystem.IsWindows() || handle.IsInvalid || !GetFileInformationByHandle(handle, out var info) ||
             (File.GetAttributes(handle) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory ||
             (info.IndexHigh | info.IndexLow) == 0) return null;
         return FormattableString.Invariant($"windows/{info.Volume}/{info.IndexHigh}/{info.IndexLow}/{info.CreationTime.dwHighDateTime}/{info.CreationTime.dwLowDateTime}");
