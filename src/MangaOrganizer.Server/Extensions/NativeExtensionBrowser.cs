@@ -7,9 +7,9 @@ namespace MangaOrganizer.Server;
 // The built-in adapter never loads APK code.
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null,
-    ISourceArtwork? Artwork = null);
+    ISourceArtwork? Artwork = null, Func<DiscoverySource, bool>? Metadata = null);
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
-    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null, bool OwnerSearch = false);
+    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null, bool OwnerSearch = false, bool MetadataProvider = false);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false, Guid? Approval = null);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false, ReviewedTarget? Reviewed = null);
 internal sealed record ReviewedTarget(string WorkId, string Decision);
@@ -64,7 +64,8 @@ internal sealed partial class NativeExtensionStore
             if (discovery.BuiltIn && !MangaDexDiscovery.Matches(package, source)) continue;
             if (discovery.Resolve(key) is { } modes)
                 yield return new(key, source.Name, source.Language, modes, discovery.BuiltIn && modes.Filters ? MangaDexDiscovery.StatusOptions : null,
-                    Aggregate: discovery.BuiltIn && source.Language == "all");
+                    Aggregate: discovery.BuiltIn && source.Language == "all", MetadataProvider: modes.Search &&
+                        (discovery.BuiltIn || discovery.Metadata?.Invoke(key) == true));
         }
     }
 
@@ -154,7 +155,7 @@ internal sealed partial class NativeExtensionStore
                 var selection = result.SelectItem(item.RemoteId)!;
                 var policy = discovery.Artwork;
                 var cover = policy?.Provider(selection.Source) != null ? policy.Validate(selection, item.Metadata?.Cover) : null;
-                var metadata = discovery.BuiltIn && item.Metadata != null ? item.Metadata with { Cover = cover }
+                var metadata = (discovery.BuiltIn || option.MetadataProvider) && item.Metadata != null ? item.Metadata with { Cover = cover }
                     : cover == null ? null : new SourceMetadata(null, null, null, null, cover);
                 selections.Set(id, new RetainedHit(selection, item.Title, metadata), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));

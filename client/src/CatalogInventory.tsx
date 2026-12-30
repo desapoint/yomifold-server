@@ -1020,7 +1020,10 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               {!published ? 'Preview file' : reading.pageIndex !== null ? 'Continue reading' : reading.hasFinishedFile ? 'Read next file' : 'Start reading'}
             </ActionLink>}
             <Button variant="secondary" icon={Info} onClick={() => setDialog('info')}>More info</Button>
-            {linkedOnly ? <Button variant="secondary" icon={Pencil} onClick={() => setDialog('metadata')}>Edit metadata</Button>
+            {linkedOnly ? <>
+              <Button variant="secondary" icon={Pencil} onClick={() => setDialog('metadata')}>Edit metadata</Button>
+              {details?.workId && <Button variant="secondary" onClick={() => setDialog('metadata-search')}>Find metadata</Button>}
+            </>
               : <MoreOptions variant="secondary" options={[
               ...(metadata ? [{ label: 'Change cover', icon: ImagePlus, onSelect: () => setDialog('cover-editor') }] : []),
               { label: 'Edit metadata', icon: Pencil, onSelect: () => setDialog('metadata') },
@@ -1114,7 +1117,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'metadata' && <MetadataDraftDialog {...editor} metadata={metadata} onClose={() => setDialog(null)} />}
       {dialog === 'metadata-refresh' && <MetadataRefreshAction rootId={rootId} keys={[seriesKey]} visible initialReviewId={progressReview}
         onSignedOut={onSignedOut} onChanged={onDataChanged} onClose={() => { setProgressReview(undefined); setDialog(null); }} />}
-      {dialog === 'metadata-search' && <RankedMetadataSearchDialog {...editor} onClose={() => setDialog(null)} />}
+      {dialog === 'metadata-search' && <RankedMetadataSearchDialog {...editor} key={details?.workId} workId={details?.workId} extensionsOnly={linkedOnly} onClose={() => setDialog(null)} />}
       {dialog === 'provider-links' && <SeriesProviderLinks rootId={rootId} seriesKey={seriesKey} title={title}
         onSignedOut={onSignedOut} onClose={() => setDialog(null)} onChange={() => { setRevision(value => value + 1); onDataChanged?.(); }} />}
       {dialog === 'chapter-volume-map' && <SeriesChapterMapDialog {...editor} version={version} initialContext={mapContext} details={details}

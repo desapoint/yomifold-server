@@ -347,7 +347,7 @@ internal static class SourceWorkerSmoke
         string title = Guid.NewGuid().ToString("N");
         var remote = Guid.NewGuid().ToString("D");
         var service = new ExtensionDiscovery(new SignedTransport((_, _, _) => Task.FromResult(
-            new DiscoveryPage([new(remote, title, new(null, null, null, null, FixtureArtwork.Address))], false))));
+            new DiscoveryPage([new(remote, title, new("Proposed summary", "ongoing", null, null, FixtureArtwork.Address))], false))));
         await Review([new(source, remote), new(second, remote)], service, apk, title);
         Console.WriteLine("Generated multi-source artwork review and offline restart passed.");
     }
@@ -438,7 +438,7 @@ internal static class SourceWorkerSmoke
             var builder = Microsoft.AspNetCore.Builder.WebApplication.CreateBuilder();
             var policy = new FixtureArtwork(source, selections[0].RemoteId);
             using var store = new NativeExtensionStore(directory.FullName, builder.Configuration, builder.Environment,
-                new ApprovedDiscovery(service, key => selections.Any(s => s.Source == key) ? new(true,true,true,false) : null, Artwork: policy, Chapters: policy));
+                new ApprovedDiscovery(service, key => selections.Any(s => s.Source == key) ? new(true,true,true,false) : null, Artwork: policy, Chapters: policy, Metadata: key => key == source));
             await store.SetEnabledAsync(true, default);
             if (store.Snapshot(null, null, null).BrowseSources?.Count != 2) throw new Exception("Source approval mismatch.");
             foreach (var selected in selections)
@@ -511,6 +511,19 @@ internal static class SourceWorkerSmoke
 
             if (Guid.TryParseExact(first.RemoteId, "D", out _))
             {
+                var request = new ExtensionMetadataRequest(first.Selection, created.WorkId);
+                try { await store.ReviewMetadataAsync(request with { Selection = other.Selection }, default); throw new Exception("Unregistered source accepted."); }
+                catch (NativeExtensionFailure e) when (e.Status == 409) { }
+                var proposal = await store.ReviewMetadataAsync(request, default);
+                if (proposal.Fields.Length != 2) throw new Exception("Incomplete metadata review.");
+                try { await store.ReviewMetadataAsync(request with { WorkId = Guid.NewGuid().ToString("N") }, default); throw new Exception(); }
+                catch (NativeExtensionFailure e) when (e.Status == 409) { }
+                var apply = request with { Revision = proposal.Revision, Fields = ["status"] };
+                try { await store.ReviewMetadataAsync(apply with { Fields = ["cover"] }, default); throw new Exception("Unexpected artwork edit."); }
+                catch (NativeExtensionFailure e) when (e.Status == 409) { }
+                await store.ReviewMetadataAsync(apply, default);
+                try { await store.ReviewMetadataAsync(apply with { Fields = ["summary"] }, default); throw new Exception(); }
+                catch (NativeExtensionFailure e) when (e.Status == 409) { }
                 var key = new ChapterLink(created.WorkId, source.Package, source.SourceId, first.RemoteId);
                 cmd.CommandText = "DELETE FROM series_cover_preference WHERE series_id=$artId";
                 cmd.Parameters.AddWithValue("$artId", artworkId);
@@ -548,6 +561,9 @@ internal static class SourceWorkerSmoke
                 restarted.ReadCover(card.RootId, new string('0', 32) + artworkId) != null)
                 throw new Exception("Offline linked artwork or route isolation failed.");
             var savedMetadata = restarted.ReadSeriesDetails(card.RootId, card.Key, Guid.NewGuid(), true)!.Metadata!;
+            if (Guid.TryParse(first.RemoteId, out _) && (savedMetadata.Status != "ongoing" ||
+                savedMetadata.Summary != "Owner-reviewed summary" || savedMetadata.FieldOrigins?.GetValueOrDefault("status")?.Source != "extension"))
+                throw new Exception("Selective metadata review lost edits or provenance.");
             if (savedMetadata.FieldOrigins?.GetValueOrDefault("title") is not { Source: "extension", Reference: { } reference } ||
                 savedMetadata.FieldOrigins.GetValueOrDefault("summary")?.Source != "manual" ||
                 savedMetadata.FieldOrigins.GetValueOrDefault("cover")?.Reference != reference)

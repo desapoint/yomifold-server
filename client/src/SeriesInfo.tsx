@@ -12,6 +12,7 @@ import type { SeriesFilesSnapshot } from './CatalogInventory';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
 import { cachedGroupMetadata, metadataSourceKey, MetadataResultCard, ProviderSearchForm, prepareProviderReview, providerNames, ProviderSearchProgress, readCachedProviderValues, readProviderValues, reviewProviderLinks, searchProviders, useProviderArtwork, useProviderSearchSession } from './MetadataSearch';
 import type { CachedSuggestion, MetadataCandidate, MetadataGroupPreview, MetadataSearchSettings, ProviderIdentity, ProviderLinkEdit, ProviderReference, ProviderReview } from './MetadataSearch';
+import { useExtensionMetadata } from './ExtensionMetadata';
 import { ProviderLinkSearch } from './ProviderLinkSearch';
 import { listingUrl, SeriesProviderLinks } from './SeriesProviderLinks';
 import { MultiValueField } from './MultiValueField';
@@ -971,6 +972,7 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
 }
 
 type MetadataSearchProps = Omit<EditorProps, 'metadata'> & {
+  workId?: string; extensionsOnly?: boolean;
   initialGroups?: RankedGroup[]; suggestionRevision?: string | null;
   initialLibraryMatches?: SavedSeriesMatch[]; allowLibraryMatch?: boolean;
 };
@@ -1010,6 +1012,10 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   const lastSearch = useRef<{ query: string; provider: string; exact: boolean } | null>(null);
   const [cachedRevision, setCachedRevision] = useState(props.suggestionRevision);
   const [preferences, setPreferences] = useState<MetadataSearchSettings>();
+  const extensions = useExtensionMetadata(props.workId, props.title, query, () => {
+    props.onChange();
+    onClose();
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [review, setReview] = useState<ProviderReview>();
@@ -1157,11 +1163,18 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
   if (local) return <MetadataDraftDialog {...props} metadata={null} searchSettings={props.intake ? preferences : undefined}
     intakeDraft={props.readIntakeDraft?.(null)} onClose={onClose} />;
 
-  return <Modal title="Find metadata" wide onClose={() => { if (!busy) { searchSession.cancel(); onClose(); } }}>
+  return <Modal title="Find metadata" wide onClose={() => { if (!busy && !extensions.saving) { searchSession.cancel(); onClose(); } }}>
     {error && <p role="alert">{error}</p>}
-      <div className="mb-3"><ProviderSearchForm query={query} setQuery={setQuery} busy={busy} searching={searchSession.searching} onCancel={searchSession.cancel}
-        searchLabel={libraryAllowed ? 'Find matches' : undefined} providers={preferences?.providers ?? null}
-        onSubmit={(provider, exact) => void search(provider, exact)} onSignedOut={props.onSignedOut} /></div>
+      <div className="mb-3"><ProviderSearchForm manualOnly={props.extensionsOnly} query={query} setQuery={setQuery} busy={busy || extensions.saving}
+        searching={extensions.active ? extensions.loading : searchSession.searching}
+        onCancel={extensions.active ? extensions.cancel : searchSession.cancel}
+        searchLabel={extensions.active ? 'Search extension' : libraryAllowed ? 'Find matches' : undefined}
+        providers={props.extensionsOnly ? extensions.providers : preferences ? [...preferences.providers, ...extensions.providers] : null}
+        onProvider={value => { searchSession.cancel(); extensions.select(value); setError(''); }}
+        extensionControls={extensions.controls}
+        onSubmit={(provider, exact) => extensions.active ? extensions.search() : !props.extensionsOnly && void search(provider, exact)}
+        onSignedOut={props.onSignedOut} /></div>
+      {extensions.active ? extensions.results : props.extensionsOnly ? <p>{extensions.providers.length ? 'Choose an installed extension.' : 'No eligible extension metadata providers available.'}</p> : <>
       {libraryAllowed && <section aria-label="Existing Library series" className="grid gap-2">
         <h3 className="m-0 text-sm font-semibold">Existing Library series</h3>
         <p className="m-0 text-sm text-muted">{props.remote ? 'Link this source' : 'Attach reviewed files'} without replacing the saved series metadata, links or artwork.</p>
@@ -1209,6 +1222,7 @@ export function RankedMetadataSearchDialog({ onClose, ...props }: MetadataSearch
 
         })}
       </ul>}
+      </>}
   </Modal>;
 }
 async function metadataResponse(response: Response, onSignedOut: () => void, fallback: string): Promise<Metadata> {
