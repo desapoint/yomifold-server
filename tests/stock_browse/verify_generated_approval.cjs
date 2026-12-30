@@ -14,10 +14,10 @@ module.exports = async function verifyGeneratedApproval(page) {
   await pick('Extension','MangaDex')
   await pick('Language',index===0?'English':'French')
   const box=page.getByRole('checkbox',{name:/Allow isolated search with generated responses only/})
+  await page.getByLabel('Search series',{exact:true}).fill(query)
   const approved=page.waitForResponse(r=>r.url().endsWith('/factory-approval'))
   await box.click()
   assert.equal((await approved).status(),200)
-  await page.getByLabel('Search series',{exact:true}).fill(query)
   const run=async name=>{
     const reply=page.waitForResponse(r=>r.url().endsWith('/browse')&&r.request().method()==='POST')
     await button(name).click()

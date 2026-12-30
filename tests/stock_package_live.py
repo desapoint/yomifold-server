@@ -71,7 +71,7 @@ def installed_factory(client, repo, test):
             client.write("/browse", dict(request, **mismatch, runIsolated=True), status=400)
         client.write("/browse", dict(request, identity=dict(identity, sourceId="4505830566611664829"),
                                      runIsolated=True), status=409)
-        decision = dict(identity=identity, scope=source["approvalScope"], action="approve")
+        decision = dict(identity=identity, scope=source["approvalScope"], action="approve", query="School")
         client.write("/browse", dict(request, runIsolated=True), status=409)
         client.write("/factory-approval", dict(decision, scope="stale"), status=409)
         revoked = client.write("/factory-approval", decision)["approval"]
@@ -363,6 +363,28 @@ def exercise(client, password, test):
     print("Packaged signed Popular passed with live metadata and owner consent, capability and revision controls.")
 
 
+def check_owner_registration(client):
+    inventory = client.state("/sources")
+    assert not inventory["sources"]
+    source, = inventory["candidates"]
+    identity = source["identity"]
+    assert identity["sourceId"] == "2499283573021220255" and identity["signer"] == SIGNER
+    assert identity["packageSha256"] == "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04"
+    assert source["ownerSearch"] and source["isolated"] and source["preview"] and not source["directReading"]
+    assert source["language"] == "en" and source["statusOptions"] == ["ongoing"]
+    assert source["modes"] == dict(popular=False, latest=False, search=True, filters=True)
+    decision = dict(identity=identity, scope=source["approvalScope"], action="approve", query="School")
+    request = dict(identity=identity, mode="search", query="School", page=1, status="ongoing", runIsolated=True)
+    client.write("/browse", request, status=409)
+    client.write("/factory-approval", dict(decision, query=" "), status=400)
+    approval = client.write("/factory-approval", decision)["approval"]
+    client.write("/browse", dict(request, approval=approval, page=2), status=409)
+    client.write("/factory-approval", dict(decision, approval=approval, action="revoke"))
+    client.write("/browse", dict(request, approval=approval), status=409)
+    assert not client.state("/series")["items"]
+    print("Release package offered only inactive English search and denied unapproved operations.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as test, socket.socket() as port:
         port.bind(("127.0.0.1", 0))
@@ -375,21 +397,29 @@ if __name__ == "__main__":
         server = Path(sys.argv[1]).resolve(strict=True)
         if sys.argv[2:] in (["--broker-only"], ["--paging"]):
             verify_search_package(server.parent)
-        cmd = ["dotnet", server] if server.suffix == ".dll" else [server]
-        child = subprocess.Popen(cmd, cwd=server.parent, env=env, stdout=subprocess.DEVNULL)
-        try:
-            client = Client(url)
-            for _ in range(150):
-                if child.poll() is not None:
-                    raise RuntimeError("Candidate exited")
-                try:
-                    client.csrf()
-                    break
-                except urllib.error.URLError:
-                    time.sleep(.2)
-            else:
-                raise TimeoutError()
-            exercise(client, password, test)
-        finally:
-            child.terminate()
-            child.wait(timeout=15)
+        builds = [server]
+        if sys.argv[2:] == ["--paging"]:
+            builds.append((Path.cwd() / "candidate/MangaOrganizer.Server.dll").resolve(strict=True))
+        for registration, server in enumerate(builds):
+            cmd = ["dotnet", server] if server.suffix == ".dll" else [server]
+            child = subprocess.Popen(cmd, cwd=server.parent, env=env, stdout=subprocess.DEVNULL)
+            try:
+                client = Client(url)
+                for _ in range(150):
+                    if child.poll() is not None:
+                        raise RuntimeError("Candidate exited")
+                    try:
+                        client.csrf()
+                        break
+                    except urllib.error.URLError:
+                        time.sleep(.2)
+                else:
+                    raise TimeoutError()
+                if registration:
+                    client.login(password)
+                    check_owner_registration(client)
+                else:
+                    exercise(client, password, test)
+            finally:
+                child.terminate()
+                child.wait(timeout=15)

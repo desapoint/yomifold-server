@@ -102,10 +102,10 @@ internal sealed class StockSearchPage
     }
 
     // Only the two explicitly approved search offsets. No detail, artwork or link data.
-    internal static StockSearchPage Project(ReadOnlyMemory<byte> body, int number, Stream output)
+    internal static StockSearchPage Project(ReadOnlyMemory<byte> body, int number, Stream output, bool allowShort = false)
     {
         if (body.Length is < 1 or > 131072) throw new InvalidDataException();
-        var original = Validate(body, number, true, true);
+        var original = Validate(body, number, true, true, allowShort);
         var root = System.Text.Json.Nodes.JsonNode.Parse(body.Span, documentOptions:
             new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false })!;
         var rows = root["data"]!.AsArray();
@@ -125,7 +125,7 @@ internal sealed class StockSearchPage
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
         });
         if (bytes.Length > 16352) throw new InvalidDataException("Search projection exceeds paired budget");
-        original.Accept(Validate(bytes, number, true, true).transcript);
+        original.Accept(Validate(bytes, number, true, true, allowShort).transcript);
         if (bytes.Length <= 8192)
         {
             int end = bytes.Length;
@@ -150,7 +150,7 @@ internal sealed class StockSearchPage
         return english ?? first ?? throw new InvalidDataException("Missing primary title");
     }
 
-    private static StockSearchPage Validate(ReadOnlyMemory<byte> body, int number, bool ongoing, bool paging = false)
+    private static StockSearchPage Validate(ReadOnlyMemory<byte> body, int number, bool ongoing, bool paging = false, bool allowShort = false)
     {
         if (number is < 1 or > 2) throw new InvalidDataException();
         using var data = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false });
@@ -160,7 +160,8 @@ internal sealed class StockSearchPage
         var rows = root.GetProperty("data");
         if (root.GetProperty("result").GetString() != "ok" || root.GetProperty("response").GetString() != "collection" ||
             root.GetProperty("limit").GetInt32() != 20 || root.GetProperty("offset").GetInt32() != offset ||
-            total <= offset || (paging ? total <= 20 : total > 40) || rows.GetArrayLength() != Math.Min(total - offset, 20))
+            (total <= offset && !(allowShort && total == 0 && offset == 0)) ||
+            (paging ? !allowShort && total <= 20 : total > 40) || rows.GetArrayLength() != Math.Min(total - offset, 20))
             throw new InvalidDataException("Unexpected stock page boundary");
 
         var seen = new HashSet<Guid>();

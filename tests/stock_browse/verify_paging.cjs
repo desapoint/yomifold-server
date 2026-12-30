@@ -17,6 +17,7 @@ module.exports = async function verifyPaging(page) {
  await opt.waitFor()
  assert.equal(await opt.isChecked(),false)
  assert.equal(await button('Popular').count(),0)
+ await page.getByLabel('Search series',{exact:true}).fill('School')
  const approval=page.waitForResponse(r=>r.url().endsWith('/factory-approval'))
  await opt.click()
  const grant=await approval
@@ -45,7 +46,6 @@ module.exports = async function verifyPaging(page) {
  })
 
  assert.equal(await page.getByRole('combobox',{name:/Search status/}).count(),0)
- await page.getByLabel('Search series',{exact:true}).fill('School')
  const cards=page.locator('button[aria-label^="View series "]')
  async function check(n,width){
   await page.setViewportSize({width,height:844})

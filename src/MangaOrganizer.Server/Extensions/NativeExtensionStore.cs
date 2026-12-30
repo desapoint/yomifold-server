@@ -118,8 +118,15 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
         var enabled = Enabled;
         using var db = Open();
         var packages = enabled ? InstalledPackages(db) : [];
+        var options = packages.SelectMany(Options).ToArray();
+#if !STOCK_BROWSE_QUALIFICATION
+        var candidates = options.Where(o => o.OwnerSearch).ToArray();
+        options = options.Where(o => !o.OwnerSearch).ToArray();
+#else
+        BrowseOption[] candidates = [];
+#endif
         return new { enabled, builtIn = discovery?.BuiltIn == true, installed = packages.Count,
-            sources = packages.SelectMany(Options).ToArray() };
+            sources = options, candidates };
     }
 
     private List<NativeStoredExtension> InstalledPackages(SqliteConnection db)
@@ -181,7 +188,9 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
             }
         var options = installed.SelectMany(Options).ToArray();
         bool isolated = options.Any(o => o.Isolated);
-        return new(true, verifier.Available, isolated || (options.Length != 0 && discovery?.BuiltIn != true), isolated
+        return new(true, verifier.Available, isolated || (options.Length != 0 && discovery?.BuiltIn != true), options.Any(o => o.OwnerSearch)
+            ? "Native MangaDex title search requires approval in Browse. Search results are read-only."
+            : isolated
             ? "Pepper&Carrot 1.6.2 supports isolated Popular browsing in English and French. Approve each session in Browse."
             : options.Length != 0
             ? discovery?.BuiltIn == true

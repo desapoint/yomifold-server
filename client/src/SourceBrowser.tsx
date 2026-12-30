@@ -17,7 +17,7 @@ const DirectChapters = lazy(() => import('./DirectChapters'));
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
-  name: string; language: string; approvalScope?: string; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
+  name: string; language: string; approvalScope?: string; ownerSearch?: boolean; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
 type Hit = { reviewed?: { workId: string; decision: string }; reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
@@ -45,7 +45,7 @@ function label(source: BrowseOption) {
   return source.name + ' (' + source.language + ')';
 }
 
-type SourceState = { enabled: boolean; builtIn: boolean; installed: number; sources: BrowseOption[] };
+type SourceState = { candidates?: BrowseOption[]; enabled: boolean; builtIn: boolean; installed: number; sources: BrowseOption[] };
 
 export function Browse({ onSignedOut }: { onSignedOut: () => void }) {
   const [state, setState] = useState<SourceState>();
@@ -58,7 +58,7 @@ export function Browse({ onSignedOut }: { onSignedOut: () => void }) {
         if (response.status === 401 || response.status === 403) throw new Error('Sign in as the server owner to browse extensions.');
         if (!response.ok) throw new Error('Could not load installed sources.');
         const next: SourceState = await response.json();
-        if (!controller.signal.aborted) setState(next);
+        if (!controller.signal.aborted) setState({ ...next, sources: [...next.sources, ...(next.candidates ?? [])] });
       }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [attempt]);
@@ -120,7 +120,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
   const selected = pkg !== '*' && filtered.length === 1 ? filtered[0] : undefined;
   const [approved, setApproved] = useState<string[]>([]);
   const approvalKey = (s: BrowseOption) => s.approvalScope || key(s);
-  const grants = useRef(new Map<string, string>());
+  const grants = useRef(new Map<string, { approval: string; title: string }>());
   const [changing, setChanging] = useState(false);
   async function decide(source: BrowseOption, id: string, allow: boolean) {
     clearResults();
@@ -129,10 +129,10 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
       try {
         const reply = await post<{ approval?: string }>('factory-approval', {
           identity: source.identity, scope: source.approvalScope, action: allow ? 'approve' : 'revoke',
-          approval: grants.current.get(id)
+          approval: grants.current.get(id)?.approval, query: allow ? query.trim() : undefined
         });
         if (allow && !reply.approval) throw new Error();
-        if (reply.approval) grants.current.set(id, reply.approval);
+        if (reply.approval) grants.current.set(id, { approval: reply.approval, title: query.trim() });
         else grants.current.delete(id);
       } catch {
         setNotice('Could not confirm permission. Refresh Browse and try again.');
@@ -141,9 +141,10 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     }
     setApproved(values => allow ? [...values, id] : values.filter(value => value !== id));
   }
-  const workers = Array.from(new Map(filtered.filter(s => s.isolated && s.executionNotice).map(s => [approvalKey(s), s])));
+  const workers = Array.from(new Map(filtered.filter(s => s.isolated && s.executionNotice && (!s.ownerSearch || selected === s)).map(s => [approvalKey(s), s])));
   function available(mode: Mode) {
-    return filtered.filter(s => s.modes[mode] && (!s.isolated || (s.executionNotice && approved.includes(approvalKey(s)))));
+    return filtered.filter(s => s.modes[mode] &&
+      (!s.ownerSearch || (selected === s && grants.current.get(approvalKey(s))?.title === query.trim())) && (!s.isolated || (s.executionNotice && approved.includes(approvalKey(s)))));
   }
   function clearResults() {
     active.current?.abort(); cursors.current.clear(); setRows([]); setNotice('');
@@ -197,7 +198,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     let remaining = selected ? 20 : 4;
     while (cursor.more && cursor.hits.length < boundary && remaining-- > 0) {
       update(true);
-      const batch = await post<Page>('browse', { identity: source.identity, ...cursor.query, approval: grants.current.get(approvalKey(source)),
+      const batch = await post<Page>('browse', { identity: source.identity, ...cursor.query, approval: grants.current.get(approvalKey(source))?.approval,
         page: cursor.next }, signal).catch(() => undefined);
       if (signal.aborted || cursors.current.get(source) !== cursor) return;
       if (batch?.status !== 'Success') {
@@ -280,24 +281,30 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         {pkg !== '*' && choices.length > 1 && <Select label="Source" className="flex-[1_1_13rem]" value={sourceId}
           onChange={v => { reset(); setSourceId(v); }} options={[{ value: '*', label: 'All sources' },
             ...choices.map(s => ({ value: s.identity.sourceId, label: sourceLabel(s) }))]} />}
-        {!!available('search').length && <form className="flex min-w-0 gap-2"
+        {(selected?.ownerSearch || !!available('search').length) && <form className="flex min-w-0 gap-2"
           onSubmit={e => { e.preventDefault(); if (query.trim()) browse('search'); }}>
-          <CatalogSearch value={query} onChange={setQuery} maxLength={256} />
-          <Button type="submit" disabled={!query.trim() || available('search').length > 24}>Search</Button>
+          <CatalogSearch value={query} onChange={value => {
+            if (selected?.ownerSearch && approved.includes(approvalKey(selected)) && !changing)
+              void decide(selected, approvalKey(selected), false);
+            setQuery(value);
+          }} maxLength={256} />
+          <Button type="submit" disabled={!query.trim() || !available('search').length || changing || available('search').length > 24}>Search</Button>
         </form>}
       </div>
       {!selected?.twoPagePreview && !selected?.approvalScope && !!selected?.statusOptions?.length && <Select label="Search status" className="sm:max-w-xs"
         value={status || '*'} onChange={value => { clearResults(); setStatus(value === '*' ? '' : value); }}
         options={[{ value: '*', label: 'Any publication status' }, ...selected.statusOptions.map(value => ({ value, label: value }))]} />}
       {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
+      {!selected && filtered.some(s => s.ownerSearch) && <p className="text-sm text-muted">Select an extension and language to approve a native title search.</p>}
       {workers.map(([id, source]) => <label key={id} className="flex items-start gap-2 text-sm">
-        <input type="checkbox" disabled={changing} checked={approved.includes(id)}
+        <input type="checkbox" disabled={changing || (!!source.ownerSearch && !query.trim() && !approved.includes(id))} checked={approved.includes(id)}
           onChange={e => void decide(source, id, e.target.checked)} />
         {source.executionNotice}
+        {source.ownerSearch && <span className="break-all">{query.trim() ? 'Title: ' + query.trim() : 'Enter a title first.'}</span>}
         {source.approvalScope && ' ' + source.language + ' - Two pages within five minutes. Uncheck to revoke. Check again for a new search.'}
       </label>)}
       {builtIn && (selected ? !selected.isolated : sources.some(s => !s.isolated)) && <p className="m-0 text-sm text-muted">The built-in MangaDex adapter sends searches to MangaDex for safe-rated titles. Covers use Library preview settings. APK execution is disabled for MangaDex.</p>}
-      {!rows.length && <p className="m-0 text-sm text-muted">Choose a view or search to discover series. Only reviewed additions appear in your library.</p>}
+      {!rows.length && !selected?.ownerSearch && <p className="m-0 text-sm text-muted">Choose a view or search to discover series. Only reviewed additions appear in your library.</p>}
     {notice && <p role="status">{notice}</p>}
     {rows.map(({ source, page, busy, paused, failed }, i) => <div key={i} className="grid min-w-0 gap-2">
       <h3 className="m-0 break-all text-sm font-semibold">{sourceLabel(source)}</h3>
@@ -373,7 +380,8 @@ function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseO
     <SeriesHero title={hit.title} section={source.name + ' / ' + (hit.language ?? source.language)}
       cover={<div className="w-24 sm:w-37"><Artwork hit={hit} /></div>}>
       <span className="text-sm text-muted">{[info?.year, info?.status, info?.originalLanguage].filter(Boolean).join(' / ')}</span>
-      {source.preview && !hit.reviewable ? <strong>Qualification preview only</strong>
+      {source.ownerSearch ? <strong>{hit.linked ? 'Linked to library' : 'Read-only search result'}</strong>
+        : source.preview && !hit.reviewable ? <strong>Qualification preview only</strong>
         : hit.linked ? <strong className="text-positive">Linked to library</strong>
         : <div className="action-row"><Button icon={Link2} onClick={review}>Link to library</Button></div>}
     </SeriesHero>

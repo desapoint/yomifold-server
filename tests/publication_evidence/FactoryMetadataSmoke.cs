@@ -19,7 +19,7 @@ internal static class FactoryMetadataSmoke
         "2499283573021220255", "2861e4d1407dd697ba016af584b0a0b846a524e7d8f20948e2237bd87af55d04");
 
 #if STOCK_PAGING_AUDIT
-    private static void Audit(byte[] body, int number)
+    internal static void Audit(byte[] body, int number)
     {
         var root = System.Text.Json.Nodes.JsonNode.Parse(body, documentOptions:
             new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false })!;
@@ -152,6 +152,11 @@ internal static class FactoryMetadataSmoke
 
     internal static void ProjectionControls()
     {
+        using var emptyPacket = new MemoryStream();
+        var empty = StockSearchPage.Project(
+            """{"result":"ok","response":"collection","limit":20,"offset":0,"total":0,"data":[]}"""u8.ToArray(),
+            1, emptyPacket, allowShort: true).Accept("\u0001empty\tfactory=62");
+        if (empty.HasNext || empty.Items.Count != 0) throw new InvalidDataException();
         var expected = new HashSet<string>();
         for (int page = 1; page <= 2; page++)
         {
