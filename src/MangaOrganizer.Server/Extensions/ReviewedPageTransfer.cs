@@ -114,6 +114,30 @@ internal sealed partial class NativeExtensionStore
         return new(key, source, release);
     }
 
+    private void CheckTransfer(Microsoft.Data.Sqlite.SqliteConnection db,
+        Microsoft.Data.Sqlite.SqliteTransaction? tx, TransferGrant grant)
+    {
+        var key = grant.Key;
+        var link = key.Link;
+        using var cmd = Command(db, tx, """
+            SELECT 1 FROM extension_chapter_match m
+            JOIN extension_chapter_snapshot s USING(package_name,source_id,remote_id,package_sha256)
+            JOIN extension_work_link l USING(package_name,source_id,remote_id)
+            JOIN native_extension_installed i ON i.package_name=m.package_name AND i.signer=l.signer
+                AND i.sha256=m.package_sha256 AND i.state='verified-stored-runtime-unavailable'
+            LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
+            WHERE m.package_name=$pkg AND m.source_id=$id AND m.remote_id=$remote
+                AND m.package_sha256=$hash AND l.signer=$signer AND COALESCE(r.work_id,l.work_id)=$work
+                AND m.release_id=$release AND m.chapter_id=$chapter AND m.release_json=$json
+                AND s.refreshed_at=$at AND COALESCE((SELECT enabled FROM native_extension_settings
+                    WHERE singleton=1),$fallback)=1
+            """, ("$pkg",link.Package), ("$id",link.SourceId), ("$remote",link.RemoteId),
+            ("$hash",grant.Source.PackageSha256), ("$signer",grant.Source.Signer), ("$work",link.WorkId),
+            ("$release",key.ReleaseId), ("$chapter",key.ChapterId), ("$json",JsonSerializer.Serialize(grant.Release)),
+            ("$at",key.RefreshedAt), ("$fallback",configured == "1"));
+        if (LockedOff || cmd.ExecuteScalar() == null) throw ReviewChanged();
+    }
+
     internal async Task<VerifiedArchive> AcquireReviewedAsync(TransferKey key, Guid owner,
         ReviewedPageTransfer transfer, CancellationToken token)
     {
@@ -122,25 +146,8 @@ internal sealed partial class NativeExtensionStore
         {
             // Indexed identity checks per request. Resolve full local coverage only
             // at admission and completion, outside network waits.
-            var link = key.Link;
             using var db = Open();
-            using var cmd = Command(db, null, """
-                SELECT 1 FROM extension_chapter_match m
-                JOIN extension_chapter_snapshot s USING(package_name,source_id,remote_id,package_sha256)
-                JOIN extension_work_link l USING(package_name,source_id,remote_id)
-                JOIN native_extension_installed i ON i.package_name=m.package_name AND i.signer=l.signer
-                    AND i.sha256=m.package_sha256 AND i.state='verified-stored-runtime-unavailable'
-                LEFT JOIN catalog_work_redirect r ON r.previous_id=l.work_id
-                WHERE m.package_name=$pkg AND m.source_id=$id AND m.remote_id=$remote
-                    AND m.package_sha256=$hash AND l.signer=$signer AND COALESCE(r.work_id,l.work_id)=$work
-                    AND m.release_id=$release AND m.chapter_id=$chapter AND m.release_json=$json
-                    AND s.refreshed_at=$at AND COALESCE((SELECT enabled FROM native_extension_settings
-                        WHERE singleton=1),$fallback)=1
-                """, ("$pkg",link.Package), ("$id",link.SourceId), ("$remote",link.RemoteId),
-                ("$hash",grant.Source.PackageSha256), ("$signer",grant.Source.Signer), ("$work",link.WorkId),
-                ("$release",key.ReleaseId), ("$chapter",key.ChapterId), ("$json",JsonSerializer.Serialize(grant.Release)),
-                ("$at",key.RefreshedAt), ("$fallback",configured == "1"));
-            if (LockedOff || cmd.ExecuteScalar() == null) throw ReviewChanged();
+            CheckTransfer(db, null, grant);
         }, token);
         token.ThrowIfCancellationRequested();
         if (AuthorizeTransfer(key, owner) != grant) throw ReviewChanged();

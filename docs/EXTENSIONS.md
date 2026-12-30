@@ -386,11 +386,20 @@ archive in memory and performs no network requests.
 
 Verification is evidence for review at that instant only. Never read receipts
 from the intake directory or accept them from clients. A missing or mismatched
-file must not be adopted, deleted or republished automatically. The disposable
-qualification journal exercises recovery and scanner readback. A server-owned
-durable journal tied to owner and destination, restart scheduling and an atomic
-reviewed Import handoff with fresh identity checks remain prerequisites for
-activation. No transfer endpoint or automatic move is enabled here.
+file must not be adopted, deleted or republished automatically. The internal SQLite journal records a staged receipt before publication. It
+binds the decision, owner, managed intake root, path fingerprint, current
+package and reviewed release. The receipt is capped at 64 KiB. Recording
+uses full SQLite synchronization and rechecks the indexed transfer scope
+inside the transaction. Reads and hashing do not hold a writer lock.
+
+Only an identical retry can reuse this record. Revocation blocks recovery
+but leaves evidence intact. A subsequent decision cannot silently replace
+a prior intent for the same owner and release. The journal is separate from
+ordinary Library reads. Generated fixtures seed consent, reload the record
+and verify scanner readback. The real episode transfer gate stays closed.
+Resolving abandoned intents, restart scheduling and a transactional reviewed
+Import handoff with fresh file and approval checks are still required.
+No transfer endpoint or automatic move is enabled here.
 
 ### Windows pinned publication qualification
 
