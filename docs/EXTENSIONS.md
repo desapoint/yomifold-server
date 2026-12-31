@@ -514,3 +514,29 @@ MangaDex factory registration currently accepts only the search operation.
 Its search grant and response broker cannot authorize a chapter feed, page
 manifest or image host. Those operations need independent, source-bound
 request and response validation before the same reader route can offer them.
+
+### Installed APK Browse dispatch
+
+Browse must resolve one server-owned operation plan from the exact verified installation,
+source and language. Use the same plan for capability display and command admission.
+Package names, manifest claims and client-supplied filters cannot grant execution.
+Keep separate broker policies for independently qualified request and response formats.
+An aggregate language option must not hide distinct sources or transfer permission
+between them. Explicitly show unavailable operations. New APKs require qualified
+worker contracts before introduction. The goal is shared Mihon catalogue operations
+with bounded source-defined filters, not additional site adapters.
+
+The first shared dispatch step covers the existing signed single-catalog and factory
+profiles. Both go through the same Browse option, validation and isolated dispatch
+path. The former offers one Popular page with English/French results. The latter
+retains owner-approved English safe-rated ongoing search for at most two pages.
+The filter schema exposes qualified choices only. A locked grant is never an editable
+filter. No new host, APK, operation or permission is admitted by this change.
+
+Remaining compatibility boundary: FactoryLoader pins one DEX digest, conversion
+inventory and factory entry point. FactorySearch restricts source IDs. BrokerSearch
+checks a specific request shape and filter layout. StockProbe uses a different
+single-catalog command and response format. A common CatalogueSource invocation
+and validated filter projection across these two entry-point types must preserve
+exact artifact and API inventories, origin policies and response limits. Generated
+responses in the desktop/mobile test prove offline dispatch only.

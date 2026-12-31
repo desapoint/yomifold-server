@@ -138,9 +138,17 @@ def preview(client, path):
             denied = client.write("/browse", request)
             assert denied["status"] == "Failed" and denied["hits"] == []
             continue
+        descriptor, = row["searchFilters"]
+        assert descriptor["key"] == "status" and descriptor["values"] == row["statusOptions"]
+        client.write("/browse", dict(request, filters={"status": "ongoing"}), status=400)
+        filtered = {key: value for key, value in request.items() if key != "status"}
+        for invalid in ({"unknown": "ongoing"}, {"status": "unknown"}):
+            client.write("/browse", dict(filtered, filters=invalid), status=400)
         seen = set()
         for page in (1, 2):
-            result = client.write("/browse", dict(request, page=page))
+            # Exercise both the original wire format and the capability-driven selector.
+            payload = request if language == "en" else dict(filtered, filters={"status": "ongoing"})
+            result = client.write("/browse", dict(payload, page=page))
             assert result["status"] == "Success" and result["hasNext"] == (page == 1), result["status"]
             expected = [f"Sample {i:02d}" for i in range(20)] if page == 1 else ["Second page"]
             assert [hit["title"] for hit in result["hits"]] == expected

@@ -3,8 +3,9 @@ using System.Security.Cryptography;
 
 namespace MangaOrganizer.Server;
 
-// One qualified profile. Identity, transport plan and arguments are host-owned.
-internal sealed partial class InstalledSourceWorker(NativeExtensionTransport transport, Func<DiscoverySource, string> artifact, bool approvedSearch = false)
+// Qualified profiles. Identity, transport plan and arguments are host-owned.
+internal sealed partial class InstalledSourceWorker(NativeExtensionTransport transport, Func<DiscoverySource, string> artifact,
+    InstalledBrowsePlan? plan = null, bool approvedSearch = false)
     : IDiscoveryTransport
 {
     private static readonly SemaphoreSlim Active = new(1, 1);
@@ -37,13 +38,16 @@ internal sealed partial class InstalledSourceWorker(NativeExtensionTransport tra
         Qualified(new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256)) &&
         PrivateApkTool.Available && File.Exists(Path.Combine(PrivateApkTool.Root, "StockProbe.class")) && SupportedUser();
 
-    public async Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
+    public Task<DiscoveryPage> FetchAsync(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
     {
-        if (approvedSearch && FactoryLanguage(source) != null)
-            return await OwnerSearchAsync(source, query, token);
-#if STOCK_BROWSE_QUALIFICATION
-        if (FactoryLanguage(source) != null) return await FactoryPage(source, query, token);
-#endif
+        token.ThrowIfCancellationRequested();
+        if (plan == null || plan.Option.Identity != source || plan.Option.OwnerSearch != approvedSearch ||
+            !plan.Allows(query.Mode, query.Page)) throw new InvalidOperationException();
+        return plan.Run(this, source, query, token);
+    }
+
+    private async Task<DiscoveryPage> SingleCatalog(DiscoverySource source, DiscoveryQuery query, CancellationToken token)
+    {
         if (!Qualified(source) || query.Mode != DiscoveryMode.Popular || query.Page != 1 || query.Text.Length != 0 ||
             query.Filters?.Count > 0) throw new InvalidOperationException();
         return Parse(await ExecuteAsync(source, null, null, token));

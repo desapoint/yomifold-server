@@ -8,9 +8,19 @@ namespace MangaOrganizer.Server;
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null,
     ISourceArtwork? Artwork = null, Func<DiscoverySource, bool>? Metadata = null);
+internal sealed record BrowseFilter(string Key, string Label, string Any, string[] Values);
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
-    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null, bool OwnerSearch = false, bool MetadataProvider = false);
-internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false, Guid? Approval = null);
+    string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null, bool OwnerSearch = false, bool MetadataProvider = false, int MaxPage = 10000)
+{
+    // Only expose choices that have an admitted worker or transport encoding.
+    // A fixed approval constraint is not an editable filter.
+    public BrowseFilter[] SearchFilters => Modes.Search && Modes.Filters && !OwnerSearch && !TwoPagePreview &&
+        StatusOptions is { Length: > 0 } ? [new("status", "Search status", "Any publication status", StatusOptions)] : [];
+
+    // Never part of the public wire format or supplied by a client.
+    internal InstalledBrowsePlan? Plan { get; init; }
+}
+internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false, Guid? Approval = null, Dictionary<string, string>? Filters = null);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false, ReviewedTarget? Reviewed = null, bool ReaderReview = false);
 internal sealed record ReviewedTarget(string WorkId, string Decision);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
@@ -30,33 +40,12 @@ internal sealed partial class NativeExtensionStore
         foreach (var source in package.Sources)
         {
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256);
-            if (discovery.BuiltIn && InstalledSourceWorker.Matches(package, source))
+            if (discovery.BuiltIn && InstalledSourceWorker.ResolveBrowse(package, source, key) is { } plan)
             {
-                yield return new(key, source.Name, source.Language, new(true, false, false, false), Isolated: true, ResultLanguages: ["en", "fr"],
-                    ExecutionNotice: "Allow Popular to run verified Pepper&Carrot 1.6.2 in isolation and request metadata from www.peppercarrot.com and framagit.org. English and French only.",
-                    DirectReading: true);
+                var option = plan.Option with { Plan = plan, MaxPage = plan.MaxPage };
+                yield return option.OwnerSearch ? RegisterSearch(package, option) : option;
                 continue;
             }
-#if !STOCK_BROWSE_QUALIFICATION
-            if (discovery.BuiltIn && source.Language == "en" &&
-                InstalledSourceWorker.BrokerFactoryAvailable(package, source, key))
-            {
-                yield return RegisterSearch(package, new(key, source.Name, source.Language,
-                    new(false, false, true, true), ["ongoing"], Isolated: true, Preview: true, OwnerSearch: true,
-                    ExecutionNotice: "Allow the signed MangaDex 1.6.9 English extension to send this title to api.mangadex.org. Safe-rated ongoing titles only, oldest chapter update first. Read-only metadata."));
-                continue;
-            }
-#else
-            if (discovery.BuiltIn && InstalledSourceWorker.FactoryOption(package, source, key) is { } factory)
-            {
-#if STOCK_PAGING_AUDIT || STOCK_GENERATED_SEARCH
-                yield return RegisterSearch(package, factory with { OwnerSearch = true });
-#else
-                yield return factory;
-#endif
-                continue;
-            }
-#endif
 #if STOCK_PAGING_AUDIT
             // The restricted profile must never fall back to a network adapter.
             if (package.PackageName == MangaDexDiscovery.Package) continue;
@@ -96,24 +85,45 @@ internal sealed partial class NativeExtensionStore
         var option = RequireOption(request.Identity, true);
         if (option.Isolated && (!request.RunIsolated || option.ExecutionNotice == null))
             throw new NativeExtensionFailure(400, "Approve isolated execution for this revision.");
-        if (option.Isolated && InstalledSourceWorker.Qualified(option.Identity) && (request.Page != 1 || request.Mode != "popular"))
-            throw new NativeExtensionFailure(400, "Choose Popular and approve isolated execution for this revision.");
+        if (option.Isolated && (option.Plan == null || request.Page < 1 || request.Page > option.Plan.MaxPage))
+            throw new NativeExtensionFailure(400, "Unsupported operation or page for this source.");
 #if STOCK_PAGING_AUDIT
         if (option.TwoPagePreview && (request.Mode != "search" || request.Page is not (1 or 2) ||
             request.Query != "School" || request.Status != "ongoing"))
             throw new NativeExtensionFailure(400, "Outside approved search scope.");
 #endif
-        using var authorization = option.ApprovalScope == null ? null :
-            searchApprovals.Begin(owner, option, request, token);
-        if (authorization != null) token = authorization.Token;
         var mode = request.Mode switch {
             "popular" => DiscoveryMode.Popular, "latest" => DiscoveryMode.Latest, "search" => DiscoveryMode.Search,
             _ => throw new NativeExtensionFailure(400, "Invalid discovery mode.")
         };
+        if (option.Plan is { } plan && !plan.Allows(mode, request.Page))
+        {
+            if (option.OwnerSearch || !option.Preview)
+                throw new NativeExtensionFailure(400, "Unsupported operation for this source.");
+            return new("Unsupported", false, []);
+        }
+        var filters = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (request.Filters != null)
+        {
+            var allowed = option.SearchFilters;
+            if (mode != DiscoveryMode.Search || request.Filters.Count > allowed.Length ||
+                request.Filters.Count > 24 || request.Status != null)
+                throw new NativeExtensionFailure(400, "Invalid search filters.");
+            foreach (var (key, value) in request.Filters)
+            {
+                if (!allowed.Any(f => f.Key == key && f.Values.Contains(value)))
+                    throw new NativeExtensionFailure(400, "Unsupported search filter.");
+                filters.Add(key, value);
+            }
+        }
+        using var authorization = option.ApprovalScope == null ? null :
+            searchApprovals.Begin(owner, option, request, token);
+        if (authorization != null) token = authorization.Token;
         if (request.Status != null && (mode != DiscoveryMode.Search || option.StatusOptions?.Contains(request.Status) != true))
             throw new NativeExtensionFailure(400, "Unsupported status filter.");
+        if (request.Status != null) filters.Add("status", request.Status);
         var query = new DiscoveryQuery(mode, request.Page, request.Query?.Trim() ?? "",
-            request.Status == null ? null : new Dictionary<string,string> { ["status"] = request.Status });
+            filters.Count == 0 ? null : filters);
         var enabled = new Dictionary<DiscoverySource, DiscoveryCapabilities> { [option.Identity] = option.Modes };
         DiscoveryResult result;
         try
@@ -127,7 +137,7 @@ internal sealed partial class NativeExtensionStore
                     if (!installed.Isolated || installed.ApprovalScope != option.ApprovalScope)
                         throw new InvalidDataException();
                     return ArtifactPath(key.PackageSha256);
-                }, authorization != null)) { Timeout = TimeSpan.FromSeconds(35) };
+                }, option.Plan, authorization != null)) { Timeout = TimeSpan.FromSeconds(35) };
             }
             result = await service.BrowseAsync(enabled, [option.Identity], query, token).SingleAsync(token);
         }

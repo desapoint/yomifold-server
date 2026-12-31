@@ -56,6 +56,22 @@ with tempfile.TemporaryDirectory(prefix="dispatch-") as tmp:
             with sqlite3.connect(data / "organizer.sqlite") as current:
                 work = current.execute("SELECT work_id FROM extension_work_link").fetchone()[0]
             current.close()
+            inventory = client.state("/sources")
+            catalog, = inventory["sources"]
+            assert catalog["modes"]["popular"] and catalog["maxPage"] == 1
+            assert "plan" not in catalog
+            for mode, page in [("popular", 2), ("latest", 1), ("search", 1)]:
+                client.write("/browse", dict(identity=catalog["identity"], mode=mode, page=page,
+                                             runIsolated=True), status=400)
+            if "OFFLINE_READER_INPUTS" in env:
+                factory, = inventory["candidates"]
+                assert factory["maxPage"] == 2 and factory["ownerSearch"] and "plan" not in factory
+                assert factory["searchFilters"] == []
+                client.write("/browse", dict(identity=factory["identity"], mode="search", page=1,
+                                             filters={"status": "completed"}, runIsolated=True), status=400)
+                for mode, page in [("popular", 1), ("latest", 1), ("search", 3)]:
+                    client.write("/browse", dict(identity=factory["identity"], mode=mode,
+                                                 page=page, runIsolated=True), status=400)
             details = client.state("/series?work=" + work)
             assert len(details["items"]) == (2 if "OFFLINE_READER_INPUTS" in env else 1)
             assert all(item["reader"] for item in details["items"]), details["items"]
