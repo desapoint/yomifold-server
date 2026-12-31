@@ -22,6 +22,11 @@ internal sealed partial class InstalledSourceWorker
     {
         if (key != new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256))
             return null;
+#if OFFLINE_CATALOGUE_FIXTURE
+        if (OfflinePlans.TryGetValue(key, out var reviewed) && reviewed.Option.Name == source.Name &&
+            reviewed.Option.Language == source.Language && package.Sources.Count(s => s.Id == source.Id) == 1)
+            return reviewed;
+#endif
         // Do not rescan an entire multilingual catalog for every unsupported source.
         var plan = CatalogPlan(package, source, key) ?? FactoryPlan(package, source, key);
         return plan != null && package.Sources.Contains(source) && package.Sources.Count(s => s.Id == source.Id) == 1

@@ -80,7 +80,7 @@ def kotlin(cache):
 
 def compile_api(javac, dest, cache):
     jar, *serialization = http_inputs(cache, WORKER)
-    files = sorted(f for f in (HERE / "abi").glob("*.java") if f.name not in {"SyntheticSource.java", "WorkerDispatcher.java", "StockCheck.java", "CatalogueCall.java"})
+    files = sorted(f for f in (HERE / "abi").glob("*.java") if f.name not in {"SyntheticSource.java", "WorkerDispatcher.java", "StockCheck.java", "CatalogueCall.java", "CatalogueProfile.java"})
     subprocess.run([javac, "--release", "8", "-proc:none", "-g:none", "-cp",
                     os.pathsep.join(map(str, [jar, *serialization, *http_inputs(cache)])), "-d", dest, *files], check=True)
     return jar

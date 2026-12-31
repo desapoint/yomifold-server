@@ -59,6 +59,14 @@ public final class StockConversion extends ByteArrayOutputStream implements DexE
         return translate(dex, new HashSet<>(inventory), 384 * 1024);
     }
 
+    // Caller is the pinned loader, never an APK class or a source-supplied inventory.
+    public static Map<String, byte[]> profile(byte[] dex, String digest, Set<String> inventory) throws Exception {
+        if (dex.length < 1 || dex.length > 65536 || inventory.isEmpty() || inventory.size() > 32 ||
+                !HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(dex)).equals(digest))
+            throw new SecurityException();
+        return translate(dex, new HashSet<>(inventory), 128 * 1024);
+    }
+
     private static Map<String, byte[]> translate(byte[] dex, Set<String> approved, int limit) throws Exception {
         var sink = new StockConversion(limit);
         try {

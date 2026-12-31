@@ -558,3 +558,32 @@ Latest and two filtered search pages for each of English and French. These extra
 operations are test-only. CatalogueCall shares JVM calls and result checks,
 but DEX admission, factory discovery, filter encodings and broker policy still
 require reviewed profiles. No additional package or live capability is enabled.
+
+### Offline catalogue profiles
+
+A profile binds an exact signed artifact and DEX inventory to a reviewed entry point,
+operation limits and broker scope. Discover either a direct CatalogueSource or a
+SourceFactory under isolation. Match every discovered source and filter schema again
+on use. A source can narrow its declared capabilities but cannot grant itself network
+access. Support bounded native checkbox, select and three-state filters. Reject
+ambiguous filter keys, changed values and unsupported types. Fixture authority is
+limited to the generated test build and its temporary data directory.
+
+The Windows x64 test uses two independently signed, locally compiled APKs. Valley is a
+direct source with a checkbox and no Latest. Harbor is a two-language factory with
+a select and a three-state filter. Both use the same loader and invocation contract.
+Their responses come from the APKs without HTTP. The test calls the ordinary owner
+Browse route at 1440 and 390 pixels and asserts exact source IDs, ordered results
+and requests for both provider pages. These are short batches combined by the
+existing Library paginator. The fixture store is seeded after verification, so this
+does not qualify the normal repository installation UI or a new live source.
+
+For reproduction see the signed offline catalogue and Browse steps in
+`.github/workflows/private-verifier.yml`. Build Android fixtures using JDK 21,
+Android 36 and build-tools 36.0.0. Only the APKs and public digest records cross
+jobs. The offline loader and generated pin class go into a separate test copy of
+the verified worker. Release inventory checks reject either class. Production
+still needs a reviewed installer binding the entry point and inventories to
+a verified revision, explicit pre-discovery consent, a scoped network policy
+and independent platform qualification. Grouped, text and sort filters are
+unsupported by this contract and must not be silently flattened.
