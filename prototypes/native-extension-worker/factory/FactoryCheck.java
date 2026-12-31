@@ -90,10 +90,9 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
         FixtureFeed.preferences = Collections.unmodifiableMap(prefs);
     }
     public static void reader(Object source) throws Exception {
-        StockCheck<MangasPage> popular = new StockCheck<>();
-        popular.finish(((Source)source).getPopularManga(1, popular));
-        if (popular.result.getMangas().size() != 1) throw new SecurityException();
-        SManga work = popular.result.getMangas().get(0);
+        MangasPage popular = new CatalogueCall(source).popular(1, false);
+        if (popular.getMangas().size() != 1) throw new SecurityException();
+        SManga work = popular.getMangas().get(0);
         if (!"/manga/11111111-1111-4111-8111-111111111111".equals(work.getUrl())) throw new SecurityException();
         List<SChapter> chapters = StockCheck.update(source, work, false, true).getChapters();
         if (chapters.size() != 11) throw new SecurityException("Chapter identity");
@@ -142,12 +141,12 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
 
     public static void approvedSearch(Object instance) throws Exception {
         Source source = (Source)instance;
-        StockCheck<MangasPage> reply = new StockCheck<>();
-        FilterList filters = source.getFilterList();
+        CatalogueCall catalogue = new CatalogueCall(source);
+        FilterList filters = catalogue.filters();
         // Legacy standalone smoke without a host exchange.
-        reply.finish(source.getSearchManga(1, "Ubunchu", filters, reply));
-        if (reply.result.getMangas().size() != 1 || reply.result.getHasNextPage()) throw new SecurityException();
-        SManga item = reply.result.getMangas().get(0);
+        MangasPage reply = catalogue.search(1, "Ubunchu", filters);
+        if (reply.getMangas().size() != 1 || reply.getHasNextPage()) throw new SecurityException();
+        SManga item = reply.getMangas().get(0);
         if (!"Ubunchu!".equals(item.getTitle()) ||
                 !"/manga/a6bfedbc-9846-4a97-9fcb-77a426d978e6".equals(item.getUrl())) throw new SecurityException();
     }
@@ -156,8 +155,8 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
         Source source = (Source)instance;
         for (int mode = 0; mode < 4; mode++) {
             if (operation >= 0 && mode != operation) continue;
-            StockCheck<MangasPage> reply = new StockCheck<>();
-            FilterList filters = source.getFilterList();
+            CatalogueCall catalogue = new CatalogueCall(source);
+            FilterList filters = catalogue.filters();
             if (operation >= 2) {
                 Filter.Group<?> status = (Filter.Group<?>)filters.get(5);
                 Filter.CheckBox ongoing = (Filter.CheckBox)status.getState().get(0);
@@ -170,20 +169,20 @@ public final class FactoryCheck implements java.util.function.BiPredicate<Intege
                 if (!"Chapter uploaded at".equals(sort.getValues()[1])) throw new SecurityException("Changed sort");
                 sort.setState(new Filter.Sort.Selection(1, true));
             }
-            reply.finish(mode == 0 ? source.getPopularManga(1, reply)
-                : mode == 1 ? source.getLatestUpdates(1, reply)
-                : source.getSearchManga(mode - 1, "Yomifold", filters, reply));
-            if (reply.result.getMangas().size() != 1) throw new SecurityException();
-            if (mode >= 2 && reply.result.getHasNextPage() != (mode == 2)) throw new SecurityException();
-            SManga manga = reply.result.getMangas().get(0);
+            MangasPage reply = mode == 0 ? catalogue.popular(1, false)
+                : mode == 1 ? catalogue.latest(1)
+                : catalogue.search(mode - 1, "Yomifold", filters);
+            if (reply.getMangas().size() != 1) throw new SecurityException();
+            if (mode >= 2 && reply.getHasNextPage() != (mode == 2)) throw new SecurityException();
+            SManga manga = reply.getMangas().get(0);
             if (mode == 3) {
                 if (!"Second page".equals(manga.getTitle()) ||
                         !"/manga/22222222-2222-4222-8222-222222222222".equals(manga.getUrl()))
                     throw new SecurityException();
             } else if (!manga.getTitle().equals("Generated sample") ||
                     !"/manga/11111111-1111-4111-8111-111111111111".equals(manga.getUrl())) throw new SecurityException();
-            if (preview) emit(manga, reply.result.getHasNextPage());
-            else if (operation >= 0) System.out.print(manga.getUrl() + ":" + reply.result.getHasNextPage() + ":");
+            if (preview) emit(manga, reply.getHasNextPage());
+            else if (operation >= 0) System.out.print(manga.getUrl() + ":" + reply.getHasNextPage() + ":");
         }
     }
 }

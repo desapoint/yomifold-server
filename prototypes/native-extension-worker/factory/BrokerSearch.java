@@ -69,8 +69,8 @@ public final class BrokerSearch implements java.util.function.BiPredicate<Intege
 
     public static void search(Object instance) throws Exception {
         Source source = (Source)instance;
-        StockCheck<MangasPage> reply = new StockCheck<>();
-        FilterList filters = source.getFilterList();
+        CatalogueCall catalogue = new CatalogueCall(source);
+        FilterList filters = catalogue.filters();
         if (query == null) throw new SecurityException();
         if (statusIndex != 0) {
             String label = statusIndex == 1 ? "Ongoing" : "Completed";
@@ -91,18 +91,18 @@ public final class BrokerSearch implements java.util.function.BiPredicate<Intege
             if (!"Chapter uploaded at".equals(sort.getValues()[1])) throw new SecurityException("Changed sort");
             sort.setState(new Filter.Sort.Selection(1, true));
         }
-        reply.finish(source.getSearchManga(page, query, filters, reply));
-        int count = reply.result.getMangas().size();
+        MangasPage reply = catalogue.search(page, query, filters);
+        int count = reply.getMangas().size();
         if (count > 20) throw new SecurityException();
         if (count == 0) {
-            if (reply.result.getHasNextPage()) throw new SecurityException();
+            if (reply.getHasNextPage()) throw new SecurityException();
             System.out.print("empty\t");
             return;
         }
-        for (SManga item : reply.result.getMangas()) {
+        for (SManga item : reply.getMangas()) {
             if (!item.getUrl().matches("/manga/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"))
                 throw new SecurityException();
-            emit(item, reply.result.getHasNextPage());
+            emit(item, reply.getHasNextPage());
         }
     }
 }
