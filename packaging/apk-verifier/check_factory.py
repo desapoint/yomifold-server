@@ -5,7 +5,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 FACTORY = HERE.parents[1] / "prototypes/native-extension-worker/factory"
-CLASSES = {"FactoryReader.class", "api/fixture/BrokerReader.class", "FactoryLoader.class", "FactorySearch.class", "api/fixture/BrokerSearch.class"}
+CLASSES = {"FactoryInventory.class", "FactoryCatalogue.class", "FactoryReader.class", "api/fixture/BrokerReader.class", "FactoryLoader.class", "FactorySearch.class", "api/fixture/BrokerSearch.class"}
 
 
 def check(root):
@@ -18,12 +18,14 @@ def check(root):
                if p.name.startswith(("Factory", "BrokerSearch", "BrokerReader"))}
     if entries != CLASSES:
         raise ValueError(f"Unexpected factory inventory: {sorted(entries ^ CLASSES)}")
-    if not (root / "api/fixture/CatalogueCall.class").is_file():
+    if b"ProfilePins" in (root / "FactoryInventory.class").read_bytes():
+        raise ValueError("Offline catalogue inventory in release stage")
+    if not all((root / ("api/fixture/" + name + ".class")).is_file() for name in ("CatalogueCall", "CatalogueProfile")):
         raise ValueError("Missing shared catalogue invocation")
     with zipfile.ZipFile(legal / "sources.zip") as kit:
-        shared = "abi/CatalogueCall.java"
-        if kit.namelist().count(shared) != 1 or kit.read(shared) != (FACTORY.parent / shared).read_bytes():
-            raise ValueError("Catalogue source mismatch")
+        for shared in ("abi/CatalogueCall.java", "abi/CatalogueProfile.java"):
+            if kit.namelist().count(shared) != 1 or kit.read(shared) != (FACTORY.parent / shared).read_bytes():
+                raise ValueError("Catalogue source mismatch")
         expected = {"factory/" + Path(name).stem + ".java" for name in CLASSES}
         if sorted(n for n in kit.namelist() if n.startswith("factory/")) != sorted(expected):
             raise ValueError("Unexpected factory source inventory")

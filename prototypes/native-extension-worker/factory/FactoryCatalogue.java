@@ -3,27 +3,35 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.zip.*;
 
-// Compiled only into a disposable offline stage. Pins are generated at fixture build time.
-public final class ProfileProbe {
+// Only compiled-in reviews may select DEX, entry point and class inventory.
+public final class FactoryCatalogue {
     public static void main(String[] args) throws Exception {
         if (args.length != 0) throw new SecurityException();
+        Class.forName("FactoryInventory");
         var loader = new StockProbe();
         var api = new StockProbe();
         api.dependencies.put("fixture.CatalogueProfile", Files.readAllBytes(Path.of("api/fixture/CatalogueProfile.class")));
-        Class.forName("ProfilePins");
         StockProbe.isolate(loader, api);
         var in = new DataInputStream(new FileInputStream(FileDescriptor.in));
         int size = in.readInt();
-        if (size < 1 || size > 65536) throw new SecurityException();
+        if (size < 1 || size > 512 * 1024) throw new SecurityException();
         byte[] apk = in.readNBytes(size);
         if (apk.length != size) throw new SecurityException();
-        String[] profile = ProfilePins.require(StockProbe.hash(apk));
+        String[] profile = FactoryInventory.require(StockProbe.hash(apk));
         byte[] dex = null;
         try (var zip = new ZipInputStream(new ByteArrayInputStream(apk))) {
+            byte[] scratch = new byte[8192];
+            int remaining = 1024 * 1024, entries = 0;
             for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
-                if (!entry.getName().endsWith(".dex")) continue;
+                if (++entries > 256) throw new SecurityException();
+                if (!entry.getName().endsWith(".dex")) {
+                    for (int n; (n = zip.read(scratch)) != -1;)
+                        if ((remaining -= n) < 0) throw new SecurityException();
+                    continue;
+                }
                 if (dex != null || !"classes.dex".equals(entry.getName())) throw new SecurityException();
                 dex = zip.readNBytes(65537);
+                if (dex.length > 65536 || (remaining -= dex.length) < 0) throw new SecurityException();
             }
         }
         if (dex == null || !StockProbe.hash(dex).equals(profile[0])) throw new SecurityException();

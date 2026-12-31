@@ -19,16 +19,10 @@ internal sealed partial class NativeExtensionStore
             if (pin.Entry is not ("Direct" or "Collection") || pin.Package != "org.yomifold." + pin.Entry.ToLowerInvariant())
                 throw new InvalidDataException();
             reviewedCatalogues.Add(pin.Package, new(pin.Package, pin.Signer, pin.Sha, pin.Size, 1, "1.6.1",
-                "1.6", "offline-qualification-v1", new(true, true, true, true), InstalledSourceWorker.OfflineCommand));
+                "1.6", "offline-qualification-v1", new(true, true, true, true)));
         }
         CatalogueResponses.Inputs = (root, pins);
     }
-}
-
-internal sealed partial class InstalledSourceWorker
-{
-    internal static Task<string> OfflineCommand(MemoryStream frame, CancellationToken token) =>
-        Launch(frame, token, "ProfileProbe");
 }
 
 // Replace only the HTTP response layer. The ordinary repository parser, installation,

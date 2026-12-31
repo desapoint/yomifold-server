@@ -44,6 +44,9 @@ for entry, inventory in [('Direct', ['Direct']), ('Collection', ['Collection', '
         unsigned = root/'unsigned.apk'
         run(tools/'aapt2','link','--manifest',manifest,'--min-sdk-version','26','--target-sdk-version','36','-I',android,'-o',unsigned)
         with zipfile.ZipFile(unsigned,'a') as apk:
+            if entry == 'Collection':
+                # Resource-heavy APK, unchanged reviewed code inventory.
+                apk.writestr('assets/padding.bin', bytes(480 * 1024))
             apk.write(root/'classes.dex','classes.dex')
         run(tools/'zipalign','4',unsigned,root/'aligned.apk')
         password = secrets.token_hex(16)

@@ -26,24 +26,31 @@ def controls(stage):
         for name in CLASSES:
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(stage / name, root / name)
-        shared = Path("api/fixture/CatalogueCall.class")
-        shutil.copyfile(stage / shared, root / shared)
+        shared = [Path("api/fixture/" + name + ".class") for name in ("CatalogueCall", "CatalogueProfile")]
+        for path in shared:
+            shutil.copyfile(stage / path, root / path)
         legal = root / "worker-legal"
         legal.mkdir()
         notice = legal / "NOTICE.txt"
         shutil.copyfile(stage / "worker-legal/NOTICE.txt", notice)
         sources = legal / "sources.zip"
         with zipfile.ZipFile(sources, "w") as kit:
-            kit.write(FACTORY.parent / "abi/CatalogueCall.java", "abi/CatalogueCall.java")
+            for path in shared:
+                source = "abi/" + path.stem + ".java"
+                kit.write(FACTORY.parent / source, source)
             for name in CLASSES:
                 java = Path(name).stem + ".java"
                 kit.write(FACTORY / java, "factory/" + java)
         check(root)
+        inventory = root / "FactoryInventory.class"
+        inventory.write_bytes(inventory.read_bytes() + b"ProfilePins")
+        rejected(root)
+        shutil.copyfile(stage / inventory.name, inventory)
         for extra in ["FactoryProbe.class", "api/fixture/FactoryCheck.class", "ProfileProbe.class", "ProfilePins.class"]:
             (root / extra).touch()
             rejected(root)
             (root / extra).unlink()
-        for name in (*CLASSES, shared):
+        for name in (*CLASSES, *shared):
             (root / name).unlink()
             rejected(root)
             shutil.copyfile(stage / name, root / name)
@@ -51,7 +58,9 @@ def controls(stage):
         rejected(root)
         shutil.copyfile(stage / "worker-legal/NOTICE.txt", notice)
         with zipfile.ZipFile(sources, "w") as kit:
-            kit.write(FACTORY.parent / "abi/CatalogueCall.java", "abi/CatalogueCall.java")
+            for path in shared:
+                source = "abi/" + path.stem + ".java"
+                kit.write(FACTORY.parent / source, source)
             for name in CLASSES:
                 java = Path(name).stem + ".java"
                 kit.writestr("factory/" + java, b"changed" if java == "FactorySearch.java"
