@@ -105,7 +105,7 @@ builder.Services.AddSingleton(services => new LibraryStore(dataDirectory, () =>
 }, MetadataCompositionEndpoints.Protector(services.GetRequiredService<IDataProtectionProvider>())));
 builder.Services.AddSingleton<LibraryScanQueue>();
 builder.Services.AddSingleton(_ => new NativeExtensionStore(dataDirectory, builder.Configuration, builder.Environment,
-    MangaDexDiscovery.Create(new NativeExtensionTransport(builder.Configuration, builder.Environment))));
+    MangaDexDiscovery.Create(new NativeExtensionTransport(builder.Configuration, builder.Environment)), identity.OwnerId));
 builder.Services.AddSingleton<BookReader>();
 builder.Services.AddSingleton<ReaderProfileDetector>();
 builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(),
@@ -213,7 +213,7 @@ api.MapFileAssociations();
 api.MapUpdates();
 api.MapNativeExtensions(identity.OwnerId);
 #if OFFLINE_CATALOGUE_FIXTURE
-await app.Services.GetRequiredService<NativeExtensionStore>().SeedOfflineCatalogues();
+app.Services.GetRequiredService<NativeExtensionStore>().ConfigureOfflineCatalogues();
 #endif
 #if OFFLINE_EPISODE_FIXTURE
 await app.Services.GetRequiredService<NativeExtensionStore>().SeedDisposableEpisode(

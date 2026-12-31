@@ -22,7 +22,8 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
     env = dict(os.environ, MANGA_ORGANIZER_BOOTSTRAP_PASSWORD=secrets.token_hex(20),
                MANGA_ORGANIZER_DATA_DIR=str(data), ASPNETCORE_URLS=url,
                OFFLINE_CATALOGUES=str(Path(sys.argv[2]).resolve()))
-    with (base/"server.log").open("w") as log:
+    for phase in ("install", "browse", "revoked"):
+        log = (base/"server.log").open("w")
         server = subprocess.Popen([app], env=env, cwd=app.parent, stdout=log)
         try:
             client = Client(url)
@@ -36,7 +37,14 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
                     time.sleep(0.2)
             else:
                 raise TimeoutError()
+            if phase == "install":
+                subprocess.run(["node", Path(__file__).with_name("install.cjs")], env=env, check=True, timeout=150)
+                continue
             client.login(env["MANGA_ORGANIZER_BOOTSTRAP_PASSWORD"])
+            if phase == "revoked":
+                assert not client.state("/sources")["sources"]
+                print("Revocation survived restart")
+                continue
             state = client.state("/sources")
             items = state["sources"]
             assert len(items) == 3 and state["installed"] == 2, state
@@ -45,17 +53,29 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
             fr, = [s for s in items if s["language"] == "fr"]
             assert [f["kind"] for f in fr["searchFilters"]] == ["select", "tri"]
             request = dict(identity=fr["identity"], mode="search", page=1, query="map")
+            client.write("/browse", dict(request, runIsolated=True), status=409)
+            request["catalogueGrant"] = fr["catalogueGrant"]
             client.write("/browse", request, status=400)
             for invalid in ({"filter0":"Winter"}, {"filter2":"Include"}):
                 client.write("/browse", dict(request, runIsolated=True, filters=invalid), status=400)
             client.write("/browse", dict(request, runIsolated=True, page=3), status=400)
             client.write("/browse", dict(request, runIsolated=True, identity=dict(fr["identity"], packageSha256="0"*64)), status=409)
-            denied = client.write("/browse", dict(identity=direct["identity"], runIsolated=True, page=1, mode="latest"))
+            denied = client.write("/browse", dict(identity=direct["identity"], catalogueGrant=direct["catalogueGrant"], runIsolated=True, page=1, mode="latest"))
             assert denied == dict(status="Unsupported", hasNext=False, hits=[])
             assert not any(item.get("metadataProvider") or item.get("directReading") for item in items)
             print("Discovery, revision, consent, filter and page controls passed",flush=True)
             subprocess.run(["node", Path(__file__).with_name("browse.cjs")], env=env, check=True, timeout=420)
             assert not client.state("/series")["items"]
+            for package in client.state()["installed"]:
+                path = "/api/extensions/catalogue-consent"
+                decision = dict(packageName=package["packageName"], token=package["catalogue"]["token"], action="revoke")
+                client.request(path, 400, method="POST", payload=decision)
+                client.request(path, 409, method="POST", payload=dict(decision, token="stale"), csrf=True)
+                client.request(path, 200, method="POST", payload=decision, csrf=True)
+                client.request(path, 409, method="POST", payload=decision, csrf=True)
+            client.write("/browse", dict(request, runIsolated=True), status=409)
+            assert not client.state("/sources")["sources"]
         finally:
             server.terminate()
             server.wait(timeout=15)
+            log.close()

@@ -26,6 +26,10 @@ internal static class NativeExtensionEndpoints
                     var png = await store.IconAsync(id.ToString("D"), package, context.RequestAborted);
                     return png == null ? Results.NoContent() : Results.File(png, "image/png");
                 }, log));
+        group.MapPost("/catalogue-consent", (CatalogueDecision decision, HttpContext context, IAntiforgery csrf,
+            NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
+                async () => Results.Ok(await store.DecideCatalogueAsync(ownerId, decision, context.RequestAborted)), log))
+            .WithMetadata(new RequestSizeLimitAttribute(2048));
         group.MapPost("/factory-approval", (FactoryDecision request, HttpContext context, IAntiforgery csrf,
             NativeExtensionStore store, ILoggerFactory log) => WriteAsync(context, csrf, IsOwner(context),
                 async () => Results.Ok(new { approval = await store.DecideFactoryAsync(ownerId, request, context.RequestAborted) }), log))

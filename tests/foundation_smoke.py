@@ -114,8 +114,10 @@ def drop_simple_chapter_mapping_schema(database):
 
 def drop_native_extension_repository_schema(database):
     database.execute("DROP TRIGGER IF EXISTS extension_episode_folder_changed")
+    database.execute("DROP TRIGGER IF EXISTS catalogue_consent_replace")
     database.execute("DROP TRIGGER IF EXISTS stock_binding_install")
     database.execute("DROP TRIGGER IF EXISTS stock_binding_link")
+    database.execute("DROP TABLE IF EXISTS extension_catalogue_consent")
     database.execute("DROP TABLE IF EXISTS extension_transfer_review")
     database.execute("DROP TABLE IF EXISTS extension_archive_intent")
     database.execute("DROP TABLE IF EXISTS extension_stock_binding")

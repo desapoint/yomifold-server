@@ -19,7 +19,7 @@ type Source = { id: string; name: string; language: string };
 type Repository = { id: string; url: string; name: string; signer: string; refreshedAt: string | null; status: string };
 type Entry = { hasIcon?: boolean; repositoryId: string; packageName: string; name: string; versionCode: number; versionName: string;
   libraryVersion: string; signer: string; languages: string[]; sources: Source[]; installed: boolean; updateAvailable: boolean; compatible: boolean; catalogOnly?: boolean };
-type Stored = { hasIcon?: boolean; repositoryId: string; repositoryUrl: string; packageName: string; name: string; versionCode: number;
+type Stored = { catalogue?: { active: boolean; token: string }; hasIcon?: boolean; repositoryId: string; repositoryUrl: string; packageName: string; name: string; versionCode: number;
   versionName: string; signer: string; sha256: string; sources: Source[]; state: string };
 type Snapshot = { browseSources?: BrowseOption[]; enabled: boolean; lockedOff?: boolean; verificationAvailable: boolean; runtimeAvailable: boolean; status: string;
   repositories: Repository[]; catalog: Entry[]; installed: Stored[]; catalogTotal?: number; catalogTruncated?: boolean; catalogLanguages?: string[] };
@@ -113,6 +113,7 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
   const [url, setUrl] = useState('');
   const [inspection, setInspection] = useState<Inspection>();
   const [trustConfirmed, setTrustConfirmed] = useState(false);
+  const [review, setReview] = useState<Stored>();
   const [confirm, setConfirm] = useState<Confirmation>();
   const [installConfirmed, setInstallConfirmed] = useState(false);
   const notify = useToast();
@@ -203,6 +204,18 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
         await write(`${endpoint}/repositories/${encodeURIComponent(repository.id)}/refresh`, 'POST');
         notify('success', 'Repository refreshed.');
       } finally { setReload(value => value + 1); }
+    });
+  }
+  function decideCatalogue(entry: Stored) {
+    const consent = entry.catalogue;
+    if (!consent || !snapshot?.enabled) return;
+    void perform(async () => {
+      await write(endpoint + '/catalogue-consent', 'POST', {
+        packageName: entry.packageName, token: consent.token, action: consent.active ? 'revoke' : 'discover'
+      });
+      setReview(undefined);
+      setReload(value => value + 1);
+      notify('success', consent.active ? 'Source access revoked.' : 'Sources verified. Open Browse to select a source.');
     });
   }
   function applyConfirmation() {
@@ -362,8 +375,12 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
                   {entry.state === 'verified-stored-runtime-unavailable' ? <span className="text-sm font-semibold text-positive">Verified and stored</span>
                     : <span className="text-sm font-semibold text-warning">{entry.state === 'stored-artifact-missing' ? 'Stored APK missing' : 'Package state unavailable'}</span>}
                   <span className="text-xs text-muted">{snapshot.browseSources?.some(s => s.identity.package === entry.packageName)
-                    ? 'Metadata browsing available above' : 'No supported source adapter for this package'}</span>
+                    ? 'Available in Browse' : entry.catalogue ? 'Discovery requires your approval' : 'No supported source adapter for this package'}</span>
                 </div>
+                {entry.catalogue && <Button variant="secondary" disabled={!available}
+                  onClick={() => entry.catalogue?.active ? decideCatalogue(entry) : setReview(entry)}>
+                  {entry.catalogue.active ? 'Revoke discovery' : 'Review discovery'}
+                </Button>}
                 <Button variant="secondary" icon={Trash2} disabled={!available}
                   onClick={() => openConfirmation({ kind: 'uninstall', entry })} aria-label={`Uninstall ${entry.name}`}>Uninstall</Button>
               </div>
@@ -429,6 +446,23 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
         <Button icon={ShieldCheck} onClick={addRepository} disabled={busy || !inspection || !trustConfirmed || !snapshot?.enabled}>
           {busy && inspection ? 'Adding…' : 'Trust and add repository'}
         </Button>
+      </ModalFooter>
+    </Modal>}
+    {review && <Modal title="Review source discovery" onClose={() => { if (!busy) setReview(undefined); }}>
+      <div className="grid gap-3">
+        <strong>{review.name} {review.versionName}</strong>
+        <Detail label="Package" value={review.packageName} />
+        <Signer signer={review.signer} />
+        <Detail label="Stored APK SHA-256" value={review.sha256} />
+        <p className="m-0 text-sm">Run this verified version in isolation to discover its sources and filters.
+          No network access or Library changes are allowed. Browse asks separately before running a source.</p>
+        <p className="m-0 text-sm text-muted">Approval survives restarts. Revoke it under Installed.
+          Updating or uninstalling the package or disabling the manager clears approval.</p>
+        {actionError && <p role="alert">{actionError}</p>}
+      </div>
+      <ModalFooter>
+        <Button variant="secondary" disabled={busy} onClick={() => setReview(undefined)}>Cancel</Button>
+        <Button disabled={!available} onClick={() => decideCatalogue(review)}>Allow offline discovery</Button>
       </ModalFooter>
     </Modal>}
     {confirm && <Modal title={confirm.kind === 'install' ? confirm.entry.updateAvailable ? 'Update extension' : 'Install extension'

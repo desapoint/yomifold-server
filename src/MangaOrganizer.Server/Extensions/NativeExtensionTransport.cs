@@ -173,7 +173,9 @@ internal sealed class NativeExtensionTransport
     {
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timer.CancelAfter(timeout);
-#if GENERATED_EPISODE_RESPONSES
+#if OFFLINE_CATALOGUE_FIXTURE
+        using var client = new HttpClient(new CatalogueResponses());
+#elif GENERATED_EPISODE_RESPONSES
         using var client = new HttpClient(new GeneratedEpisodeResponses());
 #else
         using var client = CreateClient(uri);

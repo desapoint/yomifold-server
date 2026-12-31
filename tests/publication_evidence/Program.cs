@@ -161,8 +161,10 @@ try
     Execute("""
         PRAGMA foreign_keys = ON;
         DROP TRIGGER extension_episode_folder_changed;
+        DROP TRIGGER catalogue_consent_replace;
         DROP TRIGGER stock_binding_install;
         DROP TRIGGER stock_binding_link;
+        DROP TABLE extension_catalogue_consent;
         DROP TABLE extension_transfer_review;
         DROP TABLE extension_archive_intent;
         DROP TABLE extension_stock_binding;

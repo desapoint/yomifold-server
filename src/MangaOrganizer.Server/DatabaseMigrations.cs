@@ -138,6 +138,7 @@ internal static class DatabaseMigrations
         new("0124-stock-binding"),
         new("0125-archive-intent"),
         new("0126-transfer-review"),
+        new("0127-catalogue-consent"),
     ];
 
     public static int Apply(string dataDirectory)

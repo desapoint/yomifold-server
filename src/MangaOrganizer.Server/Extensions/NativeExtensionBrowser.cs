@@ -19,9 +19,10 @@ internal sealed record BrowseOption(DiscoverySource Identity, string Name, strin
         StatusOptions is { Length: > 0 } ? [new("status", "Search status", "Any publication status", StatusOptions)] : []);
 
     // Never part of the public wire format or supplied by a client.
+    public string? CatalogueGrant { get; init; }
     internal InstalledBrowsePlan? Plan { get; init; }
 }
-internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false, Guid? Approval = null, Dictionary<string, string>? Filters = null);
+internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false, Guid? Approval = null, Dictionary<string, string>? Filters = null, string? CatalogueGrant = null);
 internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false, ReviewedTarget? Reviewed = null, bool ReaderReview = false);
 internal sealed record ReviewedTarget(string WorkId, string Decision);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
@@ -38,6 +39,11 @@ internal sealed partial class NativeExtensionStore
     private IEnumerable<BrowseOption> Options(NativeStoredExtension package)
     {
         if (discovery == null || package.State != Stored || (discovery.BuiltIn && !verifier.Available)) yield break;
+        if (discovery.BuiltIn && CatalogueState(package) is { } state)
+        {
+            foreach (var option in CatalogueOptions(package, state)) yield return option;
+            yield break;
+        }
         foreach (var source in package.Sources)
         {
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Id, package.Sha256);
@@ -84,6 +90,8 @@ internal sealed partial class NativeExtensionStore
     internal async Task<BrowseResponse> BrowseAsync(BrowseRequest request, CancellationToken token, Guid owner = default)
     {
         var option = RequireOption(request.Identity, true);
+        if (option.CatalogueGrant != request.CatalogueGrant ||
+            (option.CatalogueGrant != null && owner != catalogueOwner)) throw ReviewChanged();
         if (option.Isolated && (!request.RunIsolated || option.ExecutionNotice == null))
             throw new NativeExtensionFailure(400, "Approve isolated execution for this revision.");
         if (option.Isolated && (option.Plan == null || request.Page < 1 || request.Page > option.Plan.MaxPage))
@@ -135,7 +143,7 @@ internal sealed partial class NativeExtensionStore
                 service = new ExtensionDiscovery(new InstalledSourceWorker(transport, key =>
                 {
                     var installed = RequireOption(key, true);
-                    if (!installed.Isolated || installed.ApprovalScope != option.ApprovalScope)
+                    if (!installed.Isolated || installed.ApprovalScope != option.ApprovalScope || installed.CatalogueGrant != option.CatalogueGrant)
                         throw new InvalidDataException();
                     return ArtifactPath(key.PackageSha256);
                 }, option.Plan, authorization != null)) { Timeout = TimeSpan.FromSeconds(35) };
@@ -144,7 +152,7 @@ internal sealed partial class NativeExtensionStore
         }
         catch (ArgumentException) { throw new NativeExtensionFailure(400, "Invalid discovery query."); }
         var current = RequireOption(option.Identity, option.Isolated);
-        if (current.ApprovalScope != option.ApprovalScope) throw ReviewChanged();
+        if (current.ApprovalScope != option.ApprovalScope || current.CatalogueGrant != option.CatalogueGrant) throw ReviewChanged();
         token.ThrowIfCancellationRequested();
         if (authorization != null && result.Status == DiscoveryStatus.Success)
             searchApprovals.Complete(owner, current, request, result.Page);
