@@ -48,12 +48,18 @@ jobs:
               (dest / name).write_bytes(body)
           (dest / "public-fixture.json").write_text(json.dumps({"signers":signers,"digests":{name:sha(body) for name,body in artifacts.items()}}))
           PY
+      - name: Build signed offline catalogue profiles
+        if: inputs.dex_fixture && github.event_name == 'pull_request'
+        run: |
+          python3 tests/catalogue_profiles/generate.py "$ANDROID_HOME/build-tools/36.0.0" "$ANDROID_HOME/platforms/android-36/android.jar" profile-deps public-fixtures/catalogues
       - uses: actions/upload-artifact@v6
         with:
           name: synthetic-public-fixtures
           path: |
             public-fixtures/*.apk
             public-fixtures/public-fixture.json
+            public-fixtures/catalogues/*.apk
+            public-fixtures/catalogues/profiles.json
           retention-days: 1
           if-no-files-found: error
 
@@ -390,6 +396,21 @@ jobs:
           python packaging/apk-verifier/check_stage.py stage reader-web/apk-verifier
           if ($LASTEXITCODE) { throw "Offline reader package mismatch" }
           python tests/episode_dispatch/web.py reader-web/MangaOrganizer.Server.exe stock-inputs/tachiyomi-all.peppercarrot-v1.6.2.apk stock-inputs
+      - name: Check direct and factory discovery through offline Browse
+        if: inputs.dex_fixture && github.event_name == 'pull_request' && runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 9
+        run: |
+          $env:JAVA_HOME = "$PWD/qualification-jdk/jdk-21.0.13.1+2"
+          $env:NODE_PATH = "$PWD/browser-tools/node_modules"
+          $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "$env:ProgramFiles/Google/Chrome/Application/chrome.exe"
+          python tests/catalogue_profiles/stage.py stage fixtures/catalogues catalogue-stage
+          if ($LASTEXITCODE) { throw "Offline profile stage failed" }
+          dotnet publish src/MangaOrganizer.Server --no-restore -r win-x64 -c Release --self-contained "-p:PrivateApkVerifierDir=$PWD/catalogue-stage" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/catalogue_profiles/Web.targets" -o catalogue-web
+          if ($LASTEXITCODE) { throw "Offline profile publish failed" }
+          python packaging/apk-verifier/check_stage.py catalogue-stage catalogue-web/apk-verifier
+          if ($LASTEXITCODE) { throw "Offline profile package mismatch" }
+          python tests/catalogue_profiles/web.py catalogue-web/MangaOrganizer.Server.exe fixtures/catalogues
       - name: Preserve qualified binaries and executable modes
         shell: bash
         run: tar -cf verifier.tar -C stage .

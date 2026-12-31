@@ -1,0 +1,61 @@
+"""Run only the disposable offline catalogue build and generated APKs."""
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from native_extension_repository_smoke import Client
+
+app = Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
+    base = Path(tmp)
+    (base / "fixture.marker").touch()
+    data = base / "data"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+    env = dict(os.environ, MANGA_ORGANIZER_BOOTSTRAP_PASSWORD=secrets.token_hex(20),
+               MANGA_ORGANIZER_DATA_DIR=str(data), ASPNETCORE_URLS=url,
+               OFFLINE_CATALOGUES=str(Path(sys.argv[2]).resolve()))
+    with (base/"server.log").open("w") as log:
+        server = subprocess.Popen([app], env=env, cwd=app.parent, stdout=log)
+        try:
+            client = Client(url)
+            for _ in range(900):
+                if server.poll() is not None:
+                    raise RuntimeError("Startup failed")
+                try:
+                    client.csrf()
+                    break
+                except OSError:
+                    time.sleep(0.2)
+            else:
+                raise TimeoutError()
+            client.login(env["MANGA_ORGANIZER_BOOTSTRAP_PASSWORD"])
+            state = client.state("/sources")
+            items = state["sources"]
+            assert len(items) == 3 and state["installed"] == 2, state
+            direct, = [s for s in items if s["name"] == "Valley"]
+            assert not direct["modes"]["latest"] and direct["searchFilters"][0]["kind"] == "check"
+            fr, = [s for s in items if s["language"] == "fr"]
+            assert [f["kind"] for f in fr["searchFilters"]] == ["select", "tri"]
+            request = dict(identity=fr["identity"], mode="search", page=1, query="map")
+            client.write("/browse", request, status=400)
+            for invalid in ({"filter0":"Winter"}, {"filter2":"Include"}):
+                client.write("/browse", dict(request, runIsolated=True, filters=invalid), status=400)
+            client.write("/browse", dict(request, runIsolated=True, page=3), status=400)
+            client.write("/browse", dict(request, runIsolated=True, identity=dict(fr["identity"], packageSha256="0"*64)), status=409)
+            denied = client.write("/browse", dict(identity=direct["identity"], runIsolated=True, page=1, mode="latest"))
+            assert denied == dict(status="Unsupported", hasNext=False, hits=[])
+            assert not any(item.get("metadataProvider") or item.get("directReading") for item in items)
+            print("Discovery, revision, consent, filter and page controls passed",flush=True)
+            subprocess.run(["node", Path(__file__).with_name("browse.cjs")], env=env, check=True, timeout=420)
+            assert not client.state("/series")["items"]
+        finally:
+            server.terminate()
+            server.wait(timeout=15)

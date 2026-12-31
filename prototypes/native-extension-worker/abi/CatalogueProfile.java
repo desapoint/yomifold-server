@@ -1,0 +1,97 @@
+package fixture;
+
+import eu.kanade.tachiyomi.source.*;
+import eu.kanade.tachiyomi.source.model.*;
+import java.io.DataInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+// Host-only offline contract. Discovery cannot select classes, URLs or grant operations.
+public final class CatalogueProfile {
+    private static String text(String value) {
+        if (value == null || value.length() > 256 || value.trim().isEmpty()) throw new SecurityException();
+        for (int i = 0; i < value.length(); i++)
+            if (Character.isISOControl(value.charAt(i))) throw new SecurityException();
+        return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String[] values(Object filter) {
+        if (filter instanceof Filter.CheckBox) return new String[]{"No", "Yes"};
+        if (filter instanceof Filter.TriState) return new String[]{"Ignore", "Include", "Exclude"};
+        if (!(filter instanceof Filter.Select<?>)) throw new SecurityException("Unsupported filter");
+        Object[] raw = ((Filter.Select<?>)filter).getValues();
+        if (raw.length < 1 || raw.length > 16) throw new SecurityException();
+        String[] choices = Arrays.copyOf(raw, raw.length, String[].class);
+        if (new HashSet<>(Arrays.asList(choices)).size() != raw.length) throw new SecurityException();
+        return choices;
+    }
+
+    private static void apply(Object filter, int index) {
+        if (index < 0 || index >= values(filter).length) throw new SecurityException();
+        if (filter instanceof Filter.CheckBox) ((Filter.CheckBox)filter).setState(index == 1);
+        else if (filter instanceof Filter.TriState) ((Filter.TriState)filter).setState(index);
+        else ((Filter.Select<?>)filter).setState(index);
+    }
+
+    public static String run(Object entry, DataInputStream in) throws Exception {
+        boolean factory = entry instanceof SourceFactory;
+        if (factory == (entry instanceof CatalogueSource)) throw new SecurityException();
+        List<?> sources = factory ? ((SourceFactory)entry).createSources() : Collections.singletonList(entry);
+        if (sources.isEmpty() || sources.size() > 8) throw new SecurityException();
+        int mode = in.readUnsignedByte();
+        long wanted = in.readLong();
+        StringBuilder output = new StringBuilder();
+        Set<Long> ids = new HashSet<>();
+        CatalogueCall selected = null;
+        FilterList filters = null;
+        for (Object candidate : sources) {
+            CatalogueSource source = (CatalogueSource)candidate;
+            long id = source.getId();
+            if (id <= 0 || !ids.add(id)) throw new SecurityException();
+            CatalogueCall call = new CatalogueCall(source);
+            FilterList list = call.filters();
+            if (list.size() > 8) throw new SecurityException();
+            output.append("S ").append(id).append(' ').append(text(source.getName())).append(' ')
+                .append(text(source.getLang())).append(' ').append(source.getSupportsLatest() ? 1 : 0);
+            Set<String> labels = new HashSet<>();
+            for (Object item : list) {
+                Filter<?> filter = (Filter<?>)item;
+                if (!labels.add(filter.getName())) throw new SecurityException();
+                String[] choices = values(filter);
+                int initial = filter instanceof Filter.CheckBox ? ((Filter.CheckBox)filter).getState() ? 1 : 0
+                    : (Integer)filter.getState();
+                if (initial < 0 || initial >= choices.length) throw new SecurityException();
+                output.append(' ').append(filter instanceof Filter.CheckBox ? "check" :
+                    filter instanceof Filter.TriState ? "tri" : "select").append(':')
+                    .append(text(filter.getName())).append(':').append(initial);
+                for (String choice : choices) output.append(':').append(text(choice));
+            }
+            output.append('\n');
+            if (output.length() > 3072) throw new SecurityException();
+            if (id == wanted) { selected = call; filters = list; }
+        }
+        if (mode == 0 && wanted == 0) return output.toString();
+        if (selected == null || mode < 1 || mode > 3) throw new SecurityException();
+        int page = in.readUnsignedByte();
+        MangasPage response;
+        if (mode == 3) {
+            int length = in.readUnsignedShort();
+            if (length < 1 || length > 1024) throw new SecurityException();
+            byte[] bytes = new byte[length];
+            in.readFully(bytes);
+            String query = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            text(query);
+            for (Object filter : filters) {
+                int index = in.readUnsignedByte();
+                if (index != 255) apply(filter, index);
+            }
+            response = selected.search(page, query, filters);
+        } else response = mode == 1 ? selected.popular(page, false) : selected.latest(page);
+        output.append(response.getHasNextPage() ? "P 1" : "P 0");
+        for (SManga item : response.getMangas()) {
+            output.append(' ').append(text(item.getUrl())).append(':').append(text(item.getTitle()));
+            if (output.length() > 8000) throw new SecurityException();
+        }
+        return output.toString();
+    }
+}

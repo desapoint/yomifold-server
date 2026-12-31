@@ -9,6 +9,8 @@ CLASSES = {"FactoryReader.class", "api/fixture/BrokerReader.class", "FactoryLoad
 
 
 def check(root):
+    if any((root / name).exists() for name in ("ProfileProbe.class", "ProfilePins.class")):
+        raise ValueError("Offline catalogue authority in release stage")
     legal = root / "worker-legal"
     if (legal / "NOTICE.txt").read_bytes() != (HERE / "WORKER-NOTICE.txt").read_bytes():
         raise ValueError("Worker notice mismatch")

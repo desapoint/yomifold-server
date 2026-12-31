@@ -8,14 +8,15 @@ namespace MangaOrganizer.Server;
 internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
     Func<DiscoverySource, DiscoveryCapabilities?> Resolve, bool BuiltIn = false, IChapterFeed? Chapters = null,
     ISourceArtwork? Artwork = null, Func<DiscoverySource, bool>? Metadata = null);
-internal sealed record BrowseFilter(string Key, string Label, string Any, string[] Values);
+internal sealed record BrowseFilter(string Key, string Label, string Any, string[] Values, string Kind = "select");
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
     string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null, bool OwnerSearch = false, bool MetadataProvider = false, int MaxPage = 10000)
 {
     // Only expose choices that have an admitted worker or transport encoding.
     // A fixed approval constraint is not an editable filter.
-    public BrowseFilter[] SearchFilters => Modes.Search && Modes.Filters && !OwnerSearch && !TwoPagePreview &&
-        StatusOptions is { Length: > 0 } ? [new("status", "Search status", "Any publication status", StatusOptions)] : [];
+    internal BrowseFilter[]? ProjectedFilters { get; init; }
+    public BrowseFilter[] SearchFilters => ProjectedFilters ?? (Modes.Search && Modes.Filters && !OwnerSearch && !TwoPagePreview &&
+        StatusOptions is { Length: > 0 } ? [new("status", "Search status", "Any publication status", StatusOptions)] : []);
 
     // Never part of the public wire format or supplied by a client.
     internal InstalledBrowsePlan? Plan { get; init; }

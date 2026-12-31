@@ -212,6 +212,9 @@ api.MapReleases();
 api.MapFileAssociations();
 api.MapUpdates();
 api.MapNativeExtensions(identity.OwnerId);
+#if OFFLINE_CATALOGUE_FIXTURE
+await app.Services.GetRequiredService<NativeExtensionStore>().SeedOfflineCatalogues();
+#endif
 #if OFFLINE_EPISODE_FIXTURE
 await app.Services.GetRequiredService<NativeExtensionStore>().SeedDisposableEpisode(
     app.Services.GetRequiredService<LibraryStore>(), identity.OwnerId);

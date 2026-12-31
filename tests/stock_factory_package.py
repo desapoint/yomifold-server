@@ -39,7 +39,7 @@ def controls(stage):
                 java = Path(name).stem + ".java"
                 kit.write(FACTORY / java, "factory/" + java)
         check(root)
-        for extra in ["FactoryProbe.class", "api/fixture/FactoryCheck.class"]:
+        for extra in ["FactoryProbe.class", "api/fixture/FactoryCheck.class", "ProfileProbe.class", "ProfilePins.class"]:
             (root / extra).touch()
             rejected(root)
             (root / extra).unlink()
