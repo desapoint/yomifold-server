@@ -18,7 +18,7 @@ type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
   searchFilters?: { key: string; label: string; any: string; values: string[] }[];
-  name: string; language: string; maxPage?: number; metadataProvider?: boolean; approvalScope?: string; ownerSearch?: boolean; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
+  name: string; language: string; maxPage?: number; catalogueGrant?: string; metadataProvider?: boolean; approvalScope?: string; ownerSearch?: boolean; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
 type Hit = { readerReview?: boolean; reviewed?: { workId: string; decision: string }; reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
@@ -126,7 +126,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     .filter(mode => !filtered.some(source => source.modes[mode]))
     .map(mode => mode[0]!.toUpperCase() + mode.slice(1));
   const [approved, setApproved] = useState<string[]>([]);
-  const approvalKey = (s: BrowseOption) => s.approvalScope || JSON.stringify([key(s), s.identity.sourceId, s.language]);
+  const approvalKey = (s: BrowseOption) => s.approvalScope || JSON.stringify([key(s), s.identity.sourceId, s.language, s.catalogueGrant]);
   const grants = useRef(new Map<string, { approval: string; title: string }>());
   const [changing, setChanging] = useState(false);
   async function decide(source: BrowseOption, id: string, allow: boolean) {
@@ -205,7 +205,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     let remaining = selected ? 20 : 4;
     while (cursor.more && cursor.hits.length < boundary && remaining-- > 0) {
       update(true);
-      const batch = await post<Page>('browse', { identity: source.identity, ...cursor.query, approval: grants.current.get(approvalKey(source))?.approval,
+      const batch = await post<Page>('browse', { identity: source.identity, ...cursor.query, catalogueGrant: source.catalogueGrant, approval: grants.current.get(approvalKey(source))?.approval,
         page: cursor.next }, signal).catch(() => undefined);
       if (signal.aborted || cursors.current.get(source) !== cursor) return;
       if (batch?.status !== 'Success') {

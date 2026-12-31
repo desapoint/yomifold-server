@@ -709,8 +709,10 @@ def verify(app, fixture, previous_app=None):
           closing(sqlite3.connect(setting_upgrade / "organizer.sqlite")) as database):
         source.backup(database)
         database.execute("DROP TRIGGER extension_episode_folder_changed")
+        database.execute("DROP TRIGGER catalogue_consent_replace")
         database.execute("DROP TRIGGER stock_binding_install")
         database.execute("DROP TRIGGER stock_binding_link")
+        database.execute("DROP TABLE extension_catalogue_consent")
         database.execute("DROP TABLE extension_transfer_review")
         database.execute("DROP TABLE extension_archive_intent")
         database.execute("DROP TABLE extension_stock_binding")

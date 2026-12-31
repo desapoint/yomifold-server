@@ -575,8 +575,8 @@ a select and a three-state filter. Both use the same loader and invocation contr
 Their responses come from the APKs without HTTP. The test calls the ordinary owner
 Browse route at 1440 and 390 pixels and asserts exact source IDs, ordered results
 and requests for both provider pages. These are short batches combined by the
-existing Library paginator. The fixture store is seeded after verification, so this
-does not qualify the normal repository installation UI or a new live source.
+existing Library paginator. The initial discovery test seeded verified installations. The installation-bound
+test below supersedes that setup without enabling a new live source.
 
 For reproduction see the signed offline catalogue and Browse steps in
 `.github/workflows/private-verifier.yml`. Build Android fixtures using JDK 21,
@@ -587,3 +587,27 @@ still needs a reviewed installer binding the entry point and inventories to
 a verified revision, explicit pre-discovery consent, a scoped network policy
 and independent platform qualification. Grouped, text and sort filters are
 unsupported by this contract and must not be silently flattened.
+
+### Installation-bound offline discovery
+
+Installation verifies and stores bytes. Only an independently reviewed host profile can
+offer an owner the separate option to discover sources. Bind consent to the owner,
+installation timestamp, signer, package, artifact, declared source list and profile
+revision. Match the complete discovered source list before storing a schema.
+Discovery and browsing have no network grant. Revoke on replacement, removal or
+manager disable. A restart may read an active schema without executing the package.
+Only the isolated qualification build registers the generated APK profiles.
+
+Qualification on Windows x64 uses Tools → Extensions to enable the manager,
+inspect and trust each generated repository, verify and install both signed APKs,
+then review discovery on the Installed tab. Only the repository HTTP responses
+and reviewed test profile registrations are supplied by the fixture build.
+The ordinary owner endpoint checks anti-forgery and a revision-bound review token.
+Each discovery decision rotates the Browse grant. The test cancels, approves,
+revokes and reapproves through the UI, restarts the process before desktop/mobile
+Browse, denies stale grants, and restarts again to verify revocation.
+
+The release contains the consent store and UI but no additional reviewed
+offline profiles. Adding a repository cannot register one. This does not grant
+network permission, direct reading, artwork access, linking or metadata writes.
+Existing qualified stock behavior is unchanged.

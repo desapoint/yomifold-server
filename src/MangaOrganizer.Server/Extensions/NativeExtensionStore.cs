@@ -7,7 +7,7 @@ namespace MangaOrganizer.Server;
 internal sealed record NativeRepository(string Id, string Url, string Name, string Signer, string RefreshedAt, string Status);
 internal sealed record NativeStoredExtension(string RepositoryId, string RepositoryUrl, string PackageName, string Name,
     long VersionCode, string VersionName, string LibraryVersion, string Signer, string Sha256, IReadOnlyList<NativeExtensionSource> Sources,
-    string InstalledAt, string State, bool HasIcon = false);
+    string InstalledAt, string State, bool HasIcon = false, CatalogueReview? Catalogue = null);
 internal sealed record NativeCatalogItem(string RepositoryId, string PackageName, string Name, long VersionCode,
     string VersionName, string LibraryVersion, string Signer, IReadOnlyList<string> Languages, IReadOnlyList<NativeExtensionSource> Sources,
     bool Installed, bool UpdateAvailable, bool Compatible, bool CatalogOnly, bool HasIcon);
@@ -16,7 +16,7 @@ internal sealed record NativeRepositorySnapshot(bool Enabled, bool VerificationA
     int CatalogTotal, bool CatalogTruncated, IReadOnlyList<string> CatalogLanguages, bool LockedOff = false, IReadOnlyList<BrowseOption>? BrowseSources = null);
 
 internal sealed partial class NativeExtensionStore(string dataDirectory, IConfiguration config, IWebHostEnvironment environment,
-    ApprovedDiscovery? discovery = null) : IDisposable
+    ApprovedDiscovery? discovery = null, Guid catalogueOwner = default) : IDisposable
 {
     private readonly NativeExtensionIcons icons = new();
     public void Dispose() { icons.Dispose(); selections.Dispose(); directPages.Dispose(); directSlot.Dispose(); mutation.Dispose(); }
@@ -51,10 +51,15 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
             searchApprovals.Clear();
             selections.Clear();
             directPages.Clear();
-            Execute(db, null, """
+            using var tx = db.BeginTransaction();
+            Execute(db, tx, """
                 INSERT INTO native_extension_settings(singleton,enabled) VALUES(1,$enabled)
                 ON CONFLICT(singleton) DO UPDATE SET enabled=excluded.enabled
                 """, ("$enabled", enabled ? 1 : 0));
+            if (!enabled)
+                Execute(db, tx, "UPDATE extension_catalogue_consent SET schema_text=NULL,decision=lower(hex(randomblob(16)))");
+            tx.Commit();
+            if (!enabled) StopCatalogues();
         }
         finally { mutation.Release(); }
     }
@@ -160,7 +165,7 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
         using (var command = Command(db, null, $"SELECT {RepositoryFields} FROM native_extension_repository ORDER BY name,id"))
         using (var reader = command.ExecuteReader())
             while (reader.Read()) repositories.Add(ReadRepository(reader));
-        var installed = InstalledPackages(db);
+        var installed = InstalledPackages(db).Select(p => p with { Catalogue = CatalogueState(p)?.Review }).ToList();
         var byPackage = installed.ToDictionary(i => i.PackageName, StringComparer.Ordinal);
         var signerByRepo = repositories.ToDictionary(r => r.Id, r => r.Signer, StringComparer.Ordinal);
         var catalog = new List<NativeCatalogItem>();
@@ -190,6 +195,8 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
         bool isolated = options.Any(o => o.Isolated);
         return new(true, verifier.Available, isolated || (options.Length != 0 && discovery?.BuiltIn != true), options.Any(o => o.OwnerSearch)
             ? "Native MangaDex title search requires approval in Browse. Search results are read-only."
+            : options.Any(o => o.CatalogueGrant != null)
+            ? "Approved offline sources are available in Browse."
             : isolated
             ? "Pepper&Carrot 1.6.2 supports isolated Popular browsing in English and French. Approve each session in Browse."
             : options.Length != 0
@@ -418,6 +425,7 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
                     History(db, tx, record, prior is null ? "install" : "update"); tx.Commit();
                 }
                 committed = true;
+                StopCatalogues(package);
                 if (record.PackageName == MangaDexDiscovery.Package) searchApprovals.Clear();
                 if (prior is not null && prior.Sha256 != newHash) DeleteUnusedArtifact(prior.Sha256);
                 return record;
@@ -440,6 +448,7 @@ internal sealed partial class NativeExtensionStore(string dataDirectory, IConfig
             Execute(db, tx, "DELETE FROM native_extension_installed WHERE package_name=$pkg", ("$pkg", package));
             tx.Commit();
         }
+        StopCatalogues(package);
         if (entry.PackageName == InstalledSourceWorker.Profile.Package)
         {
             directPages.Clear();
