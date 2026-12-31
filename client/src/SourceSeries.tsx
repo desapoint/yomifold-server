@@ -4,7 +4,7 @@ import { ChapterListFrame } from './ChapterListFrame';
 import { csrfFetch } from './api';
 import { ActionLink, Button } from './ui';
 
-type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string; reader?: string; language?: string };
+type SavedLink = { workId: string; title: string; package: string; sourceId: string; remoteId: string; reader?: string; readerReview?: boolean; language?: string };
 type SavedPage = { items: SavedLink[]; hasNext: boolean; summary?: string; status?: string };
 
 type IdentityReview = { identityMatches: boolean; decision?: string; fingerprint: string; message: string; language: string; linkedRevision: string; installedRevision?: string };
@@ -113,7 +113,7 @@ export function SourceSeries({ work, preferred }: { work?: string; preferred?: P
             </option>)}
           </select>
         </label>
-        {selected.reader ? <DirectChapters onSaved={() => refreshSaved(v => v + 1)} key={selected.reader} request={async (chapter, signal) => {
+        {selected.reader ? <DirectChapters reviewOnly={selected.readerReview} onSaved={() => refreshSaved(v => v + 1)} key={selected.reader} request={async (chapter, signal) => {
           const response = await csrfFetch('/api/extensions/direct', { method: 'POST', signal,
             headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selection: selected.reader, chapter }) });
           if (!response.ok) throw new Error();

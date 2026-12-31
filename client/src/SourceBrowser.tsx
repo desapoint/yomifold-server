@@ -19,7 +19,7 @@ export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
   name: string; language: string; metadataProvider?: boolean; approvalScope?: string; ownerSearch?: boolean; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
-type Hit = { reviewed?: { workId: string; decision: string }; reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
+type Hit = { readerReview?: boolean; reviewed?: { workId: string; decision: string }; reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
 type Page = { status: string; hasNext: boolean; hits: Hit[] };
 type Row = { source: BrowseOption; page?: Page; busy?: boolean; paused?: boolean; failed?: boolean };
@@ -397,8 +397,8 @@ function SourceDetail({ hit, source, back, review }: { hit: Hit; source: BrowseO
         preferred={{ package: source.identity.package, sourceId: source.identity.sourceId, remoteId: hit.remoteId }} /></Suspense>}
     </div>}
     {info?.description && <p className="m-0 max-w-prose whitespace-pre-line wrap-anywhere">{info.description}</p>}
-    {source.isolated && source.directReading && <Suspense fallback={<p>Loading reader…</p>}>
-      <DirectChapters key={hit.selection} request={(chapter, signal) =>
+    {((source.isolated && source.directReading) || hit.readerReview) && <Suspense fallback={<p>Loading reader…</p>}>
+      <DirectChapters reviewOnly={hit.readerReview} key={hit.selection} request={(chapter, signal) =>
         post('direct', { selection: hit.selection, chapter }, signal)} />
     </Suspense>}
     <details className="break-all text-sm text-muted"><summary>Source information</summary>

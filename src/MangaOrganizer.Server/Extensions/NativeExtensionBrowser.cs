@@ -11,7 +11,7 @@ internal sealed record ApprovedDiscovery(ExtensionDiscovery Service,
 internal sealed record BrowseOption(DiscoverySource Identity, string Name, string Language, DiscoveryCapabilities Modes, string[]? StatusOptions = null, bool Isolated = false, bool Aggregate = false, string[]? ResultLanguages = null,
     string? ExecutionNotice = null, bool DirectReading = false, bool Preview = false, bool TwoPagePreview = false, string? ApprovalScope = null, bool OwnerSearch = false, bool MetadataProvider = false);
 internal sealed record BrowseRequest(DiscoverySource? Identity, string? Mode, int Page, string? Query, string? Status = null, bool RunIsolated = false, Guid? Approval = null);
-internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false, ReviewedTarget? Reviewed = null);
+internal sealed record BrowseHit(Guid Selection, string Title, string RemoteId, bool Linked, SourceMetadata? Metadata, string? Language = null, bool Reviewable = false, ReviewedTarget? Reviewed = null, bool ReaderReview = false);
 internal sealed record ReviewedTarget(string WorkId, string Decision);
 internal sealed record BrowseResponse(string Status, bool HasNext, IReadOnlyList<BrowseHit> Hits);
 internal sealed record ReviewRequest(Guid Selection, string? Query, bool Automatic = false);
@@ -147,7 +147,15 @@ internal sealed partial class NativeExtensionStore
                 var isLinked = linked.TryGetValue(item.RemoteId, out var reviewed);
                 if (option.OwnerSearch || (option.Preview && !item.VerifiedLive))
                 {
-                    hits.Add(new(Guid.Empty, item.Title, item.RemoteId, isLinked, null));
+                    var readHit = new ExtensionSelection(option.Identity, item.RemoteId);
+                    var ticket = Guid.Empty;
+                    if (option.OwnerSearch && owner != Guid.Empty && ReaderProfileFor(readHit) != null)
+                    {
+                        ticket = Guid.NewGuid();
+                        selections.Set(ticket, new ReaderSelection(owner, readHit, request, option.ApprovalScope!),
+                            new MemoryCacheEntryOptions().SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(5)));
+                    }
+                    hits.Add(new(ticket, item.Title, item.RemoteId, isLinked, null, ReaderReview: ticket != Guid.Empty));
                     continue;
                 }
                 var id = Guid.NewGuid();
@@ -160,7 +168,7 @@ internal sealed partial class NativeExtensionStore
                 selections.Set(id, new RetainedHit(selection, item.Title, metadata), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
                 hits.Add(new(id, item.Title, item.RemoteId, isLinked,
-                    metadata, option.ResultLanguages?.Contains(item.RemoteId) == true ? item.RemoteId : null, Reviewable: true, Reviewed: reviewed));
+                    metadata, option.ResultLanguages?.Contains(item.RemoteId) == true ? item.RemoteId : null, Reviewable: true, Reviewed: reviewed, ReaderReview: ReaderProfileFor(selection) != null));
             }
         }
         return new(result.Status.ToString(), result.Page?.HasNext == true, hits);
@@ -193,7 +201,7 @@ internal sealed partial class NativeExtensionStore
 
     private RetainedHit Selection(Guid id)
     {
-        if (selections.Get<RetainedHit>(id) is not { } selected)
+        if (selections.Get(id) is not RetainedHit selected)
             throw new NativeExtensionFailure(409, "Selection expired. Search again.");
         RequireOption(selected.Selection.Source);
         return selected;

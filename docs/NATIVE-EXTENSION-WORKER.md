@@ -961,3 +961,13 @@ image approval consumes the offer once. Revocation invalidates the cached
 session. Only the offline qualification supplies an offer. Live admission
 requires a qualified provider profile, authorized image origin and review
 UI. No caller can provide a transport, APK path or command via this route.
+
+### Chapter review in Browse and Library
+
+Offer access on the shared chapter list only when a server profile matches
+the installed signed revision, source, language, work and chapter. Loading
+the list uses local evidence only. Explain the profile and destinations,
+ask independently for feed, manifest and image access, then open the shared
+reader. Back preserves the session. Revoke denies cached reads. A session
+cannot authorize transfer or edit Library state. The generated qualification
+profile must never be included in a release or treated as live permission.

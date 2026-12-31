@@ -378,6 +378,18 @@ jobs:
               -v "$PWD/dispatch:/app:ro" -v "$PWD/stock-inputs:/inputs:ro" -v "$DOTNET_ROOT:/dotnet:ro" \
               python:3.12-bookworm /app/MangaOrganizer.Server "/inputs/$apk"
           fi
+      - name: Exercise offline reader approval from Browse and Library in Chrome
+        if: inputs.dex_fixture && github.event_name == 'pull_request' && runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $env:NODE_PATH = "$PWD/browser-tools/node_modules"
+          $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "$env:ProgramFiles/Google/Chrome/Application/chrome.exe"
+          dotnet publish src/MangaOrganizer.Server --no-restore -r win-x64 -c Release --self-contained "-p:PrivateApkVerifierDir=$PWD/stage" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/episode_dispatch/Web.targets" -o reader-web
+          if ($LASTEXITCODE) { throw "Offline reader publish failed" }
+          python packaging/apk-verifier/check_stage.py stage reader-web/apk-verifier
+          if ($LASTEXITCODE) { throw "Offline reader package mismatch" }
+          python tests/episode_dispatch/web.py reader-web/MangaOrganizer.Server.exe stock-inputs/tachiyomi-all.peppercarrot-v1.6.2.apk stock-inputs
       - name: Preserve qualified binaries and executable modes
         shell: bash
         run: tar -cf verifier.tar -C stage .

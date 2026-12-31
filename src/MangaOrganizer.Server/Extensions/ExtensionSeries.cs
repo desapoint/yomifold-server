@@ -2,7 +2,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record SavedSourceLink(string WorkId, string Title, string Package, string SourceId, string RemoteId, string? Language = null, Guid? Reader = null);
+internal sealed record SavedSourceLink(string WorkId, string Title, string Package, string SourceId, string RemoteId, string? Language = null, Guid? Reader = null, bool ReaderReview = false);
 internal sealed record SavedSourcePage(IReadOnlyList<SavedSourceLink> Items, bool HasNext, string? Summary = null, string? Status = null);
 
 internal sealed partial class NativeExtensionStore
@@ -168,8 +168,20 @@ internal sealed partial class NativeExtensionStore
                 selections.Set(ticket.Value, new LinkedReading(new(direct.Identity, remote), reader.GetString(0)), new MemoryCacheEntryOptions()
                     .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
             }
+            bool review = false;
+            if (ticket == null && issueReaders && !reader.IsDBNull(6) && !reader.IsDBNull(7))
+            {
+                var hit = new ExtensionSelection(new(package, reader.GetString(6), reader.GetString(3), reader.GetString(7)), remote);
+                if (ReaderProfileFor(hit) != null)
+                {
+                    review = true;
+                    ticket = Guid.NewGuid();
+                    selections.Set(ticket.Value, new LinkedReading(hit, reader.GetString(0)), new MemoryCacheEntryOptions()
+                        .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10)));
+                }
+            }
             items.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), remote,
-                reader.IsDBNull(5) ? null : reader.GetString(5), ticket));
+                reader.IsDBNull(5) ? null : reader.GetString(5), ticket, review));
         }
         return new(items, false, summary, status);
     }

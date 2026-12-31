@@ -5,20 +5,78 @@ import { ChapterListFrame } from './ChapterListFrame';
 import { Button } from './ui';
 import { csrfFetch } from './api';
 
-type Chapter = { id: string; title: string };
+type Review = {
+  offer: string; name: string; version: string; offline: boolean; metadataOrigin: string; imageOrigin: string;
+  release: { language: string; version: number; pages: number; source: { packageSha256: string; signer: string } };
+};
+type Chapter = { id: string; title: string; review?: Review };
+
+async function decide(review: Review, action: 'approve' | 'revoke', signal?: AbortSignal) {
+  const grant = action === 'approve';
+  const response = await csrfFetch('/api/extensions/direct/approval', {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ offer: review.offer, release: review.release, action, feed: grant, manifest: grant, images: grant }),
+  });
+  if (!response.ok) throw new Error();
+  return grant ? await response.json() as Session : undefined;
+}
+
+function ReaderReview({ chapter, approve, cancel }: { chapter: Chapter & { review: Review }; approve: () => void; cancel: () => void }) {
+  const [checks, setChecks] = useState([false, false, false]);
+  const { name, version, offline, metadataOrigin, imageOrigin, release } = chapter.review;
+  return <fieldset className="grid min-w-0 gap-3 rounded-xl border border-line p-4 text-sm">
+    <legend className="px-1 font-semibold">Review reading access</legend>
+    <strong>{name} {version} · {release.language} · {chapter.title}</strong>
+    <span>Revision {release.version} · {release.pages} pages. Access lasts up to 15 minutes. You can revoke it after reading.</span>
+    {offline && <span>Offline qualification using generated responses. No provider requests.</span>}
+    {['Check the safe chapter feed', 'Get the ordered page list', 'Load images into server memory'].map((label, i) =>
+      <label key={label} className="flex items-start gap-2">
+        <input type="checkbox" checked={checks[i]} onChange={() => setChecks(checks.map((v, j) => j === i ? !v : v))} />
+        <span className="wrap-anywhere">{label} <small className="block text-muted">{i === 2 ? imageOrigin : metadataOrigin}</small></span>
+      </label>)}
+    <details className="break-all"><summary>Verified package</summary>
+      <p>Signer {release.source.signer}</p><p>APK SHA-256 {release.source.packageSha256}</p>
+    </details>
+    <div className="action-row"><Button disabled={!checks.every(Boolean)} onClick={approve}>Allow and read</Button>
+      <Button variant="secondary" onClick={cancel}>Cancel</Button></div>
+  </fieldset>;
+}
 type Session = { session: string; sizes: { width: number; height: number }[] };
 type Open = Session & { chapter: Chapter; page: number };
 
-export default function DirectChapters({ request, onSaved }: {
+export default function DirectChapters({ request, onSaved, reviewOnly }: {
+  reviewOnly?: boolean;
   onSaved?: () => void;
   request: (chapter: string | undefined, signal: AbortSignal) => Promise<Session & { chapters: Chapter[] }>;
 }) {
+  const [reviewing, review] = useState<Chapter & { review: Review }>();
   const [rows, setRows] = useState<Chapter[]>([]);
   const [active, setActive] = useState<Open>();
   const [visible, show] = useState(false);
   const [pending, setPending] = useState<AbortController>();
   const [error, fail] = useState('');
   useEffect(() => () => pending?.abort(), [pending]);
+  async function access(chapter: Chapter, revoke = false) {
+    if (!chapter.review || pending) return;
+    const controller = new AbortController();
+    setPending(controller);
+    review(undefined);
+    fail('');
+    try {
+      const session = await decide(chapter.review, revoke ? 'revoke' : 'approve', controller.signal);
+      if (controller.signal.aborted) return;
+      if (session) { setActive({ ...session, chapter, page: 1 }); show(true); }
+      else { setActive(undefined); setRows([]); }
+    } catch {
+      if (controller.signal.aborted && !revoke) {
+        setRows([]);
+        void decide(chapter.review, 'revoke').catch(() => {});
+      } else if (!controller.signal.aborted) {
+        if (!revoke) setRows([]);
+        fail(revoke ? 'Could not confirm revocation. Retry.' : 'Access unavailable. Reload the chapter list.');
+      }
+    } finally { setPending(undefined); }
+  }
   async function load(chapter?: Chapter) {
     const controller = new AbortController();
     setPending(controller);
@@ -31,28 +89,33 @@ export default function DirectChapters({ request, onSaved }: {
         show(true);
       } else setRows(data.chapters);
     } catch {
-      if (!controller.signal.aborted) fail('Unable to open this source. Retry or refresh Popular.');
+      if (!controller.signal.aborted) fail('Unable to open this source. Refresh the series and try again.');
     } finally { setPending(undefined); }
   }
   return <section className="grid gap-3 rounded-xl border border-line p-4">
     <h2 className="m-0 text-lg font-semibold">Read from source</h2>
-    <p className="m-0 text-sm text-muted">Pepper&amp;Carrot by David Revoy, CC BY 4.0 · www.peppercarrot.com</p>
+    {!reviewOnly && <p className="m-0 text-sm text-muted">Pepper&amp;Carrot by David Revoy, CC BY 4.0 · www.peppercarrot.com</p>}
+    {reviewOnly ? <p className="m-0 text-sm text-muted">Review access before loading pages into server memory.
+      Reading won’t save files, link a series, or change your Library position.</p> :
     <p className="m-0 text-sm text-muted">Run the installed extension to list chapters and load a chapter into server memory.
-      Only the current chapter keeps your place while these details stay open. {onSaved ? 'Reading does not save a local copy.' : 'Nothing is added to Library.'}</p>
+      Only the current chapter keeps your place while these details stay open. {onSaved ? 'Reading does not save a local copy.' : 'Nothing is added to Library.'}</p>}
     {pending && <div className="action-row"><span role="status">Loading from source…</span>
       <Button variant="secondary" onClick={() => pending.abort()}>Cancel</Button></div>}
     {error && <p role="alert">{error}</p>}
     {!rows.length && !pending && <Button className="justify-self-start" onClick={() => void load()}>Load chapters</Button>}
-    {onSaved && active && !visible && !pending && <EpisodePanel onSaved={onSaved} key={active.session} current={active} />}
+    {reviewing && <ReaderReview key={reviewing.id} chapter={reviewing} approve={() => void access(reviewing)} cancel={() => review(undefined)} />}
+    {active?.chapter.review && !visible && <Button disabled={!!pending} variant="secondary"
+      onClick={() => void access(active.chapter, true)}>Revoke reading access</Button>}
+    {onSaved && !reviewOnly && active && !visible && !pending && <EpisodePanel onSaved={onSaved} key={active.session} current={active} />}
     {!!rows.length && <ChapterListFrame>{rows.map(row => <li key={row.id} className="action-row py-3">
       <span className="min-w-0 flex-1 wrap-anywhere">{row.title}</span>
-      <Button variant="secondary" disabled={!!pending} aria-label={'Read ' + row.title}
-        onClick={() => active?.chapter.id === row.id ? show(true) : void load(row)}>
+      <Button variant="secondary" disabled={!!pending || !!reviewing} aria-label={'Read ' + row.title}
+        onClick={() => active?.chapter.id === row.id ? show(true) : row.review ? review({ ...row, review: row.review }) : void load(row)}>
         {active?.chapter.id === row.id ? 'Resume' : 'Read'}
       </Button>
     </li>)}</ChapterListFrame>}
     {visible && active && <DirectReader current={active} move={page => setActive({ ...active, page })}
-      close={() => show(false)} expired={() => { show(false); setActive(undefined); fail('Page unavailable. Reopen this chapter.'); }} />}
+      close={() => show(false)} expired={() => { show(false); setActive(undefined); if (reviewOnly) setRows([]); fail('Page unavailable. Reopen this chapter.'); }} />}
   </section>;
 }
 
