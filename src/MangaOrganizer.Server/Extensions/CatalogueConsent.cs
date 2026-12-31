@@ -7,8 +7,7 @@ internal sealed record CatalogueDecision(string PackageName, string Token, strin
 
 // Registered by the trusted host only. No repository or user input selects the command.
 internal sealed record ReviewedCatalogue(string Package, string Signer, string Sha, int Size,
-    int Code, string Version, string Library, string Policy, DiscoveryCapabilities Modes,
-    Func<MemoryStream, CancellationToken, Task<string>> Invoke);
+    int Code, string Version, string Library, string Policy, DiscoveryCapabilities Modes);
 
 internal sealed partial class NativeExtensionStore
 {
@@ -124,7 +123,7 @@ internal sealed partial class InstalledSourceWorker
         CatalogueProjection? projection, DiscoveryQuery? query, CancellationToken token)
     {
         if (!SupportedUser() || profile.Package != key.Package || profile.Signer != key.Signer ||
-            profile.Sha != key.PackageSha256 || profile.Size is < 1 or > 65536 ||
+            profile.Sha != key.PackageSha256 || profile.Size is < 1 or > 512 * 1024 ||
             !await Active.WaitAsync(0, token)) throw new InvalidOperationException();
         try
         {
@@ -134,7 +133,7 @@ internal sealed partial class InstalledSourceWorker
             else if (projection?.Source.Id == key.SourceId && query != null) projection.Write(input, query);
             else throw new InvalidDataException();
             input.Position = 0;
-            var result = await profile.Invoke(input, token);
+            var result = await Launch(input, token, "FactoryCatalogue");
             token.ThrowIfCancellationRequested();
             _ = artifact(key);
             return result;

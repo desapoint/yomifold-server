@@ -68,7 +68,7 @@ if args.worker:
         import os
         from worker_stage import WORK
         factory = WORK / "factory"
-        loader = ["FactoryLoader.java", "FactorySearch.java", "FactoryReader.java"]
+        loader = ["FactoryLoader.java", "FactorySearch.java", "FactoryReader.java", "FactoryInventory.java", "FactoryCatalogue.java"]
         api = ["BrokerSearch.java", "BrokerReader.java"]
         if args.qualify_factory:
             loader.append("FactoryProbe.java")
