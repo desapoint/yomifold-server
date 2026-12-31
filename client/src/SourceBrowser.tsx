@@ -17,7 +17,8 @@ const DirectChapters = lazy(() => import('./DirectChapters'));
 type Mode = 'popular' | 'latest' | 'search';
 export type BrowseOption = {
   identity: { package: string; signer: string; sourceId: string; packageSha256: string };
-  name: string; language: string; metadataProvider?: boolean; approvalScope?: string; ownerSearch?: boolean; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
+  searchFilters?: { key: string; label: string; any: string; values: string[] }[];
+  name: string; language: string; maxPage?: number; metadataProvider?: boolean; approvalScope?: string; ownerSearch?: boolean; isolated?: boolean; executionNotice?: string; directReading?: boolean; preview?: boolean; twoPagePreview?: boolean; aggregate?: boolean; resultLanguages?: string[]; statusOptions?: string[]; modes: Record<Mode, boolean>;
 };
 type Hit = { readerReview?: boolean; reviewed?: { workId: string; decision: string }; reviewable?: boolean; language?: string; selection: string; title: string; remoteId: string; linked: boolean;
   metadata?: { description?: string; year?: number; status?: string; originalLanguage?: string; cover?: string } };
@@ -25,7 +26,7 @@ type Page = { status: string; hasNext: boolean; hits: Hit[] };
 type Row = { source: BrowseOption; page?: Page; busy?: boolean; paused?: boolean; failed?: boolean };
 type Cursor = {
   next: number; offset: number; hits: Hit[]; seen: Map<string, number>; more: boolean;
-  query: { mode: Mode; query: string; runIsolated?: boolean; status?: string };
+  query: { mode: Mode; query: string; runIsolated?: boolean; filters?: Record<string, string>; status?: string };
 };
 type Target = { workId: string; title: string; kind?: 'manga' | 'doujin'; preferred?: boolean };
 
@@ -77,7 +78,7 @@ export function Browse({ onSignedOut }: { onSignedOut: () => void }) {
 
 }
 function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSignedOut: () => void }) {
-  const [status, setStatus] = useState('');
+  const [filters, setFilters] = useState<Record<string, string>>({});
   const [pkg, setPkg] = useState('*');
   const [sourceId, setSourceId] = useState('*');
   const [language, setLanguage] = useState('*');
@@ -118,8 +119,14 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     return label(source) + (peers.length > 1 ? ' · Source ' + (peers.indexOf(source) + 1) : '');
   }
   const selected = pkg !== '*' && filtered.length === 1 ? filtered[0] : undefined;
+  const searchFilters = selected?.searchFilters ?? (selected?.statusOptions?.length
+    ? [{ key: 'status', label: 'Search status', any: 'Any publication status', values: selected.statusOptions }]
+    : []);
+  const unavailable = (['popular', 'latest', 'search'] as const)
+    .filter(mode => !filtered.some(source => source.modes[mode]))
+    .map(mode => mode[0]!.toUpperCase() + mode.slice(1));
   const [approved, setApproved] = useState<string[]>([]);
-  const approvalKey = (s: BrowseOption) => s.approvalScope || key(s);
+  const approvalKey = (s: BrowseOption) => s.approvalScope || JSON.stringify([key(s), s.identity.sourceId, s.language]);
   const grants = useRef(new Map<string, { approval: string; title: string }>());
   const [changing, setChanging] = useState(false);
   async function decide(source: BrowseOption, id: string, allow: boolean) {
@@ -150,7 +157,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     active.current?.abort(); cursors.current.clear(); setRows([]); setNotice('');
   }
   function reset() {
-    clearResults(); setApproved([]); setStatus('');
+    clearResults(); setApproved([]); setFilters({});
   }
   function open(button: HTMLButtonElement, hit: Hit, source: BrowseOption) {
     opener.current = button; setDetail({ hit, source }); setNotice('');
@@ -223,7 +230,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         cursor.hits.push(hit);
       }
       cursor.next++;
-      cursor.more = batch.hasNext && cursor.next <= (bounded || source.approvalScope ? 2 : 10000);
+      cursor.more = batch.hasNext && cursor.next <= Math.min(source.maxPage ?? 10000, bounded || source.approvalScope ? 2 : 10000);
     }
     update(false);
   }
@@ -239,7 +246,9 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         next: 1, offset: 0, hits: [], seen: new Map(), more: true,
         query: { mode, query: text, ...(source.isolated ? { runIsolated: approved.includes(approvalKey(source)) } : {}),
           ...(mode === 'search' && (source.twoPagePreview || source.approvalScope) ? { status: source.statusOptions?.[0] }
-            : mode === 'search' && selected && status ? { status } : {}) }
+            : mode === 'search' && selected && Object.keys(filters).length
+              ? selected.searchFilters ? { filters } : { status: filters.status }
+              : {}) }
       });
     }
     setRows(group.map(source => ({ source })));
@@ -294,9 +303,18 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
           <Button type="submit" disabled={!query.trim() || !available('search').length || changing || available('search').length > 24}>Search</Button>
         </form>}
       </div>
-      {!selected?.twoPagePreview && !selected?.approvalScope && !!selected?.statusOptions?.length && <Select label="Search status" className="sm:max-w-xs"
-        value={status || '*'} onChange={value => { clearResults(); setStatus(value === '*' ? '' : value); }}
-        options={[{ value: '*', label: 'Any publication status' }, ...selected.statusOptions.map(value => ({ value, label: value }))]} />}
+      {pkg !== '*' && unavailable.length > 0 &&
+        <p className="m-0 text-sm text-muted">Unavailable for this selection: {unavailable.join(', ')}</p>}
+      {!selected?.twoPagePreview && !selected?.approvalScope && searchFilters.map(filter =>
+        <Select key={filter.key} label={filter.label} className="sm:max-w-xs"
+          value={filters[filter.key] ?? '*'} onChange={value => {
+            clearResults();
+            const next = { ...filters };
+            if (value === '*') delete next[filter.key];
+            else next[filter.key] = value;
+            setFilters(next);
+          }}
+          options={[{ value: '*', label: filter.any }, ...filter.values.map(value => ({ value, label: value }))]} />)}
       {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
       {!selected && filtered.some(s => s.ownerSearch) && <p className="text-sm text-muted">Select an extension and language to approve a native title search.</p>}
       {workers.map(([id, source]) => <label key={id} className="flex items-start gap-2 text-sm">
@@ -306,7 +324,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
         {source.ownerSearch && <span className="break-all">{query.trim() ? 'Title: ' + query.trim() : 'Enter a title first.'}</span>}
         {source.approvalScope && ' ' + source.language + ' - Two pages within five minutes. Uncheck to revoke. Check again for a new search.'}
       </label>)}
-      {builtIn && (selected ? !selected.isolated : sources.some(s => !s.isolated)) && <p className="m-0 text-sm text-muted">The built-in MangaDex adapter sends searches to MangaDex for safe-rated titles. Covers use Library preview settings. APK execution is disabled for MangaDex.</p>}
+      {builtIn && (selected ? !selected.isolated : sources.some(s => !s.isolated)) && <p className="m-0 text-sm text-muted">The built-in MangaDex adapter sends searches to MangaDex for safe-rated titles. Covers use Library preview settings. Adapter requests do not execute an APK.</p>}
       {!rows.length && !selected?.ownerSearch && <p className="m-0 text-sm text-muted">Choose a view or search to discover series. Only reviewed additions appear in your library.</p>}
     {notice && <p role="status">{notice}</p>}
     {rows.map(({ source, page, busy, paused, failed }, i) => <div key={i} className="grid min-w-0 gap-2">

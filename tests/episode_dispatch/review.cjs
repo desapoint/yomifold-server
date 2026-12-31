@@ -3,11 +3,25 @@ const {chromium}=require('playwright');
 try{const button=name=>p.getByRole('button',{name,exact:true})
 await p.goto(process.env.ASPNETCORE_URLS+'/library');await p.locator('#password').fill(process.env.MANGA_ORGANIZER_BOOTSTRAP_PASSWORD);await button('Sign in').click()
 if (process.env.OFFLINE_READER_INPUTS) {
+  await button('Source series').waitFor()
+  await p.goto(process.env.ASPNETCORE_URLS+'/browse')
+  const choose = async (label, name) => {
+    await p.getByRole('combobox',{name: new RegExp(label)}).click()
+    await p.getByRole('option',{name,exact:true}).click()
+  }
+  await choose('Extension', 'Pepper&Carrot')
+  await choose('Language', 'French')
+  await p.getByText('Unavailable for this selection: Latest, Search').waitFor()
+  await p.getByRole('checkbox',{name:/Allow Popular/}).check()
+  await button('Popular').click()
+  await button('View series Pepper&Carrot (FR)').waitFor({timeout:60000})
+  if (await button('View series Pepper&Carrot').count()) throw Error('Language filter ignored')
+  await choose('Extension', 'MangaDex')
+  await p.getByText('Unavailable for this selection: Popular, Latest').waitFor()
+  if (await button('Popular').count() || await p.getByRole('checkbox',{name:/Allow the signed MangaDex/}).isChecked())
+    throw Error('Stale capabilities or permission')
+  console.log('Signed catalog switch passed', process.argv[2])
   if (process.argv[3] === 'queue') {
-    await button('Source series').waitFor()
-    await p.goto(process.env.ASPNETCORE_URLS+'/browse')
-    await p.getByRole('combobox',{name:/Extension/}).click()
-    await p.getByRole('option',{name:'MangaDex',exact:true}).click()
     await p.getByLabel('Search series',{exact:true}).fill('Sample')
     const consent=p.waitForResponse(r=>r.url().endsWith('/factory-approval'))
     await p.getByRole('checkbox',{name:/Allow the signed MangaDex/}).click()
@@ -15,6 +29,7 @@ if (process.env.OFFLINE_READER_INPUTS) {
     await button('Search').click()
     await button('View series Sample 00').click({timeout:60000})
   } else {
+    await p.goto(process.env.ASPNETCORE_URLS+'/library')
     await p.getByText('Generated Review', {exact:true}).first().click()
     const source = p.getByLabel('Chapter source')
     await source.waitFor()
