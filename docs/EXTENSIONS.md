@@ -540,3 +540,21 @@ single-catalog command and response format. A common CatalogueSource invocation
 and validated filter projection across these two entry-point types must preserve
 exact artifact and API inventories, origin policies and response limits. Generated
 responses in the desktop/mobile test prove offline dispatch only.
+
+### Shared CatalogueSource invocation
+
+After independent signed-code admission and source selection, both direct and
+SourceFactory entry points must call the same bounded JVM catalogue implementation.
+Only host code may choose an operation. Use the selected source's actual filter
+objects and page order. Validate page shape and unique remote identities before
+the existing profile-specific response checks. Preserve the single-source
+suspended completion requirement and dispatch budget. Do not infer network
+permission from supported methods, filter labels or returned URLs.
+
+Windows x64 offline qualification used packaged signed Pepper&Carrot 1.6.2
+and MangaDex 1.6.9 with generated responses. Chrome exercised source switching
+at 1440 and 390 pixels. A separate confined factory qualification ran Popular,
+Latest and two filtered search pages for each of English and French. These extra
+operations are test-only. CatalogueCall shares JVM calls and result checks,
+but DEX admission, factory discovery, filter encodings and broker policy still
+require reviewed profiles. No additional package or live capability is enabled.

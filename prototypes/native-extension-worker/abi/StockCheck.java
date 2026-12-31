@@ -26,7 +26,7 @@ public final class StockCheck<T> implements Continuation<T> {
             bounded.drain();
         }
         Source source = (Source)instance;
-        StockCheck<MangasPage> reply = new StockCheck<>();
+        CatalogueCall catalogue = new CatalogueCall(instance);
         String base = "https://www.peppercarrot.com/0_sources/";
         String updated = base + "last_updated.txt";
         String[] plan = { updated, base + "episodes.json",
@@ -56,21 +56,18 @@ public final class StockCheck<T> implements Continuation<T> {
                 throw new AssertionError("Unplanned URL accepted");
             } catch (SecurityException denied) { }
         }
-        Object popular = source.getPopularManga(1, reply);
-        if (popular != kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED()) throw new SecurityException();
-        for (int i=0; i<4 && reply.result == null; i++) { OkHttpClient.dispatch(); reply.dispatcher.drain(); }
-        if (reply.result == null || reply.result.getMangas().isEmpty()) throw new SecurityException();
-        SManga item = reply.result.getMangas().get(0);
-        if (reply.result.getMangas().size() != 13 || !"Pepper&Carrot".equals(item.getTitle()) ||
+        MangasPage popular = catalogue.popular(1, true);
+        if (popular.getMangas().isEmpty()) throw new SecurityException();
+        SManga item = popular.getMangas().get(0);
+        if (popular.getMangas().size() != 13 || !"Pepper&Carrot".equals(item.getTitle()) ||
                 !"en".equals(item.getUrl()) || source.getSupportsLatest()) throw new SecurityException();
-        FilterList filters = source.getFilterList();
+        FilterList filters = catalogue.filters();
         for (Object filter : filters) if (filter instanceof Filter.CheckBox) {
             Filter.CheckBox box = (Filter.CheckBox)filter;
             box.setState(box.getName().startsWith("French") || box.getName().startsWith("Français"));
         }
-        StockCheck<MangasPage> search = new StockCheck<>();
-        search.finish(source.getSearchManga(1, "", filters, search));
-        SManga french = search.result.getMangas().get(0);
+        MangasPage search = catalogue.search(1, "", filters);
+        SManga french = search.getMangas().get(0);
         if (!"Pepper&Carrot (FR)".equals(french.getTitle()) || !"fr".equals(french.getUrl()))
             throw new SecurityException();
         SManga selected = language.equals("en") ? item : french;
@@ -143,6 +140,8 @@ public final class StockCheck<T> implements Continuation<T> {
         }
         return reply.result;
     }
+
+    void drain() { dispatcher.drain(); }
 
     void finish(Object value) throws Exception {
         if (value == kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED()) {

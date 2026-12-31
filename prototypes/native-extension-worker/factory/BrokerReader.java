@@ -84,10 +84,9 @@ public final class BrokerReader implements java.util.function.BiPredicate<Intege
     }
 
     public static void read(Object source) throws Exception {
-        StockCheck<MangasPage> catalog = new StockCheck<>();
-        catalog.finish(((Source)source).getPopularManga(1, catalog));
+        MangasPage catalog = new CatalogueCall(source).popular(1, false);
         SManga item = null;
-        for (SManga candidate : catalog.result.getMangas()) {
+        for (SManga candidate : catalog.getMangas()) {
             if (!("/manga/" + work).equals(candidate.getUrl())) continue;
             if (item != null) throw new SecurityException();
             item = candidate;

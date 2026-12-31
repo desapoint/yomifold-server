@@ -16,7 +16,12 @@ def check(root):
                if p.name.startswith(("Factory", "BrokerSearch", "BrokerReader"))}
     if entries != CLASSES:
         raise ValueError(f"Unexpected factory inventory: {sorted(entries ^ CLASSES)}")
+    if not (root / "api/fixture/CatalogueCall.class").is_file():
+        raise ValueError("Missing shared catalogue invocation")
     with zipfile.ZipFile(legal / "sources.zip") as kit:
+        shared = "abi/CatalogueCall.java"
+        if kit.namelist().count(shared) != 1 or kit.read(shared) != (FACTORY.parent / shared).read_bytes():
+            raise ValueError("Catalogue source mismatch")
         expected = {"factory/" + Path(name).stem + ".java" for name in CLASSES}
         if sorted(n for n in kit.namelist() if n.startswith("factory/")) != sorted(expected):
             raise ValueError("Unexpected factory source inventory")

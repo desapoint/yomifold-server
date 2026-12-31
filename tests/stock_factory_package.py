@@ -1,5 +1,7 @@
 """Negative controls for the broker-only inventory, independent of the digest checks."""
 from pathlib import Path
+import os
+import subprocess
 import shutil
 import sys
 import tempfile
@@ -24,12 +26,15 @@ def controls(stage):
         for name in CLASSES:
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(stage / name, root / name)
+        shared = Path("api/fixture/CatalogueCall.class")
+        shutil.copyfile(stage / shared, root / shared)
         legal = root / "worker-legal"
         legal.mkdir()
         notice = legal / "NOTICE.txt"
         shutil.copyfile(stage / "worker-legal/NOTICE.txt", notice)
         sources = legal / "sources.zip"
         with zipfile.ZipFile(sources, "w") as kit:
+            kit.write(FACTORY.parent / "abi/CatalogueCall.java", "abi/CatalogueCall.java")
             for name in CLASSES:
                 java = Path(name).stem + ".java"
                 kit.write(FACTORY / java, "factory/" + java)
@@ -38,7 +43,7 @@ def controls(stage):
             (root / extra).touch()
             rejected(root)
             (root / extra).unlink()
-        for name in CLASSES:
+        for name in (*CLASSES, shared):
             (root / name).unlink()
             rejected(root)
             shutil.copyfile(stage / name, root / name)
@@ -46,6 +51,7 @@ def controls(stage):
         rejected(root)
         shutil.copyfile(stage / "worker-legal/NOTICE.txt", notice)
         with zipfile.ZipFile(sources, "w") as kit:
+            kit.write(FACTORY.parent / "abi/CatalogueCall.java", "abi/CatalogueCall.java")
             for name in CLASSES:
                 java = Path(name).stem + ".java"
                 kit.writestr("factory/" + java, b"changed" if java == "FactorySearch.java"
@@ -55,4 +61,14 @@ def controls(stage):
 
 
 if __name__ == "__main__":
-    controls(Path(sys.argv[1]))
+    stage = Path(sys.argv[1])
+    controls(stage)
+    # Only trusted compiled ABI and a generated in-process test double. No APK loader.
+    jdk = Path(os.environ["JAVA_HOME"]) / "bin"
+    cp = os.pathsep.join(map(str, (stage / "api", stage / "kotlin.jar",
+                                   stage / "kotlinx-coroutines-core-jvm-1.11.0.jar")))
+    with tempfile.TemporaryDirectory() as classes:
+        subprocess.run([jdk / "javac", "--release", "21", "-proc:none", "-cp", cp, "-d", classes,
+                        Path(__file__).with_name("CatalogueControls.java")], check=True, timeout=60)
+        subprocess.run([jdk / "java", "-Xmx64m", "-cp", classes + os.pathsep + cp,
+                        "fixture.CatalogueControls"], check=True, timeout=30)

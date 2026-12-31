@@ -31,7 +31,7 @@ public final class StockProbe extends ClassLoader {
                     "androidx/preference/Preference$OnPreferenceChangeListener", "androidx/preference/Preference","androidx/preference/EditTextPreference",
                     "androidx/preference/EditTextPreference$OnBindEditTextListener", "android/widget/EditText",
                     "androidx/preference/ListPreference","androidx/preference/MultiSelectListPreference", "androidx/preference/SwitchPreferenceCompat",
-                    "androidx/preference/PreferenceScreen", "fixture/WorkerDispatcher", "fixture/StockCheck", "android/os/SystemClock", "android/os/Build$VERSION", "eu/kanade/tachiyomi/AppInfo", "android/os/LocaleList", "android/util/Base64", "android/app/Application", "fixture/SourceCheck$AppRef", "fixture/FixtureFeed$Reply",
+                    "androidx/preference/PreferenceScreen", "fixture/WorkerDispatcher", "fixture/StockCheck", "fixture/CatalogueCall", "android/os/SystemClock", "android/os/Build$VERSION", "eu/kanade/tachiyomi/AppInfo", "android/os/LocaleList", "android/util/Base64", "android/app/Application", "fixture/SourceCheck$AppRef", "fixture/FixtureFeed$Reply",
                     "fixture/FixtureFeed$CancelCheck",
                     "uy/kohesive/injekt/InjektKt", "uy/kohesive/injekt/api/InjektScope",
                     "uy/kohesive/injekt/api/InjektFactory", "uy/kohesive/injekt/api/FullTypeReference",
