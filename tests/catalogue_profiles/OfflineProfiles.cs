@@ -19,7 +19,8 @@ internal sealed partial class NativeExtensionStore
             if (pin.Entry is not ("Direct" or "Collection") || pin.Package != "org.yomifold." + pin.Entry.ToLowerInvariant())
                 throw new InvalidDataException();
             reviewedCatalogues.Add(pin.Package, new(pin.Package, pin.Signer, pin.Sha, pin.Size, 1, "1.6.1",
-                "1.6", "offline-qualification-v1", new(true, true, true, true)));
+                "1.6", "offline-qualification-v1", new(true, true, true, true),
+                pin.Entry == "Direct" ? new("catalogue.example.org", "/popular") : null));
         }
         CatalogueResponses.Inputs = (root, pins);
     }
@@ -33,6 +34,9 @@ internal sealed class CatalogueResponses : HttpMessageHandler
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        if (request.Method == HttpMethod.Get && request.RequestUri?.AbsoluteUri is
+            "https://catalogue.example.org/popular?page=1" or "https://catalogue.example.org/popular?page=2")
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent("Popular") });
         foreach (var pin in Inputs.Pins)
         {
             var url = "https://catalogue.example.org/" + pin.Entry;

@@ -21,7 +21,7 @@ sys.path.insert(0, str(here.parents[1]/'prototypes/native-extension-worker'))
 import source_api
 
 cache.mkdir(exist_ok=True)
-deps = source_api.http_inputs(cache, source_api.WORKER)
+deps = source_api.http_inputs(cache, {**source_api.HTTP, **source_api.WORKER})
 api = cache/'profile-api'
 api.mkdir(exist_ok=True)
 names = ['Source', 'CatalogueSource', 'SourceFactory', 'Filter', 'FilterList', 'SManga', 'MangasPage', 'UpdateStrategy']

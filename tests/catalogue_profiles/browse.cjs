@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
       await page.getByRole('combobox', { name: new RegExp(label) }).click();
       await page.getByRole('option', { name, exact: true }).click();
     };
-    const consent = page.getByRole('checkbox', { name: /Allow isolated offline/ });
+    const consent = page.getByRole('checkbox', { name: /Allow isolated/ });
     const query = page.getByLabel('Search series', { exact: true });
     const calls = [];
     page.on('response', r => {
@@ -27,6 +27,7 @@ const assert = require('node:assert/strict');
       await page.setViewportSize({ width, height: 860 });
       await page.goto(origin + '/browse');
       await pick('Extension', 'Valley');
+      await page.getByText(/GET https:\/\/catalogue\.example\.org\/popular/).first().waitFor();
       await consent.check();
       assert.equal(await button('Latest').count(), 0);
       await button('Popular').click();

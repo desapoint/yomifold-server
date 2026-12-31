@@ -7,7 +7,24 @@ internal sealed record CatalogueDecision(string PackageName, string Token, strin
 
 // Registered by the trusted host only. No repository or user input selects the command.
 internal sealed record ReviewedCatalogue(string Package, string Signer, string Sha, int Size,
-    int Code, string Version, string Library, string Policy, DiscoveryCapabilities Modes);
+    int Code, string Version, string Library, string Policy, DiscoveryCapabilities Modes, CatalogueRoute? Popular = null);
+
+// One fixed path, no credentials, dynamic hosts, headers or extension-supplied query strings.
+internal sealed record CatalogueRoute(string Host, string Path)
+{
+    internal Uri Target(int page)
+    {
+        if (page is < 1 or > 2 || Host.Length > 200 || Uri.CheckHostName(Host) != UriHostNameType.Dns ||
+            !Host.Contains('.') || Host.Any(c => !(char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '-')) ||
+            Path.Length is < 2 or > 200 || Path[0] != '/' || Path.Contains("//", StringComparison.Ordinal) ||
+            Path.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '/' or '-' or '_')))
+            throw new InvalidDataException();
+        var url = $"https://{Host}{Path}?page={page}";
+        var target = new Uri(url);
+        if (target.Host != Host || target.AbsoluteUri != url) throw new InvalidDataException();
+        return target;
+    }
+}
 
 internal sealed partial class NativeExtensionStore
 {
@@ -29,7 +46,7 @@ internal sealed partial class NativeExtensionStore
             installed.Signer != profile.Signer || installed.Sha256 != profile.Sha ||
             installed.VersionCode != profile.Code || installed.VersionName != profile.Version ||
             installed.LibraryVersion != profile.Library) return null;
-        var binding = Fingerprint("offline-discovery-v1", catalogueOwner.ToString("D"), profile.Policy,
+        var binding = Fingerprint("offline-discovery-v1", catalogueOwner.ToString("D"), profile.Policy, profile.Popular?.Target(1).AbsoluteUri ?? "offline",
             profile.Package, profile.Signer, profile.Sha, System.Text.Json.JsonSerializer.Serialize(profile.Modes),
             installed.RepositoryId, installed.InstalledAt,
             Serialize(installed.Sources));
@@ -99,7 +116,9 @@ internal sealed partial class NativeExtensionStore
         {
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Source.Id, package.Sha256);
             var plan = source.Bind(key, state.Profile.Modes, 2,
-                $"Allow isolated offline browsing for {source.Source.Name} ({source.Source.Language}). No network.",
+                state.Profile.Popular is { } route
+                    ? $"Allow isolated browsing for {source.Source.Name} ({source.Source.Language}). Popular permits one GET https://{route.Host}{route.Path} per page (page 1 or 2, 8 KiB)."
+                    : $"Allow isolated offline browsing for {source.Source.Name} ({source.Source.Language}). No network.",
                 async (worker, identity, query, token) =>
                 {
                     using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -129,11 +148,39 @@ internal sealed partial class InstalledSourceWorker
         {
             using var input = await VerifiedInput(key, profile.Size,
                 profile.Code.ToString(System.Globalization.CultureInfo.InvariantCulture), profile.Version, token);
+            DiscoveryReplySlot? reply = null;
             if (projection == null && query == null) input.Write(new byte[9]);
-            else if (projection?.Source.Id == key.SourceId && query != null) projection.Write(input, query);
+            else if (projection?.Source.Id == key.SourceId && query != null)
+            {
+                var target = query.Mode == DiscoveryMode.Popular ? profile.Popular?.Target(query.Page) : null;
+                projection.Write(input, query, target != null);
+                if (target != null)
+                {
+                    var url = System.Text.Encoding.ASCII.GetBytes(target.AbsoluteUri);
+                    input.WriteByte((byte)(url.Length >> 8));
+                    input.WriteByte((byte)url.Length);
+                    input.Write(url);
+                    reply = new DiscoveryReplySlot(key, target, async ct =>
+                    {
+                        _ = artifact(key);
+                        using var body = new MemoryStream();
+                        await transport.FetchAsync(target, body, 8192, TimeSpan.FromSeconds(5), ct,
+                            requiredMediaType: "text/plain");
+                        ct.ThrowIfCancellationRequested();
+                        _ = artifact(key);
+                        if (body.Length is < 1 or > 8192) throw new InvalidDataException();
+                        var packet = new byte[4 + body.Length];
+                        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(packet, (int)body.Length);
+                        body.GetBuffer().AsSpan(0, (int)body.Length).CopyTo(packet.AsSpan(4));
+                        return packet;
+                    });
+                }
+            }
             else throw new InvalidDataException();
             input.Position = 0;
-            var result = await Launch(input, token, "FactoryCatalogue");
+            var result = await LaunchWorker(input, token, ["FactoryCatalogue"], reply);
+            if (reply != null)
+                result = result.StartsWith('\u0001') ? result[1..] : throw new InvalidDataException();
             token.ThrowIfCancellationRequested();
             _ = artifact(key);
             return result;
