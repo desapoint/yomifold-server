@@ -37,6 +37,7 @@ namespace MangaOrganizer.Server
             if (Directory.EnumerateFiles(plan.Folder).Any()) throw new InvalidDataException();
         }
 
+#if OFFLINE_EPISODE_FIXTURE
         internal async Task SeedDisposableEpisode(LibraryStore library, Guid owner)
         {
             var data = new DirectoryInfo(dataDirectory);
@@ -63,6 +64,7 @@ namespace MangaOrganizer.Server
             await MatchReleaseAsync(new(link,snapshot.RefreshedAt!,release,null,chapter),owner,default);
         }
 
+#endif
         internal async Task<DiscoverySource> PrepareTest(string path,string work,string chapter,Guid owner)
         {
             var source = InstalledSourceWorker.Profile with { PackageSha256=Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))) };
