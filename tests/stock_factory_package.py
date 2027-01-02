@@ -77,6 +77,11 @@ if __name__ == "__main__":
     cp = os.pathsep.join(map(str, (stage / "api", stage / "kotlin.jar",
                                    stage / "kotlinx-coroutines-core-jvm-1.11.0.jar")))
     with tempfile.TemporaryDirectory() as classes:
+        converter = os.pathsep.join(map(str, (stage, stage / "converter.jar")))
+        subprocess.run([jdk / "javac", "--release", "21", "-proc:none", "-cp", converter, "-d", classes,
+                        Path(__file__).with_name("InventoryControls.java")], check=True, timeout=60)
+        subprocess.run([jdk / "java", "-Xmx64m", "-cp", classes + os.pathsep + converter,
+                        "InventoryControls"], check=True, timeout=30)
         subprocess.run([jdk / "javac", "--release", "21", "-proc:none", "-cp", cp, "-d", classes,
                         Path(__file__).with_name("CatalogueControls.java")], check=True, timeout=60)
         subprocess.run([jdk / "java", "-Xmx64m", "-cp", classes + os.pathsep + cp,

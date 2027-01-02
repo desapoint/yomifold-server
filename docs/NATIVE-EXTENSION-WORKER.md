@@ -971,3 +971,22 @@ ask independently for feed, manifest and image access, then open the shared
 reader. Back preserves the session. Revoke denies cached reads. A session
 cannot authorize transfer or edit Library state. The generated qualification
 profile must never be included in a release or treated as live permission.
+
+### Reviewing the executable inventory
+
+The installed worker checks the signed APK revision and DEX digest before
+conversion. The converter compares the class count and a separate SHA-256
+inventory digest against trusted build inputs. For independent review, list
+the DEX class descriptors, remove the leading L and trailing semicolon,
+keep slash-separated names, reject duplicates, sort in ASCII order and hash
+the ASCII names joined by LF without a trailing LF. Review the actual list
+and dependency changes before updating any pin. Never enroll an APK by
+copying a digest supplied by a repository or by the extension.
+
+The small catalogue profile retains the 32-class, 64 KiB DEX and 128 KiB
+output ceilings. Only the previously reviewed 89-class and 186-class
+inventories use the 192 KiB and 384 KiB output budgets respectively.
+The converter rejects missing or extra output classes before loading code.
+Matching the inventory does not authorize discovery, any Browse operation,
+HTTP access or reading. The larger factory still uses its existing scoped
+commands. Fixture inventories stay outside the release.

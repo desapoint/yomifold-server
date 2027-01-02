@@ -133,7 +133,8 @@ public final class StockProbe extends ClassLoader {
             throw new SecurityException("Unreviewed DEX");
         @SuppressWarnings("unchecked")
         var classes = (Map<String,byte[]>)loader.loadClass("StockConversion")
-                .getMethod("convert", byte[].class).invoke(null, dex);
+                .getMethod("profile", byte[].class, String.class, int.class, String.class)
+                .invoke(null, dex, hash(dex), 89, "783a0a0c920acf536c39f4489fdc45ec797f4ad69676e9a6cd6c6e53f517e0d5");
         for (var entry : classes.entrySet())
             if (sourceLoader.dependencies.putIfAbsent(entry.getKey(), entry.getValue()) != null)
                 throw new SecurityException();

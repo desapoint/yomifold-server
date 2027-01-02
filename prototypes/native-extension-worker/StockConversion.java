@@ -37,43 +37,56 @@ public final class StockConversion extends ByteArrayOutputStream implements DexE
         super.write(bytes, offset, len);
     }
 
-    public static Map<String, byte[]> convert(byte[] dex) throws Exception {
-        var approved = new HashSet<>(List.of(
-                "a", "a0", "a1", "a2", "b", "b0", "b1", "b2", "c", "c0", "c1", "c2",
-                "d", "d0", "d1", "d2", "e", "e0", "e1", "e2", "f", "f0", "f1", "f2",
-                "g", "g0", "g1", "g2", "h", "h0", "h1", "h2", "i", "i0", "i1", "i2",
-                "j", "j0", "j1", "j2", "k", "k0", "k1", "keiyoushi/source/Generated", "l", "l0", "l1", "m",
-                "m0", "m1", "n", "n0", "n1", "o", "o0", "o1", "p", "p0", "p1", "q",
-                "q0", "q1", "r", "r0", "r1", "s", "s0", "s1", "t", "t0", "t1", "u",
-                "u0", "u1", "v", "v0", "v1", "w", "w0", "w1", "x", "x0", "x1", "y",
-                "y0", "y1", "z", "z0", "z1"));
-        return translate(dex, approved, 192 * 1024);
+    // Evidence is supplied only by the compiled host loader. An APK cannot select a budget.
+    // Hash sorted, slash-separated JVM names, LF between entries and no trailing LF.
+    private static String digest(byte[] input) throws Exception {
+        return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(input));
     }
 
-    // Offline qualification only. No command in the packaged worker dispatches here.
-    public static Map<String, byte[]> factory(byte[] dex, Set<String> inventory) throws Exception {
-        if (dex.length != 164560 || inventory.size() != 186 ||
-                !HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(dex))
-                        .equals("1d6ba044c94a8b398a0e7c33b595c64e85e5177d9ab290550b5ff8afd3480ea9"))
-            throw new SecurityException();
-        return translate(dex, new HashSet<>(inventory), 384 * 1024);
+    public static Map<String, byte[]> profile(byte[] dex, String expectedDex, int count,
+                                               String inventoryHash) throws Exception {
+        int limit;
+        if (count >= 1 && count <= 32 && dex.length >= 1 && dex.length <= 65536)
+            limit = 128 * 1024;
+        else if (count == 89 && (dex.length == 94372 || dex.length == 94664) &&
+                inventoryHash.equals("783a0a0c920acf536c39f4489fdc45ec797f4ad69676e9a6cd6c6e53f517e0d5"))
+            limit = 192 * 1024;
+        else if (count == 186 && dex.length == 164560 &&
+                inventoryHash.equals("1f62ea5ebe6094d625a2c95bf081dea04d43dcb76daa82089af3867f9ffcd362"))
+            limit = 384 * 1024;
+        else throw new SecurityException("Unqualified conversion budget");
+        if (!digest(dex).equals(expectedDex)) throw new SecurityException("Unreviewed DEX");
+
+        var reader = MultiDexFileReader.open(dex);
+        return translate(reader, verifyInventory(reader.getClassNames(), count, inventoryHash), limit);
     }
 
-    // Caller is the pinned loader, never an APK class or a source-supplied inventory.
-    public static Map<String, byte[]> profile(byte[] dex, String digest, Set<String> inventory) throws Exception {
-        if (dex.length < 1 || dex.length > 65536 || inventory.isEmpty() || inventory.size() > 32 ||
-                !HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(dex)).equals(digest))
-            throw new SecurityException();
-        return translate(dex, new HashSet<>(inventory), 128 * 1024);
+    static Set<String> verifyInventory(List<String> descriptors, int count, String inventoryHash) throws Exception {
+        var names = new TreeSet<String>();
+        if (descriptors.size() != count) throw new SecurityException("Class count changed");
+        for (String descriptor : descriptors) {
+            if (descriptor.length() < 3 || descriptor.length() > 258 ||
+                    !descriptor.startsWith("L") || !descriptor.endsWith(";")) throw new SecurityException();
+            String name = descriptor.substring(1, descriptor.length() - 1);
+            for (int i = 0; i < name.length(); i++) {
+                char c = name.charAt(i);
+                if (c < 33 || c > 126 || c == '.' || c == ';' || c == '[') throw new SecurityException();
+            }
+            if (name.startsWith("/") || name.endsWith("/") || name.contains("//")) throw new SecurityException();
+            if (!names.add(name)) throw new SecurityException("Duplicate class");
+        }
+        if (!digest(String.join("\n", names).getBytes(StandardCharsets.US_ASCII)).equals(inventoryHash))
+            throw new SecurityException("Class inventory changed");
+        return new HashSet<>(names);
     }
 
-    private static Map<String, byte[]> translate(byte[] dex, Set<String> approved, int limit) throws Exception {
+    private static Map<String, byte[]> translate(BaseDexFileReader reader, Set<String> approved, int limit) throws Exception {
         var sink = new StockConversion(limit);
         try {
             sink.write(new byte[limit + 1], 0, limit + 1);
             throw new AssertionError("Missing conversion bound");
         } catch (IllegalArgumentException denied) { }
-        Dex2jar.from(new Constructors(MultiDexFileReader.open(dex))).withExceptionHandler(sink)
+        Dex2jar.from(new Constructors(reader)).withExceptionHandler(sink)
             .dontSanitizeNames(true).skipDebug(true).computeFrames(true).doTranslate(sink);
         if (sink.size() == 0) throw new IOException();
         var in = new DataInputStream(new ByteArrayInputStream(sink.toByteArray()));
