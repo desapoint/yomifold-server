@@ -23,6 +23,10 @@ on:
       - 'tests/stock_browse/**'
       - 'tests/publication_evidence/FactoryMetadataSmoke.cs'
       - 'tests/publication_evidence/StockLinkReviewSmoke.cs'
+      - 'src/MangaOrganizer.Server/Extensions/CatalogueManifest.cs'
+      - 'src/MangaOrganizer.Server/Extensions/CatalogueConsent.cs'
+      - 'packaging/apk-verifier/catalogues.json'
+      - 'packaging/apk-verifier/catalogue_manifest.py'
       - 'packaging/apk-verifier/check_factory.py'
       - 'packaging/apk-verifier/build.py'
 permissions:

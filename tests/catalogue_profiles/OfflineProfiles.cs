@@ -14,24 +14,13 @@ internal sealed partial class NativeExtensionStore
         var root = Environment.GetEnvironmentVariable("OFFLINE_CATALOGUES") ?? throw new InvalidOperationException();
         var pins = JsonSerializer.Deserialize<OfflinePin[]>(File.ReadAllText(Path.Combine(root, "profiles.json")),
             JsonSerializerOptions.Web) ?? throw new InvalidDataException();
-        foreach (var pin in pins)
-        {
-            if (pin.Entry is not ("Direct" or "Collection") || pin.Package != "org.yomifold." + pin.Entry.ToLowerInvariant())
-                throw new InvalidDataException();
-            reviewedCatalogues.Add(pin.Package, new(pin.Package, pin.Signer, pin.Sha, pin.Size, 1, "1.6.1",
-                "1.6", "offline-qualification-v1", new(true, true, true, true),
-                pin.Entry == "Direct" ? new("catalogue.example.org", "/popular") : null,
-                Latest: pin.Entry == "Collection" ? new("harbor.example.org", "/catalog/latest", true) : null,
-                Search: pin.Entry == "Direct" ? new("catalogue.example.org", "/search")
-                    : new("harbor.example.org", "/catalog/search", true, OmitDefaults: true)));
-        }
         var stock = InstalledSourceWorker.Profile;
         var apk = Environment.GetEnvironmentVariable("CATALOGUE_STOCK_APK") ?? throw new InvalidDataException();
         int size = checked((int)new FileInfo(apk).Length);
         if (size is not (109903 or 109971)) throw new InvalidDataException();
         stock = stock with { PackageSha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(apk))) };
         if (!InstalledSourceWorker.Qualified(stock)) throw new InvalidDataException();
-        reviewedCatalogues.Add(stock.Package, new(stock.Package, stock.Signer, stock.PackageSha256, size, 106002,
+        reviewedCatalogues.Add(stock.PackageSha256, new(stock.Package, stock.Signer, stock.PackageSha256, size, 106002,
             "1.6.2", "1.6", "offline-stock-v1", new(true, false, false, false), Batch: WorkerMetadata.PopularBatch(),
             Locale: Environment.GetEnvironmentVariable("OFFLINE_CATALOGUE_LOCALE") switch
             {

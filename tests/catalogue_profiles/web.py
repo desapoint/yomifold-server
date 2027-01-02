@@ -2,6 +2,7 @@
 import os
 import secrets
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,13 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
                MANGA_ORGANIZER_DATA_DIR=str(data), ASPNETCORE_URLS=url,
                CATALOGUE_STOCK_APK=str(Path(sys.argv[3] if len(sys.argv)>3 else "stock-inputs/tachiyomi-all.peppercarrot-v1.6.2.apk").resolve()),
                OFFLINE_CATALOGUES=str(Path(sys.argv[2]).resolve()))
-    for phase in ("install", "english", "browse", "revoked"):
+    for phase in ("install", "english", "browse", "revoked", "unqualified"):
+        if phase == "unqualified":
+            # Corrupt only the stopped disposable server's installation records.
+            with sqlite3.connect(data/"organizer.sqlite") as db:
+                assert db.execute("UPDATE native_extension_installed SET signer=? WHERE name='Valley'", ("0"*64,)).rowcount == 1
+                assert db.execute("UPDATE native_extension_installed SET version_code=version_code+1 WHERE name='Harbor'").rowcount == 1
+            db.close()
         env["OFFLINE_CATALOGUE_LOCALE"] = "en-US" if phase == "english" else "fr-CA"
         log = (base/"server.log").open("w")
         server = subprocess.Popen([app], env=env, cwd=app.parent, stdout=log)
@@ -43,7 +50,18 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
                 subprocess.run(["node", Path(__file__).with_name("install.cjs")], env=env, check=True, timeout=150)
                 continue
             client.login(env["MANGA_ORGANIZER_BOOTSTRAP_PASSWORD"])
+            if phase == "unqualified":
+                assert not client.state("/sources")["sources"]
+                changed = [p for p in client.state()["installed"] if p["name"] in ("Valley", "Harbor")]
+                assert len(changed) == 2
+                for package in changed:
+                    assert package.get("catalogue") is None
+                    stale = dict(packageName=package["packageName"], token=reviews[package["packageName"]], action="discover")
+                    client.request("/api/extensions/catalogue-consent", 409, method="POST", payload=stale, csrf=True)
+                print("Changed signer and revision cannot use a previous review")
+                continue
             if phase == "revoked":
+                reviews = {p["packageName"]: p["catalogue"]["token"] for p in client.state()["installed"]}
                 assert not client.state("/sources")["sources"]
                 print("Revocation survived restart")
                 continue

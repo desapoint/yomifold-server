@@ -73,14 +73,20 @@ if args.worker:
         if args.qualify_factory:
             loader.append("FactoryProbe.java")
             api.append("FactoryCheck.java")
+        from catalogue_manifest import compile_reviews, release
+        payload, inventory = compile_reviews(release())
+        (out / "catalogues.json").write_bytes(payload)
+        generated = out / "FactoryInventory.java"
+        generated.write_bytes(inventory)
         for release, cp, target, names in [
                 ("21", str(out), out, loader),
                 ("8", os.pathsep.join([str(out / "api"), str(out / "*")]), out / "api", api)]:
             subprocess.run([args.jdk / "bin/javac", "--release", release, "-proc:none",
-                            "-cp", cp, "-d", target, *(factory / name for name in names)], check=True)
+                            "-cp", cp, "-d", target, *(generated if name == generated.name else factory / name for name in names)], check=True)
+        generated.unlink()
         with zipfile.ZipFile(out / "worker-legal/sources.zip", "a") as kit:
             for name in loader + api:
-                kit.writestr(zipfile.ZipInfo("factory/" + name), (factory / name).read_bytes())
+                kit.writestr(zipfile.ZipInfo("factory/" + name), inventory if name == generated.name else (factory / name).read_bytes())
 with (out / "files.sha256").open("x", encoding="utf8", newline="\n") as manifest:
     for path in sorted(out.rglob("*")):
         if path.is_symlink():

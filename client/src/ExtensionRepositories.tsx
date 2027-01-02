@@ -19,7 +19,7 @@ type Source = { id: string; name: string; language: string };
 type Repository = { id: string; url: string; name: string; signer: string; refreshedAt: string | null; status: string };
 type Entry = { hasIcon?: boolean; repositoryId: string; packageName: string; name: string; versionCode: number; versionName: string;
   libraryVersion: string; signer: string; languages: string[]; sources: Source[]; installed: boolean; updateAvailable: boolean; compatible: boolean; catalogOnly?: boolean };
-type Stored = { catalogue?: { active: boolean; token: string }; hasIcon?: boolean; repositoryId: string; repositoryUrl: string; packageName: string; name: string; versionCode: number;
+type Stored = { catalogue?: { active: boolean; token: string; operations: string[]; destinations: string[]; entry?: string; count: number; inventoryHash?: string; dex?: string }; hasIcon?: boolean; repositoryId: string; repositoryUrl: string; packageName: string; name: string; versionCode: number;
   versionName: string; signer: string; sha256: string; sources: Source[]; state: string };
 type Snapshot = { browseSources?: BrowseOption[]; enabled: boolean; lockedOff?: boolean; verificationAvailable: boolean; runtimeAvailable: boolean; status: string;
   repositories: Repository[]; catalog: Entry[]; installed: Stored[]; catalogTotal?: number; catalogTruncated?: boolean; catalogLanguages?: string[] };
@@ -456,6 +456,17 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
         <Detail label="Package" value={review.packageName} />
         <Signer signer={review.signer} />
         <Detail label="Stored APK SHA-256" value={review.sha256} />
+        {review.catalogue?.entry && <>
+          <Detail label="Entry point" value={review.catalogue.entry} />
+          <Detail label="DEX SHA-256" value={review.catalogue.dex ?? ''} />
+          <Detail label={`Inventory SHA-256 (${review.catalogue.count} classes)`} value={review.catalogue.inventoryHash ?? ''} />
+        </>}
+        {review.catalogue && <>
+          <Detail label="Reviewed operations" value={review.catalogue.operations.join(', ')} />
+          <Detail label="Possible requests after separate Browse approval" value={review.catalogue.destinations.join(' | ') || 'Offline only'} />
+          {review.catalogue.destinations.some(route => route.startsWith('Search GET ')) &&
+            <p className="m-0 text-sm">Search can send your query and selected filters to the listed search destination.</p>}
+        </>}
         <p className="m-0 text-sm">Run this verified version in isolation to discover its sources and filters.
           No network access or Library changes are allowed. Browse asks separately before running a source.</p>
         <p className="m-0 text-sm text-muted">Approval survives restarts. Revoke it under Installed.

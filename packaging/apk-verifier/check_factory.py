@@ -1,6 +1,8 @@
 """Verify the broker-only release profile in addition to the complete digest manifest."""
 from pathlib import Path
 import sys
+import hashlib
+from catalogue_manifest import compile_reviews, release
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -11,6 +13,11 @@ CLASSES = {"FactoryInventory.class", "FactoryCatalogue.class", "FactoryReader.cl
 def check(root):
     if any((root / name).exists() for name in ("ProfileProbe.class", "ProfilePins.class")):
         raise ValueError("Offline catalogue authority in release stage")
+    payload, inventory = compile_reviews(release())
+    if not (root / "catalogues.json").is_file() or (root / "catalogues.json").read_bytes() != payload:
+        raise ValueError("Unreviewed catalogue data")
+    if not (root / "FactoryInventory.class").is_file() or hashlib.sha256(payload).hexdigest().encode() not in (root / "FactoryInventory.class").read_bytes():
+        raise ValueError("Mismatched catalogue digest")
     legal = root / "worker-legal"
     if (legal / "NOTICE.txt").read_bytes() != (HERE / "WORKER-NOTICE.txt").read_bytes():
         raise ValueError("Worker notice mismatch")
@@ -30,7 +37,7 @@ def check(root):
         if sorted(n for n in kit.namelist() if n.startswith("factory/")) != sorted(expected):
             raise ValueError("Unexpected factory source inventory")
         for name in expected:
-            if kit.read(name) != (FACTORY / Path(name).name).read_bytes():
+            if kit.read(name) != (inventory if name == "factory/FactoryInventory.java" else (FACTORY / Path(name).name).read_bytes()):
                 raise ValueError("Worker source mismatch: " + name)
 
 
