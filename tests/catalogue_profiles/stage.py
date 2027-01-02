@@ -24,7 +24,7 @@ for profile, entry, inventory in zip(records, ['Direct', 'Collection'], [['Direc
         raise ValueError('Malformed digest')
     if profile['dex'] != {
         'Direct': 'dc3a9dcdd9523319ba5af7b025bd58adc63407b3c4e9547196cb583523d4dbd7',
-        'Collection': '509c1beafdaf97a9dcbe69d2ef761613dd9119acbc7d452c59294314751d2745'
+        'Collection': '2c2ef132696f505ee6076f9651ef8ad698cdf5866ba64a1f79bb5c8c14e1cf8b'
     }[entry]:
         raise ValueError('Unreviewed test DEX')
     apk = inputs/(entry+'.apk')

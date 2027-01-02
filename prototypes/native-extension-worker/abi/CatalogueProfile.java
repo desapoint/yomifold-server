@@ -30,7 +30,7 @@ public final class CatalogueProfile {
             if (item instanceof Filter.Group<?>) {
                 collect(((Filter.Group<?>)item).getState(), label + " / ", depth + 1, budget, controls, labels);
             } else {
-                if (controls.size() >= 8 || labels.contains(label) || controls.contains(item))
+                if (controls.size() >= 128 || labels.contains(label) || controls.contains(item))
                     throw new SecurityException();
                 labels.add(label);
                 controls.add(item);
@@ -86,6 +86,7 @@ public final class CatalogueProfile {
         CatalogueCall selected = null;
         FilterList filters = null;
         List<Object> selectedControls = null;
+        String previous = null;
         for (Object candidate : sources) {
             CatalogueSource source = (CatalogueSource)candidate;
             long id = source.getId();
@@ -94,9 +95,10 @@ public final class CatalogueProfile {
             FilterList original = call.filters();
             List<Object> controls = new ArrayList<>();
             List<String> labels = new ArrayList<>();
-            collect(original, "", 0, new int[]{32}, controls, labels);
+            collect(original, "", 0, new int[]{160}, controls, labels);
             output.append("S ").append(id).append(' ').append(text(source.getName())).append(' ')
                 .append(text(source.getLang())).append(' ').append(source.getSupportsLatest() ? 1 : 0);
+            int start = output.length();
             int position = 0;
             for (Object item : controls) {
                 Filter<?> filter = (Filter<?>)item;
@@ -110,11 +112,26 @@ public final class CatalogueProfile {
                 } else initial = filter instanceof Filter.CheckBox ? ((Filter.CheckBox)filter).getState() ? 1 : 0
                     : (Integer)filter.getState();
                 if (initial < 0 || initial >= choices.length) throw new SecurityException();
+                // Large trees omit the invariant choice strings for boolean and tri-state leaves.
+                if (controls.size() > 8 && (filter instanceof Filter.CheckBox || filter instanceof Filter.TriState)) {
+                    output.append(filter instanceof Filter.CheckBox ? " b" : " t").append(initial)
+                        .append(':').append(text(labels.get(position++)));
+                    if (output.length() - start > 3072) throw new SecurityException();
+                    continue;
+                }
                 output.append(' ').append(filter instanceof Filter.CheckBox ? "check" :
                     filter instanceof Filter.TriState ? "tri" : "select").append(':')
                     .append(text(labels.get(position++))).append(':').append(initial);
                 for (String choice : choices) output.append(':').append(text(choice));
+                if (output.length() - start > 3072) throw new SecurityException();
             }
+            // Reuse only an exactly identical preceding schema, never its live filter objects.
+            String definition = output.substring(start);
+            if (controls.size() > 8 && definition.equals(previous)) {
+                output.setLength(start);
+                output.append(" =");
+            }
+            previous = definition;
             output.append('\n');
             if (output.length() > 3072) throw new SecurityException();
             if (id == wanted) { selected = call; filters = original; selectedControls = controls; }

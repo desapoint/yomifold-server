@@ -7,11 +7,21 @@ prerelease=true
 number=''
 merged=''
 
+# Inputs outside packaging/ compiled or bundled by apk-verifier/{build,worker_stage}.py.
+# Share the pathspecs between main publication and full PR package qualification.
+worker=prototypes/native-extension-worker
+worker_inputs=(
+  ":(glob)$worker/abi/*.java" ":(exclude)$worker/abi/SyntheticSource.java"
+  ":(glob)$worker/factory/*.java" ":(exclude)$worker/factory/FactoryCheck.java" ":(exclude)$worker/factory/FactoryProbe.java"
+  "$worker"/{StockProbe.java,StockConversion.java,source_api.py,stock_probe.py,stock_abi.py}
+  "$worker"/{build_converter.py,converter.sha256,CONVERTER-NOTICE.txt,Apache-2.0.txt}
+)
+
 # Compare the whole push so a batch ending in a documentation merge still builds server changes.
 if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/* && "${PUSH_BEFORE:-}" =~ ^[0-9a-f]{40}$ ]] &&
   git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null &&
   git diff --quiet --no-ext-diff "$PUSH_BEFORE" "$GITHUB_SHA" -- \
-    src/ client/ packaging/ Dockerfile .dockerignore LICENSE THIRD-PARTY-NOTICES.txt docs/INSTALL.md .github/workflows/release.yml; then
+    src/ client/ packaging/ "${worker_inputs[@]}" Dockerfile .dockerignore LICENSE THIRD-PARTY-NOTICES.txt docs/INSTALL.md .github/workflows/release.yml; then
   echo 'No server release inputs changed.'
   echo 'build=false' >> "$GITHUB_OUTPUT"
   exit 0
@@ -80,7 +90,7 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
   fi
   # Exercise all final packages when the verifier or distribution path changes.
   if [[ "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] &&
-    ! git diff --quiet --no-ext-diff "$PR_BASE_SHA" "$GITHUB_SHA" -- Dockerfile .github/workflows/release.yml .github/workflows/private-verifier.yml packaging/apk-verifier/ src/MangaOrganizer.Server/Extensions/; then
+    ! git diff --quiet --no-ext-diff "$PR_BASE_SHA" "$GITHUB_SHA" -- Dockerfile .github/workflows/release.yml .github/workflows/private-verifier.yml packaging/apk-verifier/ src/MangaOrganizer.Server/Extensions/ "${worker_inputs[@]}"; then
     native_targets='["win-x64","linux-x64","linux-arm64"]'
     docker_targets='["amd64","arm64"]'
   fi

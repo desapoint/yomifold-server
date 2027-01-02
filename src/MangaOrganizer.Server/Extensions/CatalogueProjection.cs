@@ -33,6 +33,14 @@ internal sealed record CatalogueProjection(string Schema, NativeExtensionSource 
     private static (BrowseFilter Control, int Initial) Filter(string encoded, int index)
     {
         var parts = encoded.Split(':');
+        if (parts.Length == 2 && parts[0] is "b0" or "b1" or "t0" or "t1" or "t2")
+        {
+            bool check = parts[0][0] == 'b';
+            int state = parts[0][1] - '0';
+            string[] values = check ? ["No", "Yes"] : ["Ignore", "Include", "Exclude"];
+            return (new("filter" + index, Decode(parts[1]), "Default (" + values[state] + ")",
+                values, check ? "check" : "tri"), state);
+        }
         if (parts.Length is < 4 or > 19 || parts[0] is not ("check" or "tri" or "select"))
             throw new InvalidDataException();
         var choices = parts.Skip(3).Select(Decode).ToArray();
@@ -50,14 +58,22 @@ internal sealed record CatalogueProjection(string Schema, NativeExtensionSource 
         var lines = schema.TrimEnd('\n').Split('\n');
         if (lines.Length is < 1 or > 8) throw new InvalidDataException();
         HashSet<string> ids = [];
+        string[]? previous = null;
         return lines.Select(line =>
         {
             var fields = line.Split(' ');
-            if (fields.Length is < 5 or > 13 || fields[0] != "S" || fields[4] is not ("0" or "1") ||
+            if (fields.Length is < 5 or > 133 || fields[0] != "S" || fields[4] is not ("0" or "1") ||
                 !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var id) ||
                 id <= 0 || id.ToString(CultureInfo.InvariantCulture) != fields[1] || !ids.Add(fields[1]))
                 throw new InvalidDataException();
-            var controls = fields.Skip(5).Select(Filter).ToArray();
+            var definition = fields[5..];
+            if (definition is ["="])
+            {
+                if (previous is not { Length: > 8 }) throw new InvalidDataException();
+                definition = previous;
+            }
+            previous = definition;
+            var controls = definition.Select(Filter).ToArray();
             var filters = controls.Select(c => c.Control).ToArray();
             var language = Decode(fields[3]);
             if (filters.Select(f => f.Label).Distinct().Count() != filters.Length ||
