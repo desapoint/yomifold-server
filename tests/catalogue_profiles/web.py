@@ -94,12 +94,15 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
             plain = client.write("/browse", dict(popular, mode="search", query="map", runIsolated=True))
             assert [h["title"] for h in plain["hits"]] == ["Valley map open 1"], plain
             fr, = [s for s in items if s["language"] == "fr"]
-            assert [f["kind"] for f in fr["searchFilters"]] == ["select", "tri"]
+            assert [f["kind"] for f in fr["searchFilters"]] == ["select", "tri", "select"]
+            assert fr["searchFilters"][1]["label"] == "Details / Format / Illustrated"
+            assert fr["searchFilters"][2]["values"] == [
+                "Title (descending)", "Title (ascending)", "Year (descending)", "Year (ascending)"]
             request = dict(identity=fr["identity"], mode="search", page=1, query="map")
             client.write("/browse", dict(request, runIsolated=True), status=409)
             request["catalogueGrant"] = fr["catalogueGrant"]
             client.write("/browse", request, status=400)
-            for invalid in ({"filter0":"Winter"}, {"filter2":"Include"}):
+            for invalid in ({"filter0":"Winter"}, {"filter2":"Include"}, {"filter3":"Yes"}):
                 client.write("/browse", dict(request, runIsolated=True, filters=invalid), status=400)
             client.write("/browse", dict(request, runIsolated=True, page=3), status=400)
             client.write("/browse", dict(request, runIsolated=True, identity=dict(fr["identity"], packageSha256="0"*64)), status=409)

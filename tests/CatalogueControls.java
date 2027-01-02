@@ -14,7 +14,12 @@ public final class CatalogueControls implements CatalogueSource {
     public long getId() { return 42; }
     public String getLang() { return "en"; }
     public boolean getSupportsLatest() { return latest; }
-    public FilterList getFilterList() { return new FilterList(new Filter.CheckBox("Complete", false)); }
+    private FilterList definition = new FilterList(new Filter.CheckBox("Complete", false));
+    public FilterList getFilterList() { return definition; }
+    private void rejectTree(Object... elements) throws Exception {
+        definition = new FilterList(Arrays.asList(elements));
+        deny(() -> CatalogueProfile.run(this, new java.io.DataInputStream(new java.io.ByteArrayInputStream(new byte[9]))));
+    }
     public Object getPopularManga(int page, Continuation<? super MangasPage> reply) {
         calls++;
         return response;
@@ -41,6 +46,17 @@ public final class CatalogueControls implements CatalogueSource {
         return manga;
     }
     public static void main(String[] args) throws Exception {
+        CatalogueControls invalid = new CatalogueControls();
+        invalid.rejectTree(new Filter.Sort("Order", new String[]{"Title"}, new Filter.Sort.Selection(1, false)));
+        invalid.rejectTree(new Filter.Sort("Order", new String[]{"Year", "Year"}, new Filter.Sort.Selection(0, true)));
+        invalid.rejectTree(new Filter.CheckBox("Parent / Child", false));
+        invalid.rejectTree(new Filter.CheckBox("Same", false), new Filter.CheckBox("Same", true));
+        List<Object> cycle = new ArrayList<>();
+        cycle.add(new Filter.Group<Object>("Loop", cycle));
+        invalid.rejectTree(cycle.get(0));
+        Object nested = new Filter.CheckBox("Nested", false);
+        for (int i = 0; i < 4; i++) nested = new Filter.Group<Object>("Group", Collections.singletonList(nested));
+        invalid.rejectTree(nested);
         CatalogueControls fixture = new CatalogueControls();
         CatalogueCall catalog = new CatalogueCall(fixture);
         deny(() -> new CatalogueCall(new Object()));

@@ -16,15 +16,21 @@ final class Shelf implements CatalogueSource {
     public boolean getSupportsLatest() { return true; }
     public FilterList getFilterList() {
         return new FilterList(new Filter.Select<String>("Season", new String[]{"Spring", "Summer"}, 0),
-            new Filter.TriState("Illustrated", 0));
+            new Filter.Group<Object>("Details", Arrays.<Object>asList(
+                new Filter.Group<Object>("Format", Arrays.<Object>asList(new Filter.TriState("Illustrated", 0))))),
+            new Filter.Sort("Order", new String[]{"Title", "Year"}, new Filter.Sort.Selection(0, false)));
     }
     public Object getLatestUpdates(int p, Continuation<? super MangasPage> c) { return fetch(p, route("latest", p)); }
     public Object getPopularManga(int p, Continuation<? super MangasPage> c) { return list(p, "Popular"); }
     public Object getSearchManga(int p, String q, FilterList f, Continuation<? super MangasPage> c) {
         Filter.Select<?> season = (Filter.Select<?>)f.get(0);
+        Filter.Group<?> details = (Filter.Group<?>)f.get(1);
+        Filter.Group<?> format = (Filter.Group<?>)details.getState().get(0);
+        Filter.Sort.Selection order = ((Filter.Sort)f.get(2)).getState();
         return fetch(p, route("search", p).addQueryParameter("q", q)
             .addQueryParameter("filter0", season.getState().toString())
-            .addQueryParameter("filter1", ((Filter.TriState)f.get(1)).getState().toString()));
+            .addQueryParameter("filter1", ((Filter.TriState)format.getState().get(0)).getState().toString())
+            .addQueryParameter("filter2", Integer.toString(2 * order.getIndex() + (order.getAscending() ? 1 : 0))));
     }
     private okhttp3.HttpUrl.Builder route(String action, int page) {
         return okhttp3.HttpUrl.get("https://harbor.example.org/catalog/" + action).newBuilder()
