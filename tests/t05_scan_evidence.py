@@ -1,6 +1,7 @@
 """Check T05 against the packaged scanner and its published SQLite inventory."""
 import argparse
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
 import os
@@ -26,9 +27,32 @@ def wait_for_scan(owner, root, predicate):
     raise AssertionError(row)
 
 
-def wait_for_hashing_path(owner, root, path):
-    return wait_for_scan(owner, root, lambda row: (progress := row["scanProgress"]) is not None
-                         and progress["phase"] == "hashing" and progress["currentPath"] == path.name)
+@contextmanager
+def during_hashing(owner, root, path):
+    # The background scan may finish before the caller receives HTTP 202.
+    # Arm a separate authenticated observer first. Do not join the submitter
+    # until the mutation has happened in the observed hashing window.
+    token = owner.csrf()
+    observer = Browser(owner.url, owner.cookies)
+    def status():
+        return next(item for item in observer.roots() if item["id"] == root)
+
+    assert status()["scanProgress"] is None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        submitted = pool.submit(owner.request, f"{LIBRARY_ROOTS}/{root}/scan?full=true",
+                                202, method="POST", token=token)
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            if submitted.done():
+                submitted.result()
+            row = status()
+            progress = row["scanProgress"]
+            if progress and progress["phase"] == "hashing" and progress["currentPath"] == path.name:
+                yield row
+                submitted.result()
+                return
+            time.sleep(0.01)
+        raise AssertionError(row)
 
 
 def write_bundle(path, first_chapter):
@@ -158,11 +182,9 @@ def verify_scan_archive_evidence(executable, fixture):
         os.utime(replacement, ns=(old.st_atime_ns, old.st_mtime_ns))
         slow = primary / "z-scan-race.pdf"
         with slow.open("wb") as stream:
-            stream.truncate(384 * 1024 ** 2)
-        owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
-
-        wait_for_hashing_path(owner, root, slow)
-        os.replace(replacement, renamed)
+            stream.truncate(1024 ** 3)  # Same observation window as the archive-pair test.
+        with during_hashing(owner, root, slow):
+            os.replace(replacement, renamed)
         finished = wait_for_scan(owner, root, lambda item: item["state"] not in {"queued", "scanning"})
         assert finished["state"] == "complete" and finished["lastScan"]["processedFiles"] == 4, finished
         first_total = finished["lastScan"]["totalBytes"]
@@ -188,11 +210,10 @@ def verify_scan_archive_evidence(executable, fixture):
         arrival = fixture / "new-arrival.cbz"
         arrival_digest = write_bundle(arrival, 7)
         arrival_size = arrival.stat().st_size
-        owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
-        still_published = wait_for_hashing_path(owner, root, slow)
-        assert still_published["fileCount"] == 4, still_published
-        os.replace(arrival, primary / arrival.name)
-        os.replace(replacement, renamed)
+        with during_hashing(owner, root, slow) as still_published:
+            assert still_published["fileCount"] == 4, still_published
+            os.replace(arrival, primary / arrival.name)
+            os.replace(replacement, renamed)
         finished = wait_for_scan(owner, root, lambda item: item["state"] not in {"queued", "scanning"})
         assert finished["state"] == "complete" and finished["lastScan"]["processedFiles"] == 5, finished
         final_total = first_total - old.st_size + replacement_size + arrival_size
@@ -208,12 +229,11 @@ def verify_scan_archive_evidence(executable, fixture):
         owner.scan(import_root)
         assert len(observations(reset_digest)) == 1
         copyfile(import_only, primary / import_only.name)
-        owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
-        wait_for_hashing_path(owner, root, slow)
-        with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
-            result = db.execute("""DELETE FROM structure_archive_extraction
-                WHERE content_id = (SELECT id FROM library_content WHERE sha256 = ?)""", (reset_digest,))
-            assert result.rowcount == 1
+        with during_hashing(owner, root, slow):
+            with closing(sqlite3.connect(data / "organizer.sqlite")) as db, db:
+                result = db.execute("""DELETE FROM structure_archive_extraction
+                    WHERE content_id = (SELECT id FROM library_content WHERE sha256 = ?)""", (reset_digest,))
+                assert result.rowcount == 1
         finished = wait_for_scan(owner, root, lambda item: item["state"] not in {"queued", "scanning"})
         assert finished["state"] == "complete", finished
         assert len(observations(reset_digest)) == 1 and len(paths(reset_digest)) == 2
@@ -335,10 +355,9 @@ def verify_retry_cover_groups(executable, fixture):
         os.utime(incoming, ns=(old.st_atime_ns, old.st_mtime_ns))
         slow = primary / "z-late.pdf"
         with slow.open("wb") as stream:
-            stream.truncate(384 * 1024 ** 2)
-        owner.request(f"{LIBRARY_ROOTS}/{root}/scan?full=true", 202, method="POST", token=owner.csrf())
-        wait_for_hashing_path(owner, root, slow)
-        os.replace(incoming, first)
+            stream.truncate(1024 ** 3)  # Same observation window as the archive-pair test.
+        with during_hashing(owner, root, slow):
+            os.replace(incoming, first)
         scan = wait_for_scan(owner, root, lambda row: row["state"] not in {"queued", "scanning"})
         assert scan["state"] == "complete", scan
         assert scan["lastScan"]["bytesRead"] == scan["lastScan"]["totalBytes"] + old.st_size, scan
