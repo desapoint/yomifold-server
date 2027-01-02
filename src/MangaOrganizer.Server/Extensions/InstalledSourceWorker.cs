@@ -139,13 +139,24 @@ internal sealed partial class InstalledSourceWorker(NativeExtensionTransport tra
     private static Task<string> Launch(Stream input, CancellationToken token, params string[] operation)
         => LaunchWorker(input, token, operation, null);
 
-    private static Task<string> LaunchWorker(Stream input, CancellationToken token, string[] operation, DiscoveryReplySlot? reply)
+    private static Task<string> LaunchWorker(Stream input, CancellationToken token, string[] operation, DiscoveryReplySlot? reply,
+        CatalogueLocale catalogueLocale = CatalogueLocale.EnglishUS)
     {
         if (!PrivateApkTool.Check()) throw new InvalidDataException();
         token.ThrowIfCancellationRequested();
         // The signed stock catalog selects extra default results from the JVM locale.
         // Keep its qualified baseline fixed. Reading language is an explicit frame field.
-        string[] locale = operation is ["StockProbe", ..] ? ["-Duser.language=en", "-Duser.country=US"] : [];
+        string[] locale = operation switch
+        {
+            ["StockProbe", ..] => ["-Duser.language=en", "-Duser.country=US"],
+            ["FactoryCatalogue"] => catalogueLocale switch
+            {
+                CatalogueLocale.EnglishUS => ["-Duser.language=en", "-Duser.country=US"],
+                CatalogueLocale.FrenchCanada => ["-Duser.language=fr", "-Duser.country=CA"],
+                _ => throw new InvalidDataException()
+            },
+            _ => []
+        };
         return NativeExtensionVerifier.RunAsync(PrivateApkTool.Java,
             ["-XX:+DisableAttachMechanism", "-XX:-UsePerfData", "-XX:+UseSerialGC",
              "-Xmx192m", "-XX:MaxMetaspaceSize=64m", "-XX:ActiveProcessorCount=2", "-Xverify:all",

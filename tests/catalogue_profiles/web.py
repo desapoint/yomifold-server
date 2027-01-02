@@ -21,8 +21,10 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
     env = dict(os.environ, MANGA_ORGANIZER_BOOTSTRAP_PASSWORD=secrets.token_hex(20),
                MANGA_ORGANIZER_DATA_DIR=str(data), ASPNETCORE_URLS=url,
+               CATALOGUE_STOCK_APK=str(Path(sys.argv[3] if len(sys.argv)>3 else "stock-inputs/tachiyomi-all.peppercarrot-v1.6.2.apk").resolve()),
                OFFLINE_CATALOGUES=str(Path(sys.argv[2]).resolve()))
-    for phase in ("install", "browse", "revoked"):
+    for phase in ("install", "english", "browse", "revoked"):
+        env["OFFLINE_CATALOGUE_LOCALE"] = "en-US" if phase == "english" else "fr-CA"
         log = (base/"server.log").open("w")
         server = subprocess.Popen([app], env=env, cwd=app.parent, stdout=log)
         try:
@@ -47,7 +49,35 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
                 continue
             state = client.state("/sources")
             items = state["sources"]
-            assert len(items) == 3 and state["installed"] == 2, state
+            if phase == "english":
+                # Changing the runtime locale must invalidate discovery consent.
+                assert len(items) == 3 and not any(s["name"] == "Pepper&Carrot" for s in items)
+                package, = [p for p in client.state()["installed"] if not p["catalogue"]["active"]]
+                client.write("/catalogue-consent", dict(packageName=package["packageName"],
+                             token=package["catalogue"]["token"], action="discover"))
+                english, = [s for s in client.state("/sources")["sources"] if s["name"] == "Pepper&Carrot"]
+                grant = dict(identity=english["identity"], catalogueGrant=english["catalogueGrant"],
+                             mode="popular", page=1, runIsolated=True)
+                reply = client.write("/browse", grant)
+                ids = [h["remoteId"] for h in reply["hits"]]
+                print("Stock en-US Popular", reply["status"], ids, flush=True)
+                assert reply["status"] == "Success" and not reply["hasNext"]
+                assert len(ids) == 13 and ids[:2] == ["en", "miniFantasyTheater#en"] and "fr" not in ids
+                continue
+            if phase == "browse":
+                client.write("/browse", grant, status=409)
+                package, = [p for p in client.state()["installed"] if not p["catalogue"]["active"]]
+                client.write("/catalogue-consent", dict(packageName=package["packageName"],
+                             token=package["catalogue"]["token"], action="discover"))
+                items = client.state("/sources")["sources"]
+            assert len(items) == 4 and state["installed"] == 3, state
+            stock, = [s for s in items if s["name"] == "Pepper&Carrot"]
+            assert stock["identity"]["sourceId"] == "279282683217001983" and stock["language"] == "all"
+            assert stock["modes"]["popular"] and not stock["modes"]["search"] and not stock["modes"]["latest"]
+            stock_request = dict(identity=stock["identity"], catalogueGrant=stock["catalogueGrant"], mode="popular", page=1)
+            client.write("/browse", stock_request, status=400)
+            client.write("/browse", dict(stock_request, runIsolated=True, page=2), status=400)
+            client.write("/browse", dict(stock_request, runIsolated=True, catalogueGrant="stale"), status=409)
             direct, = [s for s in items if s["name"] == "Valley"]
             assert not direct["modes"]["latest"] and direct["searchFilters"][0]["kind"] == "check"
             popular = dict(identity=direct["identity"], mode="popular", page=1,
@@ -80,6 +110,7 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
                 client.request(path, 409, method="POST", payload=decision, csrf=True)
             client.write("/browse", dict(request, runIsolated=True), status=409)
             client.write("/browse", dict(popular, runIsolated=True), status=409)
+            client.write("/browse", dict(stock_request, runIsolated=True), status=409)
             assert not client.state("/sources")["sources"]
         finally:
             server.terminate()

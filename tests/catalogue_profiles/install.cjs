@@ -22,7 +22,7 @@ const assert = require('node:assert/strict');
     await submit('Enable manager','settings');
     await button('Disable manager').waitFor();
     let count = 0;
-    for (const [entry, title, added] of [['Direct','Valley',1],['Collection','Harbor',2]]) {
+    for (const [entry, title, added] of [['Direct','Valley',1],['Collection','Harbor',2],['Stock','Pepper&Carrot',1]]) {
       await button('Add repository').click();
       await dialog.getByLabel('Repository URL',{exact:true}).fill('https://catalogue.example.org/'+entry+'.json');
       await submit('Inspect repository','repositories/inspect');

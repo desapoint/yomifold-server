@@ -20,27 +20,34 @@ internal static class WorkerMetadata
         (BaseUrl + "last_updated.txt", "text/plain", 128)
     ];
 
+    internal static CatalogueBatch PopularBatch() => new(Plan.Take(4), Validate);
+
     // Six sequential requests still share one deadline. Only the fixed project
     // search can consume the longer slice. No retries or extra destinations.
-    internal static TimeSpan SlotTimeout(int slot) => TimeSpan.FromSeconds(Plan[slot].Url == Project ? 14 : 3);
+    internal static TimeSpan SlotTimeout(int slot) => TimeoutFor(Plan[slot].Url);
+    private static TimeSpan TimeoutFor(string url) => TimeSpan.FromSeconds(url == Project ? 14 : 3);
 
-    internal static async Task<byte[]> Fetch(NativeExtensionTransport transport, CancellationToken token,
+    internal static Task<byte[]> Fetch(NativeExtensionTransport transport, CancellationToken token,
+        Action<string>? report = null) => FetchPlan(Plan, Validate, transport, token, report);
+
+    internal static async Task<byte[]> FetchPlan(IReadOnlyList<(string Url, string Type, int Limit)> resources,
+        Action<int, byte[]> validate, NativeExtensionTransport transport, CancellationToken token,
         Action<string>? report = null)
     {
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(token);
         timer.CancelAfter(TimeSpan.FromSeconds(15));
         using var frame = new MemoryStream();
         int remaining = Budget;
-        for (int slot = 0; slot < Plan.Length; slot++)
+        for (int slot = 0; slot < resources.Count; slot++)
         {
-            var (url, type, limit) = Plan[slot];
+            var (url, type, limit) = resources[slot];
             var destination = new Uri(url);
             using var output = new MemoryStream();
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 await transport.FetchAsync(destination, output, Math.Min(remaining, limit),
-                    SlotTimeout(slot), timer.Token, requiredMediaType: type);
+                    TimeoutFor(url), timer.Token, requiredMediaType: type);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && timer.IsCancellationRequested)
             {
@@ -56,7 +63,7 @@ internal static class WorkerMetadata
                     $"{System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms.");
             }
             byte[] data = output.ToArray();
-            Validate(slot, data);
+            validate(slot, data);
             remaining -= data.Length;
             var header = new byte[4];
             BinaryPrimitives.WriteInt32BigEndian(header, data.Length);
