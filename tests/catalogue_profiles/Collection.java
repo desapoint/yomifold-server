@@ -18,11 +18,23 @@ final class Shelf implements CatalogueSource {
         return new FilterList(new Filter.Select<String>("Season", new String[]{"Spring", "Summer"}, 0),
             new Filter.TriState("Illustrated", 0));
     }
-    public Object getLatestUpdates(int p, Continuation<? super MangasPage> c) { return list(p, "Latest"); }
+    public Object getLatestUpdates(int p, Continuation<? super MangasPage> c) { return fetch(p, route("latest", p)); }
     public Object getPopularManga(int p, Continuation<? super MangasPage> c) { return list(p, "Popular"); }
     public Object getSearchManga(int p, String q, FilterList f, Continuation<? super MangasPage> c) {
         Filter.Select<?> season = (Filter.Select<?>)f.get(0);
-        return list(p, q + " " + season.getValues()[season.getState()] + " " + ((Filter.TriState)f.get(1)).getState());
+        return fetch(p, route("search", p).addQueryParameter("q", q)
+            .addQueryParameter("filter0", season.getState().toString())
+            .addQueryParameter("filter1", ((Filter.TriState)f.get(1)).getState().toString()));
+    }
+    private okhttp3.HttpUrl.Builder route(String action, int page) {
+        return okhttp3.HttpUrl.get("https://harbor.example.org/catalog/" + action).newBuilder()
+            .addQueryParameter("page", Integer.toString(page)).addQueryParameter("lang", lang);
+    }
+    private MangasPage fetch(int page, okhttp3.HttpUrl.Builder url) {
+        okhttp3.Request request = new okhttp3.Request.Builder().url(url.build()).build();
+        try (okhttp3.Response response = new okhttp3.OkHttpClient().newCall(request).execute()) {
+            return list(page, response.body().string());
+        } catch (java.io.IOException failure) { throw new IllegalStateException(failure); }
     }
     private MangasPage list(int p, String title) {
         List<SManga> items = new ArrayList<>();

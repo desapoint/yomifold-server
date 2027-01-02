@@ -19,7 +19,13 @@ public final class Direct implements CatalogueSource {
         } catch (java.io.IOException failure) { throw new IllegalStateException(failure); }
     }
     public Object getSearchManga(int page, String q, FilterList f, Continuation<? super MangasPage> c) {
-        return list(page, q + (((Filter.CheckBox)f.get(0)).getState() ? " finished" : " open"));
+        okhttp3.HttpUrl url = okhttp3.HttpUrl.get("https://catalogue.example.org/search").newBuilder()
+            .addQueryParameter("page", Integer.toString(page)).addQueryParameter("q", q)
+            .addQueryParameter("filter0", ((Filter.CheckBox)f.get(0)).getState() ? "1" : "0").build();
+        try (okhttp3.Response response = new okhttp3.OkHttpClient().newCall(
+                new okhttp3.Request.Builder().url(url).build()).execute()) {
+            return list(page, response.body().string());
+        } catch (java.io.IOException failure) { throw new IllegalStateException(failure); }
     }
     private MangasPage list(int page, String title) {
         SManga item = SManga.Companion.create();

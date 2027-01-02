@@ -39,9 +39,10 @@ public final class CatalogueProfile {
         List<?> sources = factory ? ((SourceFactory)entry).createSources() : Collections.singletonList(entry);
         if (sources.isEmpty() || sources.size() > 8) throw new SecurityException();
         int mode = in.readUnsignedByte();
-        boolean broker = mode == 4;
+        boolean broker = mode == 4 || mode == 6 || mode == 7;
         boolean batch = mode == 5;
-        if (broker || batch) mode = 1;
+        if (mode == 4 || batch) mode = 1;
+        else if (broker) mode -= 4;
         long wanted = in.readLong();
         StringBuilder output = new StringBuilder();
         Set<Long> ids = new HashSet<>();

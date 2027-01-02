@@ -38,6 +38,8 @@ const assert = require('node:assert/strict');
       await button('View series Valley map finished 2').waitFor();
       await pick('Extension', 'Harbor');
       await pick('Language', 'French');
+      await page.getByText(/Latest GET https:\/\/harbor\.example\.org\/catalog\/latest/).first().waitFor();
+      await page.getByText(/Search sends the search text/).first().waitFor();
       assert.equal(await consent.isChecked(), false);
       await consent.check();
       await button('Latest').click();

@@ -20,7 +20,10 @@ internal sealed partial class NativeExtensionStore
                 throw new InvalidDataException();
             reviewedCatalogues.Add(pin.Package, new(pin.Package, pin.Signer, pin.Sha, pin.Size, 1, "1.6.1",
                 "1.6", "offline-qualification-v1", new(true, true, true, true),
-                pin.Entry == "Direct" ? new("catalogue.example.org", "/popular") : null));
+                pin.Entry == "Direct" ? new("catalogue.example.org", "/popular") : null,
+                Latest: pin.Entry == "Collection" ? new("harbor.example.org", "/catalog/latest", true) : null,
+                Search: pin.Entry == "Direct" ? new("catalogue.example.org", "/search")
+                    : new("harbor.example.org", "/catalog/search", true)));
         }
         var stock = InstalledSourceWorker.Profile;
         var apk = Environment.GetEnvironmentVariable("CATALOGUE_STOCK_APK") ?? throw new InvalidDataException();
@@ -51,6 +54,20 @@ internal sealed class CatalogueResponses : HttpMessageHandler
         if (request.Method == HttpMethod.Get && request.RequestUri?.AbsoluteUri is
             "https://catalogue.example.org/popular?page=1" or "https://catalogue.example.org/popular?page=2")
             return Task.FromResult(new HttpResponseMessage { Content = new StringContent("Popular") });
+        if (request.Method != HttpMethod.Get) throw new HttpRequestException("Expected GET");
+        foreach (int page in new[] { 1, 2 })
+        {
+            var text = request.RequestUri?.AbsoluteUri switch
+            {
+                var u when u == $"https://catalogue.example.org/search?page={page}&q=map&filter0=1" => "map finished",
+                var u when u == $"https://catalogue.example.org/search?page={page}&q=map&filter0=0" => "map open",
+                var u when u == $"https://harbor.example.org/catalog/latest?page={page}&lang=fr" => "Latest",
+                var u when u == $"https://harbor.example.org/catalog/search?page={page}&lang=fr&q=map&filter0=1&filter1=2" => "map Summer 2",
+                var u when u == $"https://harbor.example.org/catalog/search?page={page}&lang=en&q=a%20%26%20b&filter0=0&filter1=0" => "escaped",
+                _ => null
+            };
+            if (text != null) return Task.FromResult(new HttpResponseMessage { Content = new StringContent(text) });
+        }
         const string host = "https://www.peppercarrot.com";
         static HttpResponseMessage Text(string value, string type = "text/html") =>
             new() { Content = new StringContent(value, System.Text.Encoding.UTF8, type) };

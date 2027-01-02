@@ -10,7 +10,31 @@ internal sealed record CatalogueDecision(string PackageName, string Token, strin
 // Registered by the trusted host only. No repository or user input selects the command.
 internal sealed record ReviewedCatalogue(string Package, string Signer, string Sha, int Size,
     int Code, string Version, string Library, string Policy, DiscoveryCapabilities Modes, CatalogueRoute? Popular = null,
-    CatalogueBatch? Batch = null, CatalogueLocale Locale = CatalogueLocale.EnglishUS);
+    CatalogueBatch? Batch = null, CatalogueLocale Locale = CatalogueLocale.EnglishUS,
+    CatalogueRoute? Latest = null, CatalogueRoute? Search = null)
+{
+    internal CatalogueRoute? Route(DiscoveryMode mode) => mode switch
+    {
+        DiscoveryMode.Popular => Popular,
+        DiscoveryMode.Latest => Latest,
+        DiscoveryMode.Search => Search,
+        _ => throw new InvalidDataException()
+    };
+
+    internal string Notice(NativeExtensionSource source)
+    {
+        if (Batch != null)
+            return $"Allow isolated Popular for {source.Name}. Fixed GET requests (208 KiB total): {Batch.Notice}";
+        var routes = new List<string>();
+        foreach (var mode in new[] { DiscoveryMode.Popular, DiscoveryMode.Latest, DiscoveryMode.Search })
+            if (Route(mode) is { } route)
+                routes.Add($"{mode} GET https://{route.Host}{route.Path}");
+        if (routes.Count == 0) return $"Allow isolated offline browsing for {source.Name} ({source.Language}). No network.";
+        return $"Allow isolated browsing for {source.Name} ({source.Language}). {string.Join(", ", routes)}. " +
+            "One request per page (pages 1–2, 8 KiB each)." +
+            (Search == null ? "" : " Search sends the search text and selected filter values.");
+    }
+}
 
 // Only a compiled host plan can supply the ordered, validated metadata responses.
 internal sealed class CatalogueBatch(IEnumerable<(string Url, string Type, int Limit)> plan, Action<int, byte[]> validate)
@@ -45,8 +69,26 @@ internal sealed class CatalogueBatch(IEnumerable<(string Url, string Type, int L
 }
 
 // One fixed path, no credentials, dynamic hosts, headers or extension-supplied query strings.
-internal sealed record CatalogueRoute(string Host, string Path)
+internal sealed record CatalogueRoute(string Host, string Path, bool IncludeLanguage = false)
 {
+    internal Uri ForRequest(CatalogueProjection projection, DiscoveryQuery query)
+    {
+        var url = Target(query.Page).AbsoluteUri;
+        if (IncludeLanguage) url += "&lang=" + Uri.EscapeDataString(projection.Source.Language);
+        if (query.Mode == DiscoveryMode.Search)
+        {
+            url += "&q=" + Uri.EscapeDataString(query.Text);
+            for (int i = 0; i < projection.Filters.Length; i++)
+                url += $"&{projection.Filters[i].Key}=" +
+                    projection.Choice(query, i).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        if (url.Length > 512) throw new InvalidDataException("Catalogue route exceeds its budget.");
+        var target = new Uri(url);
+        if (target.AbsoluteUri != url || target.Host != Host || target.AbsolutePath != Path || target.Fragment != "")
+            throw new InvalidDataException();
+        return target;
+    }
+
     internal Uri Target(int page)
     {
         if (page is < 1 or > 2 || Host.Length > 200 || Uri.CheckHostName(Host) != UriHostNameType.Dns ||
@@ -82,7 +124,7 @@ internal sealed partial class NativeExtensionStore
             installed.VersionCode != profile.Code || installed.VersionName != profile.Version ||
             installed.LibraryVersion != profile.Library) return null;
         var binding = Fingerprint("offline-discovery-v1", catalogueOwner.ToString("D"), profile.Policy, profile.Locale.ToString(),
-            profile.Popular?.Target(1).AbsoluteUri ?? profile.Batch?.Binding ?? "offline",
+            System.Text.Json.JsonSerializer.Serialize(new { profile.Popular, profile.Latest, profile.Search, Batch = profile.Batch?.Binding }),
             profile.Package, profile.Signer, profile.Sha, System.Text.Json.JsonSerializer.Serialize(profile.Modes),
             installed.RepositoryId, installed.InstalledAt,
             Serialize(installed.Sources));
@@ -153,11 +195,7 @@ internal sealed partial class NativeExtensionStore
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Source.Id, package.Sha256);
             int pages = state.Profile.Batch == null ? 2 : 1;
             var plan = source.Bind(key, state.Profile.Modes, pages,
-                state.Profile.Batch is { } batch
-                    ? $"Allow isolated Popular for {source.Source.Name}. Fixed GET requests (208 KiB total): {batch.Notice}"
-                    : state.Profile.Popular is { } route
-                    ? $"Allow isolated browsing for {source.Source.Name} ({source.Source.Language}). Popular permits one GET https://{route.Host}{route.Path} per page (page 1 or 2, 8 KiB)."
-                    : $"Allow isolated offline browsing for {source.Source.Name} ({source.Source.Language}). No network.",
+                state.Profile.Notice(source.Source),
                 async (worker, identity, query, token) =>
                 {
                     using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -192,9 +230,9 @@ internal sealed partial class InstalledSourceWorker
             if (projection == null && query == null) input.Write(new byte[9]);
             else if (projection?.Source.Id == key.SourceId && query != null)
             {
-                var target = query.Mode == DiscoveryMode.Popular ? profile.Popular?.Target(query.Page) : null;
+                var route = profile.Route(query.Mode);
                 var batch = profile.Batch;
-                projection.Write(input, query, target != null, batch != null);
+                var target = projection.Write(input, query, route, batch != null);
                 if (batch != null)
                 {
                     if (profile.Popular != null || query.Mode != DiscoveryMode.Popular || query.Page != 1)
@@ -205,10 +243,6 @@ internal sealed partial class InstalledSourceWorker
                 }
                 if (target != null)
                 {
-                    var url = System.Text.Encoding.ASCII.GetBytes(target.AbsoluteUri);
-                    input.WriteByte((byte)(url.Length >> 8));
-                    input.WriteByte((byte)url.Length);
-                    input.Write(url);
                     reply = new DiscoveryReplySlot(key, target, async ct =>
                     {
                         _ = artifact(key);
