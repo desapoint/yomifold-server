@@ -15,9 +15,44 @@ public final class CatalogueProfile {
         return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
     }
 
+    // Keep the original objects for search. Only project bounded paths for the shared form.
+    private static void collect(List<?> items, String path, int depth, int[] budget,
+                                List<Object> controls, List<String> labels) {
+        if (depth > 3 || items.isEmpty() && depth != 0) throw new SecurityException();
+        for (Object item : items) {
+            if (--budget[0] < 0) throw new SecurityException();
+            if (item instanceof Filter.Header) continue;
+            Filter<?> filter = (Filter<?>)item;
+            String name = filter.getName();
+            text(name);
+            if (name.contains(" / ") || !name.equals(name.trim())) throw new SecurityException();
+            String label = path + name;
+            if (item instanceof Filter.Group<?>) {
+                collect(((Filter.Group<?>)item).getState(), label + " / ", depth + 1, budget, controls, labels);
+            } else {
+                if (controls.size() >= 8 || labels.contains(label) || controls.contains(item))
+                    throw new SecurityException();
+                labels.add(label);
+                controls.add(item);
+            }
+        }
+    }
+
     private static String[] values(Object filter) {
         if (filter instanceof Filter.CheckBox) return new String[]{"No", "Yes"};
         if (filter instanceof Filter.TriState) return new String[]{"Ignore", "Include", "Exclude"};
+        if (filter instanceof Filter.Sort) {
+            String[] raw = ((Filter.Sort)filter).getValues();
+            if (raw.length < 1 || raw.length > 8) throw new SecurityException();
+            String[] choices = new String[raw.length * 2];
+            for (int i = 0; i < raw.length; i++) {
+                text(raw[i]);
+                choices[2 * i] = raw[i] + " (descending)";
+                choices[2 * i + 1] = raw[i] + " (ascending)";
+            }
+            if (new HashSet<>(Arrays.asList(raw)).size() != raw.length) throw new SecurityException();
+            return choices;
+        }
         if (!(filter instanceof Filter.Select<?>)) throw new SecurityException("Unsupported filter");
         Object[] raw = ((Filter.Select<?>)filter).getValues();
         if (raw.length < 1 || raw.length > 16) throw new SecurityException();
@@ -30,6 +65,8 @@ public final class CatalogueProfile {
         if (index < 0 || index >= values(filter).length) throw new SecurityException();
         if (filter instanceof Filter.CheckBox) ((Filter.CheckBox)filter).setState(index == 1);
         else if (filter instanceof Filter.TriState) ((Filter.TriState)filter).setState(index);
+        else if (filter instanceof Filter.Sort)
+            ((Filter.Sort)filter).setState(new Filter.Sort.Selection(index / 2, index % 2 == 1));
         else ((Filter.Select<?>)filter).setState(index);
     }
 
@@ -48,6 +85,7 @@ public final class CatalogueProfile {
         Set<Long> ids = new HashSet<>();
         CatalogueCall selected = null;
         FilterList filters = null;
+        List<Object> selectedControls = null;
         for (Object candidate : sources) {
             CatalogueSource source = (CatalogueSource)candidate;
             long id = source.getId();
@@ -55,28 +93,31 @@ public final class CatalogueProfile {
             CatalogueCall call = new CatalogueCall(source);
             FilterList original = call.filters();
             List<Object> controls = new ArrayList<>();
-            for (Object filter : original)
-                if (!(filter instanceof Filter.Header)) controls.add(filter);
-            FilterList list = new FilterList(controls);
-            if (list.size() > 8) throw new SecurityException();
+            List<String> labels = new ArrayList<>();
+            collect(original, "", 0, new int[]{32}, controls, labels);
             output.append("S ").append(id).append(' ').append(text(source.getName())).append(' ')
                 .append(text(source.getLang())).append(' ').append(source.getSupportsLatest() ? 1 : 0);
-            Set<String> labels = new HashSet<>();
-            for (Object item : list) {
+            int position = 0;
+            for (Object item : controls) {
                 Filter<?> filter = (Filter<?>)item;
-                if (!labels.add(filter.getName())) throw new SecurityException();
                 String[] choices = values(filter);
-                int initial = filter instanceof Filter.CheckBox ? ((Filter.CheckBox)filter).getState() ? 1 : 0
+                int initial;
+                if (filter instanceof Filter.Sort) {
+                    Filter.Sort.Selection sort = ((Filter.Sort)filter).getState();
+                    if (sort == null || sort.getIndex() < 0 || sort.getIndex() >= choices.length / 2)
+                        throw new SecurityException();
+                    initial = 2 * sort.getIndex() + (sort.getAscending() ? 1 : 0);
+                } else initial = filter instanceof Filter.CheckBox ? ((Filter.CheckBox)filter).getState() ? 1 : 0
                     : (Integer)filter.getState();
                 if (initial < 0 || initial >= choices.length) throw new SecurityException();
                 output.append(' ').append(filter instanceof Filter.CheckBox ? "check" :
                     filter instanceof Filter.TriState ? "tri" : "select").append(':')
-                    .append(text(filter.getName())).append(':').append(initial);
+                    .append(text(labels.get(position++))).append(':').append(initial);
                 for (String choice : choices) output.append(':').append(text(choice));
             }
             output.append('\n');
             if (output.length() > 3072) throw new SecurityException();
-            if (id == wanted) { selected = call; filters = original; }
+            if (id == wanted) { selected = call; filters = original; selectedControls = controls; }
         }
         if (mode == 0 && wanted == 0) return output.toString();
         if (selected == null || mode < 1 || mode > 3) throw new SecurityException();
@@ -122,8 +163,7 @@ public final class CatalogueProfile {
             in.readFully(bytes);
             String query = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
             text(query);
-            for (Object filter : filters) {
-                if (filter instanceof Filter.Header) continue;
+            for (Object filter : selectedControls) {
                 int index = in.readUnsignedByte();
                 if (index != 255) apply(filter, index);
             }
