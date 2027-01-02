@@ -78,6 +78,8 @@ export function Browse({ onSignedOut }: { onSignedOut: () => void }) {
 
 }
 function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSignedOut: () => void }) {
+  const [filterText, setFilterText] = useState('');
+  const [filterLimit, setFilterLimit] = useState(8);
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [pkg, setPkg] = useState('*');
   const [sourceId, setSourceId] = useState('*');
@@ -157,7 +159,7 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     active.current?.abort(); cursors.current.clear(); setRows([]); setNotice('');
   }
   function reset() {
-    clearResults(); setApproved([]); setFilters({});
+    clearResults(); setApproved([]); setFilters({}); setFilterText(''); setFilterLimit(8);
   }
   function open(button: HTMLButtonElement, hit: Hit, source: BrowseOption) {
     opener.current = button; setDetail({ hit, source }); setNotice('');
@@ -271,6 +273,9 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
     for (let i = 0; i < Math.min(3, group.length); i++) void load();
   }
 
+  const matchingFilters = searchFilters.filter(f => f.label.toLowerCase().includes(filterText.trim().toLowerCase()));
+  const activeCount = Object.keys(filters).length;
+  const showFilters = !selected?.twoPagePreview && !selected?.approvalScope;
   return <section aria-label="Browse approved sources">
     <div hidden={!!detail}>
     <CatalogShell section="Library" title="Browse" actions={
@@ -305,8 +310,15 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
       </div>
       {pkg !== '*' && unavailable.length > 0 &&
         <p className="m-0 text-sm text-muted">Unavailable for this selection: {unavailable.join(', ')}</p>}
-      {!selected?.twoPagePreview && !selected?.approvalScope && searchFilters.map(filter =>
+      {showFilters && searchFilters.length > 8 && <div className="flex flex-wrap items-center gap-2">
+        <input type="search" aria-label="Find filters" placeholder="Find filters" className="min-w-0 rounded border bg-transparent p-2"
+          value={filterText} onChange={e => { setFilterText(e.target.value); setFilterLimit(8); }} />
+        <span className="text-sm text-muted" aria-live="polite">{matchingFilters.length} matching, {activeCount} of 24 selected</span>
+        {activeCount > 0 && <Button onClick={() => { clearResults(); setFilters({}); }}>Reset filters</Button>}
+      </div>}
+      {showFilters && matchingFilters.slice(0, filterLimit).map(filter =>
         <Select key={filter.key} label={filter.label} className="sm:max-w-xs"
+          disabled={activeCount >= 24 && !filters[filter.key]}
           value={filters[filter.key] ?? '*'} onChange={value => {
             clearResults();
             const next = { ...filters };
@@ -315,6 +327,8 @@ function SourceBrowser({ sources, builtIn, onSignedOut }: SourceState & { onSign
             setFilters(next);
           }}
           options={[{ value: '*', label: filter.any }, ...filter.values.map(value => ({ value, label: value }))]} />)}
+      {showFilters && matchingFilters.length > filterLimit &&
+        <Button onClick={() => setFilterLimit(limit => limit + 8)}>Show more filters</Button>}
       {!selected && sources.length > 24 && <p>Choose one extension for actions with more than 24 sources.</p>}
       {!selected && filtered.some(s => s.ownerSearch) && <p className="text-sm text-muted">Select an extension and language to approve a native title search.</p>}
       {workers.map(([id, source]) => <label key={id} className="flex items-start gap-2 text-sm">

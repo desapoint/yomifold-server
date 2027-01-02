@@ -57,6 +57,12 @@ public final class CatalogueControls implements CatalogueSource {
         Object nested = new Filter.CheckBox("Nested", false);
         for (int i = 0; i < 4; i++) nested = new Filter.Group<Object>("Group", Collections.singletonList(nested));
         invalid.rejectTree(nested);
+        List<Object> oversized = new ArrayList<>();
+        for (int i = 0; i < 129; i++) oversized.add(new Filter.CheckBox("F" + i, false));
+        invalid.rejectTree(new Filter.Group<Object>("G", oversized));
+        List<Object> verbose = new ArrayList<>();
+        for (int i = 0; i < 20; i++) verbose.add(new Filter.CheckBox("Label".repeat(40) + i, false));
+        invalid.rejectTree(new Filter.Group<Object>("G", verbose));
         CatalogueControls fixture = new CatalogueControls();
         CatalogueCall catalog = new CatalogueCall(fixture);
         deny(() -> new CatalogueCall(new Object()));

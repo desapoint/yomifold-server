@@ -23,7 +23,7 @@ internal sealed partial class NativeExtensionStore
                 pin.Entry == "Direct" ? new("catalogue.example.org", "/popular") : null,
                 Latest: pin.Entry == "Collection" ? new("harbor.example.org", "/catalog/latest", true) : null,
                 Search: pin.Entry == "Direct" ? new("catalogue.example.org", "/search")
-                    : new("harbor.example.org", "/catalog/search", true)));
+                    : new("harbor.example.org", "/catalog/search", true, OmitDefaults: true)));
         }
         var stock = InstalledSourceWorker.Profile;
         var apk = Environment.GetEnvironmentVariable("CATALOGUE_STOCK_APK") ?? throw new InvalidDataException();
@@ -62,8 +62,8 @@ internal sealed class CatalogueResponses : HttpMessageHandler
                 var u when u == $"https://catalogue.example.org/search?page={page}&q=map&filter0=1" => "map finished",
                 var u when u == $"https://catalogue.example.org/search?page={page}&q=map&filter0=0" => "map open",
                 var u when u == $"https://harbor.example.org/catalog/latest?page={page}&lang=fr" => "Latest",
-                var u when u == $"https://harbor.example.org/catalog/search?page={page}&lang=fr&q=map&filter0=1&filter1=2&filter2=3" => "map Summer 2",
-                var u when u == $"https://harbor.example.org/catalog/search?page={page}&lang=en&q=a%20%26%20b&filter0=0&filter1=0&filter2=0" => "escaped",
+                var u when u == $"https://harbor.example.org/catalog/search?page={page}&lang=fr&q=map&filter0=1&filter1=2&filter2=3&filter98=1" => "map Summer 2",
+                var u when u == $"https://harbor.example.org/catalog/search?page={page}&lang=en&q=a%20%26%20b" => "escaped",
                 _ => null
             };
             if (text != null) return Task.FromResult(new HttpResponseMessage { Content = new StringContent(text) });

@@ -69,7 +69,9 @@ internal sealed class CatalogueBatch(IEnumerable<(string Url, string Type, int L
 }
 
 // One fixed path, no credentials, dynamic hosts, headers or extension-supplied query strings.
-internal sealed record CatalogueRoute(string Host, string Path, bool IncludeLanguage = false)
+internal sealed record CatalogueRoute(string Host, string Path, bool IncludeLanguage = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool OmitDefaults = false)
 {
     internal Uri ForRequest(CatalogueProjection projection, DiscoveryQuery query)
     {
@@ -79,8 +81,12 @@ internal sealed record CatalogueRoute(string Host, string Path, bool IncludeLang
         {
             url += "&q=" + Uri.EscapeDataString(query.Text);
             for (int i = 0; i < projection.Filters.Length; i++)
-                url += $"&{projection.Filters[i].Key}=" +
-                    projection.Choice(query, i).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            {
+                int value = projection.Choice(query, i);
+                if (OmitDefaults && value == projection.Defaults[i]) continue;
+                url += $"&{projection.Filters[i].Key}=" + value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (url.Length > 512) throw new InvalidDataException("Catalogue route exceeds its budget.");
+            }
         }
         if (url.Length > 512) throw new InvalidDataException("Catalogue route exceeds its budget.");
         var target = new Uri(url);
