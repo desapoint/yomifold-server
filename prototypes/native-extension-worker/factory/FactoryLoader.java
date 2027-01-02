@@ -6,27 +6,6 @@ import java.util.*;
 import java.util.zip.*;
 
 abstract class FactoryLoader {
-    private static final Set<String> INVENTORY = Set.of(
-            "a", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "b", "b0",
-            "b1", "b2", "b3", "b4", "b5", "c", "c0", "c1", "c2", "c3",
-            "c4", "c5", "d", "d0", "d1", "d2", "d3", "d4", "d5", "e",
-            "e0", "e1", "e2", "e3", "e4", "e5", "eu/kanade/tachiyomi/extension/all/mangadex/MangaDex", "f", "f0", "f1",
-            "f2", "f3", "f4", "f5", "g", "g0", "g1", "g2", "g3", "g4",
-            "g5", "h", "h0", "h1", "h2", "h3", "h4", "h5", "i", "i0",
-            "i1", "i2", "i3", "i4", "i5", "j", "j0", "j1", "j2", "j3",
-            "j4", "j5", "k", "k0", "k1", "k2", "k3", "k4", "k5", "keiyoushi/source/Generated",
-            "keiyoushi/source/UrlActivity", "l", "l0", "l1", "l2", "l3", "l4", "l5", "m", "m0",
-            "m1", "m2", "m3", "m4", "m5", "n", "n0", "n1", "n2", "n3",
-            "n4", "n5", "o", "o0", "o1", "o2", "o3", "o4", "o5", "p",
-            "p0", "p1", "p2", "p3", "p4", "p5", "q", "q0", "q1", "q2",
-            "q3", "q4", "q5", "r", "r0", "r1", "r2", "r3", "r4", "r5",
-            "s", "s0", "s1", "s2", "s3", "s4", "s5", "t", "t0", "t1",
-            "t2", "t3", "t4", "t5", "u", "u0", "u1", "u2", "u3", "u4",
-            "u5", "v", "v0", "v1", "v2", "v3", "v4", "v5", "w", "w0",
-            "w1", "w2", "w3", "w4", "w5", "x", "x0", "x1", "x2", "x3",
-            "x4", "x5", "y", "y0", "y1", "y2", "y3", "y4", "y5", "z",
-            "z0", "z1", "z2", "z3", "z4", "z5");
-
     abstract void prepare(Class<?> check, DataInputStream frame, String language, long requested) throws Exception;
 
     final void run(long requested, String handler, String operation) throws Exception {
@@ -62,7 +41,9 @@ abstract class FactoryLoader {
             throw new SecurityException("Unreviewed DEX");
         @SuppressWarnings("unchecked")
         var classes = (Map<String,byte[]>)loader.loadClass("StockConversion")
-                .getMethod("factory", byte[].class, Set.class).invoke(null, dex, INVENTORY);
+                .getMethod("profile", byte[].class, String.class, int.class, String.class)
+                .invoke(null, dex, "1d6ba044c94a8b398a0e7c33b595c64e85e5177d9ab290550b5ff8afd3480ea9", 186,
+                    "1f62ea5ebe6094d625a2c95bf081dea04d43dcb76daa82089af3867f9ffcd362");
         for (var entry : classes.entrySet())
             if (sourceLoader.dependencies.putIfAbsent(entry.getKey(), entry.getValue()) != null)
                 throw new SecurityException();

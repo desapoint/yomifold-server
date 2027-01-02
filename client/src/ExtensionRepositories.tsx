@@ -375,7 +375,9 @@ export function ExtensionRepositories({ onSignedOut }: { onSignedOut: () => void
                   {entry.state === 'verified-stored-runtime-unavailable' ? <span className="text-sm font-semibold text-positive">Verified and stored</span>
                     : <span className="text-sm font-semibold text-warning">{entry.state === 'stored-artifact-missing' ? 'Stored APK missing' : 'Package state unavailable'}</span>}
                   <span className="text-xs text-muted">{snapshot.browseSources?.some(s => s.identity.package === entry.packageName)
-                    ? 'Available in Browse' : entry.catalogue ? 'Discovery requires your approval' : 'No supported source adapter for this package'}</span>
+                    ? 'Available in Browse' : entry.state !== 'verified-stored-runtime-unavailable' ? 'Browse requires an intact verified APK'
+                    : entry.catalogue && !entry.catalogue.active ? 'Discovery requires your approval'
+                    : 'No qualified Browse profile is available for this revision on this server. Signature verification alone does not enable execution.'}</span>
                 </div>
                 {entry.catalogue && <Button variant="secondary" disabled={!available}
                   onClick={() => entry.catalogue?.active ? decideCatalogue(entry) : setReview(entry)}>
