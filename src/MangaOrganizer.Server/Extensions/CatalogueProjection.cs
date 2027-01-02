@@ -5,7 +5,7 @@ using System.Text;
 namespace MangaOrganizer.Server;
 
 // An isolated discovery response describes a source. Only a trusted host plan can grant operations.
-internal sealed record CatalogueProjection(string Schema, NativeExtensionSource Source, bool Latest, BrowseFilter[] Filters)
+internal sealed record CatalogueProjection(string Schema, NativeExtensionSource Source, bool Latest, BrowseFilter[] Filters, int[] Defaults)
 {
     // Intersect discovered method support with the operations reviewed by the host.
     // A projection cannot grant execution, arbitrary filter values or library writes.
@@ -30,7 +30,7 @@ internal sealed record CatalogueProjection(string Schema, NativeExtensionSource 
         return text;
     }
 
-    private static BrowseFilter Filter(string encoded, int index)
+    private static (BrowseFilter Control, int Initial) Filter(string encoded, int index)
     {
         var parts = encoded.Split(':');
         if (parts.Length is < 4 or > 19 || parts[0] is not ("check" or "tri" or "select"))
@@ -41,7 +41,7 @@ internal sealed record CatalogueProjection(string Schema, NativeExtensionSource 
             parts[0] == "check" && choices is not ["No", "Yes"] ||
             parts[0] == "tri" && choices is not ["Ignore", "Include", "Exclude"])
             throw new InvalidDataException();
-        return new("filter" + index, Decode(parts[1]), "Default (" + choices[initial] + ")", choices, parts[0]);
+        return (new("filter" + index, Decode(parts[1]), "Default (" + choices[initial] + ")", choices, parts[0]), initial);
     }
 
     internal static CatalogueProjection[] Parse(string schema)
@@ -57,44 +57,63 @@ internal sealed record CatalogueProjection(string Schema, NativeExtensionSource 
                 !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var id) ||
                 id <= 0 || id.ToString(CultureInfo.InvariantCulture) != fields[1] || !ids.Add(fields[1]))
                 throw new InvalidDataException();
-            var filters = fields.Skip(5).Select(Filter).ToArray();
+            var controls = fields.Skip(5).Select(Filter).ToArray();
+            var filters = controls.Select(c => c.Control).ToArray();
             var language = Decode(fields[3]);
             if (filters.Select(f => f.Label).Distinct().Count() != filters.Length ||
                 language.Length > 16 || language.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
                 throw new InvalidDataException();
             return new CatalogueProjection(schema.TrimEnd('\n'), new(fields[1], Decode(fields[2]), language),
-                fields[4] == "1", filters);
+                fields[4] == "1", filters, controls.Select(c => c.Initial).ToArray());
         }).ToArray();
     }
 
-    internal void Write(Stream frame, DiscoveryQuery query, bool broker = false, bool batch = false)
+    internal int Choice(DiscoveryQuery query, int index)
     {
-        if (query.Page is < 1 or > 2 || query.Mode == DiscoveryMode.Latest && !Latest)
+        var filter = Filters[index];
+        var value = query.Filters?.GetValueOrDefault(filter.Key);
+        int choice = value == null ? Defaults[index] : Array.IndexOf(filter.Values, value);
+        return choice >= 0 ? choice : throw new InvalidDataException();
+    }
+
+    internal Uri? Write(Stream frame, DiscoveryQuery query, CatalogueRoute? route, bool batch)
+    {
+        if (query.Page is < 1 or > 2 || query.Mode == DiscoveryMode.Latest && !Latest ||
+            batch && (route != null || query.Mode != DiscoveryMode.Popular || query.Page != 1))
             throw new InvalidDataException();
-        frame.WriteByte(query.Mode switch { DiscoveryMode.Popular => batch ? (byte)5 : broker ? (byte)4 : (byte)1, DiscoveryMode.Latest => 2,
-            DiscoveryMode.Search => 3, _ => throw new InvalidDataException() });
+        if (query.Mode == DiscoveryMode.Search)
+        {
+            if (query.Text.Length is < 1 or > 256 || query.Text.Any(char.IsControl) ||
+                query.Filters?.Keys.Any(k => Filters.All(f => f.Key != k)) == true) throw new InvalidDataException();
+        }
+        else if (query.Text.Length != 0 || query.Filters?.Count > 0) throw new InvalidDataException();
+        var target = route?.ForRequest(this, query);
+        frame.WriteByte((byte)(query.Mode switch
+        {
+            DiscoveryMode.Popular => batch ? 5 : target != null ? 4 : 1,
+            DiscoveryMode.Latest => target != null ? 6 : 2,
+            DiscoveryMode.Search => target != null ? 7 : 3,
+            _ => throw new InvalidDataException()
+        }));
         Span<byte> id = stackalloc byte[8];
         BinaryPrimitives.WriteInt64BigEndian(id, long.Parse(Source.Id, CultureInfo.InvariantCulture));
         frame.Write(id);
         frame.WriteByte((byte)query.Page);
-        if (query.Mode != DiscoveryMode.Search)
+        void Field(string text)
         {
-            if (query.Text.Length != 0 || query.Filters?.Count > 0) throw new InvalidDataException();
-            return;
+            var bytes = Utf8.GetBytes(text);
+            frame.WriteByte((byte)(bytes.Length >> 8));
+            frame.WriteByte((byte)bytes.Length);
+            frame.Write(bytes);
         }
-        if (query.Text.Length is < 1 or > 256 || query.Text.Any(char.IsControl) ||
-            query.Filters?.Keys.Any(k => Filters.All(f => f.Key != k)) == true) throw new InvalidDataException();
-        var bytes = Utf8.GetBytes(query.Text);
-        frame.WriteByte((byte)(bytes.Length >> 8));
-        frame.WriteByte((byte)bytes.Length);
-        frame.Write(bytes);
-        foreach (var filter in Filters)
+        if (target != null) Field(target.AbsoluteUri);
+        if (query.Mode == DiscoveryMode.Search)
         {
-            var value = query.Filters?.GetValueOrDefault(filter.Key);
-            int choice = value == null ? 255 : Array.IndexOf(filter.Values, value);
-            if (choice < 0) throw new InvalidDataException();
-            frame.WriteByte((byte)choice);
+            Field(query.Text);
+            for (int i = 0; i < Filters.Length; i++)
+                frame.WriteByte(query.Filters?.GetValueOrDefault(Filters[i].Key) == null ? (byte)255 : (byte)Choice(query, i));
         }
+        return target;
     }
 
     internal DiscoveryPage Read(string response, int page)

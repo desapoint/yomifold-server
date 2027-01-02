@@ -85,6 +85,14 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
             client.write("/browse", popular, status=400)
             client.write("/browse", dict(popular, runIsolated=True, catalogueGrant="stale"), status=409)
             client.write("/browse", dict(popular, runIsolated=True, page=3), status=400)
+            english_shelf, = [s for s in items if s["name"] == "Harbor" and s["language"] == "en"]
+            escaped = dict(identity=english_shelf["identity"], catalogueGrant=english_shelf["catalogueGrant"],
+                           runIsolated=True, mode="search", query="a & b", page=1)
+            reply = client.write("/browse", escaped)
+            assert reply["status"] == "Success" and reply["hasNext"], reply
+            assert [h["title"] for h in reply["hits"]] == ["en escaped 1-0", "en escaped 1-1"]
+            plain = client.write("/browse", dict(popular, mode="search", query="map", runIsolated=True))
+            assert [h["title"] for h in plain["hits"]] == ["Valley map open 1"], plain
             fr, = [s for s in items if s["language"] == "fr"]
             assert [f["kind"] for f in fr["searchFilters"]] == ["select", "tri"]
             request = dict(identity=fr["identity"], mode="search", page=1, query="map")

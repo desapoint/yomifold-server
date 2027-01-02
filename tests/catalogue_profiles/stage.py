@@ -23,8 +23,8 @@ for profile, entry, inventory in zip(records, ['Direct', 'Collection'], [['Direc
     if not all(re.fullmatch('[0-9a-f]{64}', profile[k]) for k in ['sha', 'signer', 'dex']):
         raise ValueError('Malformed digest')
     if profile['dex'] != {
-        'Direct': '28446627a0c665434c9246f0daee4b166f85a153a029c4d928f9aba9de5c2972',
-        'Collection': '6088249d3257319cf11800becf63afc28ab8ed8ae094f8f196c5fe0e6ab03292'
+        'Direct': 'dc3a9dcdd9523319ba5af7b025bd58adc63407b3c4e9547196cb583523d4dbd7',
+        'Collection': 'c0ea0c1573989369d962d6faafe760089abd9c2285ae7538b20aabee0c0c7ac5'
     }[entry]:
         raise ValueError('Unreviewed test DEX')
     apk = inputs/(entry+'.apk')
