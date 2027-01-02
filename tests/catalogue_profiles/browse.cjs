@@ -53,6 +53,15 @@ const assert = require('node:assert/strict');
       assert.deepEqual(calls.splice(0).map(x => [x.identity.sourceId, x.mode, x.page]),
         [['70001','popular'], ['70001','search'], ['70003','latest'], ['70003','search']]
           .flatMap(([id, mode]) => [[id, mode, 1], [id, mode, 2]]));
+      await page.goto(origin + '/browse');
+      await pick('Extension', 'Pepper&Carrot');
+      await page.getByText(/Fixed GET requests/).first().waitFor();
+      await consent.check();
+      await button('Popular').click();
+      await button('View series Pepper&Carrot').waitFor();
+      await button('View series Pepper&Carrot (FR)').waitFor();
+      assert.deepEqual(calls.splice(0).map(x => [x.identity.sourceId,x.mode,x.page]), [['279282683217001983','popular',1]]);
+      console.log('Signed stock Popular passed at', width);
       console.log('Signed direct and factory Browse passed at', width);
     }
   } finally { await browser.close(); }

@@ -40,7 +40,8 @@ public final class CatalogueProfile {
         if (sources.isEmpty() || sources.size() > 8) throw new SecurityException();
         int mode = in.readUnsignedByte();
         boolean broker = mode == 4;
-        if (broker) mode = 1;
+        boolean batch = mode == 5;
+        if (broker || batch) mode = 1;
         long wanted = in.readLong();
         StringBuilder output = new StringBuilder();
         Set<Long> ids = new HashSet<>();
@@ -51,7 +52,11 @@ public final class CatalogueProfile {
             long id = source.getId();
             if (id <= 0 || !ids.add(id)) throw new SecurityException();
             CatalogueCall call = new CatalogueCall(source);
-            FilterList list = call.filters();
+            FilterList original = call.filters();
+            List<Object> controls = new ArrayList<>();
+            for (Object filter : original)
+                if (!(filter instanceof Filter.Header)) controls.add(filter);
+            FilterList list = new FilterList(controls);
             if (list.size() > 8) throw new SecurityException();
             output.append("S ").append(id).append(' ').append(text(source.getName())).append(' ')
                 .append(text(source.getLang())).append(' ').append(source.getSupportsLatest() ? 1 : 0);
@@ -70,11 +75,25 @@ public final class CatalogueProfile {
             }
             output.append('\n');
             if (output.length() > 3072) throw new SecurityException();
-            if (id == wanted) { selected = call; filters = list; }
+            if (id == wanted) { selected = call; filters = original; }
         }
         if (mode == 0 && wanted == 0) return output.toString();
         if (selected == null || mode < 1 || mode > 3) throw new SecurityException();
         int page = in.readUnsignedByte();
+        if (batch) {
+            if (page != 1) throw new SecurityException();
+            int count = in.readUnsignedByte();
+            if (count < 1 || count > 4) throw new SecurityException();
+            String[] urls = new String[count];
+            for (int i = 0; i < count; i++) {
+                int size = in.readUnsignedShort();
+                if (size < 1 || size > 512) throw new SecurityException();
+                byte[] bytes = new byte[size];
+                in.readFully(bytes);
+                urls[i] = new String(bytes, StandardCharsets.US_ASCII);
+            }
+            FixtureFeed.script(in, urls);
+        }
         if (broker) {
             int size = in.readUnsignedShort();
             if (size < 1 || size > 512) throw new SecurityException();
@@ -103,11 +122,12 @@ public final class CatalogueProfile {
             String query = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
             text(query);
             for (Object filter : filters) {
+                if (filter instanceof Filter.Header) continue;
                 int index = in.readUnsignedByte();
                 if (index != 255) apply(filter, index);
             }
             response = selected.search(page, query, filters);
-        } else response = mode == 1 ? selected.popular(page, false) : selected.latest(page);
+        } else response = mode == 1 ? selected.popular(page, batch) : selected.latest(page);
         output.append(response.getHasNextPage() ? "P 1" : "P 0");
         for (SManga item : response.getMangas()) {
             output.append(' ').append(text(item.getUrl())).append(':').append(text(item.getTitle()));

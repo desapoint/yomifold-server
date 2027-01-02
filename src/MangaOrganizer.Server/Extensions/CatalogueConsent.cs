@@ -7,7 +7,40 @@ internal sealed record CatalogueDecision(string PackageName, string Token, strin
 
 // Registered by the trusted host only. No repository or user input selects the command.
 internal sealed record ReviewedCatalogue(string Package, string Signer, string Sha, int Size,
-    int Code, string Version, string Library, string Policy, DiscoveryCapabilities Modes, CatalogueRoute? Popular = null);
+    int Code, string Version, string Library, string Policy, DiscoveryCapabilities Modes, CatalogueRoute? Popular = null,
+    CatalogueBatch? Batch = null);
+
+// Only a compiled host plan can supply the ordered, validated metadata responses.
+internal sealed class CatalogueBatch(IEnumerable<(string Url, string Type, int Limit)> plan, Action<int, byte[]> validate)
+{
+    private readonly (string Url, string Type, int Limit)[] resources = plan.ToArray();
+    internal int Count => resources.Length;
+    internal string Notice => string.Join(", ", resources.Select(r => r.Url));
+    internal string Binding => System.Text.Json.JsonSerializer.Serialize(resources.Select(r => new { r.Url, r.Type, r.Limit }));
+    internal async Task Append(Stream input, NativeExtensionTransport transport, CancellationToken token)
+    {
+        if (Count is < 1 or > 4) throw new InvalidDataException();
+        input.WriteByte((byte)Count);
+        int[] ceilings = [128, 49152, 163840, 24576];
+        for (int slot = 0; slot < Count; slot++)
+        {
+            var (url, type, limit) = resources[slot];
+            if (limit < 1 || limit > ceilings[slot] || type is not ("text/plain" or "text/html" or "application/json"))
+                throw new InvalidDataException();
+            if (url.Length > 512 || url.Any(c => c < 33 || c > 126) ||
+                !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+                !uri.IsDefaultPort || uri.UserInfo != "" || uri.Fragment != "" || uri.AbsoluteUri != url)
+                throw new InvalidDataException();
+            input.WriteByte((byte)(url.Length >> 8));
+            input.WriteByte((byte)url.Length);
+            input.Write(System.Text.Encoding.ASCII.GetBytes(url));
+        }
+        var data = await WorkerMetadata.FetchPlan(resources, validate, transport, token);
+        token.ThrowIfCancellationRequested();
+        if (data.Length is < 1 or > 212992 + 16) throw new InvalidDataException();
+        input.Write(data);
+    }
+}
 
 // One fixed path, no credentials, dynamic hosts, headers or extension-supplied query strings.
 internal sealed record CatalogueRoute(string Host, string Path)
@@ -46,7 +79,7 @@ internal sealed partial class NativeExtensionStore
             installed.Signer != profile.Signer || installed.Sha256 != profile.Sha ||
             installed.VersionCode != profile.Code || installed.VersionName != profile.Version ||
             installed.LibraryVersion != profile.Library) return null;
-        var binding = Fingerprint("offline-discovery-v1", catalogueOwner.ToString("D"), profile.Policy, profile.Popular?.Target(1).AbsoluteUri ?? "offline",
+        var binding = Fingerprint("offline-discovery-v1", catalogueOwner.ToString("D"), profile.Policy, profile.Popular?.Target(1).AbsoluteUri ?? profile.Batch?.Binding ?? "offline",
             profile.Package, profile.Signer, profile.Sha, System.Text.Json.JsonSerializer.Serialize(profile.Modes),
             installed.RepositoryId, installed.InstalledAt,
             Serialize(installed.Sources));
@@ -115,8 +148,11 @@ internal sealed partial class NativeExtensionStore
         foreach (var source in state.Sources)
         {
             var key = new DiscoverySource(package.PackageName, package.Signer, source.Source.Id, package.Sha256);
-            var plan = source.Bind(key, state.Profile.Modes, 2,
-                state.Profile.Popular is { } route
+            int pages = state.Profile.Batch == null ? 2 : 1;
+            var plan = source.Bind(key, state.Profile.Modes, pages,
+                state.Profile.Batch is { } batch
+                    ? $"Allow isolated Popular for {source.Source.Name}. Fixed GET requests (208 KiB total): {batch.Notice}"
+                    : state.Profile.Popular is { } route
                     ? $"Allow isolated browsing for {source.Source.Name} ({source.Source.Language}). Popular permits one GET https://{route.Host}{route.Path} per page (page 1 or 2, 8 KiB)."
                     : $"Allow isolated offline browsing for {source.Source.Name} ({source.Source.Language}). No network.",
                 async (worker, identity, query, token) =>
@@ -131,7 +167,7 @@ internal sealed partial class NativeExtensionStore
                     }
                     finally { runningCatalogues.TryRemove(key.Package, out _); }
                 });
-            yield return plan.Option with { Plan = plan, MaxPage = plan.MaxPage, CatalogueGrant = Fingerprint("browse", state.Review.Token) };
+            yield return plan.Option with { Plan = plan, MaxPage = pages, CatalogueGrant = Fingerprint("browse", state.Review.Token) };
         }
     }
 }
@@ -149,11 +185,21 @@ internal sealed partial class InstalledSourceWorker
             using var input = await VerifiedInput(key, profile.Size,
                 profile.Code.ToString(System.Globalization.CultureInfo.InvariantCulture), profile.Version, token);
             DiscoveryReplySlot? reply = null;
+            string expected = "";
             if (projection == null && query == null) input.Write(new byte[9]);
             else if (projection?.Source.Id == key.SourceId && query != null)
             {
                 var target = query.Mode == DiscoveryMode.Popular ? profile.Popular?.Target(query.Page) : null;
-                projection.Write(input, query, target != null);
+                var batch = profile.Batch;
+                projection.Write(input, query, target != null, batch != null);
+                if (batch != null)
+                {
+                    if (profile.Popular != null || query.Mode != DiscoveryMode.Popular || query.Page != 1)
+                        throw new InvalidDataException();
+                    await batch.Append(input, transport, token);
+                    _ = artifact(key);
+                    expected = "\u0001\u0002\u0003\u0004"[..batch.Count];
+                }
                 if (target != null)
                 {
                     var url = System.Text.Encoding.ASCII.GetBytes(target.AbsoluteUri);
@@ -179,8 +225,9 @@ internal sealed partial class InstalledSourceWorker
             else throw new InvalidDataException();
             input.Position = 0;
             var result = await LaunchWorker(input, token, ["FactoryCatalogue"], reply);
-            if (reply != null)
-                result = result.StartsWith('\u0001') ? result[1..] : throw new InvalidDataException();
+            if (reply != null) expected = "\u0001";
+            if (!result.StartsWith(expected, StringComparison.Ordinal)) throw new InvalidDataException();
+            result = result[expected.Length..];
             token.ThrowIfCancellationRequested();
             _ = artifact(key);
             return result;

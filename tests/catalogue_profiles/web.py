@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
     env = dict(os.environ, MANGA_ORGANIZER_BOOTSTRAP_PASSWORD=secrets.token_hex(20),
                MANGA_ORGANIZER_DATA_DIR=str(data), ASPNETCORE_URLS=url,
+               CATALOGUE_STOCK_APK=str(Path(sys.argv[3] if len(sys.argv)>3 else "stock-inputs/tachiyomi-all.peppercarrot-v1.6.2.apk").resolve()),
                OFFLINE_CATALOGUES=str(Path(sys.argv[2]).resolve()))
     for phase in ("install", "browse", "revoked"):
         log = (base/"server.log").open("w")
@@ -47,7 +48,14 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
                 continue
             state = client.state("/sources")
             items = state["sources"]
-            assert len(items) == 3 and state["installed"] == 2, state
+            assert len(items) == 4 and state["installed"] == 3, state
+            stock, = [s for s in items if s["name"] == "Pepper&Carrot"]
+            assert stock["identity"]["sourceId"] == "279282683217001983" and stock["language"] == "all"
+            assert stock["modes"]["popular"] and not stock["modes"]["search"] and not stock["modes"]["latest"]
+            stock_request = dict(identity=stock["identity"], catalogueGrant=stock["catalogueGrant"], mode="popular", page=1)
+            client.write("/browse", stock_request, status=400)
+            client.write("/browse", dict(stock_request, runIsolated=True, page=2), status=400)
+            client.write("/browse", dict(stock_request, runIsolated=True, catalogueGrant="stale"), status=409)
             direct, = [s for s in items if s["name"] == "Valley"]
             assert not direct["modes"]["latest"] and direct["searchFilters"][0]["kind"] == "check"
             popular = dict(identity=direct["identity"], mode="popular", page=1,
@@ -80,6 +88,7 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
                 client.request(path, 409, method="POST", payload=decision, csrf=True)
             client.write("/browse", dict(request, runIsolated=True), status=409)
             client.write("/browse", dict(popular, runIsolated=True), status=409)
+            client.write("/browse", dict(stock_request, runIsolated=True), status=409)
             assert not client.state("/sources")["sources"]
         finally:
             server.terminate()

@@ -32,6 +32,10 @@ for profile, entry, inventory in zip(records, ['Direct', 'Collection'], [['Direc
         raise ValueError('Fixture changed')
     args = [profile['dex'], package+'.'+entry] + [package.replace('.','/')+'/'+x for x in inventory]
     pins.append('if (sha.equals("'+profile['sha']+'")) return new String[]{'+','.join(map(json.dumps,args))+'};')
+for digest, dex in [
+    ('9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7', '75619cce1961265bbe35e8a00cebc57c2ee336105599f66140959d9f5d22d5cb'),
+    ('477762ecb7579319e6fb93725d36818b54e391779ddb677364fb90fbd48cd46b', 'f0f2918aedf12c6151744530d7d3578a3544978e41706bf5662b21ea3bdab7d2')]:
+    pins.append('if (sha.equals("'+digest+'")) return new String[]{"'+dex+'","keiyoushi.source.Generated","@inventory89"};')
 pins.append('throw new SecurityException(); }}')
 source = inputs/'ProfilePins.java'
 shutil.copytree(base,output)

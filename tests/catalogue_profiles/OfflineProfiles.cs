@@ -22,7 +22,15 @@ internal sealed partial class NativeExtensionStore
                 "1.6", "offline-qualification-v1", new(true, true, true, true),
                 pin.Entry == "Direct" ? new("catalogue.example.org", "/popular") : null));
         }
-        CatalogueResponses.Inputs = (root, pins);
+        var stock = InstalledSourceWorker.Profile;
+        var apk = Environment.GetEnvironmentVariable("CATALOGUE_STOCK_APK") ?? throw new InvalidDataException();
+        int size = checked((int)new FileInfo(apk).Length);
+        if (size is not (109903 or 109971)) throw new InvalidDataException();
+        stock = stock with { PackageSha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(apk))) };
+        if (!InstalledSourceWorker.Qualified(stock)) throw new InvalidDataException();
+        reviewedCatalogues.Add(stock.Package, new(stock.Package, stock.Signer, stock.PackageSha256, size, 106002,
+            "1.6.2", "1.6", "offline-stock-v1", new(true, false, false, false), Batch: WorkerMetadata.PopularBatch()));
+        CatalogueResponses.Inputs = (root, [..pins, new(stock.Package,"Stock",stock.Signer,stock.PackageSha256,size)]);
     }
 }
 
@@ -37,17 +45,31 @@ internal sealed class CatalogueResponses : HttpMessageHandler
         if (request.Method == HttpMethod.Get && request.RequestUri?.AbsoluteUri is
             "https://catalogue.example.org/popular?page=1" or "https://catalogue.example.org/popular?page=2")
             return Task.FromResult(new HttpResponseMessage { Content = new StringContent("Popular") });
+        const string host = "https://www.peppercarrot.com";
+        static HttpResponseMessage Text(string value, string type = "text/html") =>
+            new() { Content = new StringContent(value, System.Text.Encoding.UTF8, type) };
+        var response = request.RequestUri?.AbsoluteUri switch
+        {
+            host + "/0_sources/last_updated.txt" => Text("1700000000\n14/11/2023\t22:13:20","text/plain"),
+            host + "/0_sources/episodes.json" => Text("""[{"name":"test","translated_languages":["en","fr"]}]""","application/json"),
+            host + "/0_sources/langs.json" => Text("""{"en":{"local_name":"English","iso_code":"en","translators":[]},"fr":{"local_name":"French","iso_code":"fr","translators":[]}}""","application/json"),
+            "https://framagit.org/search?project_id=76196&search=core/mod-header.php:4" =>
+                Text("<title>core/mod-header.php:4 \u00b7 Search \u00b7 GitLab</title><div class='search-results'></div>"),
+            _ => null
+        };
+        if (response != null && request.Method == HttpMethod.Get) return Task.FromResult(response);
         foreach (var pin in Inputs.Pins)
         {
             var url = "https://catalogue.example.org/" + pin.Entry;
             if (request.RequestUri?.AbsoluteUri == url + ".apk")
                 return Task.FromResult(new HttpResponseMessage { Content =
-                    new ByteArrayContent(File.ReadAllBytes(Path.Combine(Inputs.Root, pin.Entry + ".apk"))) });
+                    new ByteArrayContent(File.ReadAllBytes(pin.Entry == "Stock" ? Environment.GetEnvironmentVariable("CATALOGUE_STOCK_APK")! : Path.Combine(Inputs.Root, pin.Entry + ".apk"))) });
             if (request.RequestUri?.AbsoluteUri != url + ".json") continue;
-            NativeExtensionSource[] sources = pin.Entry == "Direct"
+            NativeExtensionSource[] sources = pin.Entry == "Stock"
+                ? [new(InstalledSourceWorker.Profile.SourceId, "Pepper&Carrot", "all")] : pin.Entry == "Direct"
                 ? [new("70001", "Valley", "en")] : [new("70002", "Harbor", "en"), new("70003", "Harbor", "fr")];
-            var entry = new { packageName = pin.Package, name = sources[0].Name, versionName = "1.6.1",
-                versionCode = 1, extensionLib = "1.6", resources = new { apkUrl = url + ".apk" }, sources };
+            var entry = new { packageName = pin.Package, name = sources[0].Name, versionName = pin.Entry == "Stock" ? "1.6.2" : "1.6.1",
+                versionCode = pin.Entry == "Stock" ? 106002 : 1, extensionLib = "1.6", resources = new { apkUrl = url + ".apk" }, sources };
             return Task.FromResult(new HttpResponseMessage { Content = JsonContent.Create(new {
                 signingKey = pin.Signer, name = pin.Entry, extensionList = new { extensions = new[] {entry} }
             })});
