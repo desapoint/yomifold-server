@@ -29,7 +29,13 @@ internal sealed partial class NativeExtensionStore
         stock = stock with { PackageSha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(apk))) };
         if (!InstalledSourceWorker.Qualified(stock)) throw new InvalidDataException();
         reviewedCatalogues.Add(stock.Package, new(stock.Package, stock.Signer, stock.PackageSha256, size, 106002,
-            "1.6.2", "1.6", "offline-stock-v1", new(true, false, false, false), Batch: WorkerMetadata.PopularBatch()));
+            "1.6.2", "1.6", "offline-stock-v1", new(true, false, false, false), Batch: WorkerMetadata.PopularBatch(),
+            Locale: Environment.GetEnvironmentVariable("OFFLINE_CATALOGUE_LOCALE") switch
+            {
+                "fr-CA" => CatalogueLocale.FrenchCanada,
+                "en-US" => CatalogueLocale.EnglishUS,
+                _ => throw new InvalidDataException()
+            }));
         CatalogueResponses.Inputs = (root, [..pins, new(stock.Package,"Stock",stock.Signer,stock.PackageSha256,size)]);
     }
 }

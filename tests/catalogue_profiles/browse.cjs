@@ -57,7 +57,16 @@ const assert = require('node:assert/strict');
       await pick('Extension', 'Pepper&Carrot');
       await page.getByText(/Fixed GET requests/).first().waitFor();
       await consent.check();
+      const stockReply = page.waitForResponse(r => r.url().endsWith('/api/extensions/browse') &&
+        r.request().method() === 'POST' && r.request().postDataJSON().identity.sourceId === '279282683217001983');
       await button('Popular').click();
+      const result = await (await stockReply).json();
+      const ids = result.hits.map(hit => hit.remoteId);
+      console.log('Stock fr-CA Popular', width, result.status, ids);
+      assert.equal(result.status, 'Success');
+      assert.equal(result.hasNext, false);
+      assert.equal(ids.length, 15);
+      assert.deepEqual(ids.slice(0, 4), ['fr', 'en', 'miniFantasyTheater#fr', 'miniFantasyTheater#en']);
       await button('View series Pepper&Carrot').waitFor();
       await button('View series Pepper&Carrot (FR)').waitFor();
       assert.deepEqual(calls.splice(0).map(x => [x.identity.sourceId,x.mode,x.page]), [['279282683217001983','popular',1]]);

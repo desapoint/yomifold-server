@@ -2,13 +2,15 @@ using System.Collections.Concurrent;
 
 namespace MangaOrganizer.Server;
 
+internal enum CatalogueLocale { EnglishUS, FrenchCanada }
+
 internal sealed record CatalogueReview(string Token, bool Active);
 internal sealed record CatalogueDecision(string PackageName, string Token, string Action);
 
 // Registered by the trusted host only. No repository or user input selects the command.
 internal sealed record ReviewedCatalogue(string Package, string Signer, string Sha, int Size,
     int Code, string Version, string Library, string Policy, DiscoveryCapabilities Modes, CatalogueRoute? Popular = null,
-    CatalogueBatch? Batch = null);
+    CatalogueBatch? Batch = null, CatalogueLocale Locale = CatalogueLocale.EnglishUS);
 
 // Only a compiled host plan can supply the ordered, validated metadata responses.
 internal sealed class CatalogueBatch(IEnumerable<(string Url, string Type, int Limit)> plan, Action<int, byte[]> validate)
@@ -79,7 +81,8 @@ internal sealed partial class NativeExtensionStore
             installed.Signer != profile.Signer || installed.Sha256 != profile.Sha ||
             installed.VersionCode != profile.Code || installed.VersionName != profile.Version ||
             installed.LibraryVersion != profile.Library) return null;
-        var binding = Fingerprint("offline-discovery-v1", catalogueOwner.ToString("D"), profile.Policy, profile.Popular?.Target(1).AbsoluteUri ?? profile.Batch?.Binding ?? "offline",
+        var binding = Fingerprint("offline-discovery-v1", catalogueOwner.ToString("D"), profile.Policy, profile.Locale.ToString(),
+            profile.Popular?.Target(1).AbsoluteUri ?? profile.Batch?.Binding ?? "offline",
             profile.Package, profile.Signer, profile.Sha, System.Text.Json.JsonSerializer.Serialize(profile.Modes),
             installed.RepositoryId, installed.InstalledAt,
             Serialize(installed.Sources));
@@ -224,7 +227,7 @@ internal sealed partial class InstalledSourceWorker
             }
             else throw new InvalidDataException();
             input.Position = 0;
-            var result = await LaunchWorker(input, token, ["FactoryCatalogue"], reply);
+            var result = await LaunchWorker(input, token, ["FactoryCatalogue"], reply, profile.Locale);
             if (reply != null) expected = "\u0001";
             if (!result.StartsWith(expected, StringComparison.Ordinal)) throw new InvalidDataException();
             result = result[expected.Length..];
