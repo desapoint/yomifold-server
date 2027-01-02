@@ -34,6 +34,12 @@ const assert = require('node:assert/strict');
       await button('Review discovery').waitFor();
       assert.equal((await inventory()).sources.length,count);
       await button('Review discovery').click();
+      if (entry !== 'Stock') {
+        const destination = entry === 'Direct' ? 'catalogue.example.org/search' : 'harbor.example.org/catalog/search';
+        await dialog.getByText('org.yomifold.'+entry.toLowerCase()+'.'+entry,{exact:true}).waitFor();
+        await dialog.getByText('Search GET https://'+destination,{exact:false}).waitFor();
+        await dialog.getByText(/Inventory SHA-256/).waitFor();
+      }
       await button('Cancel').click();
       assert.equal((await inventory()).sources.length,count);
       await button('Review discovery').click();

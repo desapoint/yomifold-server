@@ -4,15 +4,30 @@ namespace MangaOrganizer.Server;
 
 internal enum CatalogueLocale { EnglishUS, FrenchCanada }
 
-internal sealed record CatalogueReview(string Token, bool Active);
+internal sealed record CatalogueReview(string Token, bool Active, string[] Operations, string[] Destinations, string? Entry, int Count, string? InventoryHash, string? Dex);
 internal sealed record CatalogueDecision(string PackageName, string Token, string Action);
 
 // Registered by the trusted host only. No repository or user input selects the command.
 internal sealed record ReviewedCatalogue(string Package, string Signer, string Sha, int Size,
     int Code, string Version, string Library, string Policy, DiscoveryCapabilities Modes, CatalogueRoute? Popular = null,
     CatalogueBatch? Batch = null, CatalogueLocale Locale = CatalogueLocale.EnglishUS,
-    CatalogueRoute? Latest = null, CatalogueRoute? Search = null)
+    CatalogueRoute? Latest = null, CatalogueRoute? Search = null,
+    string? Entry = null, int Count = 0, string? InventoryHash = null, string? Dex = null)
 {
+    internal CatalogueReview Review(string token, bool active)
+    {
+        var operations = new List<string>();
+        if (Modes.Popular) operations.Add("Popular");
+        if (Modes.Latest) operations.Add("Latest");
+        if (Modes.Search) operations.Add(Modes.Filters ? "Search with filters" : "Search");
+        var destinations = new List<string>();
+        foreach (var mode in new[] { DiscoveryMode.Popular, DiscoveryMode.Latest, DiscoveryMode.Search })
+            if (Route(mode) is { } route)
+                destinations.Add($"{mode} GET https://{route.Host}{route.Path}");
+        if (Batch != null) destinations.Add(Batch.Notice);
+        return new(token, active, operations.ToArray(), destinations.ToArray(), Entry, Count, InventoryHash, Dex);
+    }
+
     internal CatalogueRoute? Route(DiscoveryMode mode) => mode switch
     {
         DiscoveryMode.Popular => Popular,
@@ -111,7 +126,7 @@ internal sealed record CatalogueRoute(string Host, string Path, bool IncludeLang
 
 internal sealed partial class NativeExtensionStore
 {
-    private readonly Dictionary<string, ReviewedCatalogue> reviewedCatalogues = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ReviewedCatalogue> reviewedCatalogues = CatalogueManifest.Load();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> runningCatalogues = new();
     private sealed record CatalogueBinding(ReviewedCatalogue Profile, string Binding, CatalogueReview Review,
         CatalogueProjection[] Sources);
@@ -125,7 +140,8 @@ internal sealed partial class NativeExtensionStore
 
     private CatalogueBinding? CatalogueState(NativeStoredExtension installed)
     {
-        if (catalogueOwner == Guid.Empty || !reviewedCatalogues.TryGetValue(installed.PackageName, out var profile) ||
+        if (catalogueOwner == Guid.Empty || !reviewedCatalogues.TryGetValue(installed.Sha256, out var profile) ||
+            installed.PackageName != profile.Package ||
             installed.Signer != profile.Signer || installed.Sha256 != profile.Sha ||
             installed.VersionCode != profile.Code || installed.VersionName != profile.Version ||
             installed.LibraryVersion != profile.Library) return null;
@@ -142,10 +158,10 @@ internal sealed partial class NativeExtensionStore
         using var reader = command.ExecuteReader();
         bool saved = reader.Read();
         var token = Fingerprint(binding, saved ? reader.GetString(0) : "new");
-        if (!saved || reader.IsDBNull(1)) return new(profile, binding, new(token, false), []);
+        if (!saved || reader.IsDBNull(1)) return new(profile, binding, profile.Review(token, false), []);
         var sources = CatalogueProjection.Parse(reader.GetString(1));
         CheckSources(installed, sources);
-        return new(profile, binding, new(token, true), sources);
+        return new(profile, binding, profile.Review(token, true), sources);
     }
 
     private static void CheckSources(NativeStoredExtension package, CatalogueProjection[] projections)

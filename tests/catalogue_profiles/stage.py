@@ -14,8 +14,15 @@ base, inputs, output = map(Path, sys.argv[1:])
 check = here.parents[1] / 'packaging/apk-verifier/check_stage.py'
 subprocess.run([sys.executable, check, base], check=True)
 records = json.loads((inputs/'profiles.json').read_text())
-pins = ['final class FactoryInventory { static final Class<?> PINS = ProfilePins.class; static String[] require(String sha) { return ProfilePins.require(sha); }}',
-        'final class ProfilePins { static String[] require(String sha) {']
+sys.path.insert(0, str(check.parent))
+from catalogue_manifest import compile_reviews
+reviews = []
+
+
+def route(host, path, language=False, sparse=False):
+    return dict(host=host, path=path, includeLanguage=language, omitDefaults=sparse)
+
+
 for profile, entry, inventory in zip(records, ['Direct', 'Collection'], [['Direct'], ['Collection', 'Shelf']], strict=True):
     package = 'org.yomifold.' + entry.lower()
     if profile['entry'] != entry or profile['package'] != package or profile['inventory'] != inventory:
@@ -31,8 +38,14 @@ for profile, entry, inventory in zip(records, ['Direct', 'Collection'], [['Direc
     if apk.stat().st_size > 512 * 1024 or hashlib.sha256(apk.read_bytes()).hexdigest() != profile['sha']:
         raise ValueError('Fixture changed')
     names = sorted(package.replace('.','/')+'/'+x for x in inventory)
-    args = [profile['dex'], package+'.'+entry, str(len(names)), hashlib.sha256('\n'.join(names).encode()).hexdigest()]
-    pins.append('if (sha.equals("'+profile['sha']+'")) return new String[]{'+','.join(map(json.dumps,args))+'};')
+    operations = (dict(popular=route("catalogue.example.org", "/popular"), latest=None,
+                       search=route("catalogue.example.org", "/search")) if entry == "Direct" else
+                  dict(popular=None, latest=route("harbor.example.org", "/catalog/latest", True),
+                       search=route("harbor.example.org", "/catalog/search", True, True)))
+    reviews.append(dict(profile, entry=package+'.'+entry, inventory=names, code=1, version="1.6.1",
+                        library="1.6", operations=operations, filters=True))
+payload, generated = compile_reviews(reviews)
+pins = ['final class ProfilePins { static String[] require(String sha) {']
 for digest, dex in [
     ('9b4db1d74811a61dc3a1e6051eec9123205793d99dbf1e6971edb5152c1006b7', '75619cce1961265bbe35e8a00cebc57c2ee336105599f66140959d9f5d22d5cb'),
     ('477762ecb7579319e6fb93725d36818b54e391779ddb677364fb90fbd48cd46b', 'f0f2918aedf12c6151744530d7d3578a3544978e41706bf5662b21ea3bdab7d2')]:
@@ -40,8 +53,12 @@ for digest, dex in [
 pins.append('throw new SecurityException(); }}')
 source = inputs/'ProfilePins.java'
 shutil.copytree(base,output)
-# Only the deny-all inventory is substituted. Load both classes before isolation.
-source.write_text('\n'.join(pins))
+# The stock batch fixture is test-only. Direct and factory use the release compiler.
+(output/'catalogues.json').write_bytes(payload)
+compiled = generated.decode().replace('final class FactoryInventory {',
+    'final class FactoryInventory { static final Class<?> PINS = ProfilePins.class;').replace(
+    'throw new SecurityException("No reviewed catalogue for this digest");', 'return ProfilePins.require(sha);')
+source.write_text(compiled + '\n'.join(pins))
 subprocess.run([Path(os.environ['JAVA_HOME'])/'bin/javac','--release','21','-proc:none',
                 '-cp', output,'-d',output,source],check=True)
 if (base/'FactoryCatalogue.class').read_bytes() != (output/'FactoryCatalogue.class').read_bytes():

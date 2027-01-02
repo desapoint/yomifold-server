@@ -8,6 +8,7 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging/apk-verifier"))
+from catalogue_manifest import compile_reviews, release
 from check_factory import check, CLASSES, FACTORY
 
 
@@ -19,7 +20,29 @@ def rejected(root):
     raise AssertionError("Accepted an invalid broker-only worker")
 
 
+def review_controls():
+    record = dict(package="org.yomifold.sample", signer="a" * 64, sha="b" * 64, size=100, code=1,
+                  version="1.6.0", library="1.6", dex="c" * 64, entry="example.Source",
+                  inventory=["example/Source"], operations=dict(popular=None), filters=False)
+    route = dict(host="catalogue.example.org", path="/popular", includeLanguage=False, omitDefaults=False)
+    payload, source = compile_reviews([record])
+    assert b"example.Source" in payload and b"example.Source" in source
+    for records in ([record, record], [dict(record, signer="")], [dict(record, filters=True)],
+                    [dict(record, entry="example.Other")], [dict(record, inventory=record["inventory"] * 2)],
+                    [dict(record, operations={"reader": None})], [dict(record, size=524289)],
+                    *([dict(record, operations=dict(popular=dict(route, **change)))] for change in
+                      [dict(host="127.0.0.1"), dict(host="example.org:443"), dict(path="/../escape"),
+                       dict(path="/a?url="), dict(omitDefaults=True), dict(method="POST")])):
+        try:
+            compile_reviews(records)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid catalogue manifest accepted")
+    print("Catalogue manifest identity, inventory, operation and route denials passed.")
+
+
 def controls(stage):
+    review_controls()
     check(stage)
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -29,6 +52,8 @@ def controls(stage):
         shared = [Path("api/fixture/" + name + ".class") for name in ("CatalogueCall", "CatalogueProfile")]
         for path in shared:
             shutil.copyfile(stage / path, root / path)
+        payload, generated = compile_reviews(release())
+        (root / "catalogues.json").write_bytes(payload)
         legal = root / "worker-legal"
         legal.mkdir()
         notice = legal / "NOTICE.txt"
@@ -40,8 +65,14 @@ def controls(stage):
                 kit.write(FACTORY.parent / source, source)
             for name in CLASSES:
                 java = Path(name).stem + ".java"
-                kit.write(FACTORY / java, "factory/" + java)
+                if java == "FactoryInventory.java":
+                    kit.writestr("factory/" + java, generated)
+                else:
+                    kit.write(FACTORY / java, "factory/" + java)
         check(root)
+        (root / "catalogues.json").write_bytes(payload + b" ")
+        rejected(root)
+        (root / "catalogues.json").write_bytes(payload)
         inventory = root / "FactoryInventory.class"
         inventory.write_bytes(inventory.read_bytes() + b"ProfilePins")
         rejected(root)

@@ -990,3 +990,30 @@ The converter rejects missing or extra output classes before loading code.
 Matching the inventory does not authorize discovery, any Browse operation,
 HTTP access or reading. The larger factory still uses its existing scoped
 commands. Fixture inventories stay outside the release.
+
+### Catalogue review authority
+
+The release build takes its catalogue reviews only from
+`packaging/apk-verifier/catalogues.json`. It compiles application identities
+and exact inventory pins into the isolated loader and embeds the matching
+policy in the server. Release checks compare both with the reviewed inputs.
+The initial empty list grants nothing. Existing independently qualified
+stock commands keep their narrower approvals.
+
+Each review identifies the package, signer, exact APK SHA-256 and size,
+version code and name, library, DEX SHA-256, audited entry point, slash-form
+class inventory, operations and filter permission. An omitted operation is
+denied. A null route is offline only. A route names a fixed HTTPS host and
+path and declares whether to include the language and omit default values.
+The host validates the exact request and limits each page to one bounded GET.
+The small profile accepts only a reviewed single DEX with up to 32 classes.
+Review the code, distribution rights, actual traffic plan and platform
+qualification before accepting a record. A package signature, repository
+entry or owner click alone cannot supply any of those permissions.
+
+Tools > Extensions shows the reviewed limits before offline discovery.
+Consent binds the full policy and installation to the owner. Browse requires
+a separate decision. No automatic network access accompanies installation.
+Independent distribution of new profiles would require a trusted reviewer
+key, authenticated updates, rollback prevention and revocation. No such key
+is provisioned by this release.
