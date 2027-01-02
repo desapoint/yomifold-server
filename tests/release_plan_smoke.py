@@ -74,8 +74,19 @@ def verify(repo):
     snapshot = plan(repo, env, "push", "refs/heads/main", [merged(95, "2026-12-04T01:02:03Z")])
     assert snapshot["tag"] == "v0.1.1-snapshot.20261204010203.95"
 
+    worker = "prototypes/native-extension-worker/"
+    packaged_worker = [worker + path for path in (
+        "abi/CatalogueProfile.java", "factory/FactoryCatalogue.java", "factory/BrokerSearch.java",
+        "StockConversion.java", "StockProbe.java", "source_api.py", "stock_probe.py", "stock_abi.py",
+        "build_converter.py", "converter.sha256", "CONVERTER-NOTICE.txt",
+    )]
     before_changes = sha
     for filename, build, windows in (
+        *((path, True, True) for path in packaged_worker),
+        (worker + "README.md", False, False),
+        (worker + "abi/SyntheticSource.java", False, False),
+        (worker + "factory/FactoryCheck.java", False, False),
+        (worker + "factory/FactoryProbe.java", False, False),
         ("docs/ROADMAP.md", False, False),
         ("extensions/mihon/build.gradle.kts", False, False),
         ("tests/foundation_smoke.py", False, False),
@@ -103,11 +114,11 @@ def verify(repo):
         event_env = {**env, "GITHUB_SHA": sha}
         result = plan(repo, event_env, "push", "refs/heads/main", [merged(101, "2026-12-04T01:02:03Z")], before)
         if build:
-            assert result["build"] == result["publish"] == "true", (filename, result)
+            assert result["build"] == result.get("publish") == "true", (filename, result)
         else:
             assert result == {"build": "false"}, (filename, result)
         result = plan(repo, event_env, "pull_request", "refs/pull/95/merge", base=before)
-        full = filename in ("Dockerfile", "packaging/apk-verifier/build.py")
+        full = filename in packaged_worker or filename in ("Dockerfile", "packaging/apk-verifier/build.py")
         expected = ["win-x64", "linux-x64", "linux-arm64"] if full else ["win-x64"] if windows else []
         assert json.loads(result["native_targets"]) == expected, (filename, result)
         assert json.loads(result["docker_targets"]) == (["amd64", "arm64"] if full else ["amd64"])
