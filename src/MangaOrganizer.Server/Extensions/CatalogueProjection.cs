@@ -67,11 +67,11 @@ internal sealed record CatalogueProjection(string Schema, NativeExtensionSource 
         }).ToArray();
     }
 
-    internal void Write(Stream frame, DiscoveryQuery query)
+    internal void Write(Stream frame, DiscoveryQuery query, bool broker = false)
     {
         if (query.Page is < 1 or > 2 || query.Mode == DiscoveryMode.Latest && !Latest)
             throw new InvalidDataException();
-        frame.WriteByte(query.Mode switch { DiscoveryMode.Popular => 1, DiscoveryMode.Latest => 2,
+        frame.WriteByte(query.Mode switch { DiscoveryMode.Popular => broker ? (byte)4 : (byte)1, DiscoveryMode.Latest => 2,
             DiscoveryMode.Search => 3, _ => throw new InvalidDataException() });
         Span<byte> id = stackalloc byte[8];
         BinaryPrimitives.WriteInt64BigEndian(id, long.Parse(Source.Id, CultureInfo.InvariantCulture));

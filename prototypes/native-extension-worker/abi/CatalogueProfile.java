@@ -39,6 +39,8 @@ public final class CatalogueProfile {
         List<?> sources = factory ? ((SourceFactory)entry).createSources() : Collections.singletonList(entry);
         if (sources.isEmpty() || sources.size() > 8) throw new SecurityException();
         int mode = in.readUnsignedByte();
+        boolean broker = mode == 4;
+        if (broker) mode = 1;
         long wanted = in.readLong();
         StringBuilder output = new StringBuilder();
         Set<Long> ids = new HashSet<>();
@@ -73,6 +75,25 @@ public final class CatalogueProfile {
         if (mode == 0 && wanted == 0) return output.toString();
         if (selected == null || mode < 1 || mode > 3) throw new SecurityException();
         int page = in.readUnsignedByte();
+        if (broker) {
+            int size = in.readUnsignedShort();
+            if (size < 1 || size > 512) throw new SecurityException();
+            byte[] bytes = new byte[size];
+            in.readFully(bytes);
+            String target = new String(bytes, StandardCharsets.US_ASCII);
+            byte[] binding = java.security.MessageDigest.getInstance("SHA-256").digest(
+                ("GET\n" + wanted + "\n" + target).getBytes(StandardCharsets.UTF_8));
+            FixtureFeed.script(in, target);
+            FixtureFeed.transcript = (index, request) -> {
+                if (index != 0 || request.headers().size() != 0 || !target.equals(request.url().toString()))
+                    return false;
+                System.out.write(2);
+                System.out.write(0);
+                System.out.write(binding, 0, binding.length);
+                System.out.flush();
+                return true;
+            };
+        }
         MangasPage response;
         if (mode == 3) {
             int length = in.readUnsignedShort();

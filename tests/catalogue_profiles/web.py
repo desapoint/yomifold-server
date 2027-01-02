@@ -50,6 +50,11 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
             assert len(items) == 3 and state["installed"] == 2, state
             direct, = [s for s in items if s["name"] == "Valley"]
             assert not direct["modes"]["latest"] and direct["searchFilters"][0]["kind"] == "check"
+            popular = dict(identity=direct["identity"], mode="popular", page=1,
+                           catalogueGrant=direct["catalogueGrant"])
+            client.write("/browse", popular, status=400)
+            client.write("/browse", dict(popular, runIsolated=True, catalogueGrant="stale"), status=409)
+            client.write("/browse", dict(popular, runIsolated=True, page=3), status=400)
             fr, = [s for s in items if s["language"] == "fr"]
             assert [f["kind"] for f in fr["searchFilters"]] == ["select", "tri"]
             request = dict(identity=fr["identity"], mode="search", page=1, query="map")
@@ -74,6 +79,7 @@ with tempfile.TemporaryDirectory(prefix="catalogue-") as tmp:
                 client.request(path, 200, method="POST", payload=decision, csrf=True)
                 client.request(path, 409, method="POST", payload=decision, csrf=True)
             client.write("/browse", dict(request, runIsolated=True), status=409)
+            client.write("/browse", dict(popular, runIsolated=True), status=409)
             assert not client.state("/sources")["sources"]
         finally:
             server.terminate()
